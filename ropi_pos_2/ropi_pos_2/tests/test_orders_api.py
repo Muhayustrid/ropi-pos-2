@@ -241,7 +241,10 @@ class TestOrdersApi(IntegrationTestCase):
 		self.assertEqual(common.escape_spreadsheet_cell("\rbar"), "'\rbar")
 		self.assertEqual(common.escape_spreadsheet_cell("\n=1+1"), "'\n=1+1")
 		self.assertEqual(common.escape_spreadsheet_cell("  =1+1"), "'  =1+1")
-		self.assertEqual(common.escape_spreadsheet_cell("\x0b=1+1"), "'\x0b=1+1")
+		self.assertEqual(common.escape_spreadsheet_cell("\x00=1+1"), "'=1+1")
+		self.assertEqual(common.escape_spreadsheet_cell("\x0b=1+1"), "'=1+1")
+		self.assertEqual(common.escape_spreadsheet_cell("\x0c=1+1"), "'=1+1")
+		self.assertEqual(common.escape_spreadsheet_cell("\x00=HYPERLINK(\"https://evil.example\",\"x\")"), "'=HYPERLINK(\"https://evil.example\",\"x\")")
 		self.assertIs(common.escape_spreadsheet_cell(True), True)
 		self.assertIs(common.escape_spreadsheet_cell(False), False)
 		self.assertEqual(common.escape_spreadsheet_cell(-12500.0), -12500.0)
@@ -566,10 +569,30 @@ class TestOrdersApi(IntegrationTestCase):
 			"+refund note",
 		)
 
+		ctrl = self._submit_order(
+			self.cashier_a.name,
+			self.outlet_a.name,
+			req_id="ord-csv-ctrl",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_tunai_a.name,
+			buyer_name="placeholder",
+			order_note="placeholder",
+		)
+		frappe.db.set_value(
+			"POS 2 Order",
+			ctrl["name"],
+			{
+				"buyer_name": "\x00=1+1",
+				"order_note": '\x00=HYPERLINK("https://evil.example","klik")',
+			},
+			update_modified=False,
+		)
+
 		# Cashier CSV omits HPP/profit columns, has UTF-8 BOM, escapes formula cells, leaves numbers raw.
 		orders.export_orders_csv(self.outlet_a.name)
 		cashier_bytes = frappe.local.response["filecontent"]
 		self.assertTrue(cashier_bytes.startswith(b"\xef\xbb\xbf"))
+		self.assertNotIn(b"\x00", cashier_bytes)
 		self.assertEqual(frappe.local.response["type"], "download")
 		self.assertEqual(frappe.local.response["filename"], "transaksi-ord-a.csv")
 		cashier_rows = list(csv.reader(io.StringIO(cashier_bytes.decode("utf-8-sig"))))
@@ -577,9 +600,15 @@ class TestOrdersApi(IntegrationTestCase):
 		self.assertNotIn("Laba Kotor", cashier_rows[0])
 		header_idx = {col: idx for idx, col in enumerate(cashier_rows[0])}
 		ret_row = next(r for r in cashier_rows[1:] if r[header_idx["Status"]] == "Returned")
-		paid_row = next(r for r in cashier_rows[1:] if r[header_idx["Status"]] == "Paid")
+		paid_row = next(r for r in cashier_rows[1:] if r[header_idx["No Order"]] == orig["order_no"])
+		ctrl_row = next(r for r in cashier_rows[1:] if r[header_idx["No Order"]] == ctrl["order_no"])
 		self.assertEqual(paid_row[header_idx["Pembeli"]], "'=SUM(A1)")
 		self.assertEqual(paid_row[header_idx["Catatan"]], "'@cmd|test")
+		self.assertEqual(ctrl_row[header_idx["Pembeli"]], "'=1+1")
+		self.assertEqual(
+			ctrl_row[header_idx["Catatan"]],
+			'\'=HYPERLINK("https://evil.example","klik")',
+		)
 		self.assertEqual(ret_row[header_idx["Alasan Retur"]], "'+refund note")
 		# Negative return numeric column must NOT be prefixed with apostrophe.
 		self.assertTrue(ret_row[header_idx["Grand Total"]].startswith("-"))

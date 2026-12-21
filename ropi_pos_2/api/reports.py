@@ -38,7 +38,6 @@ _TOP_ITEMS_SALES_LIMIT = 20
 _TOP_ITEMS_THERMAL_LIMIT = 10
 _HPP_HISTORY_LIMIT = 200
 _UNCATEGORIZED_LABEL = "Tanpa Kategori"
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -998,11 +997,6 @@ def _require_admin_access() -> dict:
 
 
 def _safe_csv_cell(value):
-	if value is None:
-		return ""
-	# Strip control characters before formula escaping so "\x00=1+1" cannot slip through.
-	if isinstance(value, str):
-		value = _CONTROL_CHARS_RE.sub("", value)
 	return escape_spreadsheet_cell(value)
 
 

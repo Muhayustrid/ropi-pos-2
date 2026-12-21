@@ -865,7 +865,7 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 		)
 
 		for bad_dt, bad_fn, bad_prefix in (
-			("POS 2 Order", "order_no", "ORD"),
+			("POS 2 Product", "product_name", "PRD"),
 			("POS 2 Purchase Order", "entry_no", "PO"),
 			("POS 2 Purchase Order", "po_no", "PO%"),
 			(123, "po_no", "PO"),

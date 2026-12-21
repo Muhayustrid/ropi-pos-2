@@ -305,6 +305,62 @@ describe("receiptFormatter.js", () => {
 		expect(hiddenQueueCustomer.text).not.toContain("#7")
 	})
 
+	test("formatCustomerReceipt renders STRUK RETUR with signed negative totals and omits Tunai Diterima/Kembalian", () => {
+		const returnedOrder = makeOrder({
+			order_no: "OUT-JKT-RET-20261221-0001",
+			status: "Returned",
+			is_return: 1,
+			return_against: "ORD-ORIG-001",
+			return_against_order_no: "OUT-JKT-20261221-0007",
+			items: [
+				{
+					item_name_snapshot: "Roti Coklat Klasik",
+					qty: -2,
+					unit_price: 25000,
+					line_total: -50000,
+					package_selections: [],
+				},
+			],
+			subtotal: -50000,
+			discount_label: "Promo Pagi",
+			discount_amount: -5000,
+			service_charge_amount: -2250,
+			tax_amount: -4725,
+			rounding_adjustment: 975,
+			grand_total: -51000,
+			payment_method_name: "Tunai Kasir",
+			payment_category: "Tunai",
+			tender_amount: -51000,
+			change_amount: 0,
+		})
+		const result = formatCustomerReceipt(returnedOrder, makeOutlet())
+
+		expect(result.text).toContain("STRUK RETUR")
+		expect(result.html).toContain("STRUK RETUR")
+		expect(result.text).toContain("Order Asal")
+		expect(result.text).toContain("OUT-JKT-20261221-0007")
+		expect(result.text).toContain("-Rp 50.000")
+		expect(result.text).toContain("+Rp 5.000")
+		expect(result.text).toContain("-Rp 2.250")
+		expect(result.text).toContain("-Rp 4.725")
+		expect(result.text).toContain("+Rp 975")
+		expect(result.text).toContain("-Rp 51.000")
+		expect(result.text).toContain("Tunai Kasir")
+		expect(result.text).not.toContain("Diterima")
+		expect(result.text).not.toContain("Kembalian")
+
+		const fallbackOrigin = formatCustomerReceipt(
+			makeOrder({
+				is_return: 1,
+				return_against: "ORD-FALLBACK-009",
+				return_against_order_no: "",
+			}),
+			makeOutlet(),
+		)
+		expect(fallbackOrigin.text).toContain("Order Asal")
+		expect(fallbackOrigin.text).toContain("ORD-FALLBACK-009")
+	})
+
 	test("formatKitchenSlip renders queue, items, package breakdown, and notes with ZERO prices or Rp", () => {
 		const order = makeOrder({ is_training_order: 1 })
 		const result = formatKitchenSlip(order, makeOutlet())

@@ -53,8 +53,21 @@ export function formatCustomerReceipt(order, outlet, options = {}) {
 	writer.align("left").bold(false).divider("-")
 	htmlParts.push(`<div class="divider"></div>`)
 
+	const isReturn = isFlagOn(safeOrder.is_return)
+	if (isReturn) {
+		writer.align("center").bold(true).textLine("STRUK RETUR").bold(false).align("left")
+		htmlParts.push(`<div class="center bold section-title">STRUK RETUR</div>`)
+	}
+
 	const orderNo = safeOrder.order_no || safeOrder.name || "-"
 	pushMetaRow(writer, htmlParts, "No. Struk", orderNo)
+
+	if (isReturn) {
+		const origOrderRef = safeOrder.return_against_order_no || safeOrder.return_against
+		if (origOrderRef) {
+			pushMetaRow(writer, htmlParts, "Order Asal", origOrderRef)
+		}
+	}
 
 	const orderTime = formatDateTime(safeOrder.order_datetime)
 	if (orderTime) {
@@ -128,22 +141,25 @@ export function formatCustomerReceipt(order, outlet, options = {}) {
 	pushMoneyRow(writer, htmlParts, "Subtotal", formatRupiah(safeOrder.subtotal))
 
 	const discountAmount = Number(safeOrder.discount_amount || 0)
-	if (discountAmount > 0) {
+	if (discountAmount !== 0) {
 		const label = safeOrder.discount_label
 			? `Diskon (${safeOrder.discount_label})`
 			: "Diskon"
-		pushMoneyRow(writer, htmlParts, label, `-${formatRupiah(discountAmount)}`)
+		const discountText = isReturn
+			? formatSignedRupiah(-discountAmount)
+			: `-${formatRupiah(discountAmount)}`
+		pushMoneyRow(writer, htmlParts, label, discountText)
 	}
 
 	const serviceAmount = Number(safeOrder.service_charge_amount || 0)
-	if (serviceAmount > 0) {
+	if (serviceAmount !== 0) {
 		const label =
 			safeOutlet.service_charge_label || safeOrder.service_charge_label || "Service"
 		pushMoneyRow(writer, htmlParts, label, formatRupiah(serviceAmount))
 	}
 
 	const taxAmount = Number(safeOrder.tax_amount || 0)
-	if (taxAmount > 0) {
+	if (taxAmount !== 0) {
 		const label = safeOutlet.tax_label || safeOrder.tax_label || "PB1"
 		pushMoneyRow(writer, htmlParts, label, formatRupiah(taxAmount))
 	}
@@ -167,7 +183,7 @@ export function formatCustomerReceipt(order, outlet, options = {}) {
 		safeOrder.payment_method_name || safeOrder.payment_category || "-"
 	pushMetaRow(writer, htmlParts, "Pembayaran", paymentLabel)
 
-	if (safeOrder.payment_category === "Tunai") {
+	if (safeOrder.payment_category === "Tunai" && !isReturn) {
 		pushMoneyRow(writer, htmlParts, "Diterima", formatRupiah(safeOrder.tender_amount))
 		pushMoneyRow(writer, htmlParts, "Kembalian", formatRupiah(safeOrder.change_amount))
 	}

@@ -47,6 +47,16 @@
 				/>
 			</div>
 
+			<NoticeBanner
+				v-if="orders.length >= 100"
+				type="info"
+				:inline="true"
+				:dismissible="false"
+				:message="t('transactions.kpiLimitNotice')"
+				class="page-notice"
+				data-kpi-limit-notice
+			/>
+
 			<FilterBar
 				v-model:search="searchQuery"
 				v-model:open="filterOpen"

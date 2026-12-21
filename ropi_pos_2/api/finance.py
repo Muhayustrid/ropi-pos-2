@@ -49,7 +49,6 @@ EXPENSE_FIELDS = (
 )
 
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
-_XML_ILLEGAL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _MIN_DATE = date(1, 1, 1)
 _ZERO = Decimal("0")
 _CENT = Decimal("0.01")
@@ -193,7 +192,7 @@ def delete_expense(outlet: str, name: str) -> dict:
 		_lock_outlet(clean_outlet)
 		_lock_scoped_expense(clean_outlet, clean_name)
 		# Reattach shared proofs before delete_doc so Frappe's remove_all only deletes unshared files.
-		_cleanup_expense_proof_files(clean_name, delete_unshared=False)
+		_cleanup_expense_proof_files(clean_name, outlet=clean_outlet, delete_unshared=False)
 		frappe.delete_doc("POS 2 Expense", clean_name, ignore_permissions=True)
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
@@ -442,7 +441,7 @@ def _update_expense_locked(clean_outlet: str, spec: dict):
 	if spec["has_proof_key"] and new_proof_url:
 		reattach_outlet_file(clean_outlet, new_proof_url, "POS 2 Expense", row.name, purpose="proof")
 	if spec["has_proof_key"] and old_proof_url and old_proof_url != new_proof_url:
-		_cleanup_expense_proof_files(row.name, old_proof_url, delete_unshared=True)
+		_cleanup_expense_proof_files(row.name, old_proof_url, outlet=clean_outlet, delete_unshared=True)
 	row.update(updates)
 	return row
 
@@ -1001,11 +1000,6 @@ def _write_table_sheet(ws, headers: list[str], data_rows: list[list], *, money_c
 
 
 def _safe_xlsx_text(value):
-	if value is None:
-		return ""
-	# Strip XML-illegal control characters before formula escaping so "\x00=1+1" cannot slip through.
-	if isinstance(value, str):
-		value = _XML_ILLEGAL_CHARS_RE.sub("", value)
 	return escape_spreadsheet_cell(value)
 
 
@@ -1113,7 +1107,7 @@ def _validate_optional_outlet_doc(outlet: str, doctype: str, name: str | None, l
 
 
 def _cleanup_expense_proof_files(
-	doc_name: str, file_url: str | None = None, *, delete_unshared: bool
+	doc_name: str, file_url: str | None = None, *, outlet: str, delete_unshared: bool
 ) -> None:
 	if file_url:
 		rows = frappe.db.sql(
@@ -1132,7 +1126,7 @@ def _cleanup_expense_proof_files(
 			as_dict=True,
 		)
 	for row in rows:
-		ref = _find_other_proof_reference(row.file_url, doc_name)
+		ref = _find_other_proof_reference(row.file_url, doc_name, outlet)
 		if ref:
 			ref_dt, ref_dn = ref
 			frappe.db.set_value(
@@ -1146,18 +1140,20 @@ def _cleanup_expense_proof_files(
 			frappe.delete_doc("File", row.name, ignore_permissions=True, force=True)
 
 
-def _find_other_proof_reference(file_url: str, expense_name: str) -> tuple[str, str] | None:
+def _find_other_proof_reference(file_url: str, expense_name: str, outlet: str) -> tuple[str, str] | None:
 	if not file_url:
 		return None
 	other_expense = frappe.db.sql(
-		"SELECT name FROM `tabPOS 2 Expense` WHERE proof_file = %s AND name != %s LIMIT 1",
-		(file_url, expense_name),
+		"SELECT name FROM `tabPOS 2 Expense` "
+		"WHERE proof_file = %s AND outlet = %s AND name != %s LIMIT 1",
+		(file_url, outlet, expense_name),
 	)
 	if other_expense:
 		return ("POS 2 Expense", other_expense[0][0])
 	other_payment = frappe.db.sql(
-		"SELECT name FROM `tabPOS 2 Purchase Payment` WHERE proof_file = %s LIMIT 1",
-		(file_url,),
+		"SELECT name FROM `tabPOS 2 Purchase Payment` "
+		"WHERE proof_file = %s AND outlet = %s LIMIT 1",
+		(file_url, outlet),
 	)
 	if other_payment:
 		return ("POS 2 Purchase Payment", other_payment[0][0])

@@ -31,6 +31,7 @@ _NUMBERED_DOC_FIELDS = {
 	"POS 2 Expense": "expense_no",
 }
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _DOC_PREFIX_RE = re.compile(r"[A-Za-z0-9-]+")
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -459,13 +460,14 @@ def pos2_api_context():
 
 
 def escape_spreadsheet_cell(value):
-	"""Prefix spreadsheet formula triggers with an apostrophe; leave numbers untouched."""
+	"""Strip unsafe control chars and prefix spreadsheet formula triggers; leave numbers untouched."""
 	if value is None:
 		return ""
 	if isinstance(value, (bool, int, float, Decimal)):
 		return value
-	text = str(value)
-	stripped = text.lstrip(" \t\r\n\x0b\x0c")
+	# Strip control chars before prefix check so payloads like "\x00=1+1" cannot slip through.
+	text = _CONTROL_CHARS_RE.sub("", str(value))
+	stripped = text.lstrip(" \t\r\n")
 	if text and (text[0] in _FORMULA_PREFIXES or (stripped and stripped[0] in _FORMULA_PREFIXES)):
 		return f"'{text}"
 	return text

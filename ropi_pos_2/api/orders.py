@@ -108,7 +108,7 @@ _LOCKED_ITEM_FIELDS = (
 	*ORDER_ITEM_HPP_FIELDS,
 	"idx",
 )
-_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _MIN_DATE = date(1, 1, 1)
 _ZERO = Decimal("0")
 _ONE = Decimal("1")

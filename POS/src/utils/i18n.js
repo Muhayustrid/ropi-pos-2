@@ -446,6 +446,7 @@ const MESSAGES = {
 	"transactions.statSales": "Total Penjualan",
 	"transactions.statVoids": "Void",
 	"transactions.statReturns": "Retur",
+	"transactions.kpiLimitNotice": "Ringkasan KPI di atas dihitung dari 100 transaksi pertama yang cocok dengan filter.",
 	"transactions.searchPlaceholder": "Cari no. order, nama pembeli, atau pelanggan…",
 	"transactions.filterStatus": "Status",
 	"transactions.allStatuses": "Semua status",
