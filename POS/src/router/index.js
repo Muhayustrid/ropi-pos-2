@@ -293,6 +293,9 @@ export function sanitizeRedirect(rawRedirect, base = "/ropi-pos-2") {
 	} catch {
 		return null
 	}
+	if (!candidate.startsWith("/") || candidate.startsWith("//")) {
+		return null
+	}
 	if (/^\/login(?:[/?#]|$)/.test(candidate)) {
 		return null
 	}

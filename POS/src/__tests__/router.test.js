@@ -170,9 +170,52 @@ describe("SPA router and role guards", () => {
 		)
 		expect(sanitizeRedirect("/ropi-pos-2-other")).toBe("/ropi-pos-2-other")
 		expect(sanitizeRedirect("//evil.example")).toBeNull()
+		expect(sanitizeRedirect("/ropi-pos-2//evil.com")).toBeNull()
+		expect(sanitizeRedirect("/ropi-pos-2//login")).toBeNull()
 		expect(sanitizeRedirect("https://evil.example")).toBeNull()
 		expect(sanitizeRedirect("/\\evil")).toBeNull()
 		expect(sanitizeRedirect("/login")).toBeNull()
 		expect(sanitizeRedirect("/ropi-pos-2/login?x=1")).toBeNull()
+	})
+
+	test("loadContext preserves session on outlet-level 403 but clears on base 403", async () => {
+		const auth = useAuthStore()
+		auth.applyContext(makeContextResponse("POS 2 Cashier"))
+		window.boot = { csrf_token: "active-csrf" }
+
+		fetch.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					exc_type: "PermissionError",
+					exception:
+						"frappe.exceptions.PermissionError: Tidak punya akses ke outlet.",
+				}),
+				{ status: 403, headers: { "Content-Type": "application/json" } },
+			),
+		)
+
+		await expect(auth.loadContext("UNAUTHORIZED-OUTLET")).rejects.toMatchObject(
+			{ status: 403, exc_type: "PermissionError" },
+		)
+		expect(auth.user?.name).toBe("user@example.com")
+		expect(auth.activeOutlet?.name).toBe("OUT-1")
+		expect(window.boot.csrf_token).toBe("active-csrf")
+
+		fetch.mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					exc_type: "PermissionError",
+					exception: "frappe.exceptions.PermissionError: Tanpa akses POS 2.",
+				}),
+				{ status: 403, headers: { "Content-Type": "application/json" } },
+			),
+		)
+
+		const cleared = await auth.loadContext()
+		expect(cleared).toBeNull()
+		expect(auth.user).toBeNull()
+		expect(auth.activeOutlet).toBeNull()
+		expect(window.boot.csrf_token).toBe("")
+		delete window.boot
 	})
 })

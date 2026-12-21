@@ -125,6 +125,7 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 		self.assertEqual(cashier_ctx["active_outlet"]["name"], self.outlet_a.name)
 		self.assertEqual([o["name"] for o in cashier_ctx["outlets"]], [self.outlet_a.name])
 		self.assertEqual(cashier_ctx["active_shift"]["name"], self.shift_a.name)
+		self.assertTrue(isinstance(cashier_ctx.get("csrf_token"), str) and cashier_ctx["csrf_token"])
 		for field in PERMLEVEL1_OUTLET_FIELDS:
 			self.assertNotIn(field, cashier_ctx["active_outlet"])
 
@@ -230,7 +231,9 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 				"secret-pass",
 				redirect_to="/ropi-pos-2/shifts",
 			)
-		self.assertEqual(resp, {"user": self.cashier_a.name, "redirect_to": "/ropi-pos-2/shifts"})
+		self.assertEqual(resp["user"], self.cashier_a.name)
+		self.assertEqual(resp["redirect_to"], "/ropi-pos-2/shifts")
+		self.assertTrue(isinstance(resp.get("csrf_token"), str) and resp["csrf_token"])
 		fake_lm.authenticate.assert_called_once_with(user=self.cashier_a.name, pwd="secret-pass")
 		fake_lm.post_login.assert_called_once()
 		self.assertNotIn("pwd", frappe.local.form_dict)
@@ -402,7 +405,7 @@ class TestAuthRoutesWSGI(IntegrationTestCase):
 				self.assertEqual(ok_resp.status_code, 200)
 				self.assertIn(sw_marker, ok_resp.get_data(as_text=True))
 				self.assertIn("no-cache", ok_resp.headers.get("Cache-Control", ""))
-				self.assertEqual(ok_resp.headers.get("Service-Worker-Allowed"), "/")
+				self.assertEqual(ok_resp.headers.get("Service-Worker-Allowed"), "/ropi-pos-2")
 				self.assertIn("javascript", ok_resp.headers.get("Content-Type", ""))
 		finally:
 			if original_content is not None:
@@ -449,9 +452,11 @@ class TestAuthRoutesWSGI(IntegrationTestCase):
 				)
 				self.assertEqual(login_resp.status_code, 200, login_resp.get_data(as_text=True))
 				login_data = json.loads(login_resp.get_data(as_text=True))
-				self.assertEqual(
-					login_data["message"],
-					{"user": email, "redirect_to": "/ropi-pos-2/shifts"},
+				self.assertEqual(login_data["message"]["user"], email)
+				self.assertEqual(login_data["message"]["redirect_to"], "/ropi-pos-2/shifts")
+				self.assertTrue(
+					isinstance(login_data["message"].get("csrf_token"), str)
+					and login_data["message"]["csrf_token"]
 				)
 				self.assertNotIn("home_page", login_data)
 				self.assertNotIn("redirect_to", login_data)
@@ -468,6 +473,10 @@ class TestAuthRoutesWSGI(IntegrationTestCase):
 				self.assertEqual(ctx_resp.status_code, 200)
 				ctx_data = json.loads(ctx_resp.get_data(as_text=True))
 				self.assertEqual(ctx_data["message"]["active_outlet"]["name"], outlet_code)
+				self.assertTrue(
+					isinstance(ctx_data["message"].get("csrf_token"), str)
+					and ctx_data["message"]["csrf_token"]
+				)
 
 				spa_resp = client.get(
 					"/ropi-pos-2",

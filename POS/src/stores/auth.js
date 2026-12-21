@@ -7,13 +7,22 @@ const DEFAULT_BRANDING = Object.freeze({
 	app_logo: null,
 })
 
-function isAuthError(error) {
-	return (
-		error?.status === 401 ||
-		error?.status === 403 ||
-		error?.exc_type === "AuthenticationError" ||
-		error?.exc_type === "PermissionError"
-	)
+function isAuthenticationError(error) {
+	return error?.status === 401 || error?.exc_type === "AuthenticationError"
+}
+
+function isPermissionError(error) {
+	return error?.status === 403 || error?.exc_type === "PermissionError"
+}
+
+function syncCsrfToken(token) {
+	if (typeof window === "undefined") {
+		return
+	}
+	if (!window.boot || typeof window.boot !== "object") {
+		window.boot = {}
+	}
+	window.boot.csrf_token = typeof token === "string" ? token : ""
 }
 
 export const useAuthStore = defineStore("auth", () => {
@@ -39,6 +48,9 @@ export const useAuthStore = defineStore("auth", () => {
 				app_logo: payload.branding.app_logo ?? null,
 			}
 		}
+		if (typeof payload?.csrf_token === "string") {
+			syncCsrfToken(payload.csrf_token)
+		}
 		initialized.value = true
 	}
 
@@ -47,6 +59,7 @@ export const useAuthStore = defineStore("auth", () => {
 		outlets.value = []
 		activeOutlet.value = null
 		activeShift.value = null
+		syncCsrfToken("")
 		initialized.value = true
 	}
 
@@ -60,13 +73,19 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	async function loadContext(outlet = undefined) {
+		const cleanOutlet =
+			typeof outlet === "string" ? outlet.trim() : outlet
+		const hasOutlet = Boolean(cleanOutlet)
 		try {
-			const args = outlet ? { outlet } : {}
+			const args = hasOutlet ? { outlet: cleanOutlet } : {}
 			const payload = await callMethod("ropi_pos_2.api.auth.get_context", args)
 			applyContext(payload)
 			return payload
 		} catch (error) {
-			if (isAuthError(error)) {
+			if (
+				isAuthenticationError(error) ||
+				(!hasOutlet && isPermissionError(error))
+			) {
 				clearSession()
 				return null
 			}
@@ -80,6 +99,9 @@ export const useAuthStore = defineStore("auth", () => {
 			args.redirect_to = redirectTo
 		}
 		const response = await callMethod("ropi_pos_2.api.auth.login", args)
+		if (typeof response?.csrf_token === "string") {
+			syncCsrfToken(response.csrf_token)
+		}
 		const context = await loadContext()
 		return { ...response, context }
 	}

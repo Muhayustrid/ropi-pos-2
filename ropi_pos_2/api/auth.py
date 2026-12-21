@@ -118,6 +118,7 @@ def login(usr: str, pwd: str, redirect_to: str | None = None) -> dict:
 				redirect_to=redirect_to,
 				from_pos2_login=True,
 			),
+			"csrf_token": frappe.sessions.get_csrf_token(),
 		}
 	finally:
 		frappe.local.form_dict.pop("pwd", None)
@@ -149,6 +150,7 @@ def get_context(outlet: str | None = None) -> dict:
 		"outlets": outlets,
 		"active_outlet": active_outlet,
 		"active_shift": active_shift,
+		"csrf_token": frappe.sessions.get_csrf_token(),
 	}
 
 

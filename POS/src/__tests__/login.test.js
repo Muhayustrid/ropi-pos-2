@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia"
 import { createMemoryHistory } from "vue-router"
 import LoginPage from "@/pages/LoginPage.vue"
 import { createAppRouter } from "@/router"
+import { useAuthStore } from "@/stores/auth"
 
 function jsonResponse(body, status = 200) {
 	return new Response(JSON.stringify(body), {
@@ -46,6 +47,7 @@ describe("LoginPage", () => {
 						message: {
 							user: "kasir@example.com",
 							redirect_to: "/ropi-pos-2/transactions",
+							csrf_token: "fresh-csrf-456",
 						},
 					}),
 				)
@@ -71,9 +73,13 @@ describe("LoginPage", () => {
 							outlets: [{ name: "OUT-1", outlet_name: "Outlet 1" }],
 							active_outlet: { name: "OUT-1", outlet_name: "Outlet 1" },
 							active_shift: null,
+							csrf_token: "ctx-csrf-789",
 						},
 					}),
 				)
+			}
+			if (url.endsWith("ropi_pos_2.api.auth.logout")) {
+				return Promise.resolve(jsonResponse({ message: { ok: true } }))
 			}
 			return Promise.reject(new Error(`Unexpected URL: ${url}`))
 		})
@@ -115,6 +121,19 @@ describe("LoginPage", () => {
 			pwd: "rahasia123",
 			redirect_to: "/transactions",
 		})
+		const contextCall = fetch.mock.calls.find(([url]) =>
+			url.endsWith("ropi_pos_2.api.auth.get_context"),
+		)
+		expect(contextCall[1].headers["X-Frappe-CSRF-Token"]).toBe("fresh-csrf-456")
+		expect(window.boot.csrf_token).toBe("ctx-csrf-789")
+
+		const auth = useAuthStore()
+		await auth.logout()
+		const logoutCall = fetch.mock.calls.find(([url]) =>
+			url.endsWith("ropi_pos_2.api.auth.logout"),
+		)
+		expect(logoutCall[1].headers["X-Frappe-CSRF-Token"]).toBe("ctx-csrf-789")
+		expect(window.boot.csrf_token).toBe("")
 	})
 
 	test("shows Indonesian validation and server errors", async () => {

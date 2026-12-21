@@ -26,7 +26,7 @@ if (
 ) {
 	window.addEventListener("load", () => {
 		navigator.serviceWorker
-			.register("/ropi-pos-2-sw.js", { scope: "/" })
+			.register("/ropi-pos-2-sw.js", { scope: "/ropi-pos-2" })
 			.catch(() => {
 				// Offline SW registration failure must not break online POS usage.
 			})

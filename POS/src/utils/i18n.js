@@ -57,9 +57,27 @@ export function formatDateTime(value) {
 	if (!value) {
 		return ""
 	}
-	const date = value instanceof Date ? value : new Date(value)
+	const normalized = normalizeDateInput(value)
+	if (!normalized) {
+		return ""
+	}
+	const date = normalized instanceof Date ? normalized : new Date(normalized)
 	if (Number.isNaN(date.getTime())) {
 		return ""
 	}
 	return DATE_TIME_FORMATTER.format(date).replace(/\u00a0/g, " ")
+}
+
+function normalizeDateInput(value) {
+	if (typeof value !== "string") {
+		return value
+	}
+	const trimmed = value.trim()
+	if (!trimmed) {
+		return ""
+	}
+	// Replace SQL space separator with "T" and trim microseconds for Safari/WebKit Date parsing.
+	return trimmed
+		.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})/, "$1T$2")
+		.replace(/(\.\d{3})\d+/, "$1")
 }
