@@ -1,5 +1,11 @@
 <template>
-	<div class="shell-root" :class="{ 'is-cashier-route': route.name === 'Cashier' }">
+	<div
+		class="shell-root"
+		:class="{
+			'template-application': route.name === 'Cashier',
+			'is-cashier-route': route.name === 'Cashier',
+		}"
+	>
 		<div
 			v-if="drawerOpen"
 			class="shell-overlay"
@@ -99,21 +105,30 @@
 						v-if="isTrainingOutlet"
 						class="shell-training-badge"
 						data-training-badge
+						:aria-label="t('shell.trainingBadge')"
 					>
 						<span class="ms" aria-hidden="true">warning</span>
-						<span>{{ t("shell.trainingBadge") }}</span>
+						<span class="shell-training-text-full">{{ t("shell.trainingBadge") }}</span>
+						<span class="shell-training-text-short" aria-hidden="true">{{
+							t("shell.trainingBadgeShort")
+						}}</span>
 					</span>
 				</div>
 
 				<div class="shell-header-right">
-					<div
+					<button
+						type="button"
 						class="shell-shift-pill"
 						:class="auth.activeShift ? 'is-open' : 'is-closed'"
 						data-shift-pill
+						:disabled="!auth.activeOutlet"
+						:aria-label="shiftPillAriaLabel"
+						@click="openShiftDialog"
 					>
 						<span class="ms" aria-hidden="true">schedule</span>
-						<span>{{ shiftPillText }}</span>
-					</div>
+						<span class="shell-shift-label-full">{{ shiftPillText }}</span>
+						<span class="shell-shift-label-short">{{ shiftPillShortText }}</span>
+					</button>
 
 					<div ref="userMenuWrap" class="shell-user-wrap">
 						<button
@@ -185,12 +200,20 @@
 				<slot />
 			</main>
 		</div>
+
+		<ShiftActionDialogs
+			v-model:open="shiftDialogOpen"
+			:mode="shiftDialogMode"
+			:outlet="selectedOutlet"
+			:shift="auth.activeShift"
+		/>
 	</div>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
+import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { appRoutes } from "@/router"
 import { useAuthStore } from "@/stores/auth"
@@ -240,6 +263,8 @@ const isMobileDrawerClosed = computed(
 )
 const drawerOpen = ref(false)
 const userMenuOpen = ref(false)
+const shiftDialogOpen = ref(false)
+const shiftDialogMode = ref("open")
 const switchingOutlet = ref(false)
 const loggingOut = ref(false)
 const shellError = ref("")
@@ -283,6 +308,16 @@ const shiftPillText = computed(() => {
 		? t("shell.shiftOpenWithTime", { label, time: openedAt })
 		: t("shell.shiftOpen", { label })
 })
+const shiftPillShortText = computed(() =>
+	auth.activeShift ? t("shell.shiftActiveShort") : t("shell.shiftOpenShort"),
+)
+const shiftPillAriaLabel = computed(() => {
+	if (!auth.activeShift) {
+		return t("shell.shiftOpenActionAria")
+	}
+	const label = auth.activeShift.shift_label || t("shell.shiftDefaultLabel")
+	return t("shell.shiftCloseActionAria", { label })
+})
 
 // Derive navigation directly from router definitions to keep paths, labels, and role gates in sync.
 const visibleNavGroups = computed(() =>
@@ -310,6 +345,18 @@ watch(
 		userMenuOpen.value = false
 	},
 )
+
+watch(selectedOutlet, () => {
+	shiftDialogOpen.value = false
+})
+
+function openShiftDialog() {
+	if (!auth.activeOutlet) {
+		return
+	}
+	shiftDialogMode.value = auth.activeShift ? "close" : "open"
+	shiftDialogOpen.value = true
+}
 
 function isActivePath(path) {
 	if (path === "/") {
@@ -544,17 +591,29 @@ onBeforeUnmount(() => {
 .shell-training-badge .ms {
 	font-size: 15px;
 }
+.shell-training-text-short {
+	display: none;
+}
 .shell-shift-pill {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	min-height: 36px;
+	min-height: 40px;
 	padding: 0 12px;
 	border-radius: 999px;
+	font: inherit;
 	font-size: 12px;
 	font-weight: 600;
 	white-space: nowrap;
 	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+.shell-shift-pill:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+.shell-shift-label-short {
+	display: none;
 }
 .shell-shift-pill .ms {
 	font-size: 16px;
@@ -696,10 +755,19 @@ onBeforeUnmount(() => {
 		padding: 0 12px;
 	}
 	.shell-shift-pill {
+		padding: 0 10px;
+	}
+	.shell-shift-label-full {
 		display: none;
+	}
+	.shell-shift-label-short {
+		display: inline;
 	}
 }
 @media (max-width: 767px) {
+	.shell-shift-pill {
+		min-height: 44px;
+	}
 	.shell-outlet-select {
 		min-width: 0;
 		max-width: 170px;
@@ -722,6 +790,14 @@ onBeforeUnmount(() => {
 	}
 	.shell-content {
 		padding: 14px;
+	}
+}
+@media (max-width: 480px) {
+	.shell-training-text-full {
+		display: none;
+	}
+	.shell-training-text-short {
+		display: inline;
 	}
 }
 </style>

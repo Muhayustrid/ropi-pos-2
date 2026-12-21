@@ -1,0 +1,638 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { flushPromises, mount } from "@vue/test-utils"
+import { createPinia, setActivePinia } from "pinia"
+import { createMemoryHistory } from "vue-router"
+
+vi.mock("@/utils/print/printService", () => ({
+	printShiftClosing: vi.fn(),
+	printCustomerReceipt: vi.fn(),
+	printKitchenSlip: vi.fn(),
+	getDevicePrintSettings: vi.fn(() => ({ adapter: "browser", paper_width: "58mm" })),
+}))
+
+import AppShell from "@/components/layout/AppShell.vue"
+import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
+import ReportsShiftsPage from "@/pages/ReportsShiftsPage.vue"
+import { createAppRouter } from "@/router"
+import { useAuthStore } from "@/stores/auth"
+import { useCartStore } from "@/stores/cart"
+import { printShiftClosing } from "@/utils/print/printService"
+
+const PENDING_ATTEMPT_KEY = "ropi_pos_2_pending_attempt"
+
+function jsonResponse(body, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	})
+}
+
+function makeDeferred() {
+	let resolve
+	let reject
+	const promise = new Promise((res, rej) => {
+		resolve = res
+		reject = rej
+	})
+	return { promise, resolve, reject }
+}
+
+function makeContext(roleLevel = "POS 2 Manager", overrides = {}) {
+	const outlets = overrides.outlets ?? [
+		{ name: "OUT-1", outlet_name: "Outlet Utama", is_training: 0 },
+		{ name: "OUT-2", outlet_name: "Outlet Cabang", is_training: 1 },
+	]
+	return {
+		user: {
+			name: "user@example.com",
+			full_name: "Budi Santoso",
+			email: "user@example.com",
+			user_image: null,
+			role_level: roleLevel,
+			all_outlets: roleLevel === "POS 2 Admin",
+			is_global_admin: roleLevel === "POS 2 Admin",
+			is_system_manager: false,
+			...overrides.user,
+		},
+		branding: { app_name: "ROPI POS 2", app_logo: null },
+		outlets,
+		active_outlet: overrides.active_outlet ?? outlets[0],
+		active_shift: overrides.active_shift ?? null,
+		csrf_token: "csrf-test-123",
+	}
+}
+
+function makeShiftSummary(overrides = {}) {
+	return {
+		name: "SHIFT-001",
+		outlet: "OUT-1",
+		cashier: "kasir@example.com",
+		cashier_name: "Siti Rahma",
+		shift_label: "Pagi",
+		status: "Open",
+		opened_at: "2026-12-21 08:00:00",
+		closed_at: null,
+		closed_by: null,
+		closed_by_name: null,
+		opening_cash: 200000,
+		expected_cash: 350000,
+		closing_cash: 0,
+		cash_difference: 0,
+		total_orders: 4,
+		total_gross_sales: 180000,
+		total_discounts: 10000,
+		total_voids: 20000,
+		total_returns: 0,
+		total_net_sales: 170000,
+		closing_notes: "",
+		payments: [
+			{
+				payment_method: "PM-CASH",
+				payment_method_name: "Tunai",
+				payment_category: "Tunai",
+				order_count: 3,
+				total_amount: 150000,
+			},
+			{
+				payment_method: "PM-QRIS",
+				payment_method_name: "QRIS",
+				payment_category: "QRIS",
+				order_count: 1,
+				total_amount: 20000,
+			},
+		],
+		outlet_info: { name: "OUT-1", outlet_name: "Outlet Utama", receipt_paper_width: "58mm" },
+		...overrides,
+	}
+}
+
+function lastCallArgs(methodSuffix) {
+	const call = [...fetch.mock.calls].reverse().find(([url]) => url.endsWith(methodSuffix))
+	if (!call) {
+		return null
+	}
+	return JSON.parse(call[1].body || "{}")
+}
+
+describe("useCartStore", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		window.boot = { csrf_token: "csrf-test-123", user: "kasir@example.com" }
+		localStorage.clear()
+		vi.stubGlobal("fetch", vi.fn())
+	})
+
+	afterEach(() => {
+		delete window.boot
+		localStorage.clear()
+		vi.unstubAllGlobals()
+	})
+
+	test("merges identical product lines and keeps noted lines separate", () => {
+		const cart = useCartStore()
+		cart.setOutlet("OUT-1")
+
+		const roti = {
+			name: "PROD-1",
+			product_name: "Roti Coklat",
+			price: 12000,
+			track_stock: 1,
+			current_stock: 10,
+		}
+		cart.addProduct(roti, 2)
+		cart.addProduct(roti, 1)
+		expect(cart.items).toHaveLength(1)
+		expect(cart.items[0].qty).toBe(3)
+		expect(cart.itemCount).toBe(3)
+		expect(cart.localSubtotal).toBe(36000)
+
+		cart.updateNote(cart.items[0].lineKey, "Tanpa wijen")
+		cart.addProduct(roti, 1)
+		expect(cart.items).toHaveLength(2)
+		expect(cart.items[0].qty).toBe(3)
+		expect(cart.items[1].qty).toBe(1)
+
+		cart.updateQty(cart.items[1].lineKey, 0)
+		expect(cart.items).toHaveLength(1)
+	})
+
+	test("merges identical package lines by option keys and note, separates differences", () => {
+		const cart = useCartStore()
+		cart.setOutlet("OUT-1")
+
+		const pkg = { name: "PKG-1", package_name: "Paket Sarapan", base_price: 25000 }
+		const optA = {
+			name: "OPT-A",
+			group_title: "Rasa",
+			product: "PROD-A",
+			product_name: "Coklat",
+			extra_price: 2000,
+		}
+		const optB = {
+			name: "OPT-B",
+			group_title: "Minuman",
+			product: "PROD-B",
+			product_name: "Kopi",
+			extra_price: 5000,
+		}
+
+		cart.addPackage(pkg, [optA, optB], 1, "Hangat")
+		// Reversed option order with identical note should merge.
+		cart.addPackage(pkg, [optB, optA], 2, "  Hangat  ")
+		expect(cart.items).toHaveLength(1)
+		expect(cart.items[0].qty).toBe(3)
+		expect(cart.items[0].unit_price).toBe(32000)
+
+		// Different note creates a separate line.
+		cart.addPackage(pkg, [optA, optB], 1, "Dingin")
+		expect(cart.items).toHaveLength(2)
+
+		// Different option creates a separate line.
+		const optC = {
+			group_title: "Minuman",
+			product: "PROD-C",
+			product_name: "Teh",
+			extra_price: 0,
+		}
+		cart.addPackage(pkg, [optA, optC], 1, "Hangat")
+		expect(cart.items).toHaveLength(3)
+		expect(cart.items[2].unit_price).toBe(27000)
+	})
+
+	test("enforces discount exclusivity and builds clean checkout payloads", () => {
+		const cart = useCartStore()
+		cart.setOutlet("OUT-1")
+		cart.addProduct({ name: "PROD-1", product_name: "Roti", price: 10000 }, 2)
+		cart.addPackage(
+			{ name: "PKG-1", package_name: "Combo", base_price: 20000 },
+			[{ name: "OPT-1", group_title: "Rasa", product: "PROD-2", extra_price: 3000 }],
+			1,
+			"Ekstra saus",
+		)
+		cart.customer = "CUST-1"
+		cart.buyerName = "Andi"
+		cart.orderNote = "Bungkus terpisah"
+		cart.paymentMethod = "PM-CASH"
+		cart.tenderAmount = ""
+
+		cart.setCoupon("  hemat10  ")
+		expect(cart.discountMode).toBe("coupon")
+		expect(cart.couponCode).toBe("HEMAT10")
+
+		let payload = cart.buildCheckoutPayload()
+		expect(payload.coupon_code).toBe("HEMAT10")
+		expect(payload.manual_discount_pct).toBeUndefined()
+		expect(payload.manual_discount_amount).toBeUndefined()
+		expect(payload.tender_amount).toBeUndefined()
+		expect(payload.items[1].selected_options).toEqual([
+			{ name: "OPT-1", group_title: "Rasa", product: "PROD-2" },
+		])
+		expect(payload.items[1].item_note).toBe("Ekstra saus")
+		expect(payload.items[0].item_note).toBeUndefined()
+
+		cart.setManualDiscount("pct", 10)
+		expect(cart.discountMode).toBe("manual")
+		expect(cart.couponCode).toBe("")
+		payload = cart.buildCheckoutPayload({ client_request_id: "req-1", tender_amount: Number.NaN })
+		expect(payload.manual_discount_pct).toBe(10)
+		expect(payload.coupon_code).toBeUndefined()
+		expect(payload.manual_discount_amount).toBeUndefined()
+		expect(payload.client_request_id).toBe("req-1")
+		expect(payload.tender_amount).toBeUndefined()
+
+		cart.setManualDiscount("amount", 5000)
+		cart.tenderAmount = 50000
+		payload = cart.buildCheckoutPayload()
+		expect(payload.manual_discount_amount).toBe(5000)
+		expect(payload.manual_discount_pct).toBeUndefined()
+		expect(payload.tender_amount).toBe(50000)
+
+		cart.clearManualAndCoupon()
+		payload = cart.buildCheckoutPayload()
+		expect(cart.discountMode).toBe("auto")
+		expect(payload.coupon_code).toBeUndefined()
+		expect(payload.manual_discount_pct).toBeUndefined()
+		expect(payload.manual_discount_amount).toBeUndefined()
+	})
+
+	test("drops stale preview_checkout responses using previewSeq", async () => {
+		const first = makeDeferred()
+		const second = makeDeferred()
+		fetch
+			.mockReturnValueOnce(first.promise)
+			.mockReturnValueOnce(second.promise)
+
+		const cart = useCartStore()
+		cart.setOutlet("OUT-1")
+		cart.addProduct({ name: "PROD-1", product_name: "Roti", price: 10000 }, 1)
+
+		const req1 = cart.refreshPreview()
+		const req2 = cart.refreshPreview()
+
+		second.resolve(jsonResponse({ message: { grand_total: 25000 } }))
+		await req2
+		expect(cart.displayTotal).toBe(25000)
+
+		first.resolve(jsonResponse({ message: { grand_total: 10000 } }))
+		await req1
+		expect(cart.displayTotal).toBe(25000)
+		expect(cart.previewLoading).toBe(false)
+	})
+
+	test("scopes pendingAttempt per outlet, handles corrupt JSON, and clears only active outlet", () => {
+		localStorage.setItem(PENDING_ATTEMPT_KEY, "{not-valid-json")
+		const cart = useCartStore()
+		cart.setOutlet("OUT-1")
+		expect(cart.pendingAttempt).toBeNull()
+
+		cart.addProduct({ name: "PROD-1", product_name: "Roti", price: 15000 }, 2)
+		const attempt1 = cart.createPendingAttempt("OUT-1", cart.buildCheckoutPayload())
+		expect(attempt1.client_request_id).toBeTruthy()
+		expect(attempt1.outlet).toBe("OUT-1")
+		expect(attempt1.total).toBe(30000)
+		expect(attempt1.item_count).toBe(2)
+
+		cart.setOutlet("OUT-2")
+		expect(cart.items).toHaveLength(0)
+		expect(cart.pendingAttempt).toBeNull()
+
+		cart.addProduct({ name: "PROD-2", product_name: "Kopi", price: 18000 }, 1)
+		const attempt2 = cart.createPendingAttempt("OUT-2", cart.buildCheckoutPayload())
+		expect(cart.pendingAttempt.client_request_id).toBe(attempt2.client_request_id)
+
+		cart.clearPendingAttempt("OUT-2")
+		expect(cart.pendingAttempt).toBeNull()
+		const stored = JSON.parse(localStorage.getItem(PENDING_ATTEMPT_KEY))
+		expect(stored["OUT-2"]).toBeUndefined()
+		expect(stored["OUT-1"].client_request_id).toBe(attempt1.client_request_id)
+
+		cart.setOutlet("OUT-1")
+		expect(cart.pendingAttempt.client_request_id).toBe(attempt1.client_request_id)
+
+		cart.clearPendingAttempt("OUT-1")
+		expect(localStorage.getItem(PENDING_ATTEMPT_KEY)).toBeNull()
+	})
+})
+
+describe("ShiftActionDialogs", () => {
+	beforeEach(() => {
+		window.boot = { csrf_token: "csrf-test-123", user: "kasir@example.com" }
+		vi.stubGlobal("fetch", vi.fn())
+		printShiftClosing.mockReset()
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.unstubAllGlobals()
+	})
+
+	function mountDialog(props, roleLevel = "POS 2 Cashier", activeShift = null) {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const auth = useAuthStore()
+		auth.applyContext(makeContext(roleLevel, { active_shift: activeShift }))
+		const wrapper = mount(ShiftActionDialogs, {
+			props: { open: true, outlet: "OUT-1", ...props },
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		return { wrapper, auth }
+	}
+
+	test("open mode sets preset label, calls open_shift, and updates auth.activeShift", async () => {
+		const created = makeShiftSummary({ name: "SHIFT-009", shift_label: "Malam", opening_cash: 250000 })
+		fetch.mockResolvedValueOnce(jsonResponse({ message: created }))
+		const { wrapper, auth } = mountDialog({ mode: "open" })
+
+		await wrapper.find('[data-shift-preset="Malam"]').trigger("click")
+		await wrapper.find("[data-opening-cash]").setValue("250.000")
+		expect(wrapper.find("[data-shift-submit]").attributes("form")).toBe(
+			wrapper.find("[data-shift-form]").attributes("id"),
+		)
+		await wrapper.find("[data-shift-form]").trigger("submit")
+		await flushPromises()
+
+		expect(lastCallArgs("ropi_pos_2.api.shifts.open_shift")).toEqual({
+			outlet: "OUT-1",
+			opening_cash: 250000,
+			shift_label: "Malam",
+		})
+		expect(auth.activeShift.name).toBe("SHIFT-009")
+		expect(wrapper.emitted("completed")).toEqual([[created]])
+		expect(wrapper.emitted("update:open")).toEqual([[false]])
+	})
+
+	test("close mode loads summary, displays live cash difference, closes shift, and prints receipt", async () => {
+		const summary = makeShiftSummary()
+		const closed = makeShiftSummary({
+			status: "Closed",
+			closing_cash: 340000,
+			cash_difference: -10000,
+			closed_at: "2026-12-21 16:00:00",
+		})
+		fetch
+			.mockResolvedValueOnce(jsonResponse({ message: summary }))
+			.mockResolvedValueOnce(jsonResponse({ message: closed }))
+		printShiftClosing.mockResolvedValueOnce({ ok: true })
+
+		const { wrapper, auth } = mountDialog({ mode: "close", shift: summary }, "POS 2 Cashier", summary)
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("Siti Rahma")
+		expect(wrapper.text()).toContain("Rp 350.000")
+
+		await wrapper.find("[data-closing-cash]").setValue("340.000")
+		await flushPromises()
+		expect(wrapper.find("[data-cash-diff]").text()).toContain("-Rp 10.000")
+
+		await wrapper.find("[data-closing-notes]").setValue("Kurang receh")
+		await wrapper.find("[data-shift-form]").trigger("submit")
+		await flushPromises()
+
+		expect(lastCallArgs("ropi_pos_2.api.shifts.close_shift")).toEqual({
+			outlet: "OUT-1",
+			shift: "SHIFT-001",
+			closing_cash: 340000,
+			closing_notes: "Kurang receh",
+		})
+		expect(auth.activeShift).toBeNull()
+		expect(wrapper.emitted("completed")).toEqual([[closed]])
+
+		await wrapper.find("[data-print-closing]").trigger("click")
+		await flushPromises()
+		expect(printShiftClosing).toHaveBeenCalledWith(closed, closed.outlet_info)
+	})
+
+	test("force-close requires closing_notes and surfaces print errors gracefully", async () => {
+		const summary = makeShiftSummary({ name: "SHIFT-002", cashier: "other@example.com", cashier_name: "Andi" })
+		const closed = makeShiftSummary({
+			...summary,
+			status: "Closed",
+			closing_cash: 350000,
+			cash_difference: 0,
+			closing_notes: "Lupa tutup shift",
+		})
+		fetch
+			.mockResolvedValueOnce(jsonResponse({ message: summary }))
+			.mockResolvedValueOnce(jsonResponse({ message: closed }))
+		printShiftClosing.mockRejectedValueOnce(new Error("Printer tidak terhubung."))
+
+		const { wrapper } = mountDialog({ mode: "force-close", shift: summary }, "POS 2 Manager")
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("Andi")
+		expect(wrapper.find("[data-shift-submit]").attributes("disabled")).toBeDefined()
+
+		await wrapper.find("[data-closing-cash]").setValue("350.000")
+		await wrapper.find("[data-closing-notes]").setValue("Lupa tutup shift")
+		await flushPromises()
+		expect(wrapper.find("[data-shift-submit]").attributes("disabled")).toBeUndefined()
+
+		await wrapper.find("[data-shift-form]").trigger("submit")
+		await flushPromises()
+
+		expect(lastCallArgs("ropi_pos_2.api.shifts.force_close_shift")).toEqual({
+			outlet: "OUT-1",
+			shift: "SHIFT-002",
+			closing_cash: 350000,
+			closing_notes: "Lupa tutup shift",
+		})
+
+		await wrapper.find("[data-print-closing]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find('[role="alert"]').text()).toContain("Printer tidak terhubung.")
+	})
+})
+
+describe("AppShell shift trigger and cashier classes", () => {
+	beforeEach(() => {
+		window.boot = { csrf_token: "csrf-test-123", user: "kasir@example.com" }
+		vi.stubGlobal("fetch", vi.fn())
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.unstubAllGlobals()
+	})
+
+	async function mountShellAt(path, activeShift = null) {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const auth = useAuthStore()
+		auth.applyContext(
+			makeContext("POS 2 Cashier", {
+				active_outlet: { name: "OUT-2", outlet_name: "Outlet Training", is_training: 1 },
+				active_shift: activeShift,
+			}),
+		)
+		const router = createAppRouter(createMemoryHistory())
+		await router.push(path)
+		await router.isReady()
+		const wrapper = mount(AppShell, {
+			global: { plugins: [pinia, router], stubs: { Teleport: true } },
+			slots: { default: "<div>Page</div>" },
+		})
+		await flushPromises()
+		return { wrapper, auth, router }
+	}
+
+	test("applies template-application on Cashier route only and opens shift dialog from pill button", async () => {
+		const cashier = await mountShellAt("/", null)
+		expect(cashier.wrapper.find(".shell-root").classes()).toContain("template-application")
+		expect(cashier.wrapper.find(".shell-root").classes()).toContain("is-cashier-route")
+
+		const badge = cashier.wrapper.find("[data-training-badge]")
+		expect(badge.attributes("aria-label")).toBe("MODE TRAINING")
+
+		const pill = cashier.wrapper.find("[data-shift-pill]")
+		expect(pill.element.tagName).toBe("BUTTON")
+		await pill.trigger("click")
+		await flushPromises()
+		expect(cashier.wrapper.find("[data-opening-cash]").exists()).toBe(true)
+
+		await cashier.router.push("/transactions")
+		await flushPromises()
+		expect(cashier.wrapper.find(".shell-root").classes()).not.toContain("template-application")
+		expect(cashier.wrapper.find(".shell-root").classes()).not.toContain("is-cashier-route")
+	})
+
+	test("clicking open shift pill opens close mode dialog", async () => {
+		const summary = makeShiftSummary()
+		fetch.mockResolvedValueOnce(jsonResponse({ message: summary }))
+		const open = await mountShellAt("/", summary)
+		await open.wrapper.find("[data-shift-pill]").trigger("click")
+		await flushPromises()
+		expect(open.wrapper.find("[data-closing-cash]").exists()).toBe(true)
+	})
+})
+
+describe("ReportsShiftsPage", () => {
+	beforeEach(() => {
+		window.boot = { csrf_token: "csrf-test-123", user: "manager@example.com" }
+		vi.stubGlobal("fetch", vi.fn())
+		printShiftClosing.mockReset()
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.unstubAllGlobals()
+	})
+
+	async function mountPage() {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const auth = useAuthStore()
+		auth.applyContext(makeContext("POS 2 Manager"))
+		const wrapper = mount(ReportsShiftsPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		return { wrapper, auth }
+	}
+
+	test("loads shifts, applies filters, opens detail modal with print, and handles force-close", async () => {
+		const openShift = makeShiftSummary({ name: "SHIFT-OPEN", status: "Open" })
+		const closedShift = makeShiftSummary({
+			name: "SHIFT-CLOSED",
+			status: "Closed",
+			closed_at: "2026-12-20 18:00:00",
+			closing_cash: 360000,
+			cash_difference: 10000,
+		})
+		const detail = {
+			...closedShift,
+			orders: [
+				{
+					name: "ORD-1",
+					order_no: "OUT-1-20261220-0001",
+					order_datetime: "2026-12-20 09:15:00",
+					status: "Paid",
+					payment_method_name: "Tunai",
+					grand_total: 45000,
+				},
+			],
+		}
+		fetch
+			.mockResolvedValueOnce(jsonResponse({ message: [openShift, closedShift] }))
+			.mockResolvedValueOnce(jsonResponse({ message: [openShift] }))
+			.mockResolvedValueOnce(jsonResponse({ message: detail }))
+			.mockResolvedValueOnce(jsonResponse({ message: openShift }))
+			.mockResolvedValueOnce(jsonResponse({ message: { ...openShift, status: "Closed" } }))
+			.mockResolvedValueOnce(jsonResponse({ message: [closedShift] }))
+		printShiftClosing.mockResolvedValueOnce({ ok: true })
+
+		const { wrapper } = await mountPage()
+		expect(wrapper.text()).toContain("Siti Rahma")
+		expect(wrapper.find('[data-force-close="SHIFT-OPEN"]').exists()).toBe(true)
+		expect(wrapper.find('[data-force-close="SHIFT-CLOSED"]').exists()).toBe(false)
+
+		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
+		await wrapper.find("[data-filter-status]").setValue("Open")
+		await wrapper.find("[data-filter-date-from]").setValue("2026-12-20")
+		await wrapper.find("[data-filter-date-to]").setValue("2026-12-21")
+		await wrapper.find("[data-pn-filter-apply]").trigger("click")
+		await flushPromises()
+
+		expect(lastCallArgs("ropi_pos_2.api.shifts.list_shifts")).toMatchObject({
+			outlet: "OUT-1",
+			status: "Open",
+			date_from: "2026-12-20",
+			date_to: "2026-12-21",
+		})
+
+		await wrapper.find('[data-shift-detail="SHIFT-OPEN"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-shift-detail-dialog]").text()).toContain("OUT-1-20261220-0001")
+
+		await wrapper.find("[data-detail-print]").trigger("click")
+		await flushPromises()
+		expect(printShiftClosing).toHaveBeenCalledWith(detail, detail.outlet_info)
+
+		await wrapper.find('[data-shift-detail-dialog] .cashier-modal-close').trigger("click")
+		await flushPromises()
+
+		await wrapper.find('[data-force-close="SHIFT-OPEN"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-closing-notes]").setValue("Ditutup manajer")
+		await wrapper.find("[data-shift-form]").trigger("submit")
+		await flushPromises()
+
+		expect(lastCallArgs("ropi_pos_2.api.shifts.force_close_shift")).toMatchObject({
+			outlet: "OUT-1",
+			shift: "SHIFT-OPEN",
+			closing_notes: "Ditutup manajer",
+		})
+	})
+
+	test("guards against stale list_shifts responses when switching outlet", async () => {
+		const out1Deferred = makeDeferred()
+		const out2Deferred = makeDeferred()
+		fetch
+			.mockReturnValueOnce(out1Deferred.promise)
+			.mockReturnValueOnce(out2Deferred.promise)
+
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const auth = useAuthStore()
+		auth.applyContext(makeContext("POS 2 Manager"))
+
+		const wrapper = mount(ReportsShiftsPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Cabang", is_training: 1 }
+		await flushPromises()
+
+		out2Deferred.resolve(
+			jsonResponse({ message: [makeShiftSummary({ name: "SHIFT-OUT2", cashier_name: "Kasir Dua" })] }),
+		)
+		await flushPromises()
+		expect(wrapper.text()).toContain("Kasir Dua")
+
+		out1Deferred.resolve(
+			jsonResponse({ message: [makeShiftSummary({ name: "SHIFT-OUT1", cashier_name: "Kasir Lama" })] }),
+		)
+		await flushPromises()
+		expect(wrapper.text()).toContain("Kasir Dua")
+		expect(wrapper.text()).not.toContain("Kasir Lama")
+	})
+})

@@ -21,6 +21,7 @@ const CustomersPage = () => import("@/pages/CustomersPage.vue")
 const PurchasingSuppliersPage = () => import("@/pages/PurchasingSuppliersPage.vue")
 const FinanceExpensesPage = () => import("@/pages/FinanceExpensesPage.vue")
 const OutletsPage = () => import("@/pages/OutletsPage.vue")
+const ReportsShiftsPage = () => import("@/pages/ReportsShiftsPage.vue")
 const UsersPage = () => import("@/pages/UsersPage.vue")
 const SettingsPage = () => import("@/pages/SettingsPage.vue")
 
@@ -142,7 +143,7 @@ export const appRoutes = [
 	{
 		path: "/reports/shifts",
 		name: "ReportsShifts",
-		component: PlaceholderPage,
+		component: ReportsShiftsPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Riwayat Shift",
