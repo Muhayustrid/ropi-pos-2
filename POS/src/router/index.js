@@ -21,6 +21,9 @@ const PromotionsPage = () => import("@/pages/PromotionsPage.vue")
 const CustomersPage = () => import("@/pages/CustomersPage.vue")
 const InventoryStockPage = () => import("@/pages/InventoryStockPage.vue")
 const InventoryEntriesPage = () => import("@/pages/InventoryEntriesPage.vue")
+const PurchasingOrdersPage = () => import("@/pages/PurchasingOrdersPage.vue")
+const PurchasingReceiptsPage = () => import("@/pages/PurchasingReceiptsPage.vue")
+const PurchasingPayablesPage = () => import("@/pages/PurchasingPayablesPage.vue")
 const PurchasingSuppliersPage = () => import("@/pages/PurchasingSuppliersPage.vue")
 const FinanceExpensesPage = () => import("@/pages/FinanceExpensesPage.vue")
 const OutletsPage = () => import("@/pages/OutletsPage.vue")
@@ -76,7 +79,7 @@ export const appRoutes = [
 	{
 		path: "/purchasing/orders",
 		name: "PurchasingOrders",
-		component: PlaceholderPage,
+		component: PurchasingOrdersPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Purchase Order",
@@ -86,7 +89,7 @@ export const appRoutes = [
 	{
 		path: "/purchasing/receipts",
 		name: "PurchasingReceipts",
-		component: PlaceholderPage,
+		component: PurchasingReceiptsPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Purchase Receipt",
@@ -96,7 +99,7 @@ export const appRoutes = [
 	{
 		path: "/purchasing/payables",
 		name: "PurchasingPayables",
-		component: PlaceholderPage,
+		component: PurchasingPayablesPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Tagihan & Pembayaran",

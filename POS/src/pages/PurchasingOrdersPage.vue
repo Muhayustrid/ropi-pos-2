@@ -1,0 +1,894 @@
+<template>
+	<section class="purchasing-page">
+		<PageHeader title="purchasing.ordersTitle">
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-primary action-btn"
+					data-create-po
+					:disabled="!activeOutlet"
+					@click="openCreateDialog"
+				>
+					<span class="ms" aria-hidden="true">add</span>
+					<span>{{ t("purchasing.createPo") }}</span>
+				</button>
+			</template>
+		</PageHeader>
+
+		<NoticeBanner
+			v-if="notice.message"
+			:type="notice.type"
+			:inline="true"
+			:message="notice.message"
+			class="page-notice"
+			@close="clearNotice"
+		/>
+
+		<div v-if="!activeOutlet" class="panel-card">
+			<EmptyState icon="storefront" :message="t('common.noOutlet')" />
+		</div>
+
+		<template v-else>
+			<FilterBar
+				v-model:open="filterOpen"
+				:filter-count="activeFilterCount"
+				@apply="applyFilters"
+				@reset="resetFilters"
+			>
+				<template #search>
+					<div class="toolbar-select-wrap">
+						<label :for="`${uid}-status`" class="sr-only">
+							{{ t("purchasing.filterStatus") }}
+						</label>
+						<select
+							:id="`${uid}-status`"
+							v-model="statusFilter"
+							class="form-input form-select field-control"
+							data-filter-po-status
+							@change="loadOrders"
+						>
+							<option value="">{{ t("purchasing.allStatuses") }}</option>
+							<option value="Draft">{{ t("purchasing.statusDraft") }}</option>
+							<option value="Ordered">{{ t("purchasing.statusOrdered") }}</option>
+							<option value="Completed">{{ t("purchasing.statusCompleted") }}</option>
+							<option value="Cancelled">{{ t("purchasing.statusCancelled") }}</option>
+						</select>
+					</div>
+				</template>
+				<template #filters>
+					<div class="filter-fields">
+						<div class="form-field">
+							<label :for="`${uid}-supplier`" class="form-label">
+								{{ t("purchasing.filterSupplier") }}
+							</label>
+							<select
+								:id="`${uid}-supplier`"
+								v-model="supplierFilter"
+								class="form-input form-select field-control"
+								data-filter-po-supplier
+							>
+								<option value="">{{ t("purchasing.allSuppliers") }}</option>
+								<option v-for="sup in suppliers" :key="sup.name" :value="sup.name">
+									{{ formatOptionLabel(sup.supplier_name, sup.is_active) }}
+								</option>
+							</select>
+						</div>
+						<div class="form-field">
+							<label :for="`${uid}-pay-status`" class="form-label">
+								{{ t("purchasing.filterPaymentStatus") }}
+							</label>
+							<select
+								:id="`${uid}-pay-status`"
+								v-model="paymentStatusFilter"
+								class="form-input form-select field-control"
+								data-filter-po-payment
+							>
+								<option value="">{{ t("purchasing.allPaymentStatuses") }}</option>
+								<option value="Belum Dibayar">{{ t("purchasing.payUnpaid") }}</option>
+								<option value="Sebagian">{{ t("purchasing.payPartial") }}</option>
+								<option value="Lunas">{{ t("purchasing.payPaid") }}</option>
+							</select>
+						</div>
+						<div class="form-field">
+							<label :for="`${uid}-from`" class="form-label">
+								{{ t("inventory.filterDateFrom") }}
+							</label>
+							<input
+								:id="`${uid}-from`"
+								v-model="dateFrom"
+								type="date"
+								class="form-input field-control"
+								data-filter-po-date-from
+							/>
+						</div>
+						<div class="form-field">
+							<label :for="`${uid}-to`" class="form-label">
+								{{ t("inventory.filterDateTo") }}
+							</label>
+							<input
+								:id="`${uid}-to`"
+								v-model="dateTo"
+								type="date"
+								class="form-input field-control"
+								data-filter-po-date-to
+							/>
+						</div>
+						<label class="checkbox-control">
+							<input v-model="hqOnly" type="checkbox" data-filter-po-hq-only />
+							<span>{{ t("purchasing.filterHqOnly") }}</span>
+						</label>
+					</div>
+				</template>
+				<template #actions>
+					<button
+						type="button"
+						class="btn btn-secondary btn-icon control-btn"
+						:aria-label="t('common.refresh')"
+						:disabled="loading"
+						@click="loadOrders"
+					>
+						<span class="ms" aria-hidden="true">refresh</span>
+					</button>
+				</template>
+			</FilterBar>
+
+			<div class="panel-card table-card">
+				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+				<DataTable v-else :rows="orders" :columns="columns" row-key="name">
+					<template #cell-po_no="{ row }">
+						<strong class="cell-primary tabular-nums">{{ row.po_no || row.name }}</strong>
+					</template>
+					<template #cell-order_date="{ row }">
+						<span class="tabular-nums">{{ formatPurchasingDate(row.order_date) }}</span>
+					</template>
+					<template #cell-supplier_name="{ row }">
+						<div class="supplier-cell">
+							<span>{{ row.supplier_name || row.supplier }}</span>
+							<StatusBadge
+								v-if="Number(row.is_hq_order)"
+								data-po-hq-badge
+								:label="t('purchasing.hqBadge')"
+								tone="primary"
+							/>
+						</div>
+					</template>
+					<template #cell-status="{ row }">
+						<StatusBadge :label="poStatusMeta(row.status).label" :tone="poStatusMeta(row.status).tone" />
+					</template>
+					<template #cell-receipt_status="{ row }">
+						<StatusBadge
+							:label="receiptStatusMeta(row.receipt_status).label"
+							:tone="receiptStatusMeta(row.receipt_status).tone"
+						/>
+					</template>
+					<template #cell-payment_status="{ row }">
+						<StatusBadge
+							:label="paymentStatusMeta(row.payment_status).label"
+							:tone="paymentStatusMeta(row.payment_status).tone"
+						/>
+					</template>
+					<template #cell-hq_sync="{ row }">
+						<div v-if="Number(row.is_hq_order) || row.hq_sales_order" class="hq-cell">
+							<StatusBadge
+								:label="hqSyncStatusMeta(row.hq_sync_status).label"
+								:tone="hqSyncStatusMeta(row.hq_sync_status).tone"
+							/>
+							<span v-if="row.hq_sales_order" class="hq-so-text tabular-nums">
+								{{ row.hq_sales_order }}
+							</span>
+						</div>
+						<span v-else class="muted-dash">-</span>
+					</template>
+					<template #cell-grand_total="{ row }">
+						<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
+					</template>
+					<template #cell-outstanding_amount="{ row }">
+						<span class="tabular-nums">{{ formatRupiah(row.outstanding_amount) }}</span>
+					</template>
+					<template #cell-actions="{ row }">
+						<div class="row-actions">
+							<button
+								type="button"
+								class="btn btn-secondary action-btn row-btn"
+								:data-po-detail="row.name"
+								@click="openDetailDialog(row)"
+							>
+								<span class="ms" aria-hidden="true">visibility</span>
+								<span>{{ t("inventory.actionDetail") }}</span>
+							</button>
+							<button
+								v-if="row.status === 'Draft'"
+								type="button"
+								class="btn btn-secondary action-btn row-btn"
+								:data-po-edit="row.name"
+								:disabled="isRowBusy(row.name)"
+								@click="openEditDialog(row)"
+							>
+								<span class="ms" aria-hidden="true">edit</span>
+								<span>{{ t("common.edit") }}</span>
+							</button>
+							<button
+								v-if="row.status === 'Draft'"
+								type="button"
+								class="btn btn-primary action-btn row-btn"
+								:data-po-submit="row.name"
+								:disabled="isRowBusy(row.name)"
+								:aria-label="t('purchasing.poSubmitAria', { no: row.po_no || row.name })"
+								@click="submitDraftPo(row)"
+							>
+								<span class="ms" aria-hidden="true">check_circle</span>
+								<span>{{ t("purchasing.poSubmit") }}</span>
+							</button>
+							<button
+								v-if="canSyncPoToHq(row)"
+								type="button"
+								class="btn btn-secondary action-btn row-btn"
+								:data-po-sync-hq="row.name"
+								:disabled="isRowBusy(row.name)"
+								@click="runSyncToHq(row)"
+							>
+								<span class="ms" aria-hidden="true">send</span>
+								<span>{{ isHqRetry(row) ? t("purchasing.resendToHq") : t("purchasing.sendToHq") }}</span>
+							</button>
+							<button
+								v-if="row.hq_sales_order"
+								type="button"
+								class="btn btn-secondary action-btn row-btn"
+								:data-po-pull-hq="row.name"
+								:disabled="isRowBusy(row.name)"
+								@click="runPullHqStatus(row)"
+							>
+								<span class="ms" aria-hidden="true">sync</span>
+								<span>{{ t("purchasing.pullHqStatus") }}</span>
+							</button>
+							<button
+								v-if="row.status === 'Draft' || row.status === 'Ordered'"
+								type="button"
+								class="btn btn-outline action-btn row-btn danger-outline"
+								:data-po-cancel="row.name"
+								:disabled="isRowBusy(row.name)"
+								@click="requestCancel(row)"
+							>
+								<span class="ms" aria-hidden="true">cancel</span>
+								<span>{{ t("purchasing.poCancel") }}</span>
+							</button>
+						</div>
+					</template>
+					<template #empty>
+						<EmptyState
+							icon="shopping_cart"
+							:title="t('purchasing.emptyOrdersTitle')"
+							:message="t('purchasing.emptyOrdersBody')"
+						/>
+					</template>
+				</DataTable>
+			</div>
+		</template>
+
+		<PoFormDialog
+			v-if="formOpen"
+			:initial-po="editingPo"
+			:suppliers="suppliers"
+			:products="products"
+			:submitting="submitting"
+			:form-error="formError"
+			:suppliers-load-error="suppliersLoadError"
+			:products-load-error="productsLoadError"
+			@clear-error="formError = ''"
+			@submit="handleSavePo"
+			@close="closeFormDialog"
+		/>
+
+		<PoDetailDialog
+			v-if="detailTarget"
+			:target="detailTarget"
+			:po="detailData"
+			:loading="detailLoading"
+			:error="detailError"
+			:hq-busy="hqBusyName === detailTarget.name"
+			:hq-action-error="hqActionError"
+			@close="closeDetailDialog"
+			@sync-hq="runSyncToHq"
+			@pull-hq="runPullHqStatus"
+		/>
+
+		<ConfirmDialog
+			v-if="pendingCancel"
+			tone="danger"
+			:title="t('purchasing.poCancelTitle')"
+			:message="t('purchasing.poCancelMessage', { no: pendingCancel.po_no || pendingCancel.name })"
+			:confirm-label="t('purchasing.poCancelConfirm')"
+			:loading="cancelling"
+			@confirm="confirmCancel"
+			@close="closeCancelDialog"
+		/>
+	</section>
+</template>
+
+<script setup>
+import { computed, reactive, ref, useId, watch } from "vue"
+import { callMethod } from "@/api/client"
+import PoDetailDialog from "@/components/purchasing/PoDetailDialog.vue"
+import PoFormDialog from "@/components/purchasing/PoFormDialog.vue"
+import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
+import DataTable from "@/components/ui/DataTable.vue"
+import EmptyState from "@/components/ui/EmptyState.vue"
+import FilterBar from "@/components/ui/FilterBar.vue"
+import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import StatusBadge from "@/components/ui/StatusBadge.vue"
+import { useAuthStore } from "@/stores/auth"
+import { formatRupiah, t } from "@/utils/i18n"
+import { validateDateRange } from "@/utils/inventoryHelpers"
+import { formatOptionLabel } from "@/utils/masterHelpers"
+import {
+	canSyncPoToHq,
+	formatPurchasingDate,
+	hqSyncStatusMeta,
+	isHqRetry,
+	paymentStatusMeta,
+	poStatusMeta,
+	receiptStatusMeta,
+} from "@/utils/purchasingHelpers"
+
+const uid = useId()
+const auth = useAuthStore()
+const activeOutlet = computed(() => auth.activeOutlet?.name || "")
+
+const orders = ref([])
+const suppliers = ref([])
+const products = ref([])
+const suppliersLoadError = ref("")
+const productsLoadError = ref("")
+const loading = ref(false)
+const filterOpen = ref(false)
+const statusFilter = ref("")
+const supplierFilter = ref("")
+const paymentStatusFilter = ref("")
+const dateFrom = ref("")
+const dateTo = ref("")
+const hqOnly = ref(false)
+const notice = reactive({ type: "info", message: "" })
+
+const formOpen = ref(false)
+const editingPo = ref(null)
+const submitting = ref(false)
+const formError = ref("")
+const formLoadingName = ref("")
+
+const detailTarget = ref(null)
+const detailData = ref(null)
+const detailLoading = ref(false)
+const detailError = ref("")
+const hqActionError = ref("")
+
+const actionBusyName = ref("")
+const hqBusyName = ref("")
+const pendingCancel = ref(null)
+const cancelling = ref(false)
+
+let listSeq = 0
+let metaSeq = 0
+let formLoadSeq = 0
+let submitSeq = 0
+let detailSeq = 0
+let actionSeq = 0
+let hqSeq = 0
+let cancelSeq = 0
+
+const columns = computed(() => [
+	{ key: "po_no", label: t("purchasing.colPoNo") },
+	{ key: "order_date", label: t("purchasing.colOrderDate") },
+	{ key: "supplier_name", label: t("purchasing.colSupplier") },
+	{ key: "status", label: t("common.status") },
+	{ key: "receipt_status", label: t("purchasing.colReceiptStatus") },
+	{ key: "payment_status", label: t("purchasing.colPaymentStatus") },
+	{ key: "hq_sync", label: t("purchasing.colHqSync") },
+	{ key: "grand_total", label: t("purchasing.colGrandTotal"), class: "text-right" },
+	{ key: "outstanding_amount", label: t("purchasing.colOutstanding"), class: "text-right" },
+	{ key: "actions", label: t("common.actions"), class: "text-right" },
+])
+
+const activeFilterCount = computed(() => {
+	let count = [supplierFilter.value, paymentStatusFilter.value, dateFrom.value, dateTo.value].filter(Boolean).length
+	if (hqOnly.value) count += 1
+	return count
+})
+
+function isRowBusy(name) {
+	return actionBusyName.value === name || hqBusyName.value === name || formLoadingName.value === name
+}
+
+function setNotice(type, message) {
+	notice.type = type
+	notice.message = message
+}
+
+function clearNotice() {
+	notice.message = ""
+}
+
+function applyFilters() {
+	filterOpen.value = false
+	loadOrders()
+}
+
+function resetFilters() {
+	statusFilter.value = ""
+	supplierFilter.value = ""
+	paymentStatusFilter.value = ""
+	dateFrom.value = ""
+	dateTo.value = ""
+	hqOnly.value = false
+	filterOpen.value = false
+	loadOrders()
+}
+
+async function loadMeta() {
+	const outlet = activeOutlet.value
+	if (!outlet) {
+		metaSeq += 1
+		suppliers.value = []
+		products.value = []
+		suppliersLoadError.value = ""
+		productsLoadError.value = ""
+		return
+	}
+	const seq = ++metaSeq
+	suppliersLoadError.value = ""
+	productsLoadError.value = ""
+	const [supRes, prodRes] = await Promise.allSettled([
+		callMethod("ropi_pos_2.api.purchasing.list_suppliers", { outlet, include_inactive: 1 }),
+		callMethod("ropi_pos_2.api.catalog.list_products", { outlet, include_inactive: 0 }),
+	])
+	if (seq !== metaSeq || activeOutlet.value !== outlet) return
+	if (supRes.status === "fulfilled") {
+		suppliers.value = Array.isArray(supRes.value) ? supRes.value : []
+	} else {
+		suppliers.value = []
+		suppliersLoadError.value = supRes.reason?.message || t("purchasing.suppliersLoadFailed")
+	}
+	if (prodRes.status === "fulfilled") {
+		products.value = Array.isArray(prodRes.value) ? prodRes.value : []
+	} else {
+		products.value = []
+		productsLoadError.value = prodRes.reason?.message || t("purchasing.productsLoadFailed")
+	}
+}
+
+async function loadOrders() {
+	const outlet = activeOutlet.value
+	if (!outlet) {
+		listSeq += 1
+		orders.value = []
+		loading.value = false
+		return
+	}
+	const rangeError = validateDateRange(dateFrom.value, dateTo.value)
+	if (rangeError) {
+		listSeq += 1
+		loading.value = false
+		setNotice("error", rangeError)
+		return
+	}
+	const seq = ++listSeq
+	loading.value = true
+	if (notice.type === "error") clearNotice()
+	try {
+		const args = { outlet }
+		if (statusFilter.value) args.status = statusFilter.value
+		if (supplierFilter.value) args.supplier = supplierFilter.value
+		if (paymentStatusFilter.value) args.payment_status = paymentStatusFilter.value
+		if (dateFrom.value) args.date_from = dateFrom.value
+		if (dateTo.value) args.date_to = dateTo.value
+		if (hqOnly.value) args.hq_only = 1
+		const rows = await callMethod("ropi_pos_2.api.purchasing.list_purchase_orders", args)
+		if (seq !== listSeq || activeOutlet.value !== outlet) return
+		orders.value = Array.isArray(rows) ? rows : []
+	} catch (error) {
+		if (seq !== listSeq || activeOutlet.value !== outlet) return
+		setNotice("error", error?.message || t("purchasing.poLoadFailed"))
+	} finally {
+		if (seq === listSeq) loading.value = false
+	}
+}
+
+function mergePoUpdate(updatedPo) {
+	if (!updatedPo?.name) return
+	const idx = orders.value.findIndex((row) => row.name === updatedPo.name)
+	if (idx >= 0) {
+		const { items: _items, receipts: _receipts, payments: _payments, ...header } = updatedPo
+		orders.value.splice(idx, 1, { ...orders.value[idx], ...header })
+	}
+	if (detailData.value?.name === updatedPo.name) {
+		detailData.value = updatedPo
+	}
+}
+
+function openCreateDialog() {
+	formLoadSeq += 1
+	submitSeq += 1
+	editingPo.value = null
+	formError.value = ""
+	submitting.value = false
+	formOpen.value = true
+}
+
+async function openEditDialog(row) {
+	const outlet = activeOutlet.value
+	if (!outlet || !row?.name) return
+	const seq = ++formLoadSeq
+	formLoadingName.value = row.name
+	try {
+		const po = await callMethod("ropi_pos_2.api.purchasing.get_purchase_order", {
+			outlet,
+			name: row.name,
+		})
+		if (seq !== formLoadSeq || activeOutlet.value !== outlet) return
+		submitSeq += 1
+		editingPo.value = po
+		formError.value = ""
+		submitting.value = false
+		formOpen.value = true
+	} catch (error) {
+		if (seq !== formLoadSeq || activeOutlet.value !== outlet) return
+		setNotice("error", error?.message || t("purchasing.poDetailLoadFailed"))
+	} finally {
+		if (seq === formLoadSeq) formLoadingName.value = ""
+	}
+}
+
+function closeFormDialog({ force = false } = {}) {
+	if (!force && submitting.value) return
+	formLoadSeq += 1
+	submitSeq += 1
+	submitting.value = false
+	formError.value = ""
+	editingPo.value = null
+	formOpen.value = false
+}
+
+async function handleSavePo(data) {
+	if (submitting.value) return
+	const outlet = activeOutlet.value
+	if (!outlet) {
+		formError.value = t("common.noOutlet")
+		return
+	}
+	const seq = ++submitSeq
+	submitting.value = true
+	formError.value = ""
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.save_purchase_order", {
+			outlet,
+			data,
+		})
+		if (seq !== submitSeq || activeOutlet.value !== outlet) return
+		closeFormDialog({ force: true })
+		setNotice("success", t("purchasing.poSaved", { no: result?.po_no || result?.name || "" }))
+		await loadOrders()
+	} catch (error) {
+		if (seq !== submitSeq || activeOutlet.value !== outlet) return
+		formError.value = error?.message || t("purchasing.poSaveFailed")
+	} finally {
+		if (seq === submitSeq) submitting.value = false
+	}
+}
+
+async function openDetailDialog(row) {
+	const outlet = activeOutlet.value
+	if (!outlet || !row?.name) return
+	const seq = ++detailSeq
+	detailTarget.value = row
+	detailData.value = null
+	detailError.value = ""
+	hqActionError.value = ""
+	detailLoading.value = true
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.get_purchase_order", {
+			outlet,
+			name: row.name,
+		})
+		if (seq !== detailSeq || activeOutlet.value !== outlet) return
+		detailData.value = result
+	} catch (error) {
+		if (seq !== detailSeq || activeOutlet.value !== outlet) return
+		detailError.value = error?.message || t("purchasing.poDetailLoadFailed")
+	} finally {
+		if (seq === detailSeq) detailLoading.value = false
+	}
+}
+
+function closeDetailDialog() {
+	detailSeq += 1
+	detailTarget.value = null
+	detailData.value = null
+	detailError.value = ""
+	hqActionError.value = ""
+	detailLoading.value = false
+}
+
+async function submitDraftPo(row) {
+	const outlet = activeOutlet.value
+	if (!outlet || !row?.name || isRowBusy(row.name)) return
+	const seq = ++actionSeq
+	actionBusyName.value = row.name
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.submit_purchase_order", {
+			outlet,
+			name: row.name,
+		})
+		if (seq !== actionSeq || activeOutlet.value !== outlet) return
+		mergePoUpdate(result)
+		setNotice("success", t("purchasing.poSubmitted", { no: result?.po_no || row.po_no || row.name }))
+		await loadOrders()
+	} catch (error) {
+		if (seq !== actionSeq || activeOutlet.value !== outlet) return
+		setNotice("error", error?.message || t("purchasing.poActionFailed"))
+	} finally {
+		if (seq === actionSeq) actionBusyName.value = ""
+	}
+}
+
+function requestCancel(row) {
+	cancelSeq += 1
+	pendingCancel.value = row
+}
+
+function closeCancelDialog({ force = false } = {}) {
+	if (!force && cancelling.value) return
+	cancelSeq += 1
+	cancelling.value = false
+	pendingCancel.value = null
+}
+
+async function confirmCancel() {
+	const target = pendingCancel.value
+	const outlet = activeOutlet.value
+	if (!target || !outlet || cancelling.value) return
+	const seq = ++cancelSeq
+	cancelling.value = true
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.cancel_purchase_order", {
+			outlet,
+			name: target.name,
+		})
+		if (seq !== cancelSeq || activeOutlet.value !== outlet) return
+		closeCancelDialog({ force: true })
+		mergePoUpdate(result)
+		setNotice("success", t("purchasing.poCancelled", { no: result?.po_no || target.po_no || target.name }))
+		await loadOrders()
+	} catch (error) {
+		if (seq !== cancelSeq || activeOutlet.value !== outlet) return
+		closeCancelDialog({ force: true })
+		setNotice("error", error?.message || t("purchasing.poActionFailed"))
+	} finally {
+		if (seq === cancelSeq) cancelling.value = false
+	}
+}
+
+async function runSyncToHq(po) {
+	const outlet = activeOutlet.value
+	if (!outlet || !po?.name || hqBusyName.value) return
+	const seq = ++hqSeq
+	hqBusyName.value = po.name
+	if (detailTarget.value?.name === po.name) hqActionError.value = ""
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.sync_po_to_hq", {
+			outlet,
+			name: po.name,
+		})
+		if (seq !== hqSeq || activeOutlet.value !== outlet) return
+		if (result?.po) mergePoUpdate(result.po)
+		const poNo = result?.po?.po_no || po.po_no || po.name
+		if (result?.synced) {
+			const soNo = result?.po?.hq_sales_order || "-"
+			const key = result.already_existed ? "purchasing.hqSyncAlreadyExisted" : "purchasing.hqSyncSuccess"
+			setNotice("success", t(key, { no: poNo, so: soNo }))
+		} else {
+			const msg = result?.error || result?.po?.hq_sync_error || t("purchasing.poActionFailed")
+			if (detailTarget.value?.name === po.name) hqActionError.value = msg
+			setNotice("error", t("purchasing.hqSyncFailed", { no: poNo, error: msg }))
+		}
+	} catch (error) {
+		if (seq !== hqSeq || activeOutlet.value !== outlet) return
+		const msg = error?.message || t("purchasing.poActionFailed")
+		if (detailTarget.value?.name === po.name) hqActionError.value = msg
+		setNotice("error", t("purchasing.hqSyncFailed", { no: po.po_no || po.name, error: msg }))
+	} finally {
+		if (seq === hqSeq) hqBusyName.value = ""
+	}
+}
+
+async function runPullHqStatus(po) {
+	const outlet = activeOutlet.value
+	if (!outlet || !po?.name || hqBusyName.value) return
+	const seq = ++hqSeq
+	hqBusyName.value = po.name
+	if (detailTarget.value?.name === po.name) hqActionError.value = ""
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.pull_hq_po_status", {
+			outlet,
+			name: po.name,
+		})
+		if (seq !== hqSeq || activeOutlet.value !== outlet) return
+		if (result?.po) mergePoUpdate(result.po)
+		const poNo = result?.po?.po_no || po.po_no || po.name
+		if (result?.synced) {
+			setNotice("success", t("purchasing.hqPullSuccess", { no: poNo }))
+		} else {
+			const msg = result?.error || result?.po?.hq_sync_error || t("purchasing.poActionFailed")
+			if (detailTarget.value?.name === po.name) hqActionError.value = msg
+			setNotice("error", t("purchasing.hqPullFailed", { no: poNo, error: msg }))
+		}
+	} catch (error) {
+		if (seq !== hqSeq || activeOutlet.value !== outlet) return
+		const msg = error?.message || t("purchasing.poActionFailed")
+		if (detailTarget.value?.name === po.name) hqActionError.value = msg
+		setNotice("error", t("purchasing.hqPullFailed", { no: po.po_no || po.name, error: msg }))
+	} finally {
+		if (seq === hqSeq) hqBusyName.value = ""
+	}
+}
+
+function resetOutletState() {
+	listSeq += 1
+	metaSeq += 1
+	actionSeq += 1
+	hqSeq += 1
+	orders.value = []
+	suppliers.value = []
+	products.value = []
+	suppliersLoadError.value = ""
+	productsLoadError.value = ""
+	supplierFilter.value = ""
+	loading.value = false
+	filterOpen.value = false
+	actionBusyName.value = ""
+	hqBusyName.value = ""
+	formLoadingName.value = ""
+	closeFormDialog({ force: true })
+	closeDetailDialog()
+	closeCancelDialog({ force: true })
+	clearNotice()
+}
+
+watch(
+	activeOutlet,
+	() => {
+		resetOutletState()
+		loadMeta()
+		loadOrders()
+	},
+	{ immediate: true },
+)
+</script>
+
+<style scoped>
+.purchasing-page {
+	width: 100%;
+	max-width: 1280px;
+	margin: 0 auto;
+}
+.page-notice {
+	margin-bottom: 14px;
+}
+.toolbar-select-wrap {
+	flex: 1 1 220px;
+	min-width: 180px;
+}
+.panel-card {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 16px;
+	padding: 20px;
+}
+.table-card {
+	padding: 0;
+	overflow: hidden;
+}
+.loading-box {
+	padding: 32px;
+	text-align: center;
+	color: var(--v2-muted, #64748b);
+	font-size: 14px;
+}
+.filter-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.form-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.checkbox-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	font-size: 13.5px;
+	font-weight: 500;
+	color: var(--v2-ink, #0f172a);
+	cursor: pointer;
+}
+.checkbox-control input[type="checkbox"] {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--primary, #0070cc);
+}
+.supplier-cell,
+.hq-cell {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.hq-so-text {
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
+}
+.muted-dash {
+	color: var(--v2-muted, #64748b);
+}
+.cell-primary {
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.row-actions {
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.action-btn,
+.control-btn,
+.field-control {
+	min-height: 40px;
+}
+.control-btn {
+	min-width: 40px;
+	justify-content: center;
+}
+.row-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 0 10px;
+	font-size: 12.5px;
+}
+.danger-outline {
+	color: #b91c1c;
+	border-color: #fecaca;
+}
+.danger-outline:hover:not(:disabled) {
+	background: #fef2f2;
+}
+.tabular-nums {
+	font-variant-numeric: tabular-nums;
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
+@media (max-width: 767px) {
+	.action-btn,
+	.control-btn,
+	.field-control,
+	.checkbox-control {
+		min-height: 44px;
+	}
+	.control-btn {
+		min-width: 44px;
+	}
+}
+</style>
