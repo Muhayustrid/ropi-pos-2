@@ -163,9 +163,11 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			catalog.delete_payment_method(self.outlet_b.name, tunai["name"])
 
-		# Reorder validations reject invalid types, blanks, duplicates, missing, and foreign names.
+		# Reorder validations reject empty lists, invalid types, blanks, duplicates, missing, and foreign names.
 		frappe.set_user(self.manager_a.name)
 		for bad_list in (
+			[],
+			"[]",
 			[123],
 			[""],
 			["   "],
@@ -174,6 +176,37 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 		):
 			with self.assertRaises(frappe.ValidationError, msg=f"bad_list={bad_list!r}"):
 				catalog.reorder_payment_methods(self.outlet_a.name, bad_list)
+
+		# Strict sort_order and Check flag parsing reject malformed inputs.
+		for bad_sort in ("abc", "10x", True):
+			with self.assertRaises(frappe.ValidationError, msg=f"sort_order={bad_sort!r}"):
+				catalog.save_payment_method(
+					self.outlet_a.name,
+					{"name": tunai["name"], "sort_order": bad_sort},
+				)
+		for flag_field in ("is_default", "is_active"):
+			for bad_flag in ("abc", 2, [], {}):
+				with self.assertRaises(frappe.ValidationError, msg=f"{flag_field}={bad_flag!r}"):
+					catalog.save_payment_method(
+						self.outlet_a.name,
+						{"name": tunai["name"], flag_field: bad_flag},
+					)
+		# Valid string/boolean flag representations are accepted cleanly.
+		kartu = catalog.save_payment_method(
+			self.outlet_a.name,
+			{"name": kartu["name"], "is_active": "FALSE"},
+		)
+		self.assertEqual(kartu["is_active"], 0)
+		kartu = catalog.save_payment_method(
+			self.outlet_a.name,
+			{"name": kartu["name"], "is_active": "true"},
+		)
+		self.assertEqual(kartu["is_active"], 1)
+		kartu = catalog.save_payment_method(
+			self.outlet_a.name,
+			{"name": kartu["name"], "is_active": "0"},
+		)
+		self.assertEqual(kartu["is_active"], 0)
 
 		with self.assertRaises(frappe.DoesNotExistError):
 			catalog.reorder_payment_methods(self.outlet_a.name, [tunai["name"], "MISSING-PM"])
@@ -303,6 +336,8 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 						self.outlet_a.name,
 						{"name": promo_cat["name"], field: bad},
 					)
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_promo(self.outlet_a.name, {"name": promo_cat["name"], "auto_apply": "abc"})
 
 		# Cross-outlet IDOR rejected.
 		frappe.set_user(self.manager_b.name)
@@ -591,6 +626,11 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 		)
 		self.assertEqual(updated["address"], "Bandung")
 		self.assertEqual(updated["is_hq_supplier"], 0)
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.save_supplier(
+				self.outlet_a.name,
+				{"name": sup1["name"], "is_hq_supplier": "abc"},
+			)
 
 		self.assertEqual([r["name"] for r in purchasing.list_suppliers(self.outlet_a.name)], [sup1["name"]])
 		self.assertEqual(len(purchasing.list_suppliers(self.outlet_a.name, include_inactive=1)), 2)
@@ -667,6 +707,17 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 		)
 		self.assertEqual(updated["category_name"], "Listrik & Air")
 		self.assertEqual(updated["sort_order"], 5)
+		for bad_sort in ("abc", "10x", True):
+			with self.assertRaises(frappe.ValidationError, msg=f"expense sort_order={bad_sort!r}"):
+				finance.save_expense_category(
+					self.outlet_a.name,
+					{"name": ec1["name"], "sort_order": bad_sort},
+				)
+		with self.assertRaises(frappe.ValidationError):
+			finance.save_expense_category(
+				self.outlet_a.name,
+				{"name": ec1["name"], "is_active": "abc"},
+			)
 
 		self.assertEqual(
 			[r["name"] for r in finance.list_expense_categories(self.outlet_a.name)],

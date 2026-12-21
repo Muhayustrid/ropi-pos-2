@@ -1,5 +1,4 @@
 import frappe
-from frappe.utils import cint
 
 from ropi_pos_2.api.catalog import (
 	_apply_common_flags,
@@ -7,6 +6,7 @@ from ropi_pos_2.api.catalog import (
 	_apply_required_name,
 	_get_or_new_doc,
 	_list_searchable_master,
+	_parse_flag,
 	_require_scoped_record,
 	_serialize_doc,
 )
@@ -57,7 +57,7 @@ def save_supplier(outlet: str, data: dict | str) -> dict:
 		(("phone", "Nomor telepon"), ("address", "Alamat"), ("notes", "Catatan")),
 	)
 	if "is_hq_supplier" in payload:
-		doc.is_hq_supplier = 1 if cint(payload["is_hq_supplier"]) else 0
+		doc.is_hq_supplier = _parse_flag(payload["is_hq_supplier"], "Supplier HQ")
 	_apply_common_flags(doc, payload)
 	doc.save()
 	return _serialize_doc(doc, SUPPLIER_FIELDS)

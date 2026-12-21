@@ -334,7 +334,7 @@ def save_payment_method(outlet: str, data: dict | str) -> dict:
 	_apply_required_name(doc, payload, "payment_category", "Kategori pembayaran")
 	_apply_optional_text(doc, payload, (("icon", "Ikon"),))
 	if "is_default" in payload:
-		doc.is_default = 1 if cint(payload["is_default"]) else 0
+		doc.is_default = _parse_flag(payload["is_default"], "Default metode pembayaran")
 	_apply_common_flags(doc, payload, with_sort_order=True)
 	doc.save()
 	return _serialize_doc(doc, PAYMENT_METHOD_FIELDS)
@@ -398,7 +398,7 @@ def save_promo(outlet: str, data: dict | str) -> dict:
 		(("target_category", "Target kategori"), ("target_product", "Target produk")),
 	)
 	if "auto_apply" in payload:
-		doc.auto_apply = 1 if cint(payload["auto_apply"]) else 0
+		doc.auto_apply = _parse_flag(payload["auto_apply"], "Auto apply")
 	_apply_common_flags(doc, payload)
 	doc.save()
 	return _serialize_doc(doc, PROMO_FIELDS)
@@ -568,7 +568,10 @@ def _validate_ordered_outlet_names(
 		clean_names.append(clean_name)
 
 	if not clean_names:
-		return []
+		frappe.throw(
+			f"Daftar urutan {label.lower()} tidak boleh kosong.",
+			frappe.ValidationError,
+		)
 
 	# Validate all names before mutating any sort_order to avoid partial updates.
 	rows = frappe.get_all(
@@ -648,9 +651,9 @@ def _apply_optional_links(doc, payload: dict, specs: tuple[tuple[str, str], ...]
 
 def _apply_common_flags(doc, payload: dict, *, with_sort_order: bool = False) -> None:
 	if with_sort_order and "sort_order" in payload:
-		doc.sort_order = cint(payload["sort_order"])
+		doc.sort_order = _parse_optional_int(payload["sort_order"], "Urutan", default=0)
 	if "is_active" in payload:
-		doc.is_active = 1 if cint(payload["is_active"]) else 0
+		doc.is_active = _parse_flag(payload["is_active"], "Status aktif")
 
 
 def _apply_product_fields(doc, outlet: str, payload: dict) -> None:
@@ -667,7 +670,7 @@ def _apply_product_fields(doc, outlet: str, payload: dict) -> None:
 	if "hpp" in payload:
 		doc.hpp = _parse_float(payload["hpp"], "HPP")
 	if "track_stock" in payload:
-		doc.track_stock = 1 if cint(payload["track_stock"]) else 0
+		doc.track_stock = _parse_flag(payload["track_stock"], "Lacak stok")
 	if "image" in payload:
 		doc.image = validate_outlet_media_url(outlet, payload["image"], "Gambar")
 	_apply_common_flags(doc, payload, with_sort_order=True)
@@ -820,3 +823,17 @@ def _parse_optional_int(value, field_label: str, *, default: int) -> int:
 		if _INT_RE.fullmatch(cleaned):
 			return int(cleaned)
 	frappe.throw(f"{field_label} harus berupa bilangan bulat yang valid.", frappe.ValidationError)
+
+
+def _parse_flag(value, field_label: str) -> int:
+	if isinstance(value, bool):
+		return 1 if value else 0
+	if isinstance(value, int) and value in (0, 1):
+		return value
+	if isinstance(value, str):
+		cleaned = value.strip().lower()
+		if cleaned in ("1", "true"):
+			return 1
+		if cleaned in ("0", "false"):
+			return 0
+	frappe.throw(f"{field_label} harus berupa nilai boolean yang valid.", frappe.ValidationError)
