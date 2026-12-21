@@ -281,16 +281,16 @@ async function printViaWebBluetooth(formatted) {
 async function findWritableCharacteristic(server) {
 	let fallback = null
 	for (const uuid of BT_SERVICE_UUIDS) {
-		let service = null
+		let chars = null
 		try {
-			service = await server.getPrimaryService(uuid)
+			const service = await server.getPrimaryService(uuid)
+			if (!service || typeof service.getCharacteristics !== "function") {
+				continue
+			}
+			chars = await service.getCharacteristics()
 		} catch {
 			continue
 		}
-		if (!service || typeof service.getCharacteristics !== "function") {
-			continue
-		}
-		const chars = await service.getCharacteristics()
 		for (const char of chars || []) {
 			const canWrite = Boolean(
 				char?.properties?.write || char?.properties?.writeWithoutResponse,
@@ -328,8 +328,11 @@ function printViaRawbt(formatted, options = {}) {
 	anchor.rel = "noopener"
 	anchor.style.display = "none"
 	document.body.appendChild(anchor)
-	anchor.click()
-	anchor.remove()
+	try {
+		anchor.click()
+	} finally {
+		anchor.remove()
+	}
 	return Promise.resolve({ ok: true, adapter: "rawbt", url })
 }
 

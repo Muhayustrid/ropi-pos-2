@@ -98,7 +98,7 @@ class TestShiftsApi(IntegrationTestCase):
 		self.assertEqual(common.parse_flag("true", "Flag"), 1)
 		self.assertEqual(common.parse_flag(0, "Flag"), 0)
 
-		for bad in (True, None, "", "abc", float("nan"), float("inf")):
+		for bad in (True, None, "", "abc", float("nan"), float("inf"), 10**400, "1e400"):
 			with self.assertRaises(frappe.ValidationError):
 				common.parse_float(bad, "Nominal")
 		for bad_int in (True, 1.5, "2x"):
@@ -618,3 +618,91 @@ class TestShiftsApi(IntegrationTestCase):
 			shifts.list_shifts(self.outlet_b.name)
 		with self.assertRaises(frappe.PermissionError):
 			shifts.get_shift_detail(self.outlet_a.name, s_other.name)
+
+	def test_phase3_final_shift_hardening_regressions(self):
+		from decimal import Decimal
+		from unittest.mock import patch
+
+		from ropi_pos_2.api import shifts
+
+		# Closed get_shift_summary must reuse persisted snapshot, not diverged live orders.
+		closed_shift = make_shift(
+			self.outlet_a.name,
+			self.cashier_a1.name,
+			status="Closed",
+			closed_by=self.cashier_a1.name,
+			opening_cash=100000,
+			expected_cash=150000,
+			closing_cash=148000,
+			cash_difference=-2000,
+			total_orders=2,
+			total_gross_sales=50000,
+			total_discounts=0,
+			total_voids=0,
+			total_returns=0,
+			total_net_sales=50000,
+			payments=[
+				{
+					"payment_method": self.pm_tunai_a.name,
+					"payment_method_name": "Tunai",
+					"payment_category": "Tunai",
+					"order_count": 2,
+					"total_amount": 50000,
+				}
+			],
+		)
+		detail_order = make_order(
+			self.outlet_a.name,
+			self.cashier_a1.name,
+			shift=closed_shift.name,
+			subtotal=99000,
+			grand_total=99000.126,
+			payment_method=self.pm_tunai_a.name,
+			payment_method_name="Tunai",
+			payment_category="Tunai",
+		)
+		frappe.db.set_value("POS 2 Order", detail_order.name, "grand_total", 99000.126, update_modified=False)
+
+		frappe.set_user(self.cashier_a1.name)
+		closed_summary = shifts.get_shift_summary(self.outlet_a.name, shift=closed_shift.name)
+		self.assertEqual(closed_summary["total_orders"], 2)
+		self.assertEqual(closed_summary["total_net_sales"], 50000)
+		self.assertEqual(closed_summary["expected_cash"], 150000)
+		self.assertEqual(closed_summary["cash_difference"], -2000)
+		self.assertEqual(closed_summary["payments"][0]["total_amount"], 50000)
+
+		# get_shift_detail normalizes order grand_total via _money().
+		closed_detail = shifts.get_shift_detail(self.outlet_a.name, closed_shift.name)
+		self.assertEqual(closed_detail["orders"][0]["grand_total"], 99000.13)
+		self.assertIsInstance(closed_detail["orders"][0]["grand_total"], float)
+
+		# list_shifts(limit=True) must be rejected before Pydantic coerces bool to int.
+		frappe.set_user(self.manager_a.name)
+		with self.assertRaises(frappe.ValidationError):
+			shifts.list_shifts(self.outlet_a.name, limit=True)
+
+		# Extreme numbers raise ValidationError instead of InvalidOperation/OverflowError.
+		for extreme in ("1e30", 10**400, "not-a-number"):
+			with self.assertRaises(frappe.ValidationError, msg=f"_to_decimal({extreme!r})"):
+				shifts._to_decimal(extreme)
+		with self.assertRaises(frappe.ValidationError):
+			shifts._money(Decimal("1e30"))
+		with self.assertRaises(frappe.ValidationError):
+			shifts.open_shift(self.outlet_a.name, opening_cash="1e30")
+		with self.assertRaises(frappe.ValidationError):
+			shifts.open_shift(self.outlet_a.name, opening_cash=10**400)
+
+		# _lock_and_load_shift rejects missing and foreign-outlet shifts BEFORE issuing FOR UPDATE.
+		sql_queries: list[str] = []
+		real_sql = frappe.db.sql
+
+		def spy_sql(query, *args, **kwargs):
+			sql_queries.append(query)
+			return real_sql(query, *args, **kwargs)
+
+		with patch.object(frappe.db, "sql", side_effect=spy_sql):
+			with self.assertRaises(frappe.DoesNotExistError):
+				shifts._lock_and_load_shift(self.outlet_a.name, "nonexistent-shift-id")
+			with self.assertRaises(frappe.PermissionError):
+				shifts._lock_and_load_shift(self.outlet_b.name, closed_shift.name)
+		self.assertFalse(any("FOR UPDATE" in q for q in sql_queries))

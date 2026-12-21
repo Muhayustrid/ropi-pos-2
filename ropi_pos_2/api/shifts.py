@@ -1,5 +1,5 @@
 import re
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe.query_builder import Order
@@ -72,6 +72,7 @@ SHIFT_ORDER_FIELDS = (
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ZERO = Decimal("0")
 _CENT = Decimal("0.01")
+_MAX_ABS_DECIMAL = Decimal("1e18")
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -154,12 +155,12 @@ def get_shift_summary(outlet: str, shift: str | None = None) -> dict:
 			frappe.throw("Tidak ada shift aktif.", frappe.ValidationError)
 
 	shift_doc = _get_scoped_shift(clean_outlet, shift_name, access)
-	metrics = _compute_shift_metrics(shift_doc)
-	cash_difference = (
-		_money(_to_decimal(shift_doc.closing_cash) - _to_decimal(metrics["expected_cash"]))
-		if shift_doc.status == "Closed"
-		else 0.0
-	)
+	if shift_doc.status == "Closed":
+		metrics = _metrics_from_closed_shift(shift_doc)
+		cash_difference = _money(_to_decimal(shift_doc.cash_difference))
+	else:
+		metrics = _compute_shift_metrics(shift_doc)
+		cash_difference = 0.0
 	return _build_shift_summary(shift_doc, metrics, cash_difference=cash_difference)
 
 
@@ -217,7 +218,8 @@ def list_shifts(
 	cashier: str | None = None,
 	date_from: str | None = None,
 	date_to: str | None = None,
-	limit: int = 50,
+	# Include bool so Frappe's Pydantic layer does not coerce True/False before parse_optional_int.
+	limit: bool | int | str = 50,
 ) -> list:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
 	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
@@ -287,6 +289,8 @@ def get_shift_detail(outlet: str, shift: str) -> dict:
 		order_by="order_datetime asc, creation asc",
 		limit=0,
 	)
+	for row in orders:
+		row["grand_total"] = _money(_to_decimal(row["grand_total"]))
 	summary["orders"] = orders
 	return summary
 
@@ -457,6 +461,14 @@ def _get_scoped_shift(outlet: str, shift_name: str, access: dict):
 
 
 def _lock_and_load_shift(outlet: str, shift_name: str):
+	shift_outlet = frappe.db.get_value("POS 2 Shift", shift_name, "outlet")
+	if not shift_outlet:
+		frappe.throw(f"Shift '{shift_name}' tidak ditemukan.", frappe.DoesNotExistError)
+	if shift_outlet != outlet:
+		frappe.throw(
+			f"Shift '{shift_name}' bukan milik outlet {outlet}.",
+			frappe.PermissionError,
+		)
 	locked = frappe.db.sql(
 		"SELECT name FROM `tabPOS 2 Shift` WHERE name = %s FOR UPDATE",
 		(shift_name,),
@@ -532,11 +544,28 @@ def _parse_optional_date(value: str | None, field_label: str):
 		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
 
 
-def _to_decimal(value) -> Decimal:
+def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
+	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
+		frappe.throw(
+			f"{label} melebihi batas maksimum yang diizinkan.",
+			frappe.ValidationError,
+		)
+	return value
+
+
+def _to_decimal(value, label: str = "Nominal") -> Decimal:
 	if isinstance(value, Decimal):
-		return value
-	return Decimal(str(value or 0))
+		return _validate_decimal_bounds(value, label)
+	try:
+		parsed = Decimal(str(0 if (value is None or value == "") else value))
+	except (InvalidOperation, OverflowError, ValueError):
+		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
+	return _validate_decimal_bounds(parsed, label)
 
 
-def _money(value: Decimal) -> float:
-	return float(value.quantize(_CENT, rounding=ROUND_HALF_UP))
+def _money(value: Decimal, label: str = "Nominal") -> float:
+	_validate_decimal_bounds(value, label)
+	try:
+		return float(value.quantize(_CENT, rounding=ROUND_HALF_UP))
+	except (InvalidOperation, OverflowError, ValueError):
+		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)

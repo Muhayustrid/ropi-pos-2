@@ -1063,3 +1063,75 @@ class TestCashierApi(IntegrationTestCase):
 			cashier._round_idr(Decimal("1e30"))
 		with self.assertRaises(frappe.ValidationError):
 			cashier._to_decimal("1e20")
+
+	def test_manual_discount_rounding_cap_and_ambiguous_package_option(self):
+		from ropi_pos_2.api import cashier
+
+		# Manual discount nominal rounding edge: 1000.5 rounds to 1001 > 10% of 10005 (1000.5).
+		prod_round = self._make_product(self.outlet_a.name, "Item 10005", price=10005, hpp=4000, track_stock=0)
+		frappe.db.set_value(
+			"POS 2 Outlet",
+			self.outlet_a.name,
+			{"allow_cashier_manual_discount": 1, "max_cashier_discount_pct": 10},
+		)
+		frappe.set_user(self.cashier_a.name)
+		with self.assertRaises(frappe.ValidationError):
+			cashier.preview_checkout(
+				self.outlet_a.name,
+				{"items": [{"product": prod_round.name, "qty": 1}], "manual_discount_amount": 1000.5},
+			)
+		ok_res = cashier.preview_checkout(
+			self.outlet_a.name,
+			{"items": [{"product": prod_round.name, "qty": 1}], "manual_discount_amount": 1000.4},
+		)
+		self.assertEqual(ok_res["discount_amount"], 1000)
+
+		# Ambiguous duplicate (group_title, product) without explicit option name is rejected.
+		frappe.set_user("Administrator")
+		dup_pkg = frappe.get_doc(
+			{
+				"doctype": "POS 2 Package",
+				"outlet": self.outlet_a.name,
+				"package_name": "Paket Duplikat Opsi",
+				"category": self.cat_combo.name,
+				"base_price": 20000,
+				"is_active": 1,
+				"groups": [{"group_title": "Topping", "min_select": 1, "max_select": 1, "sort_order": 1}],
+				"options": [
+					{"group_title": "Topping", "product": self.prod_cheese.name, "extra_price": 2000},
+					{"group_title": "Topping", "product": self.prod_cheese.name, "extra_price": 5000},
+				],
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user(self.cashier_a.name)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			cashier.preview_checkout(
+				self.outlet_a.name,
+				{
+					"items": [
+						{
+							"package": dup_pkg.name,
+							"qty": 1,
+							"selected_options": [
+								{"group_title": "Topping", "product": self.prod_cheese.name}
+							],
+						}
+					]
+				},
+			)
+		self.assertIn("ambigu", str(ctx.exception).lower())
+
+		explicit = cashier.preview_checkout(
+			self.outlet_a.name,
+			{
+				"items": [
+					{
+						"package": dup_pkg.name,
+						"qty": 1,
+						"selected_options": [{"name": dup_pkg.options[1].name}],
+					}
+				]
+			},
+		)
+		self.assertEqual(explicit["items"][0]["unit_price"], 25000)

@@ -15,11 +15,14 @@ from ropi_pos_2.api.common import (
 	require_str,
 )
 from ropi_pos_2.api.shifts import get_active_shift
+from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method import (
+	VALID_PAYMENT_CATEGORIES,
+)
 from ropi_pos_2.security import ROLE_CASHIER, require_outlet_access
 from ropi_pos_2.validation import normalize_code
 
 MAX_CLIENT_REQUEST_ID_LEN = 128
-NON_CASH_CATEGORIES = frozenset({"Transfer", "E-Wallet", "QRIS", "Kartu"})
+NON_CASH_CATEGORIES = frozenset(c for c in VALID_PAYMENT_CATEGORIES if c != "Tunai")
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
 _HUNDRED = Decimal("100")
@@ -222,9 +225,18 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 	if cint(outlet_doc.require_shift) == 1 and not active_shift:
 		frappe.throw("Silakan buka shift terlebih dahulu.", frappe.ValidationError)
 
-	calc = _calculate_checkout(outlet_doc, data, access, strict_payment=True)
-	today_str = today()
-	today_date = getdate(today_str)
+	# Capture timestamp once so date checks, order_no, queue counter, and order_datetime never split across midnight.
+	order_dt = now_datetime()
+	today_date = getdate(order_dt)
+	today_str = today_date.isoformat()
+	calc = _calculate_checkout(
+		outlet_doc,
+		data,
+		access,
+		strict_payment=True,
+		today_str=today_str,
+		today_date=today_date,
+	)
 	savepoint = "pos2_submit_order"
 	frappe.db.savepoint(savepoint)
 	try:
@@ -232,9 +244,9 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 		if active_shift:
 			_lock_and_verify_shift(active_shift, clean_outlet)
 		if calc["coupon"]:
-			_lock_and_increment_coupon(calc["coupon"], today_date)
+			_lock_and_increment_coupon(calc["coupon"], today_date, now_dt=order_dt)
 		_lock_and_deduct_stock(calc["tracked_deductions"], allow_negative=bool(cint(outlet_doc.allow_negative_stock)))
-		seq = _next_daily_sequence(clean_outlet, today_str)
+		seq = _next_daily_sequence(clean_outlet, today_str, now_dt=order_dt)
 		order_no = f"{clean_outlet}-{today_str.replace('-', '')}-{seq:04d}"
 		queue_number = seq if cint(outlet_doc.enable_queue_number) else 0
 
@@ -245,6 +257,7 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 			queue_number=queue_number,
 			shift_name=active_shift,
 			calc=calc,
+			order_dt=order_dt,
 		)
 	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
 		frappe.db.rollback(save_point=savepoint)
@@ -279,10 +292,20 @@ def check_order_attempt(outlet: str, client_request_id: str) -> dict:
 	return {"found": True, "order": _serialize_existing_order(existing_name)}
 
 
-def _calculate_checkout(outlet_doc, payload: dict, access: dict, *, strict_payment: bool) -> dict:
+def _calculate_checkout(
+	outlet_doc,
+	payload: dict,
+	access: dict,
+	*,
+	strict_payment: bool,
+	today_str: str | None = None,
+	today_date=None,
+) -> dict:
 	outlet = outlet_doc.name
-	today_str = today()
-	today_date = getdate(today_str)
+	if today_str is None or today_date is None:
+		ref_dt = now_datetime()
+		today_date = today_date or getdate(ref_dt)
+		today_str = today_str or today_date.isoformat()
 
 	raw_items = _validate_raw_items(payload.get("items"))
 	products_map, packages_map, pkg_children = _load_checkout_entities(outlet, raw_items)
@@ -719,7 +742,12 @@ def _resolve_package_options(
 			else:
 				group_title = require_str(entry.get("group_title"), "Grup opsi")
 				product_id = require_str(entry.get("product"), "Produk opsi")
-				candidates = by_group_product.get((group_title, product_id))
+				candidates = by_group_product.get((group_title, product_id)) or []
+				if len(candidates) > 1:
+					frappe.throw(
+						f"Opsi paket '{product_id}' pada grup '{group_title}' bersifat ambigu; sertakan ID opsi.",
+						frappe.ValidationError,
+					)
 				matched = candidates[0] if candidates else None
 		if not matched:
 			frappe.throw(
@@ -799,7 +827,9 @@ def _apply_manual_discount(
 				f"Diskon manual melebihi batas kasir ({_format_pct(max_pct)}%).",
 				frappe.ValidationError,
 			)
-		if manual_amount > _ZERO and (subtotal <= _ZERO or manual_amount * _HUNDRED > subtotal * max_pct):
+		if manual_amount > _ZERO and (
+			subtotal <= _ZERO or max(manual_amount, _round_idr(manual_amount)) * _HUNDRED > subtotal * max_pct
+		):
 			frappe.throw(
 				f"Diskon manual melebihi batas kasir ({_format_pct(max_pct)}%).",
 				frappe.ValidationError,
@@ -1009,7 +1039,7 @@ def _lock_and_verify_shift(shift_name: str, outlet: str) -> None:
 		frappe.throw("Shift sudah ditutup. Silakan buka shift baru.", frappe.ValidationError)
 
 
-def _lock_and_increment_coupon(coupon_name: str, today_date) -> None:
+def _lock_and_increment_coupon(coupon_name: str, today_date, *, now_dt=None) -> None:
 	rows = frappe.db.sql(
 		"SELECT name, coupon_code, used_count, max_uses, is_active, valid_from, valid_upto "
 		"FROM `tabPOS 2 Coupon` WHERE name = %s FOR UPDATE",
@@ -1031,7 +1061,7 @@ def _lock_and_increment_coupon(coupon_name: str, today_date) -> None:
 	(
 		frappe.qb.update(coupon_table)
 		.set(coupon_table.used_count, used + 1)
-		.set(coupon_table.modified, now_datetime())
+		.set(coupon_table.modified, now_dt or now_datetime())
 		.where(coupon_table.name == coupon_name)
 	).run()
 
@@ -1064,7 +1094,7 @@ def _lock_and_deduct_stock(tracked_deductions: dict[str, Decimal], *, allow_nega
 		).run()
 
 
-def _next_daily_sequence(outlet: str, queue_date: str) -> int:
+def _next_daily_sequence(outlet: str, queue_date: str, *, now_dt=None) -> int:
 	qc_table = frappe.qb.DocType("POS 2 Queue Counter")
 	saw_duplicate = False
 	for _ in range(5):
@@ -1086,7 +1116,7 @@ def _next_daily_sequence(outlet: str, queue_date: str) -> int:
 				(
 					frappe.qb.update(qc_table)
 					.set(qc_table.last_number, next_seq)
-					.set(qc_table.modified, now_datetime())
+					.set(qc_table.modified, now_dt or now_datetime())
 					.where(qc_table.name == rows[0].name)
 				).run()
 				return next_seq
@@ -1119,6 +1149,7 @@ def _insert_order_doc(
 	queue_number: int,
 	shift_name: str | None,
 	calc: dict,
+	order_dt=None,
 ):
 	order_doc = frappe.get_doc(
 		{
@@ -1127,7 +1158,7 @@ def _insert_order_doc(
 			"outlet": outlet_doc.name,
 			"shift": shift_name,
 			"cashier": frappe.session.user,
-			"order_datetime": now_datetime(),
+			"order_datetime": order_dt or now_datetime(),
 			"client_request_id": req_id,
 			"is_training_order": cint(outlet_doc.is_training),
 			"status": "Paid",

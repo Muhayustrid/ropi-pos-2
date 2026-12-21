@@ -288,9 +288,11 @@ export function formatKitchenSlip(order, outlet, options = {}) {
 
 export function formatShiftClosingReceipt(shift, outlet, options = {}) {
 	const safeShift = shift || {}
-	const mergedOutlet = {
-		...(safeShift.outlet_info || {}),
-		...(outlet || {}),
+	const mergedOutlet = { ...(safeShift.outlet_info || {}) }
+	for (const [key, value] of Object.entries(outlet || {})) {
+		if (value !== undefined && value !== null && value !== "") {
+			mergedOutlet[key] = value
+		}
 	}
 	const paperWidth = resolvePaperWidth(options, mergedOutlet)
 	const cols = columnsForPaper(paperWidth)
@@ -604,8 +606,8 @@ function isOrderTraining(order, outlet) {
 }
 
 function isForceClosed(shift) {
-	if (shift.closed_by && shift.cashier && shift.closed_by !== shift.cashier) {
-		return true
+	if (shift.closed_by && shift.cashier) {
+		return shift.closed_by !== shift.cashier
 	}
 	const cashierName = shift.cashier_name || shift.cashier
 	if (shift.closed_by_name && cashierName && shift.closed_by_name !== cashierName) {

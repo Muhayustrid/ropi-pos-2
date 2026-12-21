@@ -438,6 +438,20 @@ class TestTransactionDoctypes(IntegrationTestCase):
 			f"Missing (outlet, cashier, status) index on tabPOS 2 Shift: {shift_index_cols}",
 		)
 
+		order_rows = frappe.db.sql("SHOW INDEX FROM `tabPOS 2 Order`", as_dict=True)
+		order_index_cols = {}
+		for row in order_rows:
+			order_index_cols.setdefault(row["Key_name"], []).append(
+				(row["Seq_in_index"], row["Column_name"])
+			)
+		self.assertTrue(
+			any(
+				[col for _, col in sorted(cols)] == ["outlet", "shift"]
+				for cols in order_index_cols.values()
+			),
+			f"Missing (outlet, shift) index on tabPOS 2 Order: {order_index_cols}",
+		)
+
 		expected_indexes = [
 			("POS 2 Order", "pos2_order_outlet_req_uniq", ["outlet", "client_request_id"]),
 			("POS 2 Queue Counter", "pos2_queue_outlet_date_uniq", ["outlet", "queue_date"]),

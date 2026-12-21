@@ -344,14 +344,17 @@ def pos2_api_context():
 def parse_float(value, field_label: str) -> float:
 	if isinstance(value, bool):
 		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
-	if isinstance(value, (int, float)):
-		parsed = float(value)
-	elif isinstance(value, str):
-		cleaned = value.strip()
-		if not _FINITE_FLOAT_RE.fullmatch(cleaned):
+	try:
+		if isinstance(value, (int, float)):
+			parsed = float(value)
+		elif isinstance(value, str):
+			cleaned = value.strip()
+			if not _FINITE_FLOAT_RE.fullmatch(cleaned):
+				frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+			parsed = float(cleaned)
+		else:
 			frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
-		parsed = float(cleaned)
-	else:
+	except (OverflowError, ValueError):
 		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
 	if not math.isfinite(parsed):
 		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)

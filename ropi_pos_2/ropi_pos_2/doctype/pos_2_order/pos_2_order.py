@@ -23,6 +23,7 @@ def on_doctype_update():
 			f"CREATE UNIQUE INDEX `{UNIQUE_REQUEST_INDEX}` "
 			"ON `tabPOS 2 Order` (`outlet`, `client_request_id`)"
 		)
+	frappe.db.add_index("POS 2 Order", ["outlet", "shift"])
 
 
 class POS2Order(Document):

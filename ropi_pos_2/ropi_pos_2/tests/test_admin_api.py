@@ -684,6 +684,7 @@ class TestAdminApi(IntegrationTestCase):
 			self.training_outlet.name,
 			self.cashier_a.name,
 			shift=shift.name,
+			status="Returned",
 			is_return=1,
 			return_against=parent_order.name,
 			return_reason="Uji retur latihan",

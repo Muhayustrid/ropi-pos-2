@@ -301,8 +301,8 @@ import PageHeader from "@/components/ui/PageHeader.vue"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
 import { parseCleanInteger } from "@/utils/masterHelpers"
+import { DEVICE_SETTINGS_KEY } from "@/utils/print/printService"
 
-const DEVICE_STORAGE_KEY = "ropi_pos_2_device_settings"
 const VALID_ADAPTERS = new Set([
 	"browser",
 	"web-bluetooth",
@@ -348,7 +348,7 @@ function defaultDeviceSettings() {
 function loadDeviceSettings() {
 	const defaults = defaultDeviceSettings()
 	try {
-		const raw = window.localStorage?.getItem(DEVICE_STORAGE_KEY)
+		const raw = window.localStorage?.getItem(DEVICE_SETTINGS_KEY)
 		if (!raw) {
 			return defaults
 		}
@@ -389,7 +389,7 @@ function saveDeviceSettings() {
 		show_queue_on_slip: Boolean(deviceForm.show_queue_on_slip),
 	}
 	try {
-		window.localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(payload))
+		window.localStorage.setItem(DEVICE_SETTINGS_KEY, JSON.stringify(payload))
 		setNotice("success", t("settings.deviceSaved"))
 	} catch {
 		setNotice("error", t("settings.deviceSaveFailed"))

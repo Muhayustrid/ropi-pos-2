@@ -370,6 +370,38 @@ describe("receiptFormatter.js", () => {
 		const selfClosed = formatShiftClosingReceipt(makeShift(), null)
 		expect(selfClosed.text).not.toContain("Ditutup Oleh")
 		expect(selfClosed.text).toContain("Roti Ropi Tebet")
+
+		const sameActorDifferentNames = formatShiftClosingReceipt(
+			makeShift({
+				cashier: "kasir@outlet.id",
+				closed_by: "kasir@outlet.id",
+				cashier_name: "Siti Rahma",
+				closed_by_name: "Siti R. (Updated)",
+			}),
+			null,
+		)
+		expect(sameActorDifferentNames.text).not.toContain("Ditutup Oleh")
+
+		const emptyOutletOverlay = formatShiftClosingReceipt(
+			makeShift({
+				outlet_info: makeOutlet({
+					outlet_name: "Roti Ropi Asli",
+					address: "Jl. Asli No. 1",
+					phone: "081111111111",
+					receipt_paper_width: "80mm",
+				}),
+			}),
+			{
+				outlet_name: "",
+				address: null,
+				phone: undefined,
+				receipt_paper_width: "",
+			},
+		)
+		expect(emptyOutletOverlay.text).toContain("Roti Ropi Asli")
+		expect(emptyOutletOverlay.text).toContain("Jl. Asli No. 1")
+		expect(emptyOutletOverlay.text).toContain("081111111111")
+		expect(emptyOutletOverlay.html).toContain("@page { size: 80mm auto; margin: 2mm; }")
 	})
 
 	test("all 3 formatters strictly escape XSS payloads in HTML outputs", () => {
@@ -610,6 +642,12 @@ describe("printService.js", () => {
 		await printDocument(formatted, { adapter: "rawbt" })
 		expect(clickSpy).toHaveBeenCalledTimes(1)
 		expect(document.querySelector("a")).toBeNull()
+
+		clickSpy.mockImplementationOnce(() => {
+			throw new Error("Intent blocked")
+		})
+		await expect(printDocument(formatted, { adapter: "rawbt" })).rejects.toThrow("Intent blocked")
+		expect(document.querySelector("a")).toBeNull()
 	})
 
 	test("web-bluetooth adapter errors when unsupported and writes 100-byte chunks when connected", async () => {
@@ -691,6 +729,45 @@ describe("printService.js", () => {
 			printDocument(formatted, { adapter: "web-bluetooth" }),
 		).rejects.toThrow(/terputus/)
 		expect(droppingServer.disconnect).toHaveBeenCalledTimes(1)
+
+		// getCharacteristics() throwing on first UUID must continue scanning second UUID.
+		const fallbackChar = {
+			uuid: "49535343-8841-43f4-a8d4-ecbe34729bb3",
+			properties: { write: true },
+			writeValue: vi.fn(async () => {}),
+		}
+		const getPrimaryService = vi.fn(async (uuid) => {
+			if (uuid === "000018f0-0000-1000-8000-00805f9b34fb") {
+				return {
+					getCharacteristics: vi.fn(async () => {
+						throw new Error("GATT read failed")
+					}),
+				}
+			}
+			return {
+				getCharacteristics: vi.fn(async () => [fallbackChar]),
+			}
+		})
+		const retryServer = {
+			connected: true,
+			disconnect: vi.fn(),
+			getPrimaryService,
+		}
+		Object.defineProperty(navigator, "bluetooth", {
+			configurable: true,
+			value: {
+				requestDevice: vi.fn(async () => ({
+					gatt: {
+						connect: vi.fn(async () => retryServer),
+					},
+				})),
+			},
+		})
+		const retryRes = await printDocument(formatted, { adapter: "web-bluetooth" })
+		expect(retryRes).toEqual({ ok: true, adapter: "web-bluetooth", chunks: 3 })
+		expect(getPrimaryService).toHaveBeenCalledTimes(2)
+		expect(fallbackChar.writeValue).toHaveBeenCalledTimes(3)
+		expect(retryServer.disconnect).toHaveBeenCalledTimes(1)
 	})
 
 	test("native adapters reject when Capacitor plugin missing and succeed when stubbed", async () => {
