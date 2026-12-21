@@ -71,6 +71,7 @@
 				<button
 					type="button"
 					class="btn btn-secondary action-btn pending-guard-btn"
+					:disabled="submitting"
 					data-checkout-open-recovery
 					@click="openExistingRecovery"
 				>
@@ -402,7 +403,7 @@ const stockWarningMessage = computed(() => {
 	return t("checkout.stockWarning", { items })
 })
 const existingPendingAttempt = computed(() => {
-	if (!props.open || !props.outlet) {
+	if (!props.open || !props.outlet || submitting.value) {
 		return null
 	}
 	const outlet = props.outlet.trim()
@@ -609,6 +610,9 @@ async function runManualPrint(target, printFn, errorKey) {
 }
 
 function openExistingRecovery() {
+	if (submitting.value) {
+		return
+	}
 	const unresolved = readPendingForOutlet(props.outlet)
 	if (!unresolved) {
 		return

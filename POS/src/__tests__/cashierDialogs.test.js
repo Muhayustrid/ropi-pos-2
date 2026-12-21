@@ -677,6 +677,9 @@ describe("CheckoutDialog", () => {
 		expect(pendingDuringRequest["OUT-1"].client_request_id).toBeTruthy()
 		expect(pendingDuringRequest["OUT-1"].payload.order_note).toBe("Jangan pakai plastik")
 		expect(pendingDuringRequest["OUT-1"].payload.tender_amount).toBe(30000)
+		// Active submit must not flash the previous-unresolved-payment guard banner.
+		expect(wrapper.find(".pending-guard-box").exists()).toBe(false)
+		expect(wrapper.find("[data-checkout-open-recovery]").exists()).toBe(false)
 
 		const order = makeOrder({
 			queue_number: 14,
