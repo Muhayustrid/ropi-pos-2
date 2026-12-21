@@ -127,12 +127,8 @@
 						type="button"
 						class="btn btn-secondary row-btn"
 						data-download-apk
-						:disabled="actionBusy || !isLatestPublished(row)"
-						:title="
-							isLatestPublished(row)
-								? t('settings.apkActionDownload')
-								: t('settings.apkActionDownloadLatestOnly')
-						"
+						:disabled="actionBusy || isNative || !isLatestPublished(row)"
+						:title="downloadButtonTitle(row)"
 						@click="downloadRelease(row)"
 					>
 						<span class="ms" aria-hidden="true">download</span>
@@ -351,6 +347,7 @@ import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { formatDateTime, t } from "@/utils/i18n"
 import { formatByteSize, parseCleanInteger } from "@/utils/masterHelpers"
+import { isNativeAndroid } from "@/utils/native/nativeApp"
 
 const MAX_APK_BYTES = 32 * 1024 * 1024
 const MAX_VERSION_CODE = 2_147_483_647
@@ -364,6 +361,7 @@ const props = defineProps({
 const emit = defineEmits(["notice"])
 
 const releases = ref([])
+const isNative = ref(isNativeAndroid())
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref("")
@@ -416,6 +414,15 @@ function createEmptyUploadForm() {
 
 function isLatestPublished(row) {
 	return Boolean(row?.name && row.name === latestPublishedName.value)
+}
+
+function downloadButtonTitle(row) {
+	if (isNative.value) {
+		return t("settings.apkActionDownloadWebOnly")
+	}
+	return isLatestPublished(row)
+		? t("settings.apkActionDownload")
+		: t("settings.apkActionDownloadLatestOnly")
 }
 
 function truncateSha(sha) {
@@ -649,7 +656,7 @@ async function confirmDelete() {
 }
 
 async function downloadRelease(row) {
-	if (actionBusy.value || !isLatestPublished(row)) {
+	if (actionBusy.value || isNative.value || !isLatestPublished(row)) {
 		return
 	}
 	actionBusy.value = true

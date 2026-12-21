@@ -18,7 +18,7 @@ const MAX_OTA_ZIP_BYTES = 16 * 1024 * 1024
 function readApkVersionName() {
 	try {
 		const content = fs.readFileSync(gradleFile, "utf8")
-		const match = content.match(/versionName\s+['"]([^'"]+)['"]/)
+		const match = content.match(/^\s*versionName\s+['"]([^'"]+)['"]/m)
 		if (match?.[1]?.trim()) {
 			return match[1].trim()
 		}
@@ -58,6 +58,8 @@ files.sort(key=lambda item: item[0])
 with zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
     for rel, full in files:
         info = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
+        info.create_system = 0
+        info.external_attr = 0o644 << 16
         info.compress_type = zipfile.ZIP_DEFLATED
         with open(full, "rb") as fh:
             zf.writestr(info, fh.read())

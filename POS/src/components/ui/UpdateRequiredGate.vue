@@ -113,13 +113,20 @@ let isMounted = true
 watch(
 	() => props.initialRelease,
 	(next) => {
-		if (!offer.value && next) {
-			offer.value = normalizeRelease(next)
+		const nextOffer = normalizeRelease(next)
+		if (
+			nextOffer &&
+			(!offer.value || nextOffer.versionCode > offer.value.versionCode)
+		) {
+			offer.value = nextOffer
 		}
 	},
 )
 
 const installedSummary = computed(() => {
+	if (!Number.isFinite(props.installedVersionCode) || props.installedVersionCode < 1) {
+		return "—"
+	}
 	const codeLabel = t("nativeUpdate.gateCodeLabel", {
 		code: props.installedVersionCode,
 	})

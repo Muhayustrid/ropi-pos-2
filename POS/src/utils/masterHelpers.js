@@ -32,10 +32,11 @@ export function parseCleanInteger(
 	value,
 	{ defaultValue = 0, min = null } = {},
 ) {
-	if (value === "" || value === null || value === undefined) {
+	const normalized = typeof value === "string" ? value.trim() : value
+	if (normalized === "" || normalized === null || normalized === undefined) {
 		return defaultValue
 	}
-	const numeric = Number(value)
+	const numeric = Number(normalized)
 	if (!Number.isInteger(numeric)) {
 		return null
 	}

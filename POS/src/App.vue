@@ -146,7 +146,7 @@ async function refreshNativeApkStatus() {
 watch(
 	[routerReady, () => auth.initialized, () => auth.contextError],
 	([ready, initialized, contextError]) => {
-		setBootReadyDataset(ready && (initialized || Boolean(contextError)))
+		setBootReadyDataset(ready && initialized && !contextError)
 	},
 	{ immediate: true },
 )

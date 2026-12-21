@@ -81,14 +81,14 @@ function seedAdminAuth(overrides = {}) {
 			app_logo: null,
 			...overrides.branding,
 		},
+		...(overrides.minSupportedApk !== undefined
+			? { settings: { min_supported_apk_version_code: overrides.minSupportedApk } }
+			: {}),
 		outlets: [{ name: "OUT-JKT", outlet_name: "Outlet Jakarta" }],
 		active_outlet: { name: "OUT-JKT", outlet_name: "Outlet Jakarta" },
 		active_shift: null,
 		csrf_token: "csrf-test-token",
 	})
-	if (overrides.minSupportedApk !== undefined) {
-		auth.settings.min_supported_apk_version_code = overrides.minSupportedApk
-	}
 	return auth
 }
 
@@ -561,6 +561,72 @@ describe("UpdateRequiredGate.vue and App.vue native integration", () => {
 		wrapper.unmount()
 		expect(window.__pos2Back).toBeUndefined()
 	})
+
+	test("auth.loadBranding preserves min_supported_apk_version_code and App keeps pos2Ready=loading on contextError", async () => {
+		const router = await makeTestRouter("/settings")
+		const auth = seedAdminAuth({ minSupportedApk: 5 })
+		expect(auth.settings.min_supported_apk_version_code).toBe(5)
+
+		fetchMock.mockImplementation(async (url) => {
+			if (parseMethodFromUrl(url) === "ropi_pos_2.api.auth.get_branding") {
+				return jsonResponse({ message: { app_name: "ROPI Baru", app_logo: null } })
+			}
+			throw new Error("Offline")
+		})
+		await auth.loadBranding()
+		expect(auth.settings.app_name).toBe("ROPI Baru")
+		expect(auth.settings.min_supported_apk_version_code).toBe(5)
+
+		window.Capacitor = {
+			getPlatform: () => "android",
+			isNativePlatform: () => true,
+			Plugins: {
+				ApkUpdater: {
+					getInfo: vi.fn(async () => ({ versionName: "1.0.0", versionCode: 2, canInstall: true })),
+					check: vi.fn(),
+					downloadAndInstall: vi.fn(),
+					openInstallPermissionSettings: vi.fn(),
+				},
+			},
+		}
+
+		// Offline fallback: check_apk_update rejects, yet settings.min_supported_apk_version_code still blocks.
+		const wrapper = mount(App, {
+			global: {
+				plugins: [router],
+				stubs: { AppShell: { template: "<div data-app-shell><slot /></div>" } },
+			},
+		})
+		await flushPromises()
+		expect(wrapper.find("[data-update-required-gate]").exists()).toBe(true)
+
+		// contextError keeps data-pos2-ready at "loading" so OTA watchdog rolls back broken pending bundles.
+		auth.contextError = "Server tidak dapat dihubungi."
+		await flushPromises()
+		expect(document.documentElement.dataset.pos2Ready).toBe("loading")
+
+		auth.clearSession()
+		expect(auth.settings.min_supported_apk_version_code).toBe(1)
+		wrapper.unmount()
+	})
+
+	test("UpdateRequiredGate renders dash when installedVersionCode < 1 and accepts newer initialRelease", async () => {
+		const wrapper = mount(UpdateRequiredGate, {
+			props: {
+				installedVersionCode: 0,
+				installedVersionName: "1.0.0",
+				minSupportedVersionCode: 3,
+				initialRelease: { version_name: "1.3.0", version_code: 3, size_bytes: 1024 },
+			},
+		})
+		expect(wrapper.find(".version-pill-value").text()).toBe("—")
+		expect(wrapper.find("[data-update-gate-offer]").text()).toContain("v1.3.0 (3)")
+
+		await wrapper.setProps({
+			initialRelease: { version_name: "1.4.0", version_code: 4, size_bytes: 2048 },
+		})
+		expect(wrapper.find("[data-update-gate-offer]").text()).toContain("v1.4.0 (4)")
+	})
 })
 
 describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native update panel", () => {
@@ -917,5 +983,56 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
 		expect(resetToBuiltIn).toHaveBeenCalledTimes(1)
+	})
+
+	test("disables Unduh APK on native Android WebView with web-only tooltip", async () => {
+		seedAdminAuth()
+		window.Capacitor = {
+			getPlatform: () => "android",
+			isNativePlatform: () => true,
+			Plugins: {},
+		}
+		fetchMock.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.admin.get_site_settings") {
+				return jsonResponse({
+					message: {
+						app_name: "ROPI POS 2",
+						app_logo: "",
+						default_receipt_footer: "",
+						min_supported_apk_version_code: 1,
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.updates.list_apk_releases") {
+				return jsonResponse({
+					message: [
+						{
+							name: "REL-5",
+							version_name: "1.5.0",
+							version_code: 5,
+							size_bytes: 1024,
+							sha256: "d".repeat(64),
+							min_ota_compatible: 1,
+							release_notes: "",
+							is_published: 1,
+							published_at: "2026-12-21 12:00:00",
+						},
+					],
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(SettingsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		await wrapper.find('[data-tab="apk"]').trigger("click")
+		await flushPromises()
+
+		const dlBtn = wrapper.find("[data-download-apk]")
+		expect(dlBtn.attributes("disabled")).toBeDefined()
+		expect(dlBtn.attributes("title")).toMatch(/browser web/i)
 	})
 })

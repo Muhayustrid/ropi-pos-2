@@ -5,7 +5,13 @@ import { callMethod } from "@/api/client"
 const DEFAULT_BRANDING = Object.freeze({
 	app_name: "ROPI POS 2",
 	app_logo: null,
+	min_supported_apk_version_code: 1,
 })
+
+function parsePositiveInt(value, fallback = 1) {
+	const numeric = Number(value)
+	return Number.isInteger(numeric) && numeric >= 1 ? numeric : fallback
+}
 
 function isAuthenticationError(error) {
 	return error?.status === 401 || error?.exc_type === "AuthenticationError"
@@ -45,10 +51,20 @@ export const useAuthStore = defineStore("auth", () => {
 		outlets.value = Array.isArray(payload?.outlets) ? payload.outlets : []
 		activeOutlet.value = payload?.active_outlet ?? null
 		activeShift.value = payload?.active_shift ?? null
-		if (payload?.branding) {
+		if (payload?.branding || payload?.settings) {
+			const current = settings.value || DEFAULT_BRANDING
+			const nextMin =
+				payload?.settings && Object.hasOwn(payload.settings, "min_supported_apk_version_code")
+					? parsePositiveInt(payload.settings.min_supported_apk_version_code, 1)
+					: parsePositiveInt(current.min_supported_apk_version_code, 1)
 			settings.value = {
-				app_name: payload.branding.app_name || DEFAULT_BRANDING.app_name,
-				app_logo: payload.branding.app_logo ?? null,
+				app_name: payload?.branding
+					? payload.branding.app_name || DEFAULT_BRANDING.app_name
+					: current.app_name || DEFAULT_BRANDING.app_name,
+				app_logo: payload?.branding
+					? (payload.branding.app_logo ?? null)
+					: (current.app_logo ?? null),
+				min_supported_apk_version_code: nextMin,
 			}
 		}
 		if (typeof payload?.csrf_token === "string") {
@@ -65,6 +81,10 @@ export const useAuthStore = defineStore("auth", () => {
 		activeOutlet.value = null
 		activeShift.value = null
 		contextError.value = null
+		settings.value = {
+			...settings.value,
+			min_supported_apk_version_code: 1,
+		}
 		syncCsrfToken("")
 		initialized.value = true
 	}
@@ -74,6 +94,10 @@ export const useAuthStore = defineStore("auth", () => {
 		settings.value = {
 			app_name: branding?.app_name || DEFAULT_BRANDING.app_name,
 			app_logo: branding?.app_logo ?? null,
+			min_supported_apk_version_code: parsePositiveInt(
+				settings.value?.min_supported_apk_version_code,
+				1,
+			),
 		}
 		return settings.value
 	}

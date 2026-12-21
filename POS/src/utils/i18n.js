@@ -791,6 +791,7 @@ const MESSAGES = {
 	"settings.apkActionPublish": "Publikasikan",
 	"settings.apkActionDownload": "Unduh APK",
 	"settings.apkActionDownloadLatestOnly": "Hanya rilis dipublikasikan terbaru yang dapat diunduh melalui endpoint pembaruan.",
+	"settings.apkActionDownloadWebOnly": "Unduh berkas APK tersedia melalui browser web.",
 	"settings.apkActionDelete": "Hapus",
 	"settings.apkFileLabel": "File APK (.apk, maks. 32 MB)",
 	"settings.apkFileRequired": "Pilih file APK yang akan diunggah.",

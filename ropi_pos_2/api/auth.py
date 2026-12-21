@@ -1,5 +1,6 @@
 import frappe
 from frappe.auth import LoginManager, should_run_2fa
+from frappe.utils import cint
 
 from ropi_pos_2.desk_guard import resolve_login_redirect
 from ropi_pos_2.security import (
@@ -147,6 +148,9 @@ def get_context(outlet: str | None = None) -> dict:
 	return {
 		"user": _build_user_payload(user, access),
 		"branding": get_branding(),
+		"settings": {
+			"min_supported_apk_version_code": _get_min_supported_apk_version_code(),
+		},
 		"outlets": outlets,
 		"active_outlet": active_outlet,
 		"active_shift": active_shift,
@@ -166,6 +170,11 @@ def switch_outlet(outlet: str) -> dict:
 
 	frappe.defaults.set_user_default(ACTIVE_OUTLET_DEFAULT_KEY, cleaned, user=user)
 	return get_context(outlet=cleaned)
+
+
+def _get_min_supported_apk_version_code() -> int:
+	raw_min = frappe.db.get_single_value("POS 2 Settings", "min_supported_apk_version_code")
+	return max(1, cint(raw_min or 1))
 
 
 def _get_login_manager() -> LoginManager:

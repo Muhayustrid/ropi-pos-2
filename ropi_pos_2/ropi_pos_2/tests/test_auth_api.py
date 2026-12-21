@@ -126,6 +126,11 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 		self.assertEqual([o["name"] for o in cashier_ctx["outlets"]], [self.outlet_a.name])
 		self.assertEqual(cashier_ctx["active_shift"]["name"], self.shift_a.name)
 		self.assertTrue(isinstance(cashier_ctx.get("csrf_token"), str) and cashier_ctx["csrf_token"])
+		self.assertGreaterEqual(cashier_ctx["settings"]["min_supported_apk_version_code"], 1)
+		self.assertNotIn("min_supported_apk_version_code", auth.get_branding())
+		frappe.db.set_single_value("POS 2 Settings", "min_supported_apk_version_code", 7)
+		self.assertEqual(auth.get_context()["settings"]["min_supported_apk_version_code"], 7)
+		frappe.db.set_single_value("POS 2 Settings", "min_supported_apk_version_code", 1)
 		for field in PERMLEVEL1_OUTLET_FIELDS:
 			self.assertNotIn(field, cashier_ctx["active_outlet"])
 

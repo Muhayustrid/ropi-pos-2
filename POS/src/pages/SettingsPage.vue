@@ -621,10 +621,11 @@ function clearNotice() {
 }
 
 function parseOptionalUsbField(raw) {
-	if (raw === "" || raw === null || raw === undefined) {
+	const normalized = typeof raw === "string" ? raw.trim() : raw
+	if (normalized === "" || normalized === null || normalized === undefined) {
 		return { ok: true, value: null }
 	}
-	const parsed = parseCleanInteger(raw, { defaultValue: null, min: 0 })
+	const parsed = parseCleanInteger(normalized, { defaultValue: null, min: 0 })
 	return parsed === null ? { ok: false, value: null } : { ok: true, value: parsed }
 }
 
@@ -678,8 +679,14 @@ async function scanBluetoothPrinters() {
 	try {
 		if (typeof plugin.hasPermission === "function") {
 			let perm = await plugin.hasPermission()
+			if (!isMounted) {
+				return
+			}
 			if (!perm?.granted && typeof plugin.requestPermission === "function") {
 				perm = await plugin.requestPermission()
+				if (!isMounted) {
+					return
+				}
 			}
 			if (perm?.ok === false || perm?.granted === false) {
 				setNotice("error", perm?.error?.message || t("settings.deviceBtScanFailed"))
