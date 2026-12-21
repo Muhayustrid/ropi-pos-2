@@ -1,6 +1,3 @@
-import math
-import re
-
 import frappe
 from frappe.query_builder import Order
 from frappe.utils import cint, flt, now_datetime
@@ -10,7 +7,10 @@ from ropi_pos_2.api.common import (
 	delete_or_archive,
 	optional_str,
 	parse_dict_arg,
+	parse_flag,
+	parse_float,
 	parse_list_arg,
+	parse_optional_int,
 	reattach_outlet_file,
 	require_str,
 	save_private_outlet_file,
@@ -790,50 +790,7 @@ def _escape_like(value: str) -> str:
 	return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-_FINITE_FLOAT_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
-_INT_RE = re.compile(r"[+-]?\d+")
-
-
-def _parse_float(value, field_label: str) -> float:
-	if isinstance(value, bool):
-		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
-	if isinstance(value, (int, float)):
-		parsed = float(value)
-	elif isinstance(value, str):
-		cleaned = value.strip()
-		if not _FINITE_FLOAT_RE.fullmatch(cleaned):
-			frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
-		parsed = float(cleaned)
-	else:
-		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
-	if not math.isfinite(parsed):
-		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
-	return parsed
-
-
-def _parse_optional_int(value, field_label: str, *, default: int) -> int:
-	if value is None or (isinstance(value, str) and not value.strip()):
-		return default
-	if isinstance(value, bool):
-		frappe.throw(f"{field_label} harus berupa bilangan bulat yang valid.", frappe.ValidationError)
-	if isinstance(value, int):
-		return value
-	if isinstance(value, str):
-		cleaned = value.strip()
-		if _INT_RE.fullmatch(cleaned):
-			return int(cleaned)
-	frappe.throw(f"{field_label} harus berupa bilangan bulat yang valid.", frappe.ValidationError)
-
-
-def _parse_flag(value, field_label: str) -> int:
-	if isinstance(value, bool):
-		return 1 if value else 0
-	if isinstance(value, int) and value in (0, 1):
-		return value
-	if isinstance(value, str):
-		cleaned = value.strip().lower()
-		if cleaned in ("1", "true"):
-			return 1
-		if cleaned in ("0", "false"):
-			return 0
-	frappe.throw(f"{field_label} harus berupa nilai boolean yang valid.", frappe.ValidationError)
+# Keep Phase 2 internal aliases so existing imports across api modules stay intact.
+_parse_float = parse_float
+_parse_optional_int = parse_optional_int
+_parse_flag = parse_flag

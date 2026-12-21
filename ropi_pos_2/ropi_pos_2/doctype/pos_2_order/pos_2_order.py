@@ -1,5 +1,6 @@
 import frappe
 from frappe.model.document import Document
+from frappe.utils import cint, now_datetime
 
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method import (
 	VALID_PAYMENT_CATEGORIES,
@@ -33,6 +34,8 @@ class POS2Order(Document):
 		self.return_reason = (self.return_reason or "").strip()
 		self.status = self.status or "Paid"
 		self.discount_source = self.discount_source or "None"
+		if not self.order_datetime:
+			self.order_datetime = now_datetime()
 
 		if self.status not in VALID_ORDER_STATUSES:
 			frappe.throw(
@@ -80,9 +83,16 @@ class POS2Order(Document):
 		)
 
 	def _validate_void_and_return_reasons(self):
+		if self.return_against and self.name and self.return_against == self.name:
+			frappe.throw("Order tidak boleh diretur terhadap dirinya sendiri.", frappe.ValidationError)
+		is_return = bool(cint(self.is_return))
+		if is_return and self.status != "Returned":
+			frappe.throw("Order retur wajib berstatus 'Returned'.", frappe.ValidationError)
+		if not is_return and self.status == "Returned":
+			frappe.throw("Order berstatus 'Returned' wajib ditandai sebagai retur.", frappe.ValidationError)
 		if self.status == "Voided" and not self.void_reason:
 			frappe.throw("Alasan void wajib diisi.", frappe.ValidationError)
-		if self.is_return:
+		if is_return:
 			if not self.return_against:
 				frappe.throw("Order asal retur wajib diisi.", frappe.ValidationError)
 			if not self.return_reason:

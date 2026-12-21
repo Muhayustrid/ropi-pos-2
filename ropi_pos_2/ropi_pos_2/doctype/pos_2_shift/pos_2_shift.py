@@ -26,6 +26,11 @@ class POS2Shift(Document):
 			)
 		if not self.opened_at:
 			self.opened_at = now_datetime()
+		if self.status == "Closed":
+			if not self.closed_by:
+				self.closed_by = frappe.session.user
+			if not self.closed_at:
+				self.closed_at = now_datetime()
 
 		validate_non_negative(self.opening_cash, "Modal awal")
 		self._validate_single_open_shift()

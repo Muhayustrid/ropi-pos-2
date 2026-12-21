@@ -1,6 +1,8 @@
 import json
+import math
 import re
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -319,6 +321,69 @@ def enforce_pos2_private_file(doc, method=None) -> None:
 
 	shutil.move(public_path, private_path)
 	doc.file_url = f"/private/files/{public_name}"
+
+
+_FINITE_FLOAT_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_INT_RE = re.compile(r"[+-]?\d+")
+
+
+@contextmanager
+def pos2_api_context():
+	had_flag = "in_pos2_api" in frappe.flags
+	previous = frappe.flags.get("in_pos2_api")
+	frappe.flags.in_pos2_api = True
+	try:
+		yield
+	finally:
+		if had_flag:
+			frappe.flags.in_pos2_api = previous
+		else:
+			frappe.flags.pop("in_pos2_api", None)
+
+
+def parse_float(value, field_label: str) -> float:
+	if isinstance(value, bool):
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	if isinstance(value, (int, float)):
+		parsed = float(value)
+	elif isinstance(value, str):
+		cleaned = value.strip()
+		if not _FINITE_FLOAT_RE.fullmatch(cleaned):
+			frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+		parsed = float(cleaned)
+	else:
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	if not math.isfinite(parsed):
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	return parsed
+
+
+def parse_optional_int(value, field_label: str, *, default: int = 0) -> int:
+	if value is None or (isinstance(value, str) and not value.strip()):
+		return default
+	if isinstance(value, bool):
+		frappe.throw(f"{field_label} harus berupa bilangan bulat yang valid.", frappe.ValidationError)
+	if isinstance(value, int):
+		return value
+	if isinstance(value, str):
+		cleaned = value.strip()
+		if _INT_RE.fullmatch(cleaned):
+			return int(cleaned)
+	frappe.throw(f"{field_label} harus berupa bilangan bulat yang valid.", frappe.ValidationError)
+
+
+def parse_flag(value, field_label: str) -> int:
+	if isinstance(value, bool):
+		return 1 if value else 0
+	if isinstance(value, int) and value in (0, 1):
+		return value
+	if isinstance(value, str):
+		cleaned = value.strip().lower()
+		if cleaned in ("1", "true"):
+			return 1
+		if cleaned in ("0", "false"):
+			return 0
+	frappe.throw(f"{field_label} harus berupa nilai boolean yang valid.", frappe.ValidationError)
 
 
 def _parse_json_arg(value, label: str):
