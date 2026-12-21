@@ -187,7 +187,7 @@
 					<StatCard
 						data-stat-expenses
 						icon="local_offer"
-						:tone="includeExpenses ? 'danger' : 'gray'"
+						:tone="reportIncludesExpenses ? 'danger' : 'gray'"
 						:label="t('reports.statExpenses')"
 						:value="formatRupiah(pnl.applied_expenses)"
 						:sub="expensesSubtext"
@@ -213,14 +213,14 @@
 				<div class="panel-card chart-card">
 					<div class="section-header">
 						<h2 class="section-title">
-							{{ includeExpenses ? t("reports.chartTitle") : t("reports.chartTitleNoExpenses") }}
+							{{ reportIncludesExpenses ? t("reports.chartTitle") : t("reports.chartTitleNoExpenses") }}
 						</h2>
 						<div class="chart-legend" aria-hidden="true">
 							<span class="legend-item">
 								<span class="legend-swatch swatch-sales" />
 								<span>{{ t("reports.chartLegendSales") }}</span>
 							</span>
-							<span v-if="includeExpenses" class="legend-item">
+							<span v-if="reportIncludesExpenses" class="legend-item">
 								<span class="legend-swatch swatch-expenses" />
 								<span>{{ t("reports.chartLegendExpenses") }}</span>
 							</span>
@@ -245,6 +245,7 @@
 						<svg
 							class="daily-chart-svg"
 							:viewBox="`0 0 ${chart.width} ${chart.height}`"
+							:style="chart.width > 760 ? { minWidth: `${chart.width}px` } : undefined"
 							role="img"
 							:aria-label="chart.summaryText"
 							preserveAspectRatio="xMidYMid meet"
@@ -485,7 +486,7 @@
 					<div class="panel-card table-card">
 						<div class="card-head">
 							<h2 class="section-title">{{ t("reports.expenseBreakdownHeading") }}</h2>
-							<p v-if="!includeExpenses" class="section-note">
+							<p v-if="!reportIncludesExpenses" class="section-note">
 								{{ t("reports.expenseExcludedNote") }}
 							</p>
 						</div>
@@ -590,7 +591,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, useId, watch } from "vue"
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue"
 import { callMethod, downloadMethodFile } from "@/api/client"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
@@ -636,6 +637,7 @@ const notice = reactive({ type: "info", message: "" })
 let loadSeq = 0
 let exportSeq = 0
 let thermalSeq = 0
+let alive = true
 
 const presetOptions = computed(() => [
 	{ key: "today", label: t("reports.presetToday") },
@@ -645,6 +647,7 @@ const presetOptions = computed(() => [
 	{ key: "custom", label: t("reports.presetCustom") },
 ])
 
+const reportIncludesExpenses = computed(() => Boolean(Number(report.value?.include_expenses)))
 const pnl = computed(() => ({ ...emptyPnl(), ...(report.value?.pnl || {}) }))
 const cashflow = computed(() => ({ ...emptyCashflow(), ...(report.value?.cashflow || {}) }))
 
@@ -663,14 +666,14 @@ const ordersSubtext = computed(() => {
 })
 
 const expensesSubtext = computed(() =>
-	includeExpenses.value
+	reportIncludesExpenses.value
 		? t("reports.statExpensesIncludedSub")
 		: t("reports.statExpensesExcludedSub", { amount: formatRupiah(pnl.value.total_expenses) }),
 )
 
 const chart = computed(() =>
 	buildDailyChartGeometry(report.value?.daily_series || [], {
-		includeExpenses: includeExpenses.value,
+		includeExpenses: reportIncludesExpenses.value,
 	}),
 )
 
@@ -837,9 +840,14 @@ const pnlRows = computed(() => {
 			key: "total_hpp",
 			label: t("reports.metricTotalHpp"),
 			note: "",
-			display: formatNegativeOrZero(data.total_hpp),
+			display: formatHppDeduction(data.total_hpp),
 			highlight: false,
-			toneClass: toFiniteNumber(data.total_hpp) > 0 ? "amount-negative" : "",
+			toneClass:
+				toFiniteNumber(data.total_hpp) > 0
+					? "amount-negative"
+					: toFiniteNumber(data.total_hpp) < 0
+						? "amount-positive"
+						: "",
 		},
 		{
 			key: "gross_profit",
@@ -991,6 +999,11 @@ function formatNegativeOrZero(value) {
 	return numeric > 0 ? formatRupiah(-numeric) : formatRupiah(0)
 }
 
+function formatHppDeduction(value) {
+	const numeric = toFiniteNumber(value, 0)
+	return numeric === 0 ? formatRupiah(0) : formatSignedRupiah(-numeric)
+}
+
 function setNotice(type, message) {
 	notice.type = type
 	notice.message = message
@@ -1020,7 +1033,7 @@ function onDateInput() {
 }
 
 function applyDateRange() {
-	if (isValidIsoDate(dateTo.value)) {
+	if (!validateRequiredDateRange(dateFrom.value, dateTo.value)) {
 		thermalDate.value = dateTo.value
 	}
 	loadReport()
@@ -1073,17 +1086,17 @@ async function loadReport() {
 			date_to: dateTo.value,
 			include_expenses: includeExpenses.value ? 1 : 0,
 		})
-		if (seq !== loadSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== loadSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		report.value = payload && typeof payload === "object" ? { ...emptyReport(), ...payload } : emptyReport()
 	} catch (error) {
-		if (seq !== loadSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== loadSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		setNotice("error", error?.message || t("reports.salesLoadFailed"))
 	} finally {
-		if (seq === loadSeq) {
+		if (alive && seq === loadSeq) {
 			loading.value = false
 		}
 	}
@@ -1101,6 +1114,9 @@ async function handleExportXlsx() {
 	}
 	const seq = ++exportSeq
 	exportingXlsx.value = true
+	if (notice.type === "error") {
+		clearNotice()
+	}
 	try {
 		const safeOutlet = safeFilenameSegment(outlet)
 		await downloadMethodFile(
@@ -1114,12 +1130,12 @@ async function handleExportXlsx() {
 			`laporan-${safeOutlet}-${dateFrom.value}-${dateTo.value}.xlsx`,
 		)
 	} catch (error) {
-		if (seq !== exportSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== exportSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		setNotice("error", error?.message || t("reports.exportXlsxFailed"))
 	} finally {
-		if (seq === exportSeq) {
+		if (alive && seq === exportSeq) {
 			exportingXlsx.value = false
 		}
 	}
@@ -1137,6 +1153,9 @@ async function handleExportCsv() {
 	}
 	const seq = ++exportSeq
 	exportingCsv.value = true
+	if (notice.type === "error") {
+		clearNotice()
+	}
 	try {
 		const safeOutlet = safeFilenameSegment(outlet)
 		await downloadMethodFile(
@@ -1150,12 +1169,12 @@ async function handleExportCsv() {
 			`laporan-penjualan-${safeOutlet}-${dateFrom.value}-${dateTo.value}.csv`,
 		)
 	} catch (error) {
-		if (seq !== exportSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== exportSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		setNotice("error", error?.message || t("reports.exportCsvFailed"))
 	} finally {
-		if (seq === exportSeq) {
+		if (alive && seq === exportSeq) {
 			exportingCsv.value = false
 		}
 	}
@@ -1177,21 +1196,21 @@ async function handlePrintThermal() {
 			outlet,
 			date: thermalDate.value,
 		})
-		if (seq !== thermalSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== thermalSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		await printDailyThermalSummary(summary, auth.activeOutlet)
-		if (seq !== thermalSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== thermalSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		setNotice("success", t("reports.thermalSuccess", { date: thermalDate.value }))
 	} catch (error) {
-		if (seq !== thermalSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== thermalSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		setNotice("error", t("reports.thermalFailed", { reason: error?.message || "-" }))
 	} finally {
-		if (seq === thermalSeq) {
+		if (alive && seq === thermalSeq) {
 			thermalPrinting.value = false
 		}
 	}
@@ -1223,6 +1242,13 @@ watch(
 	},
 	{ immediate: true },
 )
+
+onBeforeUnmount(() => {
+	alive = false
+	loadSeq += 1
+	exportSeq += 1
+	thermalSeq += 1
+})
 </script>
 
 <style scoped>
@@ -1537,14 +1563,80 @@ watch(
 	.panel-card {
 		border: 1px solid #cbd5e1;
 		border-radius: 6px;
-		break-inside: avoid;
+	}
+	.table-card {
+		overflow: visible;
+		break-inside: auto;
 	}
 	.stats-grid {
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: 8px;
+		break-inside: avoid;
+	}
+	.chart-card {
+		break-inside: avoid;
 	}
 	.daily-chart-svg {
-		min-width: 0;
+		min-width: 0 !important;
+		width: 100% !important;
+	}
+	:deep(.pn-mobile-sort) {
+		display: none !important;
+	}
+	:deep(.pn-table-cards) {
+		overflow: visible !important;
+		padding: 0 !important;
+		background: transparent !important;
+	}
+	:deep(.pn-table-cards table) {
+		display: table !important;
+		width: 100% !important;
+		min-width: 0 !important;
+	}
+	:deep(.pn-table-cards thead) {
+		display: table-header-group !important;
+	}
+	:deep(.pn-table-cards tbody) {
+		display: table-row-group !important;
+		width: auto !important;
+		min-width: 0 !important;
+	}
+	:deep(.pn-table-cards tr) {
+		display: table-row !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		border: 0 !important;
+		border-radius: 0 !important;
+		background: transparent !important;
+		break-inside: avoid;
+	}
+	:deep(.pn-table-cards td),
+	:deep(.pn-table-cards td:first-child:not(.col-index)),
+	:deep(.pn-table-cards td.col-index + td) {
+		display: table-cell !important;
+		width: auto !important;
+		margin: 0 !important;
+		padding: 6px 8px !important;
+		border: 0 !important;
+		border-bottom: 1px solid #e2e8f0 !important;
+		font-size: inherit !important;
+		font-weight: inherit !important;
+		text-align: left;
+	}
+	:deep(.pn-table-cards td.text-right) {
+		text-align: right !important;
+	}
+	:deep(.pn-table-cards td::before),
+	:deep(.pn-table-cards td:first-child:not(.col-index)::before),
+	:deep(.pn-table-cards td.col-index + td::before) {
+		display: none !important;
+		content: none !important;
+	}
+	:deep(.pn-table-cards td:empty) {
+		display: table-cell !important;
+	}
+	:deep(.data-table tr) {
+		break-inside: avoid;
 	}
 }
 </style>

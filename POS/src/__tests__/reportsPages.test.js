@@ -351,6 +351,7 @@ describe("reportHelpers", () => {
 	test("formatMarginPct and formatCompactAxisAmount handle edge values safely", () => {
 		expect(formatMarginPct(53.49)).toBe("53,49%")
 		expect(formatMarginPct(-0)).toBe("0%")
+		expect(formatMarginPct(-0.0001)).toBe("0%")
 		expect(formatMarginPct(NaN)).toBe("0%")
 		expect(formatCompactAxisAmount(0)).toBe("Rp 0")
 		expect(formatCompactAxisAmount(250000)).toBe("250 rb")
@@ -394,6 +395,25 @@ describe("reportHelpers", () => {
 			{ includeExpenses: false },
 		)
 		expect(noExpenses.bars[0].expenseRect).toBeNull()
+
+		const longSeries = Array.from({ length: 260 }, (_, idx) => ({
+			date: `2026-01-${String((idx % 28) + 1).padStart(2, "0")}`,
+			net_sales_excl_tax: 100000 + idx * 100,
+			expenses: 20000,
+			net_profit: 40000,
+			order_count: 1,
+		}))
+		const wide = buildDailyChartGeometry(longSeries, { includeExpenses: true })
+		expect(wide.width).toBeGreaterThan(760)
+		for (let i = 0; i < wide.bars.length; i += 1) {
+			const bar = wide.bars[i]
+			expect(Number((bar.salesRect.x + bar.salesRect.width).toFixed(2))).toBeLessThanOrEqual(bar.expenseRect.x)
+			expect(Number((bar.expenseRect.x + bar.expenseRect.width).toFixed(2))).toBeLessThanOrEqual(bar.profitRect.x)
+			if (i > 0) {
+				const prev = wide.bars[i - 1]
+				expect(Number((prev.profitRect.x + prev.profitRect.width).toFixed(2))).toBeLessThanOrEqual(bar.salesRect.x)
+			}
+		}
 	})
 
 	test("stockReportStatusMeta maps tracked/out/low/safe accurately", () => {
@@ -579,6 +599,64 @@ describe("ReportsSalesPage", () => {
 		expect(wrapper.find("[data-daily-chart]").exists()).toBe(false)
 		expect(wrapper.text()).toContain("Belum ada pergerakan harian")
 	})
+
+	test("keeps UI synced to loaded report.include_expenses when toggle request fails, formats negative HPP reversal, and guards invalid thermalDate sync", async () => {
+		seedAuth("POS 2 Manager")
+		const initialThermal = "2026-12-21"
+		let calls = 0
+		callMethod.mockImplementation(async () => {
+			calls += 1
+			if (calls === 1) {
+				return makeSalesReport({
+					date_to: initialThermal,
+					include_expenses: 1,
+					pnl: { ...makeSalesReport().pnl, total_hpp: -25000, gross_profit: 455000 },
+				})
+			}
+			throw new Error("Koneksi terputus.")
+		})
+
+		const wrapper = mount(ReportsSalesPage)
+		await flushPromises()
+		expect(wrapper.text()).toContain("+Rp 25.000")
+		expect(wrapper.find("[data-stat-expenses]").text()).toContain("Mengurangi laba bersih")
+		expect(wrapper.find(".swatch-expenses").exists()).toBe(true)
+
+		await wrapper.find("[data-include-expenses]").setValue(false)
+		await flushPromises()
+		expect(wrapper.text()).toContain("Koneksi terputus.")
+		expect(wrapper.find("[data-stat-expenses]").text()).toContain("Mengurangi laba bersih")
+		expect(wrapper.find("[data-stat-expenses]").text()).not.toContain("Dikecualikan")
+		expect(wrapper.find(".swatch-expenses").exists()).toBe(true)
+
+		const prevThermal = wrapper.find("[data-thermal-date]").element.value
+		await wrapper.find("[data-date-from]").setValue("2026-12-30")
+		await wrapper.find("[data-date-to]").setValue("2026-12-10")
+		await wrapper.find("form.date-range-form").trigger("submit")
+		await flushPromises()
+		expect(wrapper.find("[data-thermal-date]").element.value).toBe(prevThermal)
+	})
+
+	test("does not invoke printDailyThermalSummary after unmount", async () => {
+		seedAuth("POS 2 Manager")
+		const thermalReq = deferred()
+		callMethod.mockImplementation((method) => {
+			if (method === "ropi_pos_2.api.reports.get_daily_thermal_summary") {
+				return thermalReq.promise
+			}
+			return Promise.resolve(makeSalesReport())
+		})
+
+		const wrapper = mount(ReportsSalesPage)
+		await flushPromises()
+
+		await wrapper.find("[data-print-thermal]").trigger("click")
+		wrapper.unmount()
+		thermalReq.resolve({ outlet: "OUT-1", date: "2026-12-21" })
+		await flushPromises()
+
+		expect(printDailyThermalSummary).not.toHaveBeenCalled()
+	})
 })
 
 describe("ReportsStockPage", () => {
@@ -687,6 +765,28 @@ describe("ReportsStockPage", () => {
 		expect(lastStockCall[1].category).toBeUndefined()
 		expect(wrapper.find("[data-hpp-capped-notice]").exists()).toBe(false)
 	})
+
+	test("keeps FilterBar open and skips API call when applying an invalid date range", async () => {
+		seedAuth("POS 2 Manager")
+		callMethod.mockImplementation(async (method) => {
+			if (method === "ropi_pos_2.api.catalog.list_categories") return []
+			return makeStockReport()
+		})
+
+		const wrapper = mount(ReportsStockPage)
+		await flushPromises()
+
+		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
+		const callsBefore = callMethod.mock.calls.length
+		await wrapper.find("[data-stock-date-from]").setValue("2026-12-25")
+		await wrapper.find("[data-stock-date-to]").setValue("2026-12-01")
+		await wrapper.find("[data-pn-filter-apply]").trigger("click")
+		await flushPromises()
+
+		expect(callMethod.mock.calls.length).toBe(callsBefore)
+		expect(wrapper.find("[data-pn-filter-toggle]").attributes("aria-expanded")).toBe("true")
+		expect(wrapper.text()).toContain("lebih awal")
+	})
 })
 
 describe("ReportsOutletsPage", () => {
@@ -775,6 +875,39 @@ describe("ReportsOutletsPage", () => {
 		expect(wrapper.text()).toContain("Outlet tidak aktif.")
 		expect(router.currentRoute.value.path).toBe("/reports/outlets")
 		expect(wrapper.find('[data-switch-outlet="OUT-TRN"]').attributes("disabled")).toBeUndefined()
+	})
+
+	test("disables switch button for inactive outlets and keeps UI synced to summaryData.include_expenses on failed toggle", async () => {
+		seedAuth("POS 2 Admin", { withActiveOutlet: true })
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/reports/outlets")
+		await router.isReady()
+
+		callMethod
+			.mockResolvedValueOnce(
+				makeMultiOutletSummary({
+					include_expenses: 1,
+					outlets: [
+						{ ...makeMultiOutletSummary().outlets[0], is_active: 0 },
+						{ ...makeMultiOutletSummary().outlets[1], is_active: 1 },
+					],
+				}),
+			)
+			.mockRejectedValueOnce(new Error("Gagal memuat ulang."))
+
+		const wrapper = mount(ReportsOutletsPage, {
+			global: { plugins: [router] },
+		})
+		await flushPromises()
+
+		expect(wrapper.find('[data-switch-outlet="OUT-1"]').attributes("disabled")).toBeDefined()
+		expect(wrapper.find('[data-switch-outlet="OUT-TRN"]').attributes("disabled")).toBeUndefined()
+
+		await wrapper.find("[data-include-expenses]").setValue(false)
+		await flushPromises()
+		expect(wrapper.text()).toContain("Gagal memuat ulang.")
+		expect(wrapper.find("[data-outlets-stat-net]").text()).not.toContain("Pengeluaran dikecualikan")
+		expect(wrapper.text()).not.toContain("Aktual:")
 	})
 })
 

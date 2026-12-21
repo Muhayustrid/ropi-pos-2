@@ -75,7 +75,8 @@ export function safeFilenameSegment(value, fallback = "outlet") {
 
 export function formatMarginPct(value) {
 	const numeric = toFiniteNumber(value, 0)
-	const safe = Object.is(numeric, -0) ? 0 : numeric
+	const rounded = Number(numeric.toFixed(2))
+	const safe = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded
 	return `${safe.toLocaleString("id-ID", { maximumFractionDigits: 2 })}%`
 }
 
@@ -116,17 +117,22 @@ export function stockReportStatusMeta(row) {
  * Always returns finite numbers (never NaN) for empty, all-zero, and negative series.
  */
 export function buildDailyChartGeometry(dailySeries, options = {}) {
-	const width = finiteOr(options.width, 760)
+	const baseWidth = finiteOr(options.width, 760)
 	const height = finiteOr(options.height, 260)
 	const paddingLeft = finiteOr(options.paddingLeft, 72)
 	const paddingRight = finiteOr(options.paddingRight, 20)
 	const paddingTop = finiteOr(options.paddingTop, 20)
 	const paddingBottom = finiteOr(options.paddingBottom, 40)
 	const includeExpenses = options.includeExpenses !== false
+	const rows = Array.isArray(dailySeries) ? dailySeries.filter((item) => item && typeof item === "object") : []
+	const barSeriesCount = includeExpenses ? 3 : 2
+	const minSlotWidth = barSeriesCount * 1.5 + 2
+	const width = rows.length
+		? Math.max(baseWidth, Math.ceil(paddingLeft + paddingRight + rows.length * minSlotWidth))
+		: baseWidth
 	const plotWidth = Math.max(1, width - paddingLeft - paddingRight)
 	const plotHeight = Math.max(1, height - paddingTop - paddingBottom)
 
-	const rows = Array.isArray(dailySeries) ? dailySeries.filter((item) => item && typeof item === "object") : []
 	if (!rows.length) {
 		const zeroY = roundSvg(paddingTop + plotHeight)
 		return {
@@ -199,7 +205,6 @@ export function buildDailyChartGeometry(dailySeries, options = {}) {
 
 	const count = normalized.length
 	const slotWidth = plotWidth / Math.max(1, count)
-	const barSeriesCount = includeExpenses ? 3 : 2
 	const innerGap = slotWidth >= 14 ? 1.5 : slotWidth >= 8 ? 0.75 : 0
 	const groupWidth = Math.max(barSeriesCount, slotWidth * (count > 45 ? 0.86 : 0.72))
 	const barWidth = Math.max(1, (groupWidth - innerGap * (barSeriesCount - 1)) / barSeriesCount)

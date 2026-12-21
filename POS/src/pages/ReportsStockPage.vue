@@ -344,7 +344,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, useId, watch } from "vue"
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue"
 import { callMethod } from "@/api/client"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
@@ -373,9 +373,9 @@ const uid = useId()
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 
-const defaultRange = computePresetDates("last30")
-const dateFrom = ref(defaultRange.dateFrom)
-const dateTo = ref(defaultRange.dateTo)
+const defaultRange = ref(computePresetDates("last30"))
+const dateFrom = ref(defaultRange.value.dateFrom)
+const dateTo = ref(defaultRange.value.dateTo)
 const selectedCategory = ref("")
 const trackedOnly = ref(true)
 const filterOpen = ref(false)
@@ -392,6 +392,7 @@ const notice = reactive({ type: "info", message: "" })
 
 let loadSeq = 0
 let metaSeq = 0
+let alive = true
 
 const summary = computed(() => ({ ...emptySummary(), ...(report.value?.summary || {}) }))
 const items = computed(() => report.value?.items || [])
@@ -407,7 +408,7 @@ const activeFilterCount = computed(() => {
 	let count = 0
 	if (selectedCategory.value) count += 1
 	if (!trackedOnly.value) count += 1
-	if (dateFrom.value !== defaultRange.dateFrom || dateTo.value !== defaultRange.dateTo) {
+	if (dateFrom.value !== defaultRange.value.dateFrom || dateTo.value !== defaultRange.value.dateTo) {
 		count += 1
 	}
 	return count
@@ -512,12 +513,20 @@ function onTabKeydown(event) {
 }
 
 function applyFilters() {
+	const rangeError = validateRequiredDateRange(dateFrom.value, dateTo.value)
+	if (rangeError) {
+		loadSeq += 1
+		loading.value = false
+		setNotice("error", rangeError)
+		return
+	}
 	filterOpen.value = false
 	loadStockReport()
 }
 
 function resetFilters() {
 	const freshRange = computePresetDates("last30")
+	defaultRange.value = freshRange
 	dateFrom.value = freshRange.dateFrom
 	dateTo.value = freshRange.dateTo
 	selectedCategory.value = ""
@@ -539,12 +548,12 @@ async function loadCategories() {
 			outlet,
 			include_inactive: 1,
 		})
-		if (seq !== metaSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== metaSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		categories.value = Array.isArray(rows) ? rows : []
 	} catch (error) {
-		if (seq !== metaSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== metaSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		categories.value = []
@@ -583,17 +592,17 @@ async function loadStockReport() {
 			args.category = selectedCategory.value
 		}
 		const payload = await callMethod("ropi_pos_2.api.reports.get_stock_report", args)
-		if (seq !== loadSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== loadSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		report.value = payload && typeof payload === "object" ? { ...emptyStockReport(), ...payload } : emptyStockReport()
 	} catch (error) {
-		if (seq !== loadSeq || activeOutlet.value !== outlet) {
+		if (!alive || seq !== loadSeq || activeOutlet.value !== outlet) {
 			return
 		}
 		setNotice("error", error?.message || t("reports.stockLoadFailed"))
 	} finally {
-		if (seq === loadSeq) {
+		if (alive && seq === loadSeq) {
 			loading.value = false
 		}
 	}
@@ -619,6 +628,12 @@ watch(
 	},
 	{ immediate: true },
 )
+
+onBeforeUnmount(() => {
+	alive = false
+	loadSeq += 1
+	metaSeq += 1
+})
 </script>
 
 <style scoped>

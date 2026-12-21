@@ -128,7 +128,7 @@
 				:tone="toFiniteNumber(totals.net_profit) < 0 ? 'danger' : 'success'"
 				:label="t('reports.outletsStatNetProfit')"
 				:value="formatRupiah(totals.net_profit)"
-				:sub="includeExpenses ? t('reports.statMarginSub', { pct: formatMarginPct(totals.net_margin_pct) }) : t('reports.outletsExpensesExcludedSub')"
+				:sub="summaryIncludesExpenses ? t('reports.statMarginSub', { pct: formatMarginPct(totals.net_margin_pct) }) : t('reports.outletsExpensesExcludedSub')"
 			/>
 			<StatCard
 				data-outlets-stat-payables
@@ -192,7 +192,7 @@
 					<div class="metric-stack">
 						<span class="tabular-nums">{{ formatRupiah(row.applied_expenses) }}</span>
 						<span
-							v-if="!includeExpenses && toFiniteNumber(row.total_expenses) > 0"
+							v-if="!summaryIncludesExpenses && toFiniteNumber(row.total_expenses) > 0"
 							class="muted-sub tabular-nums"
 						>
 							{{ t("reports.outletsActualExpenseHint", { amount: formatRupiah(row.total_expenses) }) }}
@@ -221,7 +221,7 @@
 						type="button"
 						class="btn btn-secondary action-btn row-btn"
 						:data-switch-outlet="row.outlet"
-						:disabled="Boolean(switchingOutlet)"
+						:disabled="Boolean(switchingOutlet) || !Number(row.is_active)"
 						@click="handleSwitchOutlet(row)"
 					>
 						<span class="ms" aria-hidden="true">swap_horiz</span>
@@ -290,6 +290,7 @@ const presetOptions = computed(() => [
 	{ key: "custom", label: t("reports.presetCustom") },
 ])
 
+const summaryIncludesExpenses = computed(() => Boolean(Number(summaryData.value?.include_expenses)))
 const totals = computed(() => ({ ...emptyTotals(), ...(summaryData.value?.totals || {}) }))
 const outletRows = computed(() => summaryData.value?.outlets || [])
 
@@ -607,9 +608,6 @@ onBeforeUnmount(() => {
 @media (max-width: 767px) {
 	.stats-grid {
 		grid-template-columns: minmax(0, 1fr);
-	}
-	.metric-stack {
-		align-items: flex-start;
 	}
 	.action-btn,
 	.control-btn,
