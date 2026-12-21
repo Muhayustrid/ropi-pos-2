@@ -1,0 +1,953 @@
+<template>
+	<section class="master-page">
+		<PageHeader title="users.title">
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-primary action-btn"
+					data-add-user
+					@click="openCreateDialog"
+				>
+					<span class="ms" aria-hidden="true">add</span>
+					<span>{{ t("users.add") }}</span>
+				</button>
+			</template>
+		</PageHeader>
+
+		<NoticeBanner
+			v-if="notice.message"
+			:type="notice.type"
+			:inline="true"
+			:message="notice.message"
+			class="page-notice"
+			@close="clearNotice"
+		/>
+
+		<FilterBar
+			v-model:search="searchQuery"
+			v-model:open="filterOpen"
+			:placeholder="t('users.searchPlaceholder')"
+			:filter-count="activeFilterCount"
+			@apply="applyFilters"
+			@reset="resetFilters"
+		>
+			<template #filters>
+				<div class="filter-fields">
+					<div class="form-field">
+						<label for="users-filter-outlet" class="form-label">
+							{{ t("users.filterOutlet") }}
+						</label>
+						<select
+							id="users-filter-outlet"
+							v-model="filterOutlet"
+							class="form-input form-select field-control"
+							data-filter-outlet
+						>
+							<option value="">{{ t("users.allOutletsFilter") }}</option>
+							<option
+								v-for="opt in availableOutlets"
+								:key="opt.name"
+								:value="opt.name"
+							>
+								{{ formatOptionLabel(`${opt.outlet_name} (${opt.outlet_code || opt.name})`, opt.is_active ?? 1) }}
+							</option>
+						</select>
+					</div>
+					<label for="users-filter-inactive" class="checkbox-control">
+						<input
+							id="users-filter-inactive"
+							v-model="includeInactive"
+							type="checkbox"
+							data-filter-inactive
+						/>
+						<span>{{ t("common.showInactive") }}</span>
+					</label>
+				</div>
+			</template>
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-secondary btn-icon control-btn"
+					:aria-label="t('common.refresh')"
+					:disabled="loading"
+					@click="loadUsers"
+				>
+					<span class="ms" aria-hidden="true">refresh</span>
+				</button>
+			</template>
+		</FilterBar>
+
+		<div class="panel-card table-card">
+			<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+			<DataTable v-else :rows="filteredUsers" :columns="columns" row-key="user">
+				<template #cell-user="{ row }">
+					<div class="user-cell">
+						<div class="user-name-row">
+							<strong class="cell-primary">{{ row.full_name || row.user }}</strong>
+							<StatusBadge
+								v-if="row.is_self"
+								:label="t('users.selfBadge')"
+								tone="primary"
+							/>
+						</div>
+						<span class="cell-meta">{{ row.email || row.user }}</span>
+					</div>
+				</template>
+				<template #cell-role_level="{ row }">
+					<span>{{ roleLabel(row.role_level) }}</span>
+				</template>
+				<template #cell-outlets="{ row }">
+					<StatusBadge
+						v-if="row.all_outlets"
+						:label="t('users.allOutletsBadge')"
+						tone="primary"
+					/>
+					<span v-else class="cell-outlets">
+						{{ (row.outlets || []).join(", ") || "-" }}
+					</span>
+				</template>
+				<template #cell-status="{ row }">
+					<StatusBadge
+						:label="row.is_active ? t('common.active') : t('common.inactive')"
+						:tone="row.is_active ? 'success' : 'gray'"
+					/>
+				</template>
+				<template #cell-actions="{ row }">
+					<div v-if="canManageRow(row)" class="row-actions">
+						<button
+							type="button"
+							class="btn btn-secondary btn-icon row-action-btn"
+							:data-reset-user="row.user"
+							:aria-label="`${t('users.resetPasswordAction')} ${row.full_name || row.user}`"
+							@click="openResetPasswordDialog(row)"
+						>
+							<span class="ms" aria-hidden="true">key</span>
+						</button>
+						<button
+							type="button"
+							class="btn btn-secondary btn-icon row-action-btn"
+							:data-edit-user="row.user"
+							:aria-label="`${t('common.edit')} ${row.full_name || row.user}`"
+							@click="openEditDialog(row)"
+						>
+							<span class="ms" aria-hidden="true">edit</span>
+						</button>
+					</div>
+					<span v-else class="cell-meta">-</span>
+				</template>
+				<template #empty>
+					<EmptyState
+						icon="people"
+						:title="t('users.emptyTitle')"
+						:message="t('users.emptyBody')"
+					/>
+				</template>
+			</DataTable>
+		</div>
+
+		<CashierDialog
+			v-if="dialogOpen"
+			form-sheet
+			size="medium"
+			:title="isEditing ? t('users.edit') : t('users.add')"
+			:busy="saving"
+			@close="closeDialog"
+		>
+			<form
+				id="user-form"
+				data-user-form
+				class="dialog-form"
+				@submit.prevent="submitUserForm"
+			>
+				<NoticeBanner
+					v-if="formError"
+					type="error"
+					:inline="true"
+					:message="formError"
+					@close="formError = ''"
+				/>
+
+				<div class="form-grid-2">
+					<div class="form-field">
+						<label for="user-email" class="form-label">
+							{{ t("users.emailLabel") }} <span class="required">*</span>
+						</label>
+						<input
+							id="user-email"
+							v-model="form.email"
+							type="email"
+							autocomplete="off"
+							class="form-input field-control"
+							data-user-email
+							:disabled="isEditing"
+							:placeholder="t('users.emailPlaceholder')"
+						/>
+					</div>
+					<div class="form-field">
+						<label for="user-full-name" class="form-label">
+							{{ t("users.fullNameLabel") }} <span class="required">*</span>
+						</label>
+						<input
+							id="user-full-name"
+							v-model="form.full_name"
+							type="text"
+							class="form-input field-control"
+							data-user-full-name
+							:placeholder="t('users.fullNamePlaceholder')"
+						/>
+					</div>
+				</div>
+
+				<div v-if="!isEditing" class="form-field">
+					<label for="user-password" class="form-label">
+						{{ t("users.passwordLabel") }} <span class="required">*</span>
+					</label>
+					<input
+						id="user-password"
+						v-model="form.password"
+						type="password"
+						autocomplete="new-password"
+						class="form-input field-control"
+						data-user-password
+						:placeholder="t('users.passwordPlaceholder')"
+					/>
+				</div>
+
+				<div class="form-grid-2">
+					<div class="form-field">
+						<label for="user-role" class="form-label">
+							{{ t("users.roleLabel") }} <span class="required">*</span>
+						</label>
+						<select
+							id="user-role"
+							v-model="form.role_level"
+							class="form-input form-select field-control"
+							data-user-role
+							@change="handleRoleChange"
+						>
+							<option
+								v-for="role in allowedRoleOptions"
+								:key="role"
+								:value="role"
+							>
+								{{ roleLabel(role) }}
+							</option>
+						</select>
+					</div>
+					<div v-if="isEditing" class="form-field checkbox-field">
+						<label for="user-is-active" class="checkbox-control">
+							<input
+								id="user-is-active"
+								v-model="form.is_active"
+								type="checkbox"
+								data-user-is-active
+							/>
+							<span>{{ t("common.active") }}</span>
+						</label>
+					</div>
+				</div>
+
+				<div
+					v-if="isGlobalAdmin && form.role_level === ROLE_ADMIN"
+					class="form-field"
+				>
+					<label for="user-all-outlets" class="checkbox-control">
+						<input
+							id="user-all-outlets"
+							v-model="form.all_outlets"
+							type="checkbox"
+							data-user-all-outlets
+						/>
+						<span>{{ t("users.allOutletsLabel") }}</span>
+					</label>
+				</div>
+
+				<fieldset v-if="!form.all_outlets" class="outlet-fieldset">
+					<legend class="form-label">
+						{{ t("users.outletsLabel") }} <span class="required">*</span>
+					</legend>
+					<div v-if="availableOutlets.length" class="outlet-checkbox-grid">
+						<label
+							v-for="opt in availableOutlets"
+							:key="opt.name"
+							:for="`user-outlet-${opt.name}`"
+							class="checkbox-control outlet-checkbox-item"
+						>
+							<input
+								:id="`user-outlet-${opt.name}`"
+								v-model="form.outlets"
+								type="checkbox"
+								:value="opt.name"
+								:data-user-outlet="opt.name"
+							/>
+							<span>{{ formatOptionLabel(`${opt.outlet_name} (${opt.outlet_code || opt.name})`, opt.is_active ?? 1) }}</span>
+						</label>
+					</div>
+					<p v-else class="field-hint">{{ t("users.noOutletsAvailable") }}</p>
+				</fieldset>
+			</form>
+
+			<template #footer>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					data-cancel-user
+					:disabled="saving"
+					@click="closeDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="user-form"
+					class="btn btn-primary action-btn"
+					data-save-user
+					:disabled="saving"
+				>
+					{{ saving ? t("common.saving") : t("common.save") }}
+				</button>
+			</template>
+		</CashierDialog>
+
+		<CashierDialog
+			v-if="resetTarget"
+			form-sheet
+			size="compact"
+			:title="t('users.resetPasswordTitle', { name: resetTarget.full_name || resetTarget.user })"
+			:busy="resetting"
+			@close="closeResetPasswordDialog"
+		>
+			<form
+				id="reset-password-form"
+				data-reset-password-form
+				class="dialog-form"
+				@submit.prevent="submitResetPassword"
+			>
+				<NoticeBanner
+					type="info"
+					:inline="true"
+					:dismissible="false"
+					:message="t('users.resetPasswordHint')"
+				/>
+				<NoticeBanner
+					v-if="resetError"
+					type="error"
+					:inline="true"
+					:message="resetError"
+					@close="resetError = ''"
+				/>
+
+				<div class="form-field">
+					<label for="reset-new-password" class="form-label">
+						{{ t("users.newPasswordLabel") }} <span class="required">*</span>
+					</label>
+					<input
+						id="reset-new-password"
+						v-model="resetForm.new_password"
+						type="password"
+						autocomplete="new-password"
+						class="form-input field-control"
+						data-reset-password-new
+						:placeholder="t('users.passwordPlaceholder')"
+					/>
+				</div>
+
+				<div class="form-field">
+					<label for="reset-confirm-password" class="form-label">
+						{{ t("users.confirmPasswordLabel") }} <span class="required">*</span>
+					</label>
+					<input
+						id="reset-confirm-password"
+						v-model="resetForm.confirm_password"
+						type="password"
+						autocomplete="new-password"
+						class="form-input field-control"
+						data-reset-password-confirm
+						:placeholder="t('users.passwordPlaceholder')"
+					/>
+				</div>
+			</form>
+
+			<template #footer>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="resetting"
+					@click="closeResetPasswordDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="reset-password-form"
+					class="btn btn-primary action-btn"
+					data-submit-reset-password
+					:disabled="resetting"
+				>
+					{{ resetting ? t("common.saving") : t("users.resetPasswordSubmit") }}
+				</button>
+			</template>
+		</CashierDialog>
+	</section>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
+import { callMethod } from "@/api/client"
+import CashierDialog from "@/components/ui/CashierDialog.vue"
+import DataTable from "@/components/ui/DataTable.vue"
+import EmptyState from "@/components/ui/EmptyState.vue"
+import FilterBar from "@/components/ui/FilterBar.vue"
+import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
+import StatusBadge from "@/components/ui/StatusBadge.vue"
+import { ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER } from "@/router"
+import { useAuthStore } from "@/stores/auth"
+import { t } from "@/utils/i18n"
+import { formatOptionLabel } from "@/utils/masterHelpers"
+
+const MIN_PASSWORD_LEN = 8
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+const auth = useAuthStore()
+const isGlobalAdmin = computed(() => Boolean(auth.isGlobalAdmin))
+const isScopedAdmin = computed(
+	() => auth.roleLevel === ROLE_ADMIN && !isGlobalAdmin.value,
+)
+
+const allowedRoleOptions = computed(() => {
+	if (isGlobalAdmin.value) {
+		return [ROLE_CASHIER, ROLE_MANAGER, ROLE_ADMIN]
+	}
+	if (isScopedAdmin.value) {
+		return [ROLE_CASHIER, ROLE_MANAGER]
+	}
+	return [ROLE_CASHIER]
+})
+
+const users = ref([])
+const outletOptions = ref([])
+const searchQuery = ref("")
+const filterOutlet = ref("")
+const includeInactive = ref(false)
+const filterOpen = ref(false)
+const loading = ref(false)
+const saving = ref(false)
+const resetting = ref(false)
+const dialogOpen = ref(false)
+const formError = ref("")
+const resetTarget = ref(null)
+const resetError = ref("")
+const notice = reactive({ type: "info", message: "" })
+const form = reactive(emptyForm())
+const resetForm = reactive({
+	new_password: "",
+	confirm_password: "",
+})
+
+let isMounted = true
+let loadSeq = 0
+let outletsLoadSeq = 0
+let dialogSeq = 0
+let resetSeq = 0
+
+const isEditing = computed(() => Boolean(form.editingUser))
+const availableOutlets = computed(() =>
+	outletOptions.value.length ? outletOptions.value : auth.outlets || [],
+)
+const activeFilterCount = computed(
+	() => (filterOutlet.value ? 1 : 0) + (includeInactive.value ? 1 : 0),
+)
+
+const filteredUsers = computed(() => {
+	const keyword = searchQuery.value.trim().toLowerCase()
+	if (!keyword) {
+		return users.value
+	}
+	return users.value.filter((row) =>
+		[row.full_name, row.email, row.user]
+			.filter(Boolean)
+			.some((val) => String(val).toLowerCase().includes(keyword)),
+	)
+})
+
+const columns = computed(() => [
+	{ key: "user", label: t("users.colUser") },
+	{ key: "role_level", label: t("users.colRole"), width: "140px" },
+	{ key: "outlets", label: t("users.colOutlets"), width: "210px" },
+	{ key: "status", label: t("common.status"), width: "110px" },
+	{ key: "actions", label: t("common.actions"), class: "text-right", width: "110px" },
+])
+
+function emptyForm() {
+	return {
+		editingUser: "",
+		email: "",
+		full_name: "",
+		password: "",
+		role_level: ROLE_CASHIER,
+		all_outlets: false,
+		outlets: [],
+		is_active: true,
+	}
+}
+
+function roleLabel(role) {
+	return t(`role.${role}`)
+}
+
+function canManageRow(row) {
+	if (!row) {
+		return false
+	}
+	if (isGlobalAdmin.value) {
+		return true
+	}
+	if (row.is_self || row.all_outlets) {
+		return false
+	}
+	return allowedRoleOptions.value.includes(row.role_level)
+}
+
+function setNotice(type, message) {
+	notice.type = type
+	notice.message = message
+}
+
+function clearNotice() {
+	notice.message = ""
+}
+
+function clearFormPassword() {
+	form.password = ""
+}
+
+function clearResetPasswords() {
+	resetForm.new_password = ""
+	resetForm.confirm_password = ""
+}
+
+function handleRoleChange() {
+	if (!isGlobalAdmin.value || form.role_level !== ROLE_ADMIN) {
+		form.all_outlets = false
+	}
+}
+
+function applyFilters() {
+	filterOpen.value = false
+	loadUsers()
+}
+
+function resetFilters() {
+	searchQuery.value = ""
+	filterOutlet.value = ""
+	includeInactive.value = false
+	filterOpen.value = false
+	loadUsers()
+}
+
+async function loadOutlets() {
+	const seq = ++outletsLoadSeq
+	try {
+		const rows = await callMethod("ropi_pos_2.api.admin.list_outlets", {
+			include_inactive: 1,
+		})
+		if (!isMounted || seq !== outletsLoadSeq) {
+			return
+		}
+		outletOptions.value = Array.isArray(rows) ? rows : []
+	} catch {
+		if (!isMounted || seq !== outletsLoadSeq) {
+			return
+		}
+		outletOptions.value = []
+	}
+}
+
+async function loadUsers() {
+	const seq = ++loadSeq
+	loading.value = true
+	try {
+		const rows = await callMethod("ropi_pos_2.api.admin.list_users", {
+			outlet: filterOutlet.value || null,
+			include_inactive: includeInactive.value ? 1 : 0,
+		})
+		if (!isMounted || seq !== loadSeq) {
+			return
+		}
+		users.value = Array.isArray(rows) ? rows : []
+	} catch (error) {
+		if (!isMounted || seq !== loadSeq) {
+			return
+		}
+		setNotice("error", error?.message || t("common.loadFailed"))
+	} finally {
+		if (isMounted && seq === loadSeq) {
+			loading.value = false
+		}
+	}
+}
+
+function openCreateDialog() {
+	dialogSeq += 1
+	formError.value = ""
+	Object.assign(form, emptyForm())
+	form.role_level = allowedRoleOptions.value[0] || ROLE_CASHIER
+	if (availableOutlets.value.length === 1) {
+		form.outlets = [availableOutlets.value[0].name]
+	}
+	dialogOpen.value = true
+}
+
+function openEditDialog(row) {
+	if (!canManageRow(row)) {
+		return
+	}
+	dialogSeq += 1
+	formError.value = ""
+	Object.assign(form, {
+		editingUser: row.user,
+		email: row.email || row.user,
+		full_name: row.full_name || "",
+		password: "",
+		role_level: allowedRoleOptions.value.includes(row.role_level)
+			? row.role_level
+			: allowedRoleOptions.value[0],
+		all_outlets: Boolean(isGlobalAdmin.value && row.all_outlets && row.role_level === ROLE_ADMIN),
+		outlets: Array.isArray(row.outlets) ? [...row.outlets] : [],
+		is_active: Boolean(row.is_active),
+	})
+	dialogOpen.value = true
+}
+
+function closeDialog() {
+	if (!saving.value) {
+		dialogSeq += 1
+		clearFormPassword()
+		dialogOpen.value = false
+		formError.value = ""
+	}
+}
+
+async function submitUserForm() {
+	if (saving.value) {
+		return
+	}
+	formError.value = ""
+	const creating = !isEditing.value
+	const cleanEmail = String(form.email || "").trim().toLowerCase()
+	const cleanFullName = String(form.full_name || "").trim()
+	const rawPassword = form.password
+
+	if (creating && !cleanEmail) {
+		formError.value = t("users.emailRequired")
+		return
+	}
+	if (creating && !EMAIL_PATTERN.test(cleanEmail)) {
+		formError.value = t("users.emailInvalid")
+		return
+	}
+	if (!cleanFullName) {
+		formError.value = t("users.fullNameRequired")
+		return
+	}
+	if (creating && rawPassword.length < MIN_PASSWORD_LEN) {
+		formError.value = t("users.passwordMinLength")
+		return
+	}
+	if (!allowedRoleOptions.value.includes(form.role_level)) {
+		return
+	}
+	const useAllOutlets = isGlobalAdmin.value && form.role_level === ROLE_ADMIN && form.all_outlets
+	const selectedOutlets = useAllOutlets ? [] : [...new Set(form.outlets.filter(Boolean))]
+	if (!useAllOutlets && !selectedOutlets.length) {
+		formError.value = t("users.outletsRequired")
+		return
+	}
+
+	const reqDialogSeq = dialogSeq
+	const targetUser = form.editingUser
+	const isCurrent = () => isMounted && dialogSeq === reqDialogSeq
+
+	saving.value = true
+	try {
+		if (creating) {
+			await callMethod("ropi_pos_2.api.admin.create_user", {
+				email: cleanEmail,
+				full_name: cleanFullName,
+				password: rawPassword,
+				role_level: form.role_level,
+				all_outlets: useAllOutlets ? 1 : 0,
+				outlets: selectedOutlets,
+			})
+		} else {
+			const payload = {
+				user: targetUser,
+				full_name: cleanFullName,
+				role_level: form.role_level,
+				outlets: selectedOutlets,
+				is_active: form.is_active ? 1 : 0,
+			}
+			if (isGlobalAdmin.value) {
+				payload.all_outlets = useAllOutlets ? 1 : 0
+			}
+			await callMethod("ropi_pos_2.api.admin.update_user", payload)
+		}
+		clearFormPassword()
+		if (!isCurrent()) {
+			return
+		}
+		saving.value = false
+		dialogSeq += 1
+		dialogOpen.value = false
+		setNotice(
+			"success",
+			creating
+				? t("users.created", { name: cleanFullName })
+				: t("users.updated", { name: cleanFullName }),
+		)
+		await loadUsers()
+	} catch (error) {
+		clearFormPassword()
+		if (!isCurrent()) {
+			return
+		}
+		formError.value = error?.message || t("common.saveFailed")
+	} finally {
+		clearFormPassword()
+		if (isCurrent()) {
+			saving.value = false
+		}
+	}
+}
+
+function openResetPasswordDialog(row) {
+	if (!canManageRow(row)) {
+		return
+	}
+	resetSeq += 1
+	clearResetPasswords()
+	resetError.value = ""
+	resetTarget.value = row
+}
+
+function closeResetPasswordDialog() {
+	if (!resetting.value) {
+		resetSeq += 1
+		clearResetPasswords()
+		resetError.value = ""
+		resetTarget.value = null
+	}
+}
+
+async function submitResetPassword() {
+	if (!resetTarget.value || resetting.value) {
+		return
+	}
+	resetError.value = ""
+	const newPassword = resetForm.new_password
+	const confirmPassword = resetForm.confirm_password
+
+	if (newPassword.length < MIN_PASSWORD_LEN) {
+		resetError.value = t("users.passwordMinLength")
+		return
+	}
+	if (newPassword !== confirmPassword) {
+		resetError.value = t("users.passwordMismatch")
+		return
+	}
+
+	const reqSeq = resetSeq
+	const target = resetTarget.value
+	const isCurrent = () => isMounted && resetSeq === reqSeq
+
+	resetting.value = true
+	clearResetPasswords()
+	try {
+		await callMethod("ropi_pos_2.api.admin.reset_user_password", {
+			user: target.user,
+			new_password: newPassword,
+		})
+		if (!isCurrent()) {
+			return
+		}
+		resetting.value = false
+		resetSeq += 1
+		resetTarget.value = null
+		setNotice(
+			"success",
+			t("users.resetPasswordSuccess", { name: target.full_name || target.user }),
+		)
+	} catch (error) {
+		if (!isCurrent()) {
+			return
+		}
+		resetError.value = error?.message || t("users.resetPasswordFailed")
+	} finally {
+		clearResetPasswords()
+		if (isCurrent()) {
+			resetting.value = false
+		}
+	}
+}
+
+onMounted(() => {
+	loadOutlets()
+	loadUsers()
+})
+
+onBeforeUnmount(() => {
+	isMounted = false
+	loadSeq += 1
+	outletsLoadSeq += 1
+	dialogSeq += 1
+	resetSeq += 1
+	clearFormPassword()
+	clearResetPasswords()
+})
+</script>
+
+<style scoped>
+.master-page {
+	width: 100%;
+	max-width: 1120px;
+	margin: 0 auto;
+}
+.page-notice {
+	margin-bottom: 14px;
+}
+.panel-card {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 16px;
+	padding: 20px;
+}
+.table-card {
+	padding: 0;
+	overflow: hidden;
+}
+.loading-box {
+	padding: 32px;
+	text-align: center;
+	color: var(--v2-muted, #64748b);
+	font-size: 14px;
+}
+.filter-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.user-cell {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.user-name-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.cell-primary {
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.cell-meta {
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
+}
+.cell-outlets {
+	font-size: 13px;
+	color: var(--v2-ink, #0f172a);
+}
+.row-actions {
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+}
+.action-btn,
+.control-btn,
+.row-action-btn,
+.checkbox-control,
+.field-control {
+	min-height: 40px;
+}
+.control-btn,
+.row-action-btn {
+	min-width: 40px;
+	justify-content: center;
+}
+.dialog-form {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.form-grid-2 {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 14px;
+}
+.form-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.checkbox-field {
+	justify-content: flex-end;
+}
+.checkbox-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13.5px;
+	font-weight: 500;
+	color: var(--v2-ink, #0f172a);
+	cursor: pointer;
+}
+.checkbox-control input[type="checkbox"] {
+	width: 18px;
+	height: 18px;
+	accent-color: var(--primary, #0070cc);
+}
+.outlet-fieldset {
+	margin: 0;
+	padding: 12px 14px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.outlet-checkbox-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 6px 14px;
+}
+.outlet-checkbox-item {
+	min-width: 0;
+}
+.field-hint {
+	margin: 0;
+	font-size: 12.5px;
+	color: var(--v2-muted, #64748b);
+}
+@media (max-width: 767px) {
+	.action-btn,
+	.control-btn,
+	.row-action-btn,
+	.checkbox-control,
+	.field-control {
+		min-height: 44px;
+	}
+	.control-btn,
+	.row-action-btn {
+		min-width: 44px;
+	}
+	.form-grid-2,
+	.outlet-checkbox-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+</style>

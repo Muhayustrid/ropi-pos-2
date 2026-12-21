@@ -20,6 +20,9 @@ const PromotionsPage = () => import("@/pages/PromotionsPage.vue")
 const CustomersPage = () => import("@/pages/CustomersPage.vue")
 const PurchasingSuppliersPage = () => import("@/pages/PurchasingSuppliersPage.vue")
 const FinanceExpensesPage = () => import("@/pages/FinanceExpensesPage.vue")
+const OutletsPage = () => import("@/pages/OutletsPage.vue")
+const UsersPage = () => import("@/pages/UsersPage.vue")
+const SettingsPage = () => import("@/pages/SettingsPage.vue")
 
 export const appRoutes = [
 	{
@@ -209,7 +212,7 @@ export const appRoutes = [
 	{
 		path: "/outlets",
 		name: "Outlets",
-		component: PlaceholderPage,
+		component: OutletsPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Outlet, HQ & Training",
@@ -219,7 +222,7 @@ export const appRoutes = [
 	{
 		path: "/users",
 		name: "Users",
-		component: PlaceholderPage,
+		component: UsersPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Pengguna",
@@ -229,7 +232,7 @@ export const appRoutes = [
 	{
 		path: "/settings",
 		name: "Settings",
-		component: PlaceholderPage,
+		component: SettingsPage,
 		meta: {
 			roles: ALL_ROLES,
 			title: "Pengaturan",
