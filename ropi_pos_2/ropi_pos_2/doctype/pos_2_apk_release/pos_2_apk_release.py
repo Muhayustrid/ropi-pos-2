@@ -1,10 +1,16 @@
+import re
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import cint, now_datetime
 
+MAX_APK_BYTES = 32 * 1024 * 1024
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
 IMMUTABLE_PUBLISHED_FIELDS = (
 	("apk_file", "APK File"),
 	("sha256", "SHA256"),
+	("size_bytes", "Ukuran APK"),
 	("version_code", "Version Code"),
 	("is_published", "Status publikasi"),
 )
@@ -18,17 +24,37 @@ class POS2APKRelease(Document):
 		self.version_code = cint(self.version_code)
 		if self.version_code <= 0:
 			frappe.throw("Version code harus lebih dari 0.", frappe.ValidationError)
+		self.size_bytes = cint(self.size_bytes)
+		if self.size_bytes < 0:
+			frappe.throw("Ukuran APK tidak boleh bernilai negatif.", frappe.ValidationError)
 		self.min_ota_compatible = cint(self.min_ota_compatible)
 		if self.min_ota_compatible < 0:
 			frappe.throw(
 				"Min OTA compatible tidak boleh bernilai negatif.",
 				frappe.ValidationError,
 			)
+		self.is_published = 1 if cint(self.is_published) else 0
 
 		self._validate_published_immutability()
 
-		if self.is_published and not self.published_at:
-			self.published_at = now_datetime()
+		if self.is_published == 1:
+			self._validate_publish_requirements()
+			if not self.published_at:
+				self.published_at = now_datetime()
+
+	def _validate_publish_requirements(self):
+		if not self.apk_file:
+			frappe.throw("File APK wajib dilampirkan sebelum publikasi.", frappe.ValidationError)
+		if not _SHA256_RE.fullmatch(self.sha256):
+			frappe.throw(
+				"SHA256 harus berupa 64 karakter heksadesimal huruf kecil.",
+				frappe.ValidationError,
+			)
+		if self.size_bytes < 1 or self.size_bytes > MAX_APK_BYTES:
+			frappe.throw(
+				f"Ukuran APK harus di antara 1 dan {MAX_APK_BYTES} byte.",
+				frappe.ValidationError,
+			)
 
 	def _validate_published_immutability(self):
 		if self.is_new():
@@ -36,7 +62,7 @@ class POS2APKRelease(Document):
 		previous = frappe.db.get_value(
 			self.doctype,
 			self.name,
-			["is_published", "apk_file", "sha256", "version_code"],
+			["is_published", "apk_file", "sha256", "size_bytes", "version_code"],
 			as_dict=True,
 		)
 		if not previous or not previous.is_published:
@@ -45,7 +71,7 @@ class POS2APKRelease(Document):
 		for fieldname, label in IMMUTABLE_PUBLISHED_FIELDS:
 			old_val = previous.get(fieldname)
 			new_val = self.get(fieldname)
-			if fieldname in ("version_code", "is_published"):
+			if fieldname in ("version_code", "is_published", "size_bytes"):
 				changed = int(old_val or 0) != int(new_val or 0)
 			else:
 				changed = (old_val or "") != (new_val or "")

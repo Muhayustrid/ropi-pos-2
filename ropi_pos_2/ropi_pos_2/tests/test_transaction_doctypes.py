@@ -43,6 +43,7 @@ def make_apk_release(version_code: int, **overrides):
 			"version_code": version_code,
 			"apk_file": f"/private/files/ropi-pos-2-{version_code}.apk",
 			"sha256": f"{version_code:064x}",
+			"size_bytes": 1024,
 			"is_published": 0,
 			**overrides,
 		}

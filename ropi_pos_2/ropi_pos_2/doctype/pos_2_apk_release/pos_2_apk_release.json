@@ -9,6 +9,7 @@
   "version_code",
   "apk_file",
   "sha256",
+  "size_bytes",
   "min_ota_compatible",
   "release_notes",
   "is_published",
@@ -42,6 +43,13 @@
   },
   {
    "default": "0",
+   "fieldname": "size_bytes",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Size Bytes"
+  },
+  {
+   "default": "0",
    "fieldname": "min_ota_compatible",
    "fieldtype": "Int",
    "label": "Min OTA Compatible"
@@ -65,7 +73,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-21 00:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 APK Release",
