@@ -12,6 +12,9 @@ const ADMIN_ONLY = [ROLE_ADMIN]
 
 const LoginPage = () => import("@/pages/LoginPage.vue")
 const PlaceholderPage = () => import("@/pages/PlaceholderPage.vue")
+const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
+const CatalogTaxonomyPage = () => import("@/pages/CatalogTaxonomyPage.vue")
+const CatalogPackagesPage = () => import("@/pages/CatalogPackagesPage.vue")
 
 export const appRoutes = [
 	{
@@ -151,7 +154,7 @@ export const appRoutes = [
 	{
 		path: "/catalog/products",
 		name: "CatalogProducts",
-		component: PlaceholderPage,
+		component: CatalogProductsPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Produk, Harga & HPP",
@@ -161,7 +164,7 @@ export const appRoutes = [
 	{
 		path: "/catalog/taxonomy",
 		name: "CatalogTaxonomy",
-		component: PlaceholderPage,
+		component: CatalogTaxonomyPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Kategori & Satuan",
@@ -171,7 +174,7 @@ export const appRoutes = [
 	{
 		path: "/catalog/packages",
 		name: "CatalogPackages",
-		component: PlaceholderPage,
+		component: CatalogPackagesPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Paket / Combo",
