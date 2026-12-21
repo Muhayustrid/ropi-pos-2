@@ -4,6 +4,7 @@ from frappe.utils import getdate
 
 from ropi_pos_2.validation import (
 	validate_non_negative,
+	validate_positive,
 	validate_same_outlet,
 	validate_same_outlet_batch,
 )
@@ -53,7 +54,7 @@ class POS2PurchaseOrder(Document):
 		):
 			validate_non_negative(self.get(fieldname), label)
 		for row in rows:
-			validate_non_negative(row.qty, "Qty pesanan")
+			validate_positive(row.qty, "Qty pesanan")
 			validate_non_negative(row.received_qty, "Qty diterima")
 			validate_non_negative(row.unit_cost, "Harga satuan")
 			validate_non_negative(row.line_total, "Subtotal baris")

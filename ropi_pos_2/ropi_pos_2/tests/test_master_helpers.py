@@ -418,7 +418,7 @@ class TestMasterHelpers(IntegrationTestCase):
 			attached_to_name=supplier_a.name,
 		)
 		self._track(saved_pdf["file_url"])
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaises(frappe.PermissionError):
 			validate_outlet_media_url(self.outlet_a.name, saved_pdf["file_url"])
 		self.assertEqual(
 			validate_outlet_media_url(self.outlet_a.name, saved_pdf["file_url"], purpose="proof"),

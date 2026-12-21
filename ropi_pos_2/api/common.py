@@ -9,6 +9,7 @@ from uuid import uuid4
 import frappe
 from frappe.utils import getdate
 
+CATALOG_IMAGE_DOCTYPES = frozenset({"POS 2 Outlet", "POS 2 Product", "POS 2 Package"})
 MANAGER_ONLY_MEDIA_DOCTYPES = frozenset(
 	{
 		"POS 2 Supplier",
@@ -17,9 +18,7 @@ MANAGER_ONLY_MEDIA_DOCTYPES = frozenset(
 		"POS 2 Expense",
 	}
 )
-ALLOWED_MEDIA_DOCTYPES = (
-	frozenset({"POS 2 Outlet", "POS 2 Product", "POS 2 Package"}) | MANAGER_ONLY_MEDIA_DOCTYPES
-)
+ALLOWED_MEDIA_DOCTYPES = CATALOG_IMAGE_DOCTYPES | MANAGER_ONLY_MEDIA_DOCTYPES
 _PROOF_HOLDER_DOCTYPES = frozenset({"POS 2 Supplier", "POS 2 Expense Category"})
 _PROOF_TARGET_DOCTYPES = frozenset({"POS 2 Purchase Payment", "POS 2 Expense"})
 _NUMBERED_DOC_FIELDS = {
@@ -166,14 +165,14 @@ def validate_outlet_media_url(
 	if not cleaned.startswith("/private/files/"):
 		frappe.throw(f"{field_label} harus berupa file privat outlet.", frappe.PermissionError)
 
+	allowed_doctypes = MANAGER_ONLY_MEDIA_DOCTYPES if purpose == "proof" else CATALOG_IMAGE_DOCTYPES
 	rows = frappe.get_all(
 		"File",
 		filters={"file_url": cleaned, "is_private": 1},
 		fields=["name", "attached_to_doctype", "attached_to_name"],
 	)
 	if not any(
-		_is_file_in_outlet(row, outlet)
-		and (purpose != "proof" or row.attached_to_doctype in MANAGER_ONLY_MEDIA_DOCTYPES)
+		_is_file_in_outlet(row, outlet) and row.attached_to_doctype in allowed_doctypes
 		for row in rows
 	):
 		frappe.throw(
@@ -204,9 +203,15 @@ def reattach_outlet_file(
 	outlet = require_str(outlet, "Outlet")
 	target_doctype = require_str(target_doctype, "Tipe dokumen target")
 	target_name = require_str(target_name, "Dokumen target")
-	if purpose == "proof" and target_doctype not in _PROOF_TARGET_DOCTYPES:
+	if purpose == "proof":
+		if target_doctype not in _PROOF_TARGET_DOCTYPES:
+			frappe.throw(
+				f"Dokumen target '{target_doctype}' tidak diizinkan untuk bukti transaksi.",
+				frappe.PermissionError,
+			)
+	elif target_doctype not in CATALOG_IMAGE_DOCTYPES:
 		frappe.throw(
-			f"Dokumen target '{target_doctype}' tidak diizinkan untuk bukti transaksi.",
+			f"Dokumen target '{target_doctype}' tidak diizinkan untuk gambar katalog.",
 			frappe.PermissionError,
 		)
 	_assert_media_target_in_outlet(outlet, target_doctype, target_name)
@@ -215,14 +220,19 @@ def reattach_outlet_file(
 	if purpose == "proof":
 		rows = frappe.get_all(
 			"File",
-			filters={
-				"file_url": validated_url,
-				"is_private": 1,
-				"attached_to_doctype": ["in", sorted(_PROOF_HOLDER_DOCTYPES)],
-			},
+			filters={"file_url": validated_url, "is_private": 1},
 			fields=["name", "attached_to_doctype", "attached_to_name"],
 		)
-		file_names = [row.name for row in rows if _is_file_in_outlet(row, outlet)]
+		outlet_rows = [row for row in rows if _is_file_in_outlet(row, outlet)]
+		other_rows = [
+			row
+			for row in outlet_rows
+			if row.attached_to_doctype not in _PROOF_HOLDER_DOCTYPES
+			and not (row.attached_to_doctype == target_doctype and row.attached_to_name == target_name)
+		]
+		if other_rows:
+			frappe.throw("File bukti sudah terpasang pada dokumen lain.", frappe.PermissionError)
+		file_names = [row.name for row in outlet_rows if row.attached_to_doctype in _PROOF_HOLDER_DOCTYPES]
 	else:
 		file_names = frappe.get_all(
 			"File",
@@ -252,7 +262,11 @@ def next_document_number(
 	prefix: str,
 	doc_date,
 ) -> str:
-	if _NUMBERED_DOC_FIELDS.get(doctype) != fieldname:
+	if (
+		not isinstance(doctype, str)
+		or not isinstance(fieldname, str)
+		or _NUMBERED_DOC_FIELDS.get(doctype) != fieldname
+	):
 		frappe.throw("Jenis dokumen penomoran tidak valid.", frappe.ValidationError)
 	clean_outlet = require_str(outlet, "Outlet")
 	clean_prefix = require_str(prefix, "Prefix dokumen")
@@ -260,19 +274,21 @@ def next_document_number(
 		frappe.throw("Prefix dokumen hanya boleh berisi huruf, angka, atau tanda hubung.", frappe.ValidationError)
 	date_token = getdate(doc_date).strftime("%Y%m%d")
 
-	# Lock outlet row first to match the Phase 4 global lock order.
+	# Global lock order: callers must lock POS 2 Outlet before rows in tab{doctype}.
 	locked = frappe.db.sql(
 		"SELECT name FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE",
 		(clean_outlet,),
 	)
 	if not locked:
 		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+	clean_outlet = locked[0][0]
 
 	pattern_prefix = f"{clean_outlet}-{clean_prefix}-{date_token}-"
 	escaped_prefix = pattern_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+	# FOR UPDATE bypasses stale MariaDB REPEATABLE READ snapshots during concurrent numbering.
 	rows = frappe.db.sql(
 		f"SELECT `{fieldname}` FROM `tab{doctype}` "
-		f"WHERE outlet = %s AND `{fieldname}` LIKE %s ESCAPE '\\\\'",
+		f"WHERE outlet = %s AND `{fieldname}` LIKE %s ESCAPE '\\\\' FOR UPDATE",
 		(clean_outlet, f"{escaped_prefix}%"),
 	)
 	max_seq = 0
@@ -280,7 +296,7 @@ def next_document_number(
 		if not doc_no or not doc_no.startswith(pattern_prefix):
 			continue
 		suffix = doc_no[len(pattern_prefix):]
-		if suffix.isdigit():
+		if suffix.isascii() and suffix.isdigit():
 			max_seq = max(max_seq, int(suffix))
 	return f"{pattern_prefix}{max_seq + 1:04d}"
 
@@ -298,13 +314,18 @@ def clone_private_file_for_outlet(
 		return None
 	if not cleaned.startswith("/private/files/"):
 		frappe.throw("File sumber harus berupa file privat.", frappe.PermissionError)
+	if attached_to_doctype not in CATALOG_IMAGE_DOCTYPES:
+		frappe.throw(
+			f"Dokumen target '{attached_to_doctype}' tidak diizinkan untuk gambar katalog.",
+			frappe.PermissionError,
+		)
 
 	rows = frappe.get_all(
 		"File",
 		filters={
 			"file_url": cleaned,
 			"is_private": 1,
-			"attached_to_doctype": ["in", list(ALLOWED_MEDIA_DOCTYPES)],
+			"attached_to_doctype": ["in", list(CATALOG_IMAGE_DOCTYPES)],
 		},
 		fields=["name", "file_name", "attached_to_doctype", "attached_to_name"],
 		order_by="creation asc, name asc",
@@ -551,6 +572,11 @@ def _resolve_media_target(
 		return "POS 2 Outlet", outlet
 	target_doctype = require_str(attached_to_doctype, "Tipe dokumen target")
 	target_name = require_str(attached_to_name, "Dokumen target")
+	if target_doctype not in CATALOG_IMAGE_DOCTYPES:
+		frappe.throw(
+			f"Dokumen target '{target_doctype}' tidak diizinkan untuk gambar katalog.",
+			frappe.PermissionError,
+		)
 	_assert_media_target_in_outlet(outlet, target_doctype, target_name)
 	return target_doctype, target_name
 

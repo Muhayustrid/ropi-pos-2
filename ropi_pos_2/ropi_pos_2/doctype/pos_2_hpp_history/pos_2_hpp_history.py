@@ -2,7 +2,7 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
-from ropi_pos_2.validation import validate_same_outlet
+from ropi_pos_2.validation import validate_non_negative, validate_same_outlet
 
 VALID_HPP_SOURCES = ("Purchase Receipt", "Stock In", "Manual")
 
@@ -24,6 +24,8 @@ class POS2HPPHistory(Document):
 			self.changed_by = frappe.session.user
 		if self.source not in VALID_HPP_SOURCES:
 			frappe.throw(f"Sumber perubahan HPP tidak valid: {self.source}.", frappe.ValidationError)
+		validate_non_negative(self.old_hpp, "HPP lama")
+		validate_non_negative(self.new_hpp, "HPP baru")
 		validate_same_outlet(self.outlet, "POS 2 Product", self.product, "Produk")
 
 	def on_trash(self):

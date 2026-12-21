@@ -2,7 +2,7 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
-from ropi_pos_2.validation import validate_same_outlet
+from ropi_pos_2.validation import validate_non_negative, validate_same_outlet
 
 VALID_STOCK_VOUCHER_TYPES = ("POS 2 Order", "POS 2 Purchase Receipt", "POS 2 Stock Entry")
 
@@ -27,6 +27,8 @@ class POS2StockLedger(Document):
 				f"Tipe voucher stok tidak valid: {self.voucher_type}.",
 				frappe.ValidationError,
 			)
+		validate_non_negative(self.unit_cost, "Biaya satuan")
+		validate_non_negative(self.hpp_after, "HPP setelah perubahan")
 		validate_same_outlet(self.outlet, "POS 2 Product", self.product, "Produk")
 
 	def on_trash(self):

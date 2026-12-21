@@ -12,6 +12,7 @@ from werkzeug.wrappers import Response
 
 from ropi_pos_2.api import admin, cashier, shifts
 from ropi_pos_2.api.common import (
+	clone_private_file_for_outlet,
 	next_document_number,
 	reattach_outlet_file,
 	save_private_outlet_file,
@@ -257,7 +258,45 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 			self.assertTrue(has_permission(doc, "delete", self.sys_mgr.name))
 
 	def test_controller_validations_and_append_only_guards(self):
-		# Append-only Stock Ledger & HPP History.
+		# Append-only Stock Ledger & HPP History (plus non-negative cost/HPP checks).
+		with self.assertRaises(frappe.ValidationError):
+			frappe.get_doc(
+				{
+					"doctype": "POS 2 Stock Ledger",
+					"outlet": self.outlet_a.name,
+					"product": self.prod_a1.name,
+					"posting_datetime": "2026-12-21 10:00:00",
+					"voucher_type": "POS 2 Stock Entry",
+					"voucher_no": "SE-NEG-COST",
+					"qty_change": 1,
+					"unit_cost": -1,
+				}
+			).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			frappe.get_doc(
+				{
+					"doctype": "POS 2 Stock Ledger",
+					"outlet": self.outlet_a.name,
+					"product": self.prod_a1.name,
+					"posting_datetime": "2026-12-21 10:00:00",
+					"voucher_type": "POS 2 Stock Entry",
+					"voucher_no": "SE-NEG-HPP",
+					"qty_change": 1,
+					"hpp_after": -1,
+				}
+			).insert(ignore_permissions=True)
+		for bad_hpp in ({"old_hpp": -1, "new_hpp": 100}, {"old_hpp": 100, "new_hpp": -1}):
+			with self.assertRaises(frappe.ValidationError):
+				frappe.get_doc(
+					{
+						"doctype": "POS 2 HPP History",
+						"outlet": self.outlet_a.name,
+						"product": self.prod_a1.name,
+						"source": "Manual",
+						**bad_hpp,
+					}
+				).insert(ignore_permissions=True)
+
 		ledger = frappe.get_doc(
 			{
 				"doctype": "POS 2 Stock Ledger",
@@ -313,6 +352,13 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 
 		with self.assertRaises(frappe.ValidationError):
 			make_po(self.outlet_a.name, self.sup_b.name, self.prod_a1.name)
+		with self.assertRaises(frappe.ValidationError):
+			make_po(
+				self.outlet_a.name,
+				self.sup_a.name,
+				self.prod_a1.name,
+				items=[{"product": self.prod_a1.name, "qty": 0, "unit_cost": 10000, "line_total": 0}],
+			)
 		with self.assertRaises(frappe.ValidationError):
 			make_po(
 				self.outlet_a.name,
@@ -450,6 +496,55 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 			reattach_outlet_file(
 				self.outlet_a.name, proof["file_url"], "POS 2 Product", self.prod_a1.name, purpose="proof"
 			)
+		# Catalog image helpers must reject manager-only doctypes and proof PNGs.
+		proof_png = save_private_outlet_file(
+			self.outlet_a.name,
+			"proof.png",
+			PNG_BYTES + b"mgr-proof",
+			purpose="proof",
+			attached_to_doctype="POS 2 Supplier",
+			attached_to_name=self.sup_a.name,
+		)
+		self._track(proof_png["file_url"])
+		with self.assertRaises(frappe.PermissionError):
+			save_private_outlet_file(
+				self.outlet_a.name,
+				"img.png",
+				PNG_BYTES,
+				purpose="image",
+				attached_to_doctype="POS 2 Supplier",
+				attached_to_name=self.sup_a.name,
+			)
+		with self.assertRaises(frappe.PermissionError):
+			reattach_outlet_file(
+				self.outlet_a.name, outlet_img["file_url"], "POS 2 Supplier", self.sup_a.name, purpose="image"
+			)
+		with self.assertRaises(frappe.PermissionError):
+			validate_outlet_media_url(self.outlet_a.name, proof_png["file_url"], purpose="image")
+		with self.assertRaises(frappe.PermissionError):
+			validate_outlet_media_url(self.outlet_b.name, proof_png["file_url"], purpose="proof")
+		with self.assertRaises(frappe.PermissionError):
+			clone_private_file_for_outlet(
+				proof_png["file_url"],
+				self.outlet_b.name,
+				"POS 2 Supplier",
+				self.sup_b.name,
+				source_outlet=self.outlet_a.name,
+			)
+		with self.assertRaises(frappe.ValidationError):
+			clone_private_file_for_outlet(
+				proof_png["file_url"],
+				self.outlet_b.name,
+				"POS 2 Product",
+				self.prod_b1.name,
+				source_outlet=self.outlet_a.name,
+			)
+		frappe.set_user(self.manager_b.name)
+		with self.assertRaises(frappe.PermissionError):
+			validate_outlet_media_url(self.outlet_b.name, proof["file_url"], purpose="proof")
+		with self.assertRaises(frappe.PermissionError):
+			frappe.get_doc("File", proof["name"]).check_permission("read")
+		frappe.set_user("Administrator")
 
 		po_a = make_po(self.outlet_a.name, self.sup_a.name, self.prod_a1.name)
 		pay_a = frappe.get_doc(
@@ -464,11 +559,30 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 				"proof_file": proof["file_url"],
 			}
 		).insert(ignore_permissions=True)
+		pay_a2 = frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Payment",
+				"outlet": self.outlet_a.name,
+				"supplier": self.sup_a.name,
+				"purchase_order": po_a.name,
+				"payment_date": today(),
+				"amount": 5000,
+				"payment_method_name": "Transfer",
+			}
+		).insert(ignore_permissions=True)
 		reattach_outlet_file(
 			self.outlet_a.name, proof["file_url"], "POS 2 Purchase Payment", pay_a.name, purpose="proof"
 		)
 		self.assertEqual(frappe.db.get_value("File", proof["name"], "attached_to_doctype"), "POS 2 Purchase Payment")
 		self.assertEqual(frappe.db.get_value("File", proof["name"], "attached_to_name"), pay_a.name)
+		# Reattaching to the same target is idempotent; reusing on a different payment is rejected.
+		reattach_outlet_file(
+			self.outlet_a.name, proof["file_url"], "POS 2 Purchase Payment", pay_a.name, purpose="proof"
+		)
+		with self.assertRaises(frappe.PermissionError):
+			reattach_outlet_file(
+				self.outlet_a.name, proof["file_url"], "POS 2 Purchase Payment", pay_a2.name, purpose="proof"
+			)
 
 	def test_inventory_engine_weighted_hpp_ledger_and_guards(self):
 		# Weighted average: (10 * 5000 + 5 * 8000) / 15 = 6000.
@@ -528,7 +642,7 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 			)
 		self.assertIn("Roti Kosong", str(ctx.exception))
 
-		# Untracked product with skip_untracked_ledger=True skips stock/ledger but updates HPP.
+		# Untracked product intrinsically skips stock/ledger while still updating HPP.
 		res_untracked = apply_stock_movements(
 			self.outlet_a.name,
 			[{"product": self.prod_a2.name, "qty_change": 4, "unit_cost": 9500}],
@@ -536,23 +650,73 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 			voucher_no="PR-U1",
 			update_hpp=True,
 			hpp_source="Purchase Receipt",
-			skip_untracked_ledger=True,
 		)
 		self.assertIsNone(res_untracked[0]["ledger_name"])
 		self.assertIsNotNone(res_untracked[0]["hpp_history_name"])
 		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_a2.name, "current_stock"), 0)
 		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_a2.name, "hpp"), 9500)
 
-		# Reject bool, negative cost, extreme values, and cross-outlet product.
+		# unit_cost=0 updates HPP downward; qty_change=0 skips ledger and HPP history.
+		zero_cost_prod = make_product(
+			self.outlet_a.name, "Roti Bonus", price=10000, hpp=4000, track_stock=1, current_stock=2
+		)
+		res_zero = apply_stock_movements(
+			self.outlet_a.name,
+			[
+				{"product": zero_cost_prod.name, "qty_change": 2, "unit_cost": 0},
+				{"product": zero_cost_prod.name, "qty_change": 0, "unit_cost": 9999},
+			],
+			voucher_type="POS 2 Stock Entry",
+			voucher_no="SE-ZERO",
+			update_hpp=True,
+			hpp_source="Stock In",
+		)
+		self.assertEqual(res_zero[0]["balance_after"], 4.0)
+		self.assertEqual(res_zero[0]["hpp_after"], 2000.0)
+		self.assertIsNone(res_zero[1]["ledger_name"])
+		self.assertIsNone(res_zero[1]["hpp_history_name"])
+		self.assertEqual(frappe.db.get_value("POS 2 Product", zero_cost_prod.name, "hpp"), 2000)
+
+		# Savepoint rollback: failure on movement #2 leaves movement #1 completely unwound.
+		before_stock = frappe.db.get_value("POS 2 Product", self.prod_a1.name, "current_stock")
+		before_hpp = frappe.db.get_value("POS 2 Product", self.prod_a1.name, "hpp")
+		before_ledger_cnt = frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet_a.name})
+		before_hpp_cnt = frappe.db.count("POS 2 HPP History", {"outlet": self.outlet_a.name})
+		with self.assertRaises(frappe.ValidationError):
+			apply_stock_movements(
+				self.outlet_a.name,
+				[
+					{"product": self.prod_a1.name, "qty_change": 5, "unit_cost": 12000},
+					{"product": zero_cost_prod.name, "qty_change": -99},
+				],
+				voucher_type="POS 2 Stock Entry",
+				voucher_no="SE-ROLLBACK",
+				allow_negative=False,
+				update_hpp=True,
+				hpp_source="Stock In",
+			)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_a1.name, "current_stock"), before_stock)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_a1.name, "hpp"), before_hpp)
+		self.assertEqual(frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet_a.name}), before_ledger_cnt)
+		self.assertEqual(frappe.db.count("POS 2 HPP History", {"outlet": self.outlet_a.name}), before_hpp_cnt)
+
+		# Reject bool, negative cost, NaN/Inf, extreme values, bad movements/notes, and cross-outlet product.
 		for bad_mov in (
 			[{"product": self.prod_a1.name, "qty_change": True}],
 			[{"product": self.prod_a1.name, "qty_change": 1, "unit_cost": -100}],
+			[{"product": self.prod_a1.name, "qty_change": float("nan")}],
+			[{"product": self.prod_a1.name, "qty_change": float("inf")}],
 			[{"product": self.prod_a1.name, "qty_change": "1e19"}],
+			"not-a-list",
 		):
 			with self.assertRaises(frappe.ValidationError):
 				apply_stock_movements(
 					self.outlet_a.name, bad_mov, voucher_type="POS 2 Stock Entry", voucher_no="SE-BAD"
 				)
+		with self.assertRaises(frappe.ValidationError):
+			apply_stock_movements(
+				self.outlet_a.name, [], voucher_type="POS 2 Stock Entry", voucher_no="SE-BAD", notes=123
+			)
 		with self.assertRaises(frappe.PermissionError):
 			apply_stock_movements(
 				self.outlet_a.name,
@@ -577,6 +741,10 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 		res = cashier.submit_order(self.outlet_a.name, payload)
 		self.assertFalse(res["idempotent_replay"])
 		order_name = res["order"]["name"]
+		for forbidden in ("hpp", "unit_hpp_snapshot", "total_hpp", "gross_profit"):
+			self.assertNotIn(forbidden, res["order"])
+			for item in res["order"]["items"]:
+				self.assertNotIn(forbidden, item)
 
 		rows = frappe.get_all(
 			"POS 2 Stock Ledger",
@@ -616,23 +784,95 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_a1.name, "current_stock"), before_stock)
 		self.assertEqual(frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet_a.name}), before_count)
 
+		# Failure inside _insert_stock_ledger_rows rolls back order and stock deduction too.
+		before_orders = frappe.db.count("POS 2 Order", {"outlet": self.outlet_a.name})
+		with patch.object(cashier, "_insert_stock_ledger_rows", side_effect=RuntimeError("ledger boom")):
+			with self.assertRaises(RuntimeError):
+				cashier.submit_order(
+					self.outlet_a.name,
+					{
+						"client_request_id": "LEDGER-REQ-LFAIL",
+						"items": [{"product": self.prod_a1.name, "qty": 2}],
+						"payment_method": self.pm_a.name,
+						"tender_amount": 50000,
+					},
+				)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_a1.name, "current_stock"), before_stock)
+		self.assertEqual(frappe.db.count("POS 2 Order", {"outlet": self.outlet_a.name}), before_orders)
+		self.assertEqual(frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet_a.name}), before_count)
+
 	def test_next_document_number_and_allowlist(self):
-		no1 = next_document_number("POS 2 Purchase Order", "po_no", self.outlet_a.name, "PO", "2026-12-21")
+		real_sql = frappe.db.sql
+		executed_sql: list[str] = []
+
+		def spy_sql(query, *args, **kwargs):
+			if isinstance(query, str):
+				executed_sql.append(query)
+			return real_sql(query, *args, **kwargs)
+
+		with patch.object(frappe.db, "sql", side_effect=spy_sql):
+			no1 = next_document_number(
+				"POS 2 Purchase Order", "po_no", self.outlet_a.name.lower(), "PO", "2026-12-21"
+			)
 		self.assertEqual(no1, f"{self.outlet_a.name}-PO-20261221-0001")
+		seq_queries = [q for q in executed_sql if "tabPOS 2 Purchase Order" in q]
+		self.assertTrue(seq_queries and all("FOR UPDATE" in q for q in seq_queries), seq_queries)
 		make_po(self.outlet_a.name, self.sup_a.name, self.prod_a1.name, po_no=no1)
 
-		no2 = next_document_number("POS 2 Purchase Order", "po_no", self.outlet_a.name, "PO", "2026-12-21")
-		self.assertEqual(no2, f"{self.outlet_a.name}-PO-20261221-0002")
+		# Sequence rollover past 4 digits and ignoring non-ASCII digits.
+		make_po(
+			self.outlet_a.name,
+			self.sup_a.name,
+			self.prod_a1.name,
+			po_no=f"{self.outlet_a.name}-PO-20261221-10000",
+		)
+		make_po(
+			self.outlet_a.name,
+			self.sup_a.name,
+			self.prod_a1.name,
+			po_no=f"{self.outlet_a.name}-PO-20261221-\u0669\u0669\u0669\u0669\u0669\u0669",
+		)
+		no_roll = next_document_number("POS 2 Purchase Order", "po_no", self.outlet_a.name, "PO", "2026-12-21")
+		self.assertEqual(no_roll, f"{self.outlet_a.name}-PO-20261221-10001")
 
 		other_day = next_document_number("POS 2 Purchase Order", "po_no", self.outlet_a.name, "PO", "2026-12-22")
 		self.assertEqual(other_day, f"{self.outlet_a.name}-PO-20261222-0001")
 
-		with self.assertRaises(frappe.ValidationError):
-			next_document_number("POS 2 Order", "order_no", self.outlet_a.name, "ORD", "2026-12-21")
-		with self.assertRaises(frappe.ValidationError):
-			next_document_number("POS 2 Purchase Order", "entry_no", self.outlet_a.name, "PO", "2026-12-21")
-		with self.assertRaises(frappe.ValidationError):
-			next_document_number("POS 2 Purchase Order", "po_no", self.outlet_a.name, "PO%", "2026-12-21")
+		# Wildcard characters '_' and '%' in outlet codes are escaped literally.
+		wc_outlet = make_outlet("INV_X", "Wildcard Underscore")
+		sib_outlet = make_outlet("INVAX", "Wildcard Sibling")
+		wc_sup = make_supplier(wc_outlet.name, "WC Sup")
+		wc_prod = make_product(wc_outlet.name, "WC Prod")
+		sib_sup = make_supplier(sib_outlet.name, "Sib Sup")
+		sib_prod = make_product(sib_outlet.name, "Sib Prod")
+		make_po(sib_outlet.name, sib_sup.name, sib_prod.name, po_no=f"{sib_outlet.name}-PO-20261221-0009")
+		self.assertEqual(
+			next_document_number("POS 2 Purchase Order", "po_no", wc_outlet.name, "PO", "2026-12-21"),
+			f"{wc_outlet.name}-PO-20261221-0001",
+		)
+		make_po(wc_outlet.name, wc_sup.name, wc_prod.name, po_no=f"{wc_outlet.name}-PO-20261221-0003")
+		self.assertEqual(
+			next_document_number("POS 2 Purchase Order", "po_no", wc_outlet.name, "PO", "2026-12-21"),
+			f"{wc_outlet.name}-PO-20261221-0004",
+		)
+		pct_outlet = make_outlet("INV%Y", "Wildcard Percent")
+		pct_sup = make_supplier(pct_outlet.name, "Pct Sup")
+		pct_prod = make_product(pct_outlet.name, "Pct Prod")
+		make_po(pct_outlet.name, pct_sup.name, pct_prod.name, po_no=f"{pct_outlet.name}-PO-20261221-0007")
+		self.assertEqual(
+			next_document_number("POS 2 Purchase Order", "po_no", pct_outlet.name, "PO", "2026-12-21"),
+			f"{pct_outlet.name}-PO-20261221-0008",
+		)
+
+		for bad_dt, bad_fn, bad_prefix in (
+			("POS 2 Order", "order_no", "ORD"),
+			("POS 2 Purchase Order", "entry_no", "PO"),
+			("POS 2 Purchase Order", "po_no", "PO%"),
+			(123, "po_no", "PO"),
+			("POS 2 Purchase Order", ["po_no"], "PO"),
+		):
+			with self.assertRaises(frappe.ValidationError):
+				next_document_number(bad_dt, bad_fn, self.outlet_a.name, bad_prefix, "2026-12-21")
 
 	def test_reset_training_data_deletes_group_c_and_proof_files(self):
 		frappe.set_user(self.global_admin.name)

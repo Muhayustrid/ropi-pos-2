@@ -27,22 +27,21 @@ def apply_stock_movements(
 	hpp_source: str | None = None,
 	notes: str = "",
 	created_by: str | None = None,
-	skip_untracked_ledger: bool = False,
 ) -> list[dict]:
 	clean_outlet, clean_voucher_no = _validate_engine_args(
 		outlet, voucher_type, voucher_no, update_hpp=update_hpp, hpp_source=hpp_source
 	)
-	if not movements:
+	parsed = _parse_movements(movements, default_notes=notes)
+	if not parsed:
 		return []
 
-	parsed = _parse_movements(movements, default_notes=notes)
 	dt = posting_datetime or now_datetime()
 	actor = created_by or frappe.session.user
-	state = _lock_products(clean_outlet, [item["product"] for item in parsed])
-
-	results: list[dict] = []
-	for item in parsed:
-		results.append(
+	savepoint = "pos2_apply_stock_movements"
+	frappe.db.savepoint(savepoint)
+	try:
+		state = _lock_products(clean_outlet, [item["product"] for item in parsed])
+		results = [
 			_apply_single_movement(
 				outlet=clean_outlet,
 				item=item,
@@ -54,9 +53,12 @@ def apply_stock_movements(
 				update_hpp=update_hpp,
 				hpp_source=hpp_source,
 				actor=actor,
-				skip_untracked_ledger=skip_untracked_ledger,
 			)
-		)
+			for item in parsed
+		]
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
 	return results
 
 
@@ -82,8 +84,13 @@ def _validate_engine_args(
 def _parse_movements(movements: list[dict], *, default_notes: str) -> list[dict]:
 	if not isinstance(movements, list):
 		frappe.throw("Daftar pergerakan stok tidak valid.", frappe.ValidationError)
+	if default_notes is None:
+		clean_default = ""
+	elif isinstance(default_notes, str):
+		clean_default = default_notes.strip()
+	else:
+		frappe.throw("Catatan pergerakan stok harus berupa teks.", frappe.ValidationError)
 	parsed: list[dict] = []
-	clean_default = (default_notes or "").strip() if isinstance(default_notes, str) else ""
 	for idx, raw in enumerate(movements, start=1):
 		if not isinstance(raw, dict):
 			frappe.throw(f"Baris pergerakan stok ke-{idx} tidak valid.", frappe.ValidationError)
@@ -151,7 +158,6 @@ def _apply_single_movement(
 	update_hpp: bool,
 	hpp_source: str | None,
 	actor: str,
-	skip_untracked_ledger: bool,
 ) -> dict:
 	product_id = item["product"]
 	qty_change: Decimal = item["qty_change"]
@@ -162,15 +168,14 @@ def _apply_single_movement(
 	new_stock = old_stock
 	new_hpp = old_hpp
 
-	if track_stock or not skip_untracked_ledger:
-		if track_stock:
-			new_stock = _validate_bounds(old_stock + qty_change, "Stok akhir")
-			if not allow_negative and qty_change < _ZERO and new_stock < _ZERO:
-				frappe.throw(
-					f"Stok '{product_state['product_name']}' tidak mencukupi "
-					f"(tersedia {float(old_stock)}, butuh {float(abs(qty_change))}).",
-					frappe.ValidationError,
-				)
+	if track_stock:
+		new_stock = _validate_bounds(old_stock + qty_change, "Stok akhir")
+		if not allow_negative and qty_change < _ZERO and new_stock < _ZERO:
+			frappe.throw(
+				f"Stok '{product_state['product_name']}' tidak mencukupi "
+				f"(tersedia {float(old_stock)}, butuh {float(abs(qty_change))}).",
+				frappe.ValidationError,
+			)
 
 	if update_hpp and qty_change > _ZERO and unit_cost is not None:
 		new_hpp = _compute_weighted_hpp(old_stock, old_hpp, qty_change, unit_cost, track_stock=track_stock)
