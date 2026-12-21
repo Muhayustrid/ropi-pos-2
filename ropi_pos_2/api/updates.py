@@ -176,7 +176,7 @@ def upload_apk_release(
 	version_name: str,
 	version_code: bool | int | str,
 	min_ota_compatible: bool | int | str = 0,
-	release_notes: str = "",
+	release_notes: str | None = "",
 	publish: bool | int | str = 0,
 ) -> dict:
 	"""Upload a private APK release and optionally publish it immediately."""
@@ -186,8 +186,11 @@ def upload_apk_release(
 	clean_version_name = _validate_version_name(version_name)
 	clean_version_code = _parse_positive_int(version_code, "Version code")
 	clean_min_ota = parse_optional_int(min_ota_compatible, "Min OTA compatible", default=0)
-	if clean_min_ota < 0:
-		frappe.throw("Min OTA compatible tidak boleh bernilai negatif.", frappe.ValidationError)
+	if clean_min_ota < 0 or clean_min_ota > _MAX_VERSION_CODE:
+		frappe.throw(
+			f"Min OTA compatible harus di antara 0 dan {_MAX_VERSION_CODE}.",
+			frappe.ValidationError,
+		)
 	clean_notes = "" if release_notes is None else (optional_str(release_notes, "Catatan rilis") or "")
 	if len(clean_notes) > _MAX_RELEASE_NOTES_LENGTH:
 		frappe.throw(
@@ -234,6 +237,8 @@ def upload_apk_release(
 			}
 		)
 		file_doc.flags.new_file = True
+		# _read_uploaded_apk() enforces MAX_APK_BYTES (32 MiB), above Frappe's 25 MiB default.
+		file_doc.flags.skip_file_size_check = True
 		file_doc.set_file_type()
 		file_doc.save_file(content=data, ignore_existing_file_check=True)
 		saved_path = _private_disk_path(file_doc.file_url)
@@ -266,19 +271,26 @@ def publish_apk_release(name: str) -> dict:
 
 	clean_name = require_str(name, "ID rilis APK")
 	rows = frappe.db.sql(
-		f"SELECT name, is_published FROM `tab{APK_RELEASE_DOCTYPE}` WHERE name = %s FOR UPDATE",
+		f"SELECT name, version_name, version_code, apk_file, sha256, size_bytes, "
+		f"min_ota_compatible, release_notes, is_published, published_at, creation, modified "
+		f"FROM `tab{APK_RELEASE_DOCTYPE}` WHERE name = %s FOR UPDATE",
 		(clean_name,),
 		as_dict=True,
 	)
 	if not rows:
 		frappe.throw(f"Rilis APK '{clean_name}' tidak ditemukan.", frappe.DoesNotExistError)
-	if cint(rows[0].is_published) == 1:
+	row = rows[0]
+	if cint(row.is_published) == 1:
 		frappe.throw("Rilis APK ini sudah dipublikasikan.", frappe.ValidationError)
 
-	doc = frappe.get_doc(APK_RELEASE_DOCTYPE, clean_name)
-	expected_size = _checked_apk_size(doc)
-	expected_sha256 = _checked_sha256(doc)
-	path = _validate_attached_apk(doc.name, doc.apk_file)
+	_checked_version_name(row)
+	if cint(row.version_code) <= 0:
+		frappe.throw("Version code harus lebih dari 0.", frappe.ValidationError)
+	if cint(row.min_ota_compatible) < 0:
+		frappe.throw("Min OTA compatible tidak boleh bernilai negatif.", frappe.ValidationError)
+	expected_size = _checked_apk_size(row)
+	expected_sha256 = _checked_sha256(row)
+	path = _validate_attached_apk(row.name, row.apk_file, for_update=True)
 	content = _read_private_apk(path)
 	if len(content) != expected_size or hashlib.sha256(content).hexdigest() != expected_sha256:
 		frappe.throw(
@@ -286,10 +298,16 @@ def publish_apk_release(name: str) -> dict:
 			frappe.ValidationError,
 		)
 
-	doc.is_published = 1
-	doc.published_at = now_datetime()
-	doc.save(ignore_permissions=True)
-	return _serialize_apk_release(doc)
+	published_at = now_datetime()
+	frappe.db.set_value(
+		APK_RELEASE_DOCTYPE,
+		row.name,
+		{"is_published": 1, "published_at": published_at},
+	)
+	row.is_published = 1
+	row.published_at = published_at
+	row.modified = frappe.db.get_value(APK_RELEASE_DOCTYPE, row.name, "modified") or published_at
+	return _serialize_apk_release(row)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -300,19 +318,52 @@ def delete_apk_release(name: str) -> dict:
 
 	clean_name = require_str(name, "ID rilis APK")
 	rows = frappe.db.sql(
-		f"SELECT name, is_published FROM `tab{APK_RELEASE_DOCTYPE}` WHERE name = %s FOR UPDATE",
+		f"SELECT name, is_published, apk_file FROM `tab{APK_RELEASE_DOCTYPE}` WHERE name = %s FOR UPDATE",
 		(clean_name,),
 		as_dict=True,
 	)
 	if not rows:
 		frappe.throw(f"Rilis APK '{clean_name}' tidak ditemukan.", frappe.DoesNotExistError)
-	if cint(rows[0].is_published) == 1:
+	row = rows[0]
+	if cint(row.is_published) == 1:
 		frappe.throw(
 			"Rilis APK yang sudah dipublikasikan tidak dapat dihapus.",
 			frappe.ValidationError,
 		)
 
+	attached_rows = frappe.db.sql(
+		"SELECT file_url FROM `tabFile` "
+		"WHERE attached_to_doctype = %s AND attached_to_name = %s FOR UPDATE",
+		(APK_RELEASE_DOCTYPE, clean_name),
+		as_dict=True,
+	)
+	candidate_urls = list(
+		dict.fromkeys(
+			url for url in [row.apk_file, *(r.file_url for r in attached_rows)] if url
+		)
+	)
+	cleanup_targets: list[tuple[str, Path]] = []
+	for file_url in candidate_urls:
+		disk_path = _private_disk_path(file_url)
+		if disk_path is not None:
+			cleanup_targets.append((file_url, disk_path))
+
 	frappe.delete_doc(APK_RELEASE_DOCTYPE, clean_name, ignore_permissions=True)
+
+	# Frappe's File._delete_file_on_disk skips unlinking if another File shares content_hash,
+	# even when file_url is unique; unlink after commit once no File row references file_url.
+	for file_url, disk_path in cleanup_targets:
+		def _unlink_unreferenced_apk(url: str = file_url, path: Path = disk_path) -> None:
+			if frappe.db.exists("File", {"file_url": url}):
+				return
+			private_root = Path(frappe.get_site_path("private", "files")).resolve()
+			if path.is_symlink() or path.resolve().parent != private_root:
+				return
+			if path.is_file():
+				path.unlink()
+
+		frappe.db.after_commit.add(_unlink_unreferenced_apk)
+
 	return {"ok": True, "deleted": clean_name}
 
 
@@ -444,7 +495,10 @@ def _parse_positive_int(value, label: str) -> int:
 		cleaned = value.strip()
 		if not _INT_STR_RE.fullmatch(cleaned):
 			frappe.throw(f"{label} harus berupa bilangan bulat positif.", frappe.ValidationError)
-		parsed = int(cleaned)
+		try:
+			parsed = int(cleaned)
+		except ValueError:
+			frappe.throw(f"{label} harus berupa bilangan bulat positif.", frappe.ValidationError)
 	else:
 		frappe.throw(f"{label} harus berupa bilangan bulat positif.", frappe.ValidationError)
 	if parsed < 1 or parsed > _MAX_VERSION_CODE:
@@ -529,7 +583,7 @@ def _read_uploaded_apk() -> bytes:
 	return data
 
 
-def _validate_attached_apk(release_name: str, apk_file: str | None) -> str:
+def _validate_attached_apk(release_name: str, apk_file: str | None, *, for_update: bool = False) -> str:
 	file_url = (apk_file or "").strip()
 	if not file_url.startswith("/private/files/"):
 		frappe.throw(
@@ -542,21 +596,51 @@ def _validate_attached_apk(release_name: str, apk_file: str | None) -> str:
 			"URL file APK tidak valid.",
 			frappe.ValidationError,
 		)
-	if frappe.db.exists("DocShare", {"share_doctype": APK_RELEASE_DOCTYPE, "share_name": release_name}):
+	if for_update:
+		has_release_share = bool(
+			frappe.db.sql(
+				"SELECT 1 FROM `tabDocShare` WHERE share_doctype = %s AND share_name = %s LIMIT 1 FOR UPDATE",
+				(APK_RELEASE_DOCTYPE, release_name),
+			)
+		)
+	else:
+		has_release_share = bool(
+			frappe.db.exists("DocShare", {"share_doctype": APK_RELEASE_DOCTYPE, "share_name": release_name})
+		)
+	if has_release_share:
 		frappe.throw("Rilis APK tidak boleh dibagikan melalui DocShare.", frappe.ValidationError)
 
-	files = frappe.get_all(
-		"File",
-		filters={"file_url": file_url},
-		fields=["name", "is_private", "file_url", "file_name", "attached_to_doctype", "attached_to_name"],
-	)
+	if for_update:
+		files = frappe.db.sql(
+			"SELECT name, is_private, file_url, file_name, attached_to_doctype, attached_to_name "
+			"FROM `tabFile` WHERE file_url = %s FOR UPDATE",
+			(file_url,),
+			as_dict=True,
+		)
+	else:
+		files = frappe.get_all(
+			"File",
+			filters={"file_url": file_url},
+			fields=["name", "is_private", "file_url", "file_name", "attached_to_doctype", "attached_to_name"],
+		)
 	if not files:
 		frappe.throw("Lampiran file APK tidak ditemukan.", frappe.ValidationError)
 
 	for file_row in files:
 		if not cint(file_row.is_private):
 			frappe.throw("Lampiran file APK wajib bersifat privat.", frappe.ValidationError)
-		if frappe.db.exists("DocShare", {"share_doctype": "File", "share_name": file_row.name}):
+		if for_update:
+			has_file_share = bool(
+				frappe.db.sql(
+					"SELECT 1 FROM `tabDocShare` WHERE share_doctype = 'File' AND share_name = %s LIMIT 1 FOR UPDATE",
+					(file_row.name,),
+				)
+			)
+		else:
+			has_file_share = bool(
+				frappe.db.exists("DocShare", {"share_doctype": "File", "share_name": file_row.name})
+			)
+		if has_file_share:
 			frappe.throw("Lampiran file APK tidak boleh dibagikan melalui DocShare.", frappe.ValidationError)
 		if file_row.attached_to_doctype != APK_RELEASE_DOCTYPE or file_row.attached_to_name != release_name:
 			frappe.throw("Lampiran file APK bukan milik rilis ini.", frappe.ValidationError)
@@ -606,7 +690,7 @@ def _private_disk_path(file_url: str | None) -> Path | None:
 		return None
 	private_root = Path(frappe.get_site_path("private", "files"))
 	candidate = private_root / relative
-	if candidate.resolve().parent != private_root.resolve():
+	if candidate.is_symlink() or candidate.resolve().parent != private_root.resolve():
 		return None
 	return candidate
 

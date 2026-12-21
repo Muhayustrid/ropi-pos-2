@@ -56,12 +56,14 @@ version_name=$(printf '%s\n' "$package_line" | sed -n "s/.* versionName='\([^']*
 
 [ "$pkg" = "$EXPECTED_PACKAGE" ] || die "APK package is '${pkg}', expected '${EXPECTED_PACKAGE}'"
 case "$version_code" in
-    '' | *[!0-9]*) die "APK has no numeric versionCode (got '${version_code}')" ;;
+    '' | 0* | *[!0-9]*) die "APK versionCode must be a positive integer without leading zeros (got '${version_code}')" ;;
 esac
-[ "$version_code" -gt 0 ] || die "APK versionCode must be positive (got $version_code)"
+[ "${#version_code}" -le 10 ] || die "APK versionCode exceeds 32-bit signed integer range (got '${version_code}')"
+[ "$version_code" -le 2147483647 ] || die "APK versionCode exceeds 2147483647 (got $version_code)"
 [ -n "$version_name" ] || die "APK has no versionName"
+[ "${#version_name}" -le 64 ] || die "APK versionName exceeds 64 characters"
 
-sha256=$("${sha_cmd[@]}" "$apk" | awk '{print $1}')
+sha256=$("${sha_cmd[@]}" -- "$apk" | awk '{print $1}')
 
 jq -n \
     --arg package_name "$pkg" \

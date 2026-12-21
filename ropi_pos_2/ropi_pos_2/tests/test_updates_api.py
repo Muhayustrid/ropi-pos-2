@@ -68,6 +68,7 @@ class TestUpdatesApi(IntegrationTestCase):
 		self.global_admin = make_user("pos2-upd-gadmin@example.com")
 		self.sys_mgr = make_user("pos2-upd-sysmgr@example.com", roles=["System Manager"])
 		self.disabled_cashier = make_user("pos2-upd-disabled@example.com")
+		self.disabled_global_admin = make_user("pos2-upd-disabled-gadmin@example.com")
 		self.inactive_access_user = make_user("pos2-upd-inactive@example.com")
 		self.external_user = make_user("pos2-upd-external@example.com")
 
@@ -76,8 +77,10 @@ class TestUpdatesApi(IntegrationTestCase):
 		make_user_access(self.scoped_admin.name, ROLE_ADMIN, [self.outlet_a.name], all_outlets=0)
 		make_user_access(self.global_admin.name, ROLE_ADMIN, [], all_outlets=1)
 		make_user_access(self.disabled_cashier.name, ROLE_CASHIER, [self.outlet_a.name])
+		make_user_access(self.disabled_global_admin.name, ROLE_ADMIN, [], all_outlets=1)
 		make_user_access(self.inactive_access_user.name, ROLE_CASHIER, [self.outlet_a.name], is_active=0)
 		frappe.db.set_value("User", self.disabled_cashier.name, "enabled", 0, update_modified=False)
+		frappe.db.set_value("User", self.disabled_global_admin.name, "enabled", 0, update_modified=False)
 
 		self._created_file_paths: list[Path] = []
 		self._orig_response_headers = getattr(frappe.local, "response_headers", None)
@@ -171,8 +174,13 @@ class TestUpdatesApi(IntegrationTestCase):
 			with self.assertRaises(frappe.PermissionError, msg=f"download_apk({denied})"):
 				updates.download_apk(1)
 
-		# Cashier, Manager, and non-global Admin denied on admin APK management endpoints.
-		for non_global in (self.cashier.name, self.manager.name, self.scoped_admin.name):
+		# Cashier, Manager, non-global Admin, and disabled Global Admin denied on admin APK management endpoints.
+		for non_global in (
+			self.cashier.name,
+			self.manager.name,
+			self.scoped_admin.name,
+			self.disabled_global_admin.name,
+		):
 			frappe.set_user(non_global)
 			with self.assertRaises(frappe.PermissionError, msg=f"list_apk_releases({non_global})"):
 				updates.list_apk_releases()
@@ -281,7 +289,7 @@ class TestUpdatesApi(IntegrationTestCase):
 				self._upload("1.0.0", 1, content=VALID_ZIP_BYTES)
 
 		# Reject invalid metadata values.
-		for bad_code in (True, False, 0, -5, "abc"):
+		for bad_code in (True, False, 0, -5, "abc", "1" * 5000):
 			with self.assertRaises(frappe.ValidationError, msg=f"version_code={bad_code!r}"):
 				self._upload("1.0.0", bad_code)
 		with self.assertRaises(frappe.FrappeTypeError):
@@ -293,16 +301,20 @@ class TestUpdatesApi(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			self._upload("1.0.0", 1, min_ota_compatible=-1)
 		with self.assertRaises(frappe.ValidationError):
+			self._upload("1.0.0", 1, min_ota_compatible=2_147_483_648)
+		with self.assertRaises(frappe.ValidationError):
 			self._upload("1.0.0", 1, release_notes="x" * 2001)
 
-		# Valid draft upload stores private File owned by Administrator and computes size/sha256.
-		draft = self._upload(
-			"2.0.0",
-			10,
-			content=VALID_ZIP_BYTES,
-			min_ota_compatible="2",
-			release_notes="Draft build",
-		)
+		# Valid draft upload bypasses Frappe's default max_file_size (25 MiB) via skip_file_size_check,
+		# stores private File owned by Administrator, accepts release_notes=None, and computes size/sha256.
+		with patch("frappe.core.api.file.get_max_file_size", return_value=10):
+			draft = self._upload(
+				"2.0.0",
+				10,
+				content=VALID_ZIP_BYTES,
+				min_ota_compatible="2",
+				release_notes=None,
+			)
 		self.assertEqual(draft["version_code"], 10)
 		self.assertEqual(draft["size_bytes"], len(VALID_ZIP_BYTES))
 		self.assertEqual(draft["sha256"], hashlib.sha256(VALID_ZIP_BYTES).hexdigest())
@@ -362,7 +374,7 @@ class TestUpdatesApi(IntegrationTestCase):
 		self.assertFalse(updates.check_apk_update(current_version_code=5)["force_update"])
 		self.assertFalse(updates.check_apk_update()["force_update"])
 
-		for bad_current in (True, 0, -1, "abc"):
+		for bad_current in (True, 0, -1, "abc", "1" * 5000):
 			with self.assertRaises(frappe.ValidationError):
 				updates.check_apk_update(current_version_code=bad_current)
 
@@ -459,6 +471,7 @@ class TestUpdatesApi(IntegrationTestCase):
 		link_path = self._track(link_url)
 		try:
 			link_path.symlink_to(ext_target_path)
+			self.assertIsNone(updates._private_disk_path(link_url))
 			frappe.db.set_value("File", file_name, "file_url", link_url, update_modified=False)
 			frappe.db.set_value("POS 2 APK Release", r2["name"], "apk_file", link_url, update_modified=False)
 			frappe.set_user(self.cashier.name)
@@ -468,11 +481,12 @@ class TestUpdatesApi(IntegrationTestCase):
 			if ext_target_path.exists():
 				ext_target_path.unlink()
 
-		# DocType publish validation: negative size_bytes, empty apk_file, bad sha256, out-of-range size.
+		# DocType publish validation: negative size_bytes, empty/public apk_file, bad sha256, out-of-range size.
 		frappe.set_user("Administrator")
 		for bad_fields in (
 			{"size_bytes": -1, "is_published": 0},
 			{"apk_file": "", "sha256": "a" * 64, "size_bytes": 100, "is_published": 1},
+			{"apk_file": "/files/x.apk", "sha256": "a" * 64, "size_bytes": 100, "is_published": 1},
 			{"apk_file": "/private/files/x.apk", "sha256": "not-sha", "size_bytes": 100, "is_published": 1},
 			{"apk_file": "/private/files/x.apk", "sha256": "a" * 64, "size_bytes": 0, "is_published": 1},
 			{
@@ -492,17 +506,36 @@ class TestUpdatesApi(IntegrationTestCase):
 					}
 				).insert(ignore_permissions=True)
 
-		# Delete draft release removes File record and queues disk removal.
+		# Delete draft release sharing content_hash with r1 removes r3's disk file while keeping r1's.
 		frappe.set_user(self.global_admin.name)
+		r1_path = _disk_path(r1["apk_file"])
 		r3 = self._upload("1.2.0", 22, content=VALID_ZIP_BYTES)
+		r3_path = _disk_path(r3["apk_file"])
 		r3_file_name = frappe.db.get_value("File", {"file_url": r3["apk_file"]}, "name")
+		self.assertTrue(r1_path.is_file())
+		self.assertTrue(r3_path.is_file())
+		self.assertNotEqual(r1_path, r3_path)
+
+		before_cb_count = len(frappe.db.after_commit._functions)
 		del_res = updates.delete_apk_release(r3["name"])
 		self.assertEqual(del_res, {"ok": True, "deleted": r3["name"]})
 		self.assertFalse(frappe.db.exists("POS 2 APK Release", r3["name"]))
 		self.assertFalse(frappe.db.exists("File", r3_file_name))
+
+		new_callbacks = list(frappe.db.after_commit._functions)[before_cb_count:]
 		queued_deletes = {
 			cb.__self__.name
-			for cb in frappe.db.after_commit._functions
+			for cb in new_callbacks
 			if getattr(cb, "__name__", None) == "_delete_file_on_disk"
 		}
 		self.assertIn(r3_file_name, queued_deletes)
+		unlink_callbacks = [
+			cb for cb in new_callbacks if getattr(cb, "__name__", None) == "_unlink_unreferenced_apk"
+		]
+		self.assertEqual(len(unlink_callbacks), 1)
+		# Execute both Frappe's disk hook and our post-commit unlink callback to simulate commit.
+		for cb in new_callbacks:
+			if getattr(cb, "__name__", None) in ("_delete_file_on_disk", "_unlink_unreferenced_apk"):
+				cb()
+		self.assertFalse(r3_path.exists())
+		self.assertTrue(r1_path.is_file())

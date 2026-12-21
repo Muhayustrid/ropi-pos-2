@@ -43,8 +43,11 @@ class POS2APKRelease(Document):
 				self.published_at = now_datetime()
 
 	def _validate_publish_requirements(self):
-		if not self.apk_file:
-			frappe.throw("File APK wajib dilampirkan sebelum publikasi.", frappe.ValidationError)
+		if not self.apk_file or not self.apk_file.startswith("/private/files/"):
+			frappe.throw(
+				"File APK privat wajib dilampirkan sebelum publikasi.",
+				frappe.ValidationError,
+			)
 		if not _SHA256_RE.fullmatch(self.sha256):
 			frappe.throw(
 				"SHA256 harus berupa 64 karakter heksadesimal huruf kecil.",
