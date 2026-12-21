@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { flushPromises, mount } from "@vue/test-utils"
 import { createPinia, setActivePinia } from "pinia"
+import { defineComponent, h } from "vue"
 
 vi.mock("@/utils/print/printService", () => ({
 	getDevicePrintSettings: vi.fn(() => ({
@@ -433,6 +434,86 @@ describe("PackageBuilderDialog", () => {
 		expect(wrapper.find("[data-pkg-qty-value]").text()).toBe("1")
 		expect(wrapper.text()).toContain("Paket Sore")
 	})
+
+	test("guards rapid double-click confirm so confirm emits only once", async () => {
+		const pkg = {
+			...makeSamplePackage(),
+			groups: [],
+			options: [],
+		}
+		const wrapper = mount(PackageBuilderDialog, {
+			props: { open: true, pkg },
+			global: globalMount,
+		})
+
+		const btn = wrapper.find("[data-pkg-confirm]")
+		await btn.trigger("click")
+		await btn.trigger("click")
+
+		expect(wrapper.emitted("confirm")).toHaveLength(1)
+		expect(wrapper.emitted("update:open")).toEqual([[false]])
+	})
+
+	test("disables inactive options, keeps missing-name fallback keys unique, prunes stale keys, and flags insufficient options", async () => {
+		const pkg = {
+			name: "PKG-EDGE",
+			package_name: "Paket Uji",
+			base_price: 20000,
+			items: [],
+			groups: [
+				{ name: "G-1", group_title: "Pilih Rasa", min_select: 1, max_select: 2 },
+				{ name: "G-2", group_title: "Bonus", min_select: 2, max_select: 2 },
+			],
+			options: [
+				{ group_title: "Pilih Rasa", product: "PROD-DUP", product_name: "Dup A", extra_price: 1000, is_active: 1 },
+				{ group_title: "Pilih Rasa", product: "PROD-DUP", product_name: "Dup B", extra_price: 2000, is_active: 1 },
+				{ name: "OPT-OFF", group_title: "Pilih Rasa", product: "PROD-OFF", product_name: "Habis", extra_price: 0, is_active: 0 },
+				{ name: "OPT-B1", group_title: "Bonus", product: "PROD-B1", product_name: "Bonus 1", extra_price: 0, is_active: 1 },
+			],
+		}
+		const wrapper = mount(PackageBuilderDialog, {
+			props: { open: true, pkg },
+			global: globalMount,
+		})
+
+		// Inactive option is disabled and marked.
+		const offBtn = wrapper.find('[data-pkg-option="OPT-OFF"]')
+		expect(offBtn.attributes("disabled")).toBeDefined()
+		expect(offBtn.text()).toContain("Nonaktif")
+
+		// Missing opt.name options have distinct keys and toggle independently.
+		const rasaButtons = wrapper
+			.find('[data-pkg-group="Pilih Rasa"]')
+			.findAll("[data-pkg-option]")
+		const key0 = rasaButtons[0].attributes("data-pkg-option")
+		const key1 = rasaButtons[1].attributes("data-pkg-option")
+		expect(key0).not.toBe(key1)
+		await rasaButtons[0].trigger("click")
+		const freshButtons = wrapper
+			.find('[data-pkg-group="Pilih Rasa"]')
+			.findAll("[data-pkg-option]")
+		expect(freshButtons[0].attributes("aria-pressed")).toBe("true")
+		expect(freshButtons[1].attributes("aria-pressed")).toBe("false")
+
+		// min_select > selectable options renders alert error and disables confirm.
+		const bonusGroup = wrapper.find('[data-pkg-group="Bonus"]')
+		expect(bonusGroup.find('[role="alert"]').text()).toContain("tidak mencukupi")
+		expect(bonusGroup.attributes("aria-describedby")).toBeTruthy()
+		expect(wrapper.find("[data-pkg-confirm]").attributes("disabled")).toBeDefined()
+
+		// Updating pkg with same name prunes stale option keys and recomputes validity.
+		await wrapper.setProps({
+			pkg: {
+				...pkg,
+				groups: [{ name: "G-1", group_title: "Pilih Rasa", min_select: 1, max_select: 2 }],
+				options: [
+					{ name: "OPT-NEW", group_title: "Pilih Rasa", product: "PROD-NEW", product_name: "Rasa Baru", extra_price: 3000, is_active: 1 },
+				],
+			},
+		})
+		expect(wrapper.find("[data-pkg-unit-price]").text()).toContain("Rp 20.000")
+		expect(wrapper.find("[data-pkg-confirm]").attributes("disabled")).toBeDefined()
+	})
 })
 
 describe("CheckoutDialog", () => {
@@ -621,7 +702,7 @@ describe("CheckoutDialog", () => {
 		expect(printKitchenSlip).toHaveBeenCalledWith(order, outletInfo)
 	})
 
-	test("handles zero-total cash order cleanly and sends no tender_amount for non-cash", async () => {
+	test("handles zero-total cash order cleanly, hides non-exact denoms, rejects negative tender, and strips tender_amount for non-cash", async () => {
 		const cart = useCartStore()
 		seedCart(cart, { grand_total: 0, subtotal: 0 })
 		fetch.mockResolvedValue(
@@ -637,6 +718,18 @@ describe("CheckoutDialog", () => {
 			global: globalMount,
 		})
 
+		// Zero-total cash shows only Uang Pas quick denomination button.
+		const zeroDenoms = wrapper.findAll("[data-quick-denom]")
+		expect(zeroDenoms).toHaveLength(1)
+		expect(zeroDenoms[0].attributes("data-quick-denom")).toBe("exact")
+
+		// Negative tender is flagged and disables submit without storing negative value.
+		await wrapper.find("[data-checkout-tender]").setValue("-5000")
+		expect(wrapper.text()).toContain("tidak boleh bernilai negatif")
+		expect(cart.tenderAmount).toBeNull()
+		expect(wrapper.find("[data-checkout-submit]").attributes("disabled")).toBeDefined()
+
+		await wrapper.find("[data-checkout-tender]").setValue("")
 		expect(wrapper.find("[data-checkout-submit]").attributes("disabled")).toBeUndefined()
 		await wrapper.find("[data-checkout-submit]").trigger("click")
 		await flushPromises()
@@ -683,7 +776,7 @@ describe("CheckoutDialog", () => {
 		expect(wrapper.text()).toContain("Stok Roti Coklat tidak mencukupi.")
 	})
 
-	test("keeps pendingAttempt and emits needs-recovery on 5xx and network failure", async () => {
+	test("keeps pendingAttempt and emits needs-recovery on 502 error", async () => {
 		const cart = useCartStore()
 		seedCart(cart, { grand_total: 30000 })
 		fetch.mockResolvedValueOnce(jsonResponse({ message: "Server error" }, 502))
@@ -704,16 +797,188 @@ describe("CheckoutDialog", () => {
 		expect(cart.pendingAttempt).not.toBeNull()
 		expect(wrapper.emitted("needs-recovery")).toHaveLength(1)
 		expect(wrapper.emitted("update:open")).toEqual([[false]])
+	})
 
-		// Also verify network rejection (no status).
+	test("keeps pendingAttempt and emits needs-recovery on network error", async () => {
+		const cart = useCartStore()
+		seedCart(cart, { grand_total: 30000 })
 		fetch.mockRejectedValueOnce(new TypeError("Failed to fetch"))
-		await wrapper.setProps({ open: true })
+
+		const wrapper = mount(CheckoutDialog, {
+			props: {
+				open: true,
+				outlet: "OUT-1",
+				paymentMethods: makePaymentMethods(),
+			},
+			global: globalMount,
+		})
+
 		await wrapper.find('[data-quick-denom="exact"]').trigger("click")
 		await wrapper.find("[data-checkout-submit]").trigger("click")
 		await flushPromises()
 
 		expect(cart.pendingAttempt).not.toBeNull()
-		expect(wrapper.emitted("needs-recovery")).toHaveLength(2)
+		expect(wrapper.emitted("needs-recovery")).toHaveLength(1)
+		expect(wrapper.emitted("update:open")).toEqual([[false]])
+	})
+
+	test("treats HTTP 408 Request Timeout as ambiguous and keeps pendingAttempt", async () => {
+		const cart = useCartStore()
+		seedCart(cart, { grand_total: 30000 })
+		fetch.mockResolvedValueOnce(jsonResponse({ message: "Request Timeout" }, 408))
+
+		const wrapper = mount(CheckoutDialog, {
+			props: {
+				open: true,
+				outlet: "OUT-1",
+				paymentMethods: makePaymentMethods(),
+			},
+			global: globalMount,
+		})
+
+		await wrapper.find('[data-quick-denom="exact"]').trigger("click")
+		await wrapper.find("[data-checkout-submit]").trigger("click")
+		await flushPromises()
+
+		expect(cart.pendingAttempt).not.toBeNull()
+		expect(wrapper.emitted("needs-recovery")).toHaveLength(1)
+		expect(wrapper.emitted("update:open")).toEqual([[false]])
+	})
+
+	test("blocks submit and routes to existing pendingAttempt without overwriting client_request_id", async () => {
+		const cart = useCartStore()
+		seedCart(cart, { grand_total: 30000 })
+		const existing = cart.createPendingAttempt(
+			"OUT-1",
+			{
+				client_request_id: "req-existing-111",
+				items: [{ product: "PROD-1", qty: 2 }],
+				payment_method: "PM-CASH",
+				tender_amount: 30000,
+			},
+			{ total: 30000, item_count: 2, payment_method_name: "Tunai Kasir" },
+		)
+
+		const wrapper = mount(CheckoutDialog, {
+			props: {
+				open: true,
+				outlet: "OUT-1",
+				paymentMethods: makePaymentMethods(),
+			},
+			global: globalMount,
+		})
+
+		await wrapper.find('[data-quick-denom="exact"]').trigger("click")
+		expect(wrapper.text()).toContain("pembayaran sebelumnya yang statusnya belum pasti")
+		expect(wrapper.find("[data-checkout-submit]").attributes("disabled")).toBeDefined()
+
+		await wrapper.find("[data-checkout-open-recovery]").trigger("click")
+		expect(fetch).not.toHaveBeenCalled()
+		expect(cart.pendingAttempt.client_request_id).toBe("req-existing-111")
+		expect(wrapper.emitted("needs-recovery")).toEqual([[existing]])
+		expect(wrapper.emitted("update:open")).toEqual([[false]])
+
+		// Even if localStorage holds an unresolved attempt not yet reflected in store, handleSubmit refuses to overwrite.
+		cart.pendingAttempt = null
+		await wrapper.setProps({ open: true })
+		await wrapper.vm.handleSubmit()
+		expect(fetch).not.toHaveBeenCalled()
+		const stored = JSON.parse(localStorage.getItem(PENDING_ATTEMPT_KEY))
+		expect(stored["OUT-1"].client_request_id).toBe("req-existing-111")
+	})
+
+	test("continues auto-print when parent mirrors completed order into initialOrder and isolates receipt print failure", async () => {
+		const cart = useCartStore()
+		seedCart(cart, { grand_total: 30000 })
+		getDevicePrintSettings.mockReturnValue({
+			adapter: "browser",
+			paper_width: "58mm",
+			auto_print_receipt: true,
+			auto_print_kitchen_slip: true,
+			show_queue_on_slip: true,
+		})
+		printCustomerReceipt.mockRejectedValueOnce(new Error("Kertas struk habis"))
+
+		const deferred = makeDeferred()
+		fetch.mockReturnValueOnce(deferred.promise)
+
+		const outletInfo = { name: "OUT-1", outlet_name: "Outlet Utama" }
+		const wrapper = mount(CheckoutDialog, {
+			props: {
+				open: true,
+				outlet: "OUT-1",
+				outletInfo,
+				paymentMethods: makePaymentMethods(),
+			},
+			global: globalMount,
+		})
+
+		await wrapper.find('[data-quick-denom="exact"]').trigger("click")
+		await wrapper.find("[data-checkout-submit]").trigger("click")
+		// Controls stay locked while submitting.
+		expect(wrapper.find('[data-payment-method="PM-QRIS"]').attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-checkout-tender]").attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-checkout-order-note]").attributes("disabled")).toBeDefined()
+
+		const order = makeOrder()
+		deferred.resolve(jsonResponse({ message: { order } }))
+		await flushPromises()
+		// Simulate parent echoing @completed order back into initialOrder immediately.
+		await wrapper.setProps({ initialOrder: order })
+		await flushPromises()
+
+		expect(printCustomerReceipt).toHaveBeenCalledWith(order, outletInfo)
+		expect(printKitchenSlip).toHaveBeenCalledWith(order, outletInfo)
+		expect(wrapper.text()).toContain("Kertas struk habis")
+	})
+
+	test("re-selects payment method when active method disappears, handles preview fallback/loading/error, and tracks printingTarget per button", async () => {
+		const cart = useCartStore()
+		cart.setOutlet("OUT-1")
+		cart.addProduct({ name: "PROD-1", product_name: "Roti Coklat", price: 15000 }, 2)
+		cart.preview = null
+		cart.previewError = "Gagal memuat promo"
+
+		const wrapper = mount(CheckoutDialog, {
+			props: {
+				open: true,
+				outlet: "OUT-1",
+				paymentMethods: makePaymentMethods(),
+			},
+			global: globalMount,
+		})
+
+		expect(wrapper.text()).toContain("Estimasi sementara")
+		expect(wrapper.text()).toContain("Gagal memuat promo")
+
+		cart.previewLoading = true
+		await wrapper.find('[data-quick-denom="exact"]').trigger("click")
+		expect(wrapper.find("[data-checkout-submit]").attributes("disabled")).toBeDefined()
+
+		// Removing selected PM-CASH switches selection to next active method (PM-QRIS).
+		await wrapper.setProps({
+			paymentMethods: [
+				{ name: "PM-QRIS", method_name: "QRIS Statis", payment_category: "QRIS", is_active: 1 },
+			],
+		})
+		expect(cart.paymentMethod).toBe("PM-QRIS")
+		expect(wrapper.find('[data-payment-method="PM-QRIS"]').attributes("aria-pressed")).toBe("true")
+
+		// Clearing all active methods clears selection.
+		await wrapper.setProps({ paymentMethods: [] })
+		expect(cart.paymentMethod).toBeNull()
+
+		// Manual kitchen slip print shows "Mencetak…" on Slip Dapur only and surfaces error warning.
+		const kitchenDeferred = makeDeferred()
+		printKitchenSlip.mockReturnValueOnce(kitchenDeferred.promise)
+		await wrapper.setProps({ initialOrder: makeOrder() })
+		await wrapper.find("[data-print-kitchen]").trigger("click")
+		expect(wrapper.find("[data-print-kitchen]").text()).toContain("Mencetak…")
+		expect(wrapper.find("[data-print-receipt]").text()).toContain("Cetak Struk")
+		expect(wrapper.find("[data-print-receipt]").attributes("disabled")).toBeDefined()
+		kitchenDeferred.reject(new Error("Bluetooth terputus"))
+		await flushPromises()
+		expect(wrapper.text()).toContain("Bluetooth terputus")
 	})
 
 	test("opens directly in success view when initialOrder is passed and supports manual reprint", async () => {
@@ -949,5 +1214,55 @@ describe("PendingRecoveryDialog", () => {
 
 		expect(wrapper.emitted("recovered")).toBeUndefined()
 		expect(wrapper.emitted("update:open")).toBeUndefined()
+	})
+
+	test("uses alertdialog role, treats 408 as ambiguous, rejects malformed found response, locks buttons while busy, and keeps 4xx banner when reactive attempt becomes null", async () => {
+		const cart = useCartStore()
+		const attempt = seedAttempt(cart)
+
+		const Host = defineComponent({
+			setup() {
+				return () =>
+					h(PendingRecoveryDialog, {
+						open: true,
+						outlet: "OUT-1",
+						attempt: cart.pendingAttempt,
+					})
+			},
+		})
+		const host = mount(Host, { global: globalMount })
+		expect(host.find('[role="alertdialog"]').exists()).toBe(true)
+
+		// Mutual busy lock while check_order_attempt is in flight.
+		const checkDeferred = makeDeferred()
+		fetch.mockReturnValueOnce(checkDeferred.promise)
+		await host.find("[data-recovery-check]").trigger("click")
+		expect(host.find("[data-recovery-check]").attributes("disabled")).toBeDefined()
+		expect(host.find("[data-recovery-retry]").attributes("disabled")).toBeDefined()
+		expect(host.find("[data-recovery-cancel]").attributes("disabled")).toBeDefined()
+
+		// Malformed { found: true, order: null } keeps attempt and surfaces error.
+		checkDeferred.resolve(jsonResponse({ message: { found: true, order: null } }))
+		await flushPromises()
+		expect(cart.pendingAttempt).not.toBeNull()
+		expect(host.text()).toContain("Gagal memeriksa status transaksi")
+
+		// HTTP 408 on retry keeps pendingAttempt intact.
+		fetch.mockResolvedValueOnce(jsonResponse({ message: "Gateway Timeout" }, 408))
+		await host.find("[data-recovery-retry]").trigger("click")
+		await flushPromises()
+		expect(cart.pendingAttempt).not.toBeNull()
+		expect(host.text()).toContain("Gateway Timeout")
+
+		// Definitive 4xx clears reactive cart.pendingAttempt -> prop becomes null, but error banner & snapshot stay visible.
+		fetch.mockResolvedValueOnce(
+			jsonResponse({ message: "Harga produk berubah", exc_type: "ValidationError" }, 417),
+		)
+		await host.find("[data-recovery-retry]").trigger("click")
+		await flushPromises()
+		expect(cart.pendingAttempt).toBeNull()
+		expect(host.text()).toContain("Harga produk berubah")
+		expect(host.text()).toContain(attempt.client_request_id)
+		expect(host.find("[data-recovery-dismiss]").exists()).toBe(true)
 	})
 })

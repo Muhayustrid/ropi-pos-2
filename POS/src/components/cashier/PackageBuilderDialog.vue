@@ -37,6 +37,7 @@
 				class="pkg-section"
 				role="group"
 				:aria-label="group.group_title"
+				:aria-describedby="groupValidationError(group) ? groupErrorId(group) : undefined"
 				:data-pkg-group="group.group_title"
 			>
 				<div class="pkg-group-head">
@@ -54,15 +55,18 @@
 
 				<div class="pkg-options-grid">
 					<button
-						v-for="opt in optionsForGroup(group)"
-						:key="optionKey(opt)"
+						v-for="entry in optionsForGroup(group)"
+						:key="entry.key"
 						type="button"
 						class="pkg-option-btn"
-						:class="{ 'is-selected': isOptionSelected(group, opt) }"
-						:aria-pressed="String(isOptionSelected(group, opt))"
-						:disabled="isOptionDisabled(group, opt)"
-						:data-pkg-option="optionKey(opt)"
-						@click="toggleOption(group, opt)"
+						:class="{
+							'is-selected': isOptionSelected(group, entry.key),
+							'is-inactive': entry.inactive,
+						}"
+						:aria-pressed="String(isOptionSelected(group, entry.key))"
+						:disabled="isOptionDisabled(group, entry)"
+						:data-pkg-option="entry.testKey"
+						@click="toggleOption(group, entry)"
 					>
 						<span
 							class="pkg-option-indicator"
@@ -70,20 +74,30 @@
 							aria-hidden="true"
 						>
 							<span
-								v-if="isOptionSelected(group, opt) && !isSingleSelect(group)"
+								v-if="isOptionSelected(group, entry.key) && !isSingleSelect(group)"
 								class="ms pkg-check-icon"
 							>
 								check
 							</span>
 						</span>
-						<span class="pkg-option-name">{{ opt.product_name || opt.product }}</span>
-						<span v-if="Number(opt.extra_price) > 0" class="pkg-option-extra tabular-nums">
-							+{{ formatRupiah(opt.extra_price) }}
+						<span class="pkg-option-name">
+							{{ entry.opt.product_name || entry.opt.product }}
+							<small v-if="entry.inactive" class="pkg-option-inactive">
+								({{ t("common.inactive") }})
+							</small>
+						</span>
+						<span v-if="Number(entry.opt.extra_price) > 0" class="pkg-option-extra tabular-nums">
+							+{{ formatRupiah(entry.opt.extra_price) }}
 						</span>
 					</button>
 				</div>
 
-				<p v-if="groupValidationError(group)" class="pkg-group-error">
+				<p
+					v-if="groupValidationError(group)"
+					:id="groupErrorId(group)"
+					class="pkg-group-error"
+					role="alert"
+				>
 					{{ groupValidationError(group) }}
 				</p>
 			</section>
@@ -102,7 +116,7 @@
 						>
 							<span class="ms" aria-hidden="true">remove</span>
 						</button>
-						<span class="pkg-qty-value tabular-nums" data-pkg-qty-value>{{ qty }}</span>
+						<span class="pkg-qty-value tabular-nums" aria-live="polite" data-pkg-qty-value>{{ qty }}</span>
 						<button
 							type="button"
 							class="btn btn-secondary pkg-stepper-btn"
@@ -182,6 +196,7 @@ const noteId = `${uid}-note`
 const selectedByGroup = ref({})
 const qty = ref(1)
 const itemNote = ref("")
+let confirmed = false
 
 const fixedItems = computed(() =>
 	Array.isArray(props.pkg?.items) ? props.pkg.items : [],
@@ -198,14 +213,14 @@ const selectedOptions = computed(() => {
 	const result = []
 	for (const group of groups.value) {
 		const pickedKeys = new Set(selectedByGroup.value[group.group_title] || [])
-		for (const opt of optionsForGroup(group)) {
-			if (pickedKeys.has(optionKey(opt))) {
+		for (const entry of optionsForGroup(group)) {
+			if (!entry.inactive && pickedKeys.has(entry.key)) {
 				result.push({
-					name: opt.name || "",
-					group_title: opt.group_title,
-					product: opt.product,
-					product_name: opt.product_name || opt.product,
-					extra_price: Number(opt.extra_price) || 0,
+					name: entry.opt.name || "",
+					group_title: entry.opt.group_title,
+					product: entry.opt.product,
+					product_name: entry.opt.product_name || entry.opt.product,
+					extra_price: Number(entry.opt.extra_price) || 0,
 				})
 			}
 		}
@@ -230,12 +245,36 @@ function resetState() {
 	selectedByGroup.value = {}
 	qty.value = 1
 	itemNote.value = ""
+	confirmed = false
 }
 
-function toggleOption(group, opt) {
+function pruneStaleSelections() {
+	const next = {}
+	for (const group of groups.value) {
+		const current = selectedByGroup.value[group.group_title]
+		if (!Array.isArray(current) || !current.length) {
+			continue
+		}
+		const validKeys = new Set(
+			optionsForGroup(group)
+				.filter((entry) => !entry.inactive)
+				.map((entry) => entry.key),
+		)
+		const kept = current.filter((key) => validKeys.has(key))
+		if (kept.length) {
+			next[group.group_title] = kept
+		}
+	}
+	selectedByGroup.value = next
+}
+
+function toggleOption(group, entry) {
+	if (entry.inactive) {
+		return
+	}
 	const title = group.group_title
-	const key = optionKey(opt)
-	const current = selectedByGroup.value[title] || []
+	const key = entry.key
+	const current = validSelectedKeys(group)
 	const min = Math.max(0, Number(group.min_select) || 0)
 	const max = Math.max(0, Number(group.max_select) || 0)
 
@@ -267,9 +306,10 @@ function changeQty(delta) {
 }
 
 function confirmSelection() {
-	if (!canConfirm.value) {
+	if (confirmed || !canConfirm.value) {
 		return
 	}
+	confirmed = true
 	emit("confirm", {
 		pkg: props.pkg,
 		selectedOptions: selectedOptions.value,
@@ -284,11 +324,40 @@ function closeDialog() {
 }
 
 function optionsForGroup(group) {
-	return allOptions.value.filter((opt) => opt.group_title === group.group_title)
+	const entries = []
+	allOptions.value.forEach((opt, idx) => {
+		if (opt.group_title !== group.group_title) {
+			return
+		}
+		const key = optionKey(opt, idx)
+		entries.push({
+			opt,
+			key,
+			testKey: opt.name || key,
+			inactive: isOptionInactive(opt),
+		})
+	})
+	return entries
 }
 
-function optionKey(opt) {
-	return opt.name || `${opt.group_title}::${opt.product}`
+function optionKey(opt, idx) {
+	return opt.name
+		? `id:${opt.name}`
+		: `idx:${opt.group_title}:${idx}:${opt.product}`
+}
+
+function isOptionInactive(opt) {
+	return opt.is_active !== undefined && Number(opt.is_active) === 0
+}
+
+function validSelectedKeys(group) {
+	const raw = selectedByGroup.value[group.group_title] || []
+	const valid = new Set(
+		optionsForGroup(group)
+			.filter((entry) => !entry.inactive)
+			.map((entry) => entry.key),
+	)
+	return raw.filter((key) => valid.has(key))
 }
 
 function isSingleSelect(group) {
@@ -296,19 +365,22 @@ function isSingleSelect(group) {
 }
 
 function selectedCount(group) {
-	return (selectedByGroup.value[group.group_title] || []).length
+	return validSelectedKeys(group).length
 }
 
-function isOptionSelected(group, opt) {
-	return (selectedByGroup.value[group.group_title] || []).includes(optionKey(opt))
+function isOptionSelected(group, key) {
+	return validSelectedKeys(group).includes(key)
 }
 
-function isOptionDisabled(group, opt) {
+function isOptionDisabled(group, entry) {
+	if (entry.inactive) {
+		return true
+	}
 	if (isSingleSelect(group)) {
 		return false
 	}
 	const max = Math.max(0, Number(group.max_select) || 0)
-	if (max === 0 || isOptionSelected(group, opt)) {
+	if (max === 0 || isOptionSelected(group, entry.key)) {
 		return false
 	}
 	return selectedCount(group) >= max
@@ -318,6 +390,16 @@ function groupValidationError(group) {
 	const count = selectedCount(group)
 	const min = Math.max(0, Number(group.min_select) || 0)
 	const max = Math.max(0, Number(group.max_select) || 0)
+	const selectableCount = optionsForGroup(group).filter(
+		(entry) => !entry.inactive,
+	).length
+	if (min > selectableCount) {
+		return t("packageBuilder.insufficientOptions", {
+			group: group.group_title,
+			min,
+			available: selectableCount,
+		})
+	}
 	if (count < min) {
 		return t("packageBuilder.unmetMin", { min })
 	}
@@ -325,6 +407,11 @@ function groupValidationError(group) {
 		return t("packageBuilder.exceededMax", { max })
 	}
 	return ""
+}
+
+function groupErrorId(group) {
+	const raw = String(group.name || group.group_title || "group")
+	return `${uid}-err-${raw.replace(/[^a-zA-Z0-9_-]/g, "-")}`
 }
 
 function formatGroupRule(group) {
@@ -351,8 +438,13 @@ function formatQty(value) {
 }
 
 watch(
-	() => [props.open, props.pkg?.name],
-	() => {
+	() => [props.open, props.pkg],
+	([isOpen, nextPkg], prev = []) => {
+		const [wasOpen, prevPkg] = prev
+		if (isOpen && wasOpen && nextPkg?.name === prevPkg?.name) {
+			pruneStaleSelections()
+			return
+		}
 		resetState()
 	},
 	{ immediate: true },
@@ -499,6 +591,11 @@ watch(
 	flex: 1;
 	min-width: 0;
 	overflow-wrap: anywhere;
+}
+.pkg-option-inactive {
+	display: block;
+	font-size: 11px;
+	color: var(--v2-muted, #64748b);
 }
 .pkg-option-extra {
 	flex-shrink: 0;

@@ -61,6 +61,23 @@
 		</div>
 
 		<div v-else class="checkout-body">
+			<div v-if="existingPendingAttempt" class="pending-guard-box">
+				<NoticeBanner
+					type="warning"
+					:inline="true"
+					:dismissible="false"
+					:message="t('checkout.pendingAttemptWarning')"
+				/>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn pending-guard-btn"
+					data-checkout-open-recovery
+					@click="openExistingRecovery"
+				>
+					<span class="ms" aria-hidden="true">replay</span>
+					<span>{{ t("checkout.openRecovery") }}</span>
+				</button>
+			</div>
 			<NoticeBanner
 				v-if="shiftDisabled"
 				type="warning"
@@ -120,6 +137,9 @@
 						{{ formatRupiah(roundedGrandTotal) }}
 					</strong>
 				</div>
+				<p v-if="!cart.preview && !cart.previewLoading" class="estimate-note">
+					{{ t("checkout.estimateNote") }}
+				</p>
 			</section>
 
 			<section class="checkout-section">
@@ -135,6 +155,7 @@
 						class="payment-card"
 						:class="{ 'is-selected': selectedMethodName === pm.name }"
 						:aria-pressed="String(selectedMethodName === pm.name)"
+						:disabled="submitting"
 						:data-payment-method="pm.name"
 						@click="selectPaymentMethod(pm)"
 					>
@@ -154,6 +175,7 @@
 						:id="tenderId"
 						:model-value="tenderAmount"
 						class="field-control"
+						:disabled="submitting"
 						data-checkout-tender
 						@update:model-value="handleTenderUpdate"
 					/>
@@ -163,14 +185,18 @@
 							:key="denom.key"
 							type="button"
 							class="btn btn-secondary denom-btn tabular-nums"
+							:disabled="submitting"
 							:data-quick-denom="denom.key"
 							@click="handleTenderUpdate(denom.value)"
 						>
 							{{ denom.label }}
 						</button>
 					</div>
-					<div class="tender-feedback">
-						<template v-if="cashDiff !== null && cashDiff >= 0">
+					<div class="tender-feedback" aria-live="polite">
+						<span v-if="tenderInvalid" class="change-negative">
+							{{ t("checkout.tenderNegativeError") }}
+						</span>
+						<template v-else-if="cashDiff !== null && cashDiff >= 0">
 							<span>{{ t("checkout.changeLabel") }}</span>
 							<strong class="tabular-nums change-positive">{{ formatRupiah(cashDiff) }}</strong>
 						</template>
@@ -193,6 +219,7 @@
 					:value="orderNote"
 					rows="2"
 					class="form-input order-note-input"
+					:disabled="submitting"
 					data-checkout-order-note
 					:placeholder="t('checkout.orderNotePlaceholder')"
 					@input="handleOrderNoteInput"
@@ -210,7 +237,7 @@
 					@click="handlePrintReceipt"
 				>
 					<span class="ms" aria-hidden="true">print</span>
-					<span>{{ printing ? t("checkout.printing") : t("checkout.printReceipt") }}</span>
+					<span>{{ printingTarget === "receipt" ? t("checkout.printing") : t("checkout.printReceipt") }}</span>
 				</button>
 				<button
 					type="button"
@@ -220,7 +247,7 @@
 					@click="handlePrintKitchen"
 				>
 					<span class="ms" aria-hidden="true">restaurant</span>
-					<span>{{ t("checkout.printKitchen") }}</span>
+					<span>{{ printingTarget === "kitchen" ? t("checkout.printing") : t("checkout.printKitchen") }}</span>
 				</button>
 				<button
 					type="button"
@@ -263,7 +290,7 @@ import CashierDialog from "@/components/ui/CashierDialog.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { PAYMENT_CATEGORY_ICONS } from "@/constants/icons"
-import { useCartStore } from "@/stores/cart"
+import { PENDING_ATTEMPT_KEY, useCartStore } from "@/stores/cart"
 import { formatRupiah, t } from "@/utils/i18n"
 import {
 	getDevicePrintSettings,
@@ -292,10 +319,11 @@ const tenderAmount = ref("")
 const orderNote = ref("")
 const completedOrder = ref(null)
 const submitting = ref(false)
-const printing = ref(false)
+const printingTarget = ref(null)
 const errorMessage = ref("")
 const printWarning = ref("")
 
+const printing = computed(() => Boolean(printingTarget.value))
 let actionSeq = 0
 
 const dialogTitle = computed(() =>
@@ -373,9 +401,20 @@ const stockWarningMessage = computed(() => {
 		.join(", ")
 	return t("checkout.stockWarning", { items })
 })
+const existingPendingAttempt = computed(() => {
+	if (!props.open || !props.outlet) {
+		return null
+	}
+	const outlet = props.outlet.trim()
+	if (cart.pendingAttempt && cart.pendingAttempt.outlet === outlet) {
+		return cart.pendingAttempt
+	}
+	return readStoredPendingAttempt(outlet)
+})
+const tenderInvalid = computed(() => isNegativeTender(tenderAmount.value))
 const parsedTender = computed(() => parseOptionalTender(tenderAmount.value))
 const cashDiff = computed(() => {
-	if (!isCash.value) {
+	if (!isCash.value || tenderInvalid.value) {
 		return null
 	}
 	if (parsedTender.value === null) {
@@ -386,12 +425,16 @@ const cashDiff = computed(() => {
 const quickDenominations = computed(() => buildQuickDenominations(roundedGrandTotal.value))
 const submitDisabled = computed(() => {
 	if (
+		existingPendingAttempt.value ||
 		!selectedMethod.value ||
 		props.shiftDisabled ||
 		submitting.value ||
 		cart.items.length === 0 ||
 		cart.previewLoading
 	) {
+		return true
+	}
+	if (isCash.value && tenderInvalid.value) {
 		return true
 	}
 	if (isCash.value && roundedGrandTotal.value > 0) {
@@ -410,11 +453,21 @@ const resolvedOutletInfo = computed(
 )
 
 async function handleSubmit() {
-	if (submitDisabled.value || submitting.value || !props.outlet) {
+	if (submitting.value || !props.outlet) {
+		return
+	}
+	const targetOutlet = props.outlet.trim()
+	// Refuse to create a second request ID while an earlier attempt is still unresolved.
+	const unresolved = readPendingForOutlet(targetOutlet)
+	if (unresolved) {
+		emit("needs-recovery", unresolved)
+		emit("update:open", false)
+		return
+	}
+	if (submitDisabled.value) {
 		return
 	}
 	const seq = actionSeq
-	const targetOutlet = props.outlet
 	const targetOutletInfo = props.outletInfo || { name: targetOutlet }
 	const method = selectedMethod.value
 	const isCashPayment = isCash.value
@@ -455,8 +508,7 @@ async function handleSubmit() {
 		if (seq !== actionSeq) {
 			return
 		}
-		const status = Number(error?.status || 0)
-		if (status >= 400 && status < 500) {
+		if (isDefinitiveClientError(error?.status)) {
 			cart.clearPendingAttempt(targetOutlet)
 			errorMessage.value = error?.message || t("checkout.submitFailed")
 		} else {
@@ -492,7 +544,7 @@ async function runAutoPrints(order, outletInfo, seq) {
 	if (!tasks.length) {
 		return
 	}
-	printing.value = true
+	printingTarget.value = "auto"
 	const warnings = []
 	try {
 		for (const task of tasks) {
@@ -512,13 +564,14 @@ async function runAutoPrints(order, outletInfo, seq) {
 		}
 	} finally {
 		if (seq === actionSeq) {
-			printing.value = false
+			printingTarget.value = null
 		}
 	}
 }
 
 async function handlePrintReceipt() {
 	await runManualPrint(
+		"receipt",
 		() => printCustomerReceipt(completedOrder.value, resolvedOutletInfo.value),
 		"checkout.printReceiptFailed",
 	)
@@ -526,17 +579,18 @@ async function handlePrintReceipt() {
 
 async function handlePrintKitchen() {
 	await runManualPrint(
+		"kitchen",
 		() => printKitchenSlip(completedOrder.value, resolvedOutletInfo.value),
 		"checkout.printKitchenFailed",
 	)
 }
 
-async function runManualPrint(printFn, errorKey) {
+async function runManualPrint(target, printFn, errorKey) {
 	if (!completedOrder.value || printing.value) {
 		return
 	}
 	const seq = actionSeq
-	printing.value = true
+	printingTarget.value = target
 	printWarning.value = ""
 	try {
 		await printFn()
@@ -549,23 +603,45 @@ async function runManualPrint(printFn, errorKey) {
 		})
 	} finally {
 		if (seq === actionSeq) {
-			printing.value = false
+			printingTarget.value = null
 		}
 	}
 }
 
+function openExistingRecovery() {
+	const unresolved = readPendingForOutlet(props.outlet)
+	if (!unresolved) {
+		return
+	}
+	emit("needs-recovery", unresolved)
+	emit("update:open", false)
+}
+
 function selectPaymentMethod(pm) {
+	if (submitting.value) {
+		return
+	}
 	selectedMethodName.value = pm.name
 	cart.paymentMethod = pm.name
 	errorMessage.value = ""
 }
 
 function handleTenderUpdate(value) {
+	if (submitting.value) {
+		return
+	}
 	tenderAmount.value = value
-	cart.tenderAmount = value === "" || value === null ? null : Number(value)
+	if (value === "" || value === null || isNegativeTender(value)) {
+		cart.tenderAmount = null
+		return
+	}
+	cart.tenderAmount = Number(value)
 }
 
 function handleOrderNoteInput(event) {
+	if (submitting.value) {
+		return
+	}
 	const value = event.target.value
 	orderNote.value = value
 	cart.orderNote = value
@@ -585,7 +661,7 @@ function resetLocalState() {
 	orderNote.value = ""
 	completedOrder.value = null
 	submitting.value = false
-	printing.value = false
+	printingTarget.value = null
 	errorMessage.value = ""
 	printWarning.value = ""
 }
@@ -626,6 +702,14 @@ function formatSignedRupiah(value) {
 	return rounded > 0 ? `+${formatRupiah(rounded)}` : formatRupiah(rounded)
 }
 
+function isNegativeTender(value) {
+	if (value === "" || value === null || value === undefined) {
+		return false
+	}
+	const numeric = Number(value)
+	return Number.isFinite(numeric) && numeric < 0
+}
+
 function parseOptionalTender(value) {
 	if (value === "" || value === null || value === undefined) {
 		return null
@@ -634,9 +718,49 @@ function parseOptionalTender(value) {
 	return Number.isFinite(numeric) && numeric >= 0 ? numeric : null
 }
 
+function isDefinitiveClientError(status) {
+	// Treat HTTP 408 Request Timeout as ambiguous so the pending attempt stays recoverable.
+	return typeof status === "number" && status >= 400 && status < 500 && status !== 408
+}
+
+function orderKeyOf(order) {
+	return order?.name || order?.order_no || ""
+}
+
+function readPendingForOutlet(targetOutlet) {
+	const outlet = typeof targetOutlet === "string" ? targetOutlet.trim() : ""
+	if (!outlet) {
+		return null
+	}
+	if (cart.pendingAttempt && cart.pendingAttempt.outlet === outlet) {
+		return cart.pendingAttempt
+	}
+	return readStoredPendingAttempt(outlet)
+}
+
+function readStoredPendingAttempt(outlet) {
+	try {
+		const storage = globalThis.window?.localStorage ?? globalThis.localStorage ?? null
+		const raw = storage?.getItem(PENDING_ATTEMPT_KEY)
+		if (!raw) {
+			return null
+		}
+		const map = JSON.parse(raw)
+		if (!map || typeof map !== "object" || Array.isArray(map)) {
+			return null
+		}
+		return Object.hasOwn(map, outlet) ? map[outlet] : null
+	} catch {
+		return null
+	}
+}
+
 function buildQuickDenominations(total) {
-	const next50k = total > 0 ? Math.ceil(total / 50000) * 50000 : 0
-	const next100k = total > 0 ? Math.ceil(total / 100000) * 100000 : 0
+	if (total <= 0) {
+		return [{ key: "exact", label: t("checkout.exactAmount"), value: 0 }]
+	}
+	const next50k = Math.ceil(total / 50000) * 50000
+	const next100k = Math.ceil(total / 100000) * 100000
 	const candidates = [10000, 20000, 50000, 100000, next50k, next100k]
 	const unique = [...new Set(candidates.filter((val) => val > total))].sort(
 		(a, b) => a - b,
@@ -652,20 +776,17 @@ function buildQuickDenominations(total) {
 }
 
 watch(
-	() => [
-		props.open,
-		props.outlet,
-		props.initialOrder?.name || props.initialOrder?.order_no || "",
-	],
+	() => [props.open, props.outlet, orderKeyOf(props.initialOrder)],
 	([isOpen, outlet, orderKey], prev = []) => {
 		const [wasOpen, prevOutlet, prevOrderKey] = prev
-		if (
-			isOpen &&
-			wasOpen &&
-			outlet === prevOutlet &&
-			orderKey === prevOrderKey
-		) {
-			return
+		if (isOpen && wasOpen && outlet === prevOutlet) {
+			if (orderKey === prevOrderKey) {
+				return
+			}
+			// Keep auto-print alive when parent mirrors the just-completed order into initialOrder.
+			if (orderKey && orderKey === orderKeyOf(completedOrder.value)) {
+				return
+			}
 		}
 		resetLocalState()
 		if (!isOpen) {
@@ -681,12 +802,16 @@ watch(
 )
 
 watch(activePaymentMethods, (methods) => {
-	if (props.open && !completedOrder.value && !selectedMethodName.value && methods.length) {
-		const defaultMethod = methods.find((pm) => Number(pm.is_default) === 1)
-		const picked = defaultMethod || methods[0]
-		selectedMethodName.value = picked.name
-		cart.paymentMethod = picked.name
+	if (!props.open || completedOrder.value) {
+		return
 	}
+	if (methods.some((pm) => pm.name === selectedMethodName.value)) {
+		return
+	}
+	const defaultMethod = methods.find((pm) => Number(pm.is_default) === 1)
+	const picked = defaultMethod || methods[0] || null
+	selectedMethodName.value = picked?.name || ""
+	cart.paymentMethod = picked?.name || null
 })
 </script>
 
@@ -696,6 +821,19 @@ watch(activePaymentMethods, (methods) => {
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
+}
+.pending-guard-box {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.pending-guard-btn {
+	align-self: flex-start;
+}
+.estimate-note {
+	margin: 4px 0 0;
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
 }
 .training-receipt-banner {
 	display: flex;
@@ -809,7 +947,11 @@ watch(activePaymentMethods, (methods) => {
 	text-align: left;
 	cursor: pointer;
 }
-.payment-card:hover {
+.payment-card:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.payment-card:hover:not(:disabled) {
 	border-color: var(--primary, #0070cc);
 }
 .payment-card.is-selected {

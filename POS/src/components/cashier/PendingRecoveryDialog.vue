@@ -3,6 +3,7 @@
 		v-if="open"
 		form-sheet
 		size="compact"
+		role="alertdialog"
 		:title="t('recovery.title')"
 		:busy="busy"
 		@close="closeDialog"
@@ -200,8 +201,7 @@ async function handleRetrySubmit() {
 		if (seq !== actionSeq) {
 			return
 		}
-		const status = Number(error?.status || 0)
-		if (status >= 400 && status < 500) {
+		if (isDefinitiveClientError(error?.status)) {
 			// Clear the rejected attempt so cashier cannot loop on a permanently invalid payload.
 			clearedSnapshot.value = targetAttempt
 			cart.clearPendingAttempt(targetOutlet)
@@ -287,6 +287,11 @@ function resetState() {
 	infoMessage.value = ""
 	attemptCleared.value = false
 	clearedSnapshot.value = null
+}
+
+function isDefinitiveClientError(status) {
+	// Treat HTTP 408 Request Timeout as ambiguous so the pending attempt stays recoverable.
+	return typeof status === "number" && status >= 400 && status < 500 && status !== 408
 }
 
 watch(
