@@ -19,6 +19,7 @@
    "label": "User",
    "options": "User",
    "reqd": 1,
+   "set_only_once": 1,
    "unique": 1
   },
   {
@@ -51,7 +52,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-21 00:00:00.000000",
+ "modified": "2026-12-21 00:02:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 User Access",

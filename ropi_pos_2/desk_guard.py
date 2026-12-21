@@ -1,6 +1,8 @@
 from urllib.parse import urlparse
 
 import frappe
+from werkzeug.exceptions import HTTPException
+from werkzeug.utils import redirect
 
 from ropi_pos_2.install import ALL_ROLES
 
@@ -37,8 +39,9 @@ def block_desk_for_pos2_users() -> None:
 	if not is_pos2_desk_blocked(user):
 		return
 
-	frappe.local.flags.redirect_location = POS2_HOME_PATH
-	raise frappe.Redirect
+	# before_request runs outside frappe.website.serve.get_response(), so only
+	# Werkzeug HTTPException produces a real 302 response with a Location header.
+	raise HTTPException(response=redirect(POS2_HOME_PATH, code=302))
 
 
 def resolve_login_redirect(
@@ -54,13 +57,16 @@ def resolve_login_redirect(
 	if not user or user == "Guest":
 		return sanitized or "/"
 
+	desk_blocked = is_pos2_desk_blocked(user)
 	non_pos2_roles = set(frappe.get_roles(user)) - _STANDARD_DEFAULT_ROLES
 	if non_pos2_roles:
 		if sanitized:
+			if desk_blocked and _is_desk_path(sanitized):
+				return POS2_HOME_PATH
 			return sanitized
-		return POS2_HOME_PATH if is_pos2_desk_blocked(user) else "/app"
+		return POS2_HOME_PATH if desk_blocked else "/app"
 
-	if is_pos2_desk_blocked(user):
+	if desk_blocked:
 		return POS2_HOME_PATH
 	return sanitized or "/"
 

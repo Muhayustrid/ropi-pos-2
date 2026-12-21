@@ -7,6 +7,13 @@ from ropi_pos_2.security import validate_user_access_actor
 
 class POS2UserAccess(Document):
 	def validate(self):
+		if not self.is_new():
+			existing_user = frappe.db.get_value("POS 2 User Access", self.name, "user")
+			if existing_user and existing_user != self.user:
+				frappe.throw(
+					"User pada POS 2 User Access tidak dapat diubah.",
+					frappe.CannotChangeConstantError,
+				)
 		validate_user_access_actor(self)
 		if self.role_level not in ALL_ROLES:
 			frappe.throw(

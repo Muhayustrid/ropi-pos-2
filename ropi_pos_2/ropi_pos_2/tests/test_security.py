@@ -2,8 +2,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
+import frappe.app
+from frappe.sessions import Session
 from frappe.tests import IntegrationTestCase
 from frappe.utils import today
+from werkzeug.exceptions import HTTPException
+from werkzeug.test import Client, EnvironBuilder
+from werkzeug.wrappers import Response
 
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 from ropi_pos_2.ropi_pos_2.tests.test_master_doctypes import make_outlet, make_user
@@ -62,6 +67,7 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		self.cashier_ab = make_user("pos2-sec-cashier-ab@example.com")
 		self.manager_a = make_user("pos2-sec-manager-a@example.com")
 		self.scoped_admin_a = make_user("pos2-sec-sadmin-a@example.com")
+		self.peer_scoped_admin_a = make_user("pos2-sec-sadmin-peer@example.com")
 		self.global_admin = make_user("pos2-sec-gadmin@example.com")
 		self.sys_mgr = make_user("pos2-sec-sysmgr@example.com", roles=["System Manager"])
 		self.dual_role = make_user("pos2-sec-dual@example.com", roles=["Desk User"])
@@ -77,6 +83,9 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		self.access_manager_a = make_user_access(self.manager_a.name, ROLE_MANAGER, [self.outlet_a.name])
 		self.access_scoped_admin_a = make_user_access(
 			self.scoped_admin_a.name, ROLE_ADMIN, [self.outlet_a.name], all_outlets=0
+		)
+		self.access_peer_scoped_admin_a = make_user_access(
+			self.peer_scoped_admin_a.name, ROLE_ADMIN, [self.outlet_a.name], all_outlets=0
 		)
 		self.access_global_admin = make_user_access(
 			self.global_admin.name, ROLE_ADMIN, [], all_outlets=1
@@ -452,7 +461,8 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			self_doc.save(ignore_permissions=True)
 
-		# Scoped Admin cannot grant all_outlets=1 or touch Outlet B.
+		# Scoped Admin cannot grant all_outlets=1, edit/delete self, manage peer Admin,
+		# promote to Admin, or touch Outlet B.
 		frappe.set_user(self.scoped_admin_a.name)
 		sadmin_self = frappe.get_doc("POS 2 User Access", self.access_scoped_admin_a.name)
 		sadmin_self.all_outlets = 1
@@ -460,22 +470,86 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			sadmin_self.save(ignore_permissions=True)
 
+		sadmin_self.reload()
+		sadmin_self.is_active = 0
+		self.assertIs(has_permission(sadmin_self, "write", self.scoped_admin_a.name), False)
+		self.assertIs(has_permission(sadmin_self, "delete", self.scoped_admin_a.name), False)
+		with self.assertRaises(frappe.PermissionError):
+			sadmin_self.save(ignore_permissions=True)
+
+		peer_admin = frappe.get_doc("POS 2 User Access", self.access_peer_scoped_admin_a.name)
+		self.assertIs(has_permission(peer_admin, "read", self.scoped_admin_a.name), False)
+		self.assertIs(has_permission(peer_admin, "write", self.scoped_admin_a.name), False)
+		self.assertIs(has_permission(peer_admin, "delete", self.scoped_admin_a.name), False)
+		peer_admin.is_active = 0
+		with self.assertRaises(frappe.PermissionError):
+			peer_admin.save(ignore_permissions=True)
+
+		sadmin_visible = set(
+			frappe.get_list(
+				"POS 2 User Access",
+				filters={
+					"name": [
+						"in",
+						[
+							self.access_scoped_admin_a.name,
+							self.access_peer_scoped_admin_a.name,
+							self.access_manager_a.name,
+							self.access_cashier_a.name,
+							self.access_cashier_b.name,
+						],
+					]
+				},
+				pluck="name",
+			)
+		)
+		self.assertEqual(
+			sadmin_visible,
+			{self.access_scoped_admin_a.name, self.access_manager_a.name, self.access_cashier_a.name},
+		)
+
 		sadmin_cross = frappe.get_doc("POS 2 User Access", self.access_cashier_ab.name)
 		sadmin_cross.is_active = 0
 		self.assertIs(has_permission(sadmin_cross, "write", self.scoped_admin_a.name), False)
 		with self.assertRaises(frappe.PermissionError):
 			sadmin_cross.save(ignore_permissions=True)
 
-		# Scoped Admin CAN manage a Manager strictly inside Outlet A.
+		# Scoped Admin CAN manage Cashier and Manager strictly inside Outlet A.
 		mgr_doc = frappe.get_doc("POS 2 User Access", self.access_manager_a.name)
 		mgr_doc.is_active = 0
 		mgr_doc.save()
 		self.assertEqual(frappe.db.get_value("POS 2 User Access", mgr_doc.name, "is_active"), 0)
 
+		# Scoped Admin CANNOT promote Manager to POS 2 Admin.
+		mgr_doc.reload()
+		mgr_doc.role_level = ROLE_ADMIN
+		self.assertIs(has_permission(mgr_doc, "write", self.scoped_admin_a.name), False)
+		with self.assertRaises(frappe.PermissionError):
+			mgr_doc.save(ignore_permissions=True)
+
 		# Restoring Outlet B addition must still fail.
+		mgr_doc.reload()
 		mgr_doc.append("outlets", {"outlet": self.outlet_b.name})
 		with self.assertRaises(frappe.PermissionError):
 			mgr_doc.save(ignore_permissions=True)
+
+		# Reassigning POS 2 User Access.user is blocked via metadata, has_permission, and validate().
+		self.assertEqual(frappe.get_meta("POS 2 User Access").get_field("user").set_only_once, 1)
+		frappe.set_user(self.manager_a.name)
+		spoof_read = frappe.get_doc("POS 2 User Access", self.access_cashier_b.name)
+		spoof_read.user = self.manager_a.name
+		self.assertIs(has_permission(spoof_read, "read", self.manager_a.name), False)
+
+		hijack = frappe.get_doc("POS 2 User Access", self.access_cashier_a.name)
+		hijack.user = self.website_user.name
+		self.assertIs(has_permission(hijack, "write", self.manager_a.name), False)
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			hijack.save(ignore_permissions=True)
+		self.assertEqual(
+			frappe.db.get_value("POS 2 User Access", self.access_cashier_a.name, "user"),
+			self.cashier_a.name,
+		)
+		self.assertNotIn(ROLE_CASHIER, frappe.get_roles(self.website_user.name))
 
 	def test_desk_guard_blocks_pos2_cashier_and_manager(self):
 		from ropi_pos_2.desk_guard import block_desk_for_pos2_users, is_pos2_desk_blocked
@@ -490,12 +564,13 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 
 		frappe.set_user(self.cashier_a.name)
 		for path in ("/app", "/app/pos-2-product", "/desk", "/desk/home"):
-			frappe.local.flags.pop("redirect_location", None)
 			fake_req = SimpleNamespace(method="GET", path=path, headers={"Accept": "text/html"})
 			with patch.object(frappe.local, "request", fake_req, create=True):
-				with self.assertRaises(frappe.Redirect):
+				with self.assertRaises(HTTPException) as ctx:
 					block_desk_for_pos2_users()
-			self.assertEqual(frappe.local.flags.redirect_location, "/ropi-pos-2")
+			resp = ctx.exception.get_response(EnvironBuilder(path=path).get_environ())
+			self.assertEqual(resp.status_code, 302)
+			self.assertEqual(resp.headers.get("Location"), "/ropi-pos-2")
 
 		# Non-GET, non-HTML, and non-Desk paths are allowed through.
 		bypass_requests = [
@@ -525,8 +600,22 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 	def test_dual_role_preserves_redirect_to(self):
 		from ropi_pos_2.desk_guard import resolve_login_redirect
 
+		# Non-System Manager dual-role keeps non-Desk routes like /pos, while Desk paths
+		# map directly to /ropi-pos-2 instead of bouncing on block_desk_for_pos2_users().
+		self.assertEqual(
+			resolve_login_redirect(self.dual_role.name, redirect_to="/pos"),
+			"/pos",
+		)
 		self.assertEqual(
 			resolve_login_redirect(self.dual_role.name, redirect_to="/app/pos-2-order"),
+			"/ropi-pos-2",
+		)
+		self.assertEqual(
+			resolve_login_redirect(self.dual_role.name, redirect_to="/desk/home"),
+			"/ropi-pos-2",
+		)
+		self.assertEqual(
+			resolve_login_redirect(self.sys_mgr.name, redirect_to="/app/pos-2-order"),
 			"/app/pos-2-order",
 		)
 		self.assertEqual(
@@ -567,3 +656,80 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 				resolve_login_redirect(self.sys_mgr.name, redirect_to=bad_target),
 				"/app",
 			)
+
+
+class TestDeskGuardWSGI(IntegrationTestCase):
+	"""Runs in its own class so committing temporary rows for a fresh WSGI DB connection
+	does not persist TestSecurityAndDeskGuard fixtures."""
+
+	def test_desk_guard_wsgi_returns_302_redirect_for_pos2_user_only(self):
+		site = frappe.local.site
+		sites_path = frappe.local.sites_path
+		outlet_code = "WSGI-A"
+		pos2_email = "pos2-wsgi-cashier@example.com"
+		web_email = "pos2-wsgi-web@example.com"
+		sid_hashes: list[str] = []
+
+		try:
+			frappe.set_user("Administrator")
+			outlet = make_outlet(outlet_code, "WSGI Outlet A")
+			pos2_user = make_user(pos2_email)
+			web_user = make_user(web_email)
+			make_user_access(pos2_user.name, ROLE_CASHIER, [outlet.name])
+			pos2_sess = Session(
+				user=pos2_user.name, resume=False, full_name=pos2_user.first_name, user_type=pos2_user.user_type
+			)
+			web_sess = Session(
+				user=web_user.name, resume=False, full_name=web_user.first_name, user_type=web_user.user_type
+			)
+			pos2_sid = pos2_sess.sid
+			web_sid = web_sess.sid
+			sid_hashes.extend([pos2_sess.sid_hash, web_sess.sid_hash])
+			frappe.db.commit()
+
+			with (
+				patch.object(frappe.app, "_site", site),
+				patch.object(frappe.app, "_sites_path", sites_path),
+			):
+				pos2_client = Client(frappe.app.application, Response)
+				pos2_client.set_cookie("sid", pos2_sid, domain="localhost")
+				pos2_app_resp = pos2_client.get(
+					"/app",
+					headers={"Accept": "text/html", "X-Frappe-Site-Name": site},
+				)
+				self.assertEqual(frappe.session.user, pos2_email)
+				pos2_desk_resp = pos2_client.get(
+					"/desk",
+					headers={"Accept": "text/html", "X-Frappe-Site-Name": site},
+				)
+				self.assertEqual(frappe.session.user, pos2_email)
+
+				web_client = Client(frappe.app.application, Response)
+				web_client.set_cookie("sid", web_sid, domain="localhost")
+				web_resp = web_client.get(
+					"/desk",
+					headers={"Accept": "text/html", "X-Frappe-Site-Name": site},
+				)
+				self.assertEqual(frappe.session.user, web_email)
+
+			self.assertEqual(pos2_app_resp.status_code, 302)
+			self.assertEqual(pos2_app_resp.headers.get("Location"), "/ropi-pos-2")
+			self.assertEqual(pos2_desk_resp.status_code, 302)
+			self.assertEqual(pos2_desk_resp.headers.get("Location"), "/ropi-pos-2")
+			self.assertNotEqual(web_resp.headers.get("Location"), "/ropi-pos-2")
+		finally:
+			frappe.init(site, sites_path=sites_path, force=True)
+			frappe.connect()
+			frappe.set_user("Administrator")
+			for sid_hash in sid_hashes:
+				frappe.cache.hdel("session", sid_hash)
+			for email in (pos2_email, web_email):
+				frappe.db.delete("Sessions", {"user": email})
+			if frappe.db.exists("POS 2 User Access", pos2_email):
+				frappe.delete_doc("POS 2 User Access", pos2_email, ignore_permissions=True, force=True)
+			for email in (pos2_email, web_email):
+				if frappe.db.exists("User", email):
+					frappe.delete_doc("User", email, ignore_permissions=True, force=True)
+			if frappe.db.exists("POS 2 Outlet", outlet_code):
+				frappe.delete_doc("POS 2 Outlet", outlet_code, ignore_permissions=True, force=True)
+			frappe.db.commit()

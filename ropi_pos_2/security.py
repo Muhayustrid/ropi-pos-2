@@ -289,17 +289,18 @@ def _user_access_query_condition(access: dict) -> str:
 	if access["role_level"] == ROLE_MANAGER:
 		escaped_cashier = frappe.db.escape(ROLE_CASHIER)
 		return f"({self_cond} OR (`tabPOS 2 User Access`.role_level = {escaped_cashier} AND {subset_cond}))"
-	return f"({self_cond} OR ({subset_cond}))"
+	escaped_managed = _sql_in_list([ROLE_CASHIER, ROLE_MANAGER])
+	return f"({self_cond} OR (`tabPOS 2 User Access`.role_level IN ({escaped_managed}) AND {subset_cond}))"
 
 
-def _get_existing_user_access_state(doc) -> tuple[str | None, bool, set[str]] | None:
+def _get_existing_user_access_state(doc) -> dict | None:
 	doc_name = doc.get("name")
 	if not doc_name:
 		return None
 	existing = frappe.db.get_value(
 		"POS 2 User Access",
 		doc_name,
-		["role_level", "all_outlets"],
+		["user", "role_level", "all_outlets"],
 		as_dict=True,
 	)
 	if not existing:
@@ -315,7 +316,12 @@ def _get_existing_user_access_state(doc) -> tuple[str | None, bool, set[str]] | 
 			pluck="outlet",
 		)
 	)
-	return existing.role_level, bool(existing.all_outlets), existing_outlets
+	return {
+		"user": existing.user,
+		"role_level": existing.role_level,
+		"all_outlets": bool(existing.all_outlets),
+		"outlets": existing_outlets,
+	}
 
 
 def _is_within_scope(
@@ -329,7 +335,9 @@ def _is_within_scope(
 		return False
 	if actor_role == ROLE_MANAGER:
 		return role_level == ROLE_CASHIER
-	return actor_role == ROLE_ADMIN
+	if actor_role == ROLE_ADMIN:
+		return role_level in (ROLE_CASHIER, ROLE_MANAGER)
+	return False
 
 
 def _can_access_user_access(access: dict, doc, ptype: str) -> bool:
@@ -345,17 +353,32 @@ def _can_access_user_access(access: dict, doc, ptype: str) -> bool:
 	existing = _get_existing_user_access_state(doc)
 
 	if ptype == "read":
-		if target_user == access["user"]:
+		owner_user = existing["user"] if existing else target_user
+		if owner_user == access["user"]:
 			return True
 		if actor_role == ROLE_CASHIER:
 			return False
-		check_role, check_all, check_outlets = existing if existing else (doc_role, doc_all_outlets, doc_outlets)
+		if existing:
+			check_role = existing["role_level"]
+			check_all = existing["all_outlets"]
+			check_outlets = existing["outlets"]
+		else:
+			check_role, check_all, check_outlets = doc_role, doc_all_outlets, doc_outlets
 		return _is_within_scope(actor_role, allowed, check_role, check_all, check_outlets)
 
 	if ptype not in WRITE_PTYPES or actor_role == ROLE_CASHIER:
 		return False
 
-	# Validate both the persisted DB state (if any) and the incoming state.
-	if existing and not _is_within_scope(actor_role, allowed, *existing):
-		return False
+	# Block user reassignment and validate both persisted DB state and incoming state.
+	if existing:
+		if doc.get("user") != existing["user"]:
+			return False
+		if not _is_within_scope(
+			actor_role,
+			allowed,
+			existing["role_level"],
+			existing["all_outlets"],
+			existing["outlets"],
+		):
+			return False
 	return _is_within_scope(actor_role, allowed, doc_role, doc_all_outlets, doc_outlets)
