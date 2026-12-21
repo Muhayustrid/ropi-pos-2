@@ -4,7 +4,7 @@ from frappe.model.document import Document
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method import (
 	VALID_PAYMENT_CATEGORIES,
 )
-from ropi_pos_2.validation import validate_same_outlet
+from ropi_pos_2.validation import validate_same_outlet, validate_same_outlet_batch
 
 VALID_ORDER_STATUSES = ("Paid", "Voided", "Returned")
 VALID_DISCOUNT_SOURCES = ("None", "Promo", "Coupon", "Manual")
@@ -65,9 +65,19 @@ class POS2Order(Document):
 		for doctype, value, label in header_links:
 			validate_same_outlet(self.outlet, doctype, value, label)
 
-		for row in self.items or []:
-			validate_same_outlet(self.outlet, "POS 2 Product", row.product, "Produk")
-			validate_same_outlet(self.outlet, "POS 2 Package", row.package, "Paket")
+		rows = self.items or []
+		validate_same_outlet_batch(
+			self.outlet,
+			"POS 2 Product",
+			(row.product for row in rows),
+			"Produk",
+		)
+		validate_same_outlet_batch(
+			self.outlet,
+			"POS 2 Package",
+			(row.package for row in rows),
+			"Paket",
+		)
 
 	def _validate_void_and_return_reasons(self):
 		if self.status == "Voided" and not self.void_reason:

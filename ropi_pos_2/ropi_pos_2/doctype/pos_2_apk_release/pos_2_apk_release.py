@@ -47,3 +47,10 @@ class POS2APKRelease(Document):
 					f"{label} tidak dapat diubah setelah rilis APK dipublikasikan.",
 					frappe.ValidationError,
 				)
+
+	def on_trash(self):
+		if int(frappe.db.get_value(self.doctype, self.name, "is_published") or 0) == 1:
+			frappe.throw(
+				"Rilis APK yang sudah dipublikasikan tidak dapat dihapus.",
+				frappe.ValidationError,
+			)

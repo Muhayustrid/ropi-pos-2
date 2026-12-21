@@ -339,6 +339,21 @@ class TestTransactionDoctypes(IntegrationTestCase):
 			):
 				release.save(ignore_permissions=True)
 
+	def test_published_apk_release_cannot_be_deleted(self):
+		draft = make_apk_release(201, is_published=0)
+		frappe.delete_doc("POS 2 APK Release", draft.name, ignore_permissions=True)
+		self.assertFalse(frappe.db.exists("POS 2 APK Release", draft.name))
+
+		published = make_apk_release(202, is_published=1)
+		with self.assertRaises(frappe.ValidationError):
+			frappe.delete_doc("POS 2 APK Release", published.name, ignore_permissions=True)
+		self.assertTrue(frappe.db.exists("POS 2 APK Release", published.name))
+
+		# Even if in-memory flag is cleared, DB-backed guard still blocks deletion.
+		published.is_published = 0
+		with self.assertRaises(frappe.ValidationError):
+			published.on_trash()
+
 	def test_non_training_outlet_with_orders_cannot_be_deleted(self):
 		make_order(self.outlet_a.name, self.cashier.name)
 		with self.assertRaises(frappe.ValidationError):
@@ -392,6 +407,20 @@ class TestTransactionDoctypes(IntegrationTestCase):
 		self.assertEqual(
 			shift_pm_meta.get_field("payment_category").options,
 			"Tunai\nTransfer\nE-Wallet\nQRIS\nKartu",
+		)
+
+		shift_rows = frappe.db.sql("SHOW INDEX FROM `tabPOS 2 Shift`", as_dict=True)
+		shift_index_cols = {}
+		for row in shift_rows:
+			shift_index_cols.setdefault(row["Key_name"], []).append(
+				(row["Seq_in_index"], row["Column_name"])
+			)
+		self.assertTrue(
+			any(
+				[col for _, col in sorted(cols)] == ["outlet", "cashier", "status"]
+				for cols in shift_index_cols.values()
+			),
+			f"Missing (outlet, cashier, status) index on tabPOS 2 Shift: {shift_index_cols}",
 		)
 
 		expected_indexes = [

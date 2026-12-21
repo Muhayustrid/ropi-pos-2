@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 import frappe
 from frappe.utils import flt, getdate
 
@@ -23,6 +25,29 @@ def validate_same_outlet(
 			f"{field_label} harus berasal dari outlet yang sama ({parent_outlet}).",
 			frappe.ValidationError,
 		)
+
+
+def validate_same_outlet_batch(
+	parent_outlet: str,
+	linked_doctype: str,
+	linked_names: Iterable[str | None],
+	field_label: str,
+) -> None:
+	unique_names = sorted({name for name in linked_names if name})
+	if not unique_names:
+		return
+	# Missing link targets are omitted by get_all and reported by Frappe's link validation.
+	rows = frappe.get_all(
+		linked_doctype,
+		filters={"name": ["in", unique_names]},
+		fields=["name", "outlet"],
+	)
+	for row in rows:
+		if row.outlet != parent_outlet:
+			frappe.throw(
+				f"{field_label} harus berasal dari outlet yang sama ({parent_outlet}).",
+				frappe.ValidationError,
+			)
 
 
 def validate_pct(value: float | None, field_label: str) -> None:

@@ -5,9 +5,13 @@ from frappe.utils import now_datetime
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method import (
 	VALID_PAYMENT_CATEGORIES,
 )
-from ropi_pos_2.validation import validate_non_negative, validate_same_outlet
+from ropi_pos_2.validation import validate_non_negative, validate_same_outlet_batch
 
 VALID_SHIFT_STATUSES = ("Open", "Closed")
+
+
+def on_doctype_update():
+	frappe.db.add_index("POS 2 Shift", ["outlet", "cashier", "status"])
 
 
 class POS2Shift(Document):
@@ -60,13 +64,14 @@ class POS2Shift(Document):
 			)
 
 	def _validate_payments(self):
-		for row in self.payments or []:
-			validate_same_outlet(
-				self.outlet,
-				"POS 2 Payment Method",
-				row.payment_method,
-				"Metode pembayaran shift",
-			)
+		rows = self.payments or []
+		validate_same_outlet_batch(
+			self.outlet,
+			"POS 2 Payment Method",
+			(row.payment_method for row in rows),
+			"Metode pembayaran shift",
+		)
+		for row in rows:
 			if row.payment_category and row.payment_category not in VALID_PAYMENT_CATEGORIES:
 				frappe.throw(
 					f"Kategori pembayaran shift tidak valid: {row.payment_category}.",
