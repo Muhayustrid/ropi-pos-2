@@ -1,0 +1,1303 @@
+<template>
+	<div class="cashier-page">
+		<div v-if="!activeOutlet" class="cashier-empty-outlet" data-cashier-empty-outlet>
+			<EmptyState
+				icon="storefront"
+				:title="t('cashier.noOutletTitle')"
+				:message="t('cashier.noOutletBody')"
+			/>
+		</div>
+
+		<div v-else class="cashier-layout">
+			<section class="cashier-catalog-col">
+				<div
+					v-if="shiftRequiredAndClosed && !catalogLoading"
+					class="cashier-shift-gate"
+					data-shift-gate
+					role="region"
+					:aria-label="t('cashier.shiftGateTitle')"
+				>
+					<div class="shift-gate-copy">
+						<span class="ms" aria-hidden="true">schedule</span>
+						<div>
+							<strong>{{ t("cashier.shiftGateTitle") }}</strong>
+							<p>{{ t("cashier.shiftGateBody") }}</p>
+						</div>
+					</div>
+					<button
+						type="button"
+						class="btn btn-primary shift-gate-btn"
+						data-shift-gate-open
+						@click="shiftDialogOpen = true"
+					>
+						{{ t("cashier.shiftGateOpen") }}
+					</button>
+				</div>
+
+				<div v-if="notice.message" class="cashier-notice-pad">
+					<NoticeBanner
+						:type="notice.type"
+						:inline="true"
+						:message="notice.message"
+						@close="clearNotice"
+					/>
+				</div>
+
+				<div v-if="stockNotice" class="cashier-notice-pad">
+					<NoticeBanner
+						type="warning"
+						:inline="true"
+						data-cashier-stock-notice
+						:message="stockNotice"
+						@close="stockNotice = ''"
+					/>
+				</div>
+
+				<div class="catalog-toolbar">
+					<div class="catalog-search-wrap">
+						<span class="ms catalog-search-icon" aria-hidden="true">search</span>
+						<input
+							v-model="searchQuery"
+							type="search"
+							class="form-input catalog-search-input"
+							data-cashier-search
+							:aria-label="t('cashier.searchLabel')"
+							:placeholder="t('cashier.searchPlaceholder')"
+							@keydown.enter.prevent="handleSearchEnter"
+						/>
+						<button
+							v-if="searchQuery"
+							type="button"
+							class="catalog-search-clear"
+							:aria-label="t('cashier.clearSearch')"
+							@click="searchQuery = ''"
+						>
+							<span class="ms" aria-hidden="true">close</span>
+						</button>
+					</div>
+
+					<div class="catalog-view-controls">
+						<button
+							type="button"
+							class="btn btn-secondary catalog-sort-btn"
+							data-sort-toggle
+							:aria-label="t('cashier.sortToggleAria', { order: sortLabel })"
+							@click="toggleSort"
+						>
+							<span class="ms" aria-hidden="true">sort</span>
+							<span>{{ sortLabel }}</span>
+						</button>
+						<div class="catalog-view-toggle" role="group">
+							<button
+								type="button"
+								class="catalog-view-btn"
+								:class="{ active: viewMode === 'grid' }"
+								data-view-grid
+								:aria-label="t('cashier.viewGrid')"
+								:aria-pressed="String(viewMode === 'grid')"
+								@click="viewMode = 'grid'"
+							>
+								<span class="ms" aria-hidden="true">grid_view</span>
+							</button>
+							<button
+								type="button"
+								class="catalog-view-btn"
+								:class="{ active: viewMode === 'list' }"
+								data-view-list
+								:aria-label="t('cashier.viewList')"
+								:aria-pressed="String(viewMode === 'list')"
+								@click="viewMode = 'list'"
+							>
+								<span class="ms" aria-hidden="true">view_list</span>
+							</button>
+						</div>
+					</div>
+				</div>
+
+				<div
+					class="catalog-categories"
+					role="tablist"
+					:aria-label="t('cashier.categoryFilterLabel')"
+				>
+					<button
+						type="button"
+						role="tab"
+						class="catalog-cat-pill"
+						:class="{ active: selectedCategory === 'ALL' }"
+						data-category-pill="ALL"
+						:aria-selected="String(selectedCategory === 'ALL')"
+						@click="selectedCategory = 'ALL'"
+					>
+						{{ t("cashier.categoryAll") }}
+					</button>
+					<button
+						v-if="packages.length"
+						type="button"
+						role="tab"
+						class="catalog-cat-pill"
+						:class="{ active: selectedCategory === 'PACKAGE' }"
+						data-category-pill="PACKAGE"
+						:aria-selected="String(selectedCategory === 'PACKAGE')"
+						@click="selectedCategory = 'PACKAGE'"
+					>
+						<span class="ms" aria-hidden="true">shopping_bag</span>
+						<span>{{ t("cashier.categoryPackage") }}</span>
+					</button>
+					<button
+						v-for="cat in categories"
+						:key="cat.name"
+						type="button"
+						role="tab"
+						class="catalog-cat-pill"
+						:class="{ active: selectedCategory === cat.name }"
+						:data-category-pill="cat.name"
+						:aria-selected="String(selectedCategory === cat.name)"
+						@click="selectedCategory = cat.name"
+					>
+						<span class="ms" aria-hidden="true">{{ categoryIcon(cat) }}</span>
+						<span>{{ cat.category_name }}</span>
+					</button>
+				</div>
+
+				<div class="catalog-scroll">
+					<NoticeBanner
+						v-if="catalogError"
+						type="error"
+						:inline="true"
+						:dismissible="false"
+						:message="catalogError"
+						class="catalog-error-banner"
+					/>
+					<div v-if="catalogError" class="catalog-retry-wrap">
+						<button
+							type="button"
+							class="btn btn-secondary catalog-retry-btn"
+							@click="loadCatalog(activeOutlet)"
+						>
+							<span class="ms" aria-hidden="true">refresh</span>
+							<span>{{ t("context.retry") }}</span>
+						</button>
+					</div>
+
+					<div v-else-if="catalogLoading" class="catalog-state">
+						{{ t("common.loading") }}
+					</div>
+
+					<EmptyState
+						v-else-if="!products.length && !packages.length"
+						icon="inventory_2"
+						:title="t('cashier.catalogNoItemsTitle')"
+						:message="t('cashier.catalogNoItemsBody')"
+					/>
+
+					<EmptyState
+						v-else-if="!filteredProducts.length && !filteredPackages.length"
+						icon="search"
+						:title="t('cashier.catalogEmptyTitle')"
+						:message="t('cashier.catalogEmptyBody')"
+					/>
+
+					<div
+						v-else
+						class="catalog-items"
+						:class="viewMode === 'list' ? 'is-list' : 'is-grid'"
+						data-catalog-items
+					>
+						<button
+							v-for="product in filteredProducts"
+							:key="`prod-${product.name}`"
+							type="button"
+							class="catalog-card"
+							:class="{ disabled: isProductDisabled(product) }"
+							:data-product-card="product.name"
+							:disabled="isProductDisabled(product)"
+							@click="handleAddProduct(product)"
+						>
+							<div class="catalog-card-media">
+								<img
+									v-if="product.image && !brokenImages[product.name]"
+									:src="product.image"
+									:alt="product.product_name"
+									class="catalog-card-img"
+									@error="markImageBroken(product.name)"
+								/>
+								<span v-else class="ms catalog-card-placeholder" aria-hidden="true">
+									bakery_dining
+								</span>
+								<span
+									v-if="Number(product.track_stock) === 1"
+									class="catalog-stock-badge tabular-nums"
+									:class="stockBadgeClass(product)"
+									data-stock-badge
+								>
+									{{ stockBadgeText(product) }}
+								</span>
+							</div>
+							<div class="catalog-card-body">
+								<strong class="catalog-card-name" data-product-name>
+									{{ product.product_name }}
+								</strong>
+								<span v-if="product.sku" class="catalog-card-sku">
+									{{ product.sku }}
+								</span>
+								<div class="catalog-card-price-row">
+									<span class="catalog-card-price tabular-nums">
+										{{ formatRupiah(product.price) }}
+									</span>
+									<span v-if="product.unit_name" class="catalog-card-unit">
+										/{{ product.unit_name }}
+									</span>
+								</div>
+							</div>
+						</button>
+
+						<button
+							v-for="pkg in filteredPackages"
+							:key="`pkg-${pkg.name}`"
+							type="button"
+							class="catalog-card is-package"
+							:data-package-card="pkg.name"
+							@click="openPackageBuilder(pkg)"
+						>
+							<div class="catalog-card-media">
+								<img
+									v-if="pkg.image && !brokenImages[`pkg:${pkg.name}`]"
+									:src="pkg.image"
+									:alt="pkg.package_name"
+									class="catalog-card-img"
+									@error="markImageBroken(`pkg:${pkg.name}`)"
+								/>
+								<span v-else class="ms catalog-card-placeholder" aria-hidden="true">
+									shopping_bag
+								</span>
+								<span class="catalog-pkg-badge">
+									{{ t("cashier.packageBadge") }}
+								</span>
+							</div>
+							<div class="catalog-card-body">
+								<strong class="catalog-card-name">{{ pkg.package_name }}</strong>
+								<div class="catalog-card-price-row">
+									<span class="catalog-card-price tabular-nums">
+										{{ formatRupiah(pkg.base_price) }}
+									</span>
+								</div>
+							</div>
+						</button>
+					</div>
+				</div>
+			</section>
+
+			<div
+				v-if="mobileCartOpen"
+				class="mobile-cart-backdrop"
+				data-mobile-cart-backdrop
+				aria-hidden="true"
+				@click="mobileCartOpen = false"
+			/>
+
+			<CashierCartPanel
+				:outlet="activeOutlet"
+				:outlet-info="outletInfo"
+				:products="products"
+				:shift-disabled="shiftRequiredAndClosed"
+				:can-manual-discount="canManualDiscount"
+				:mobile-open="mobileCartOpen"
+				@close-mobile="mobileCartOpen = false"
+				@open-checkout="openCheckout"
+				@open-recovery="openRecoveryFromBar"
+				@apply-coupon="handleApplyCoupon"
+				@clear-coupon="handleClearDiscount"
+				@apply-manual="handleApplyManual"
+				@clear-manual="handleClearDiscount"
+				@clear-cart="handleClearCart"
+				@stock-blocked="handleStockBlocked"
+			/>
+
+			<button
+				type="button"
+				class="mobile-cart-bar"
+				data-mobile-cart-bar
+				@click="mobileCartOpen = true"
+			>
+				<span class="mobile-bar-left">
+					<span class="ms" aria-hidden="true">shopping_cart</span>
+					<span class="tabular-nums">
+						{{ t("cashier.mobileBarItems", { count: formatQty(cart.itemCount) }) }}
+					</span>
+					<b class="tabular-nums">{{ formatRupiah(cartGrandTotal) }}</b>
+				</span>
+				<span class="mobile-bar-action">{{ t("cashier.mobileBarAction") }}</span>
+			</button>
+		</div>
+
+		<PackageBuilderDialog
+			v-model:open="packageDialogOpen"
+			:pkg="activePackage"
+			@confirm="handlePackageConfirm"
+		/>
+
+		<CheckoutDialog
+			:open="checkoutOpen"
+			:outlet="activeOutlet"
+			:outlet-info="outletInfo"
+			:payment-methods="paymentMethods"
+			:shift-disabled="shiftRequiredAndClosed"
+			:initial-order="recoveredOrder"
+			@update:open="handleCheckoutOpenChange"
+			@completed="handleCheckoutCompleted"
+			@needs-recovery="handleNeedsRecovery"
+		/>
+
+		<PendingRecoveryDialog
+			:open="recoveryOpen"
+			:outlet="activeOutlet"
+			:attempt="recoveryAttempt"
+			@update:open="handleRecoveryOpenChange"
+			@recovered="handleRecovered"
+			@cancelled="handleRecoveryCancelled"
+		/>
+
+		<ShiftActionDialogs
+			v-model:open="shiftDialogOpen"
+			mode="open"
+			:outlet="activeOutlet"
+			@completed="handleShiftOpened"
+		/>
+	</div>
+</template>
+
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { callMethod } from "@/api/client"
+import CashierCartPanel from "@/components/cashier/CashierCartPanel.vue"
+import CheckoutDialog from "@/components/cashier/CheckoutDialog.vue"
+import PackageBuilderDialog from "@/components/cashier/PackageBuilderDialog.vue"
+import PendingRecoveryDialog from "@/components/cashier/PendingRecoveryDialog.vue"
+import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
+import EmptyState from "@/components/ui/EmptyState.vue"
+import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import { CATEGORY_ICONS } from "@/constants/icons"
+import { useAuthStore } from "@/stores/auth"
+import { useCartStore } from "@/stores/cart"
+import { formatRupiah, t } from "@/utils/i18n"
+
+const SAFE_CATEGORY_ICONS = new Set(CATEGORY_ICONS)
+const PREVIEW_DEBOUNCE_MS = 180
+
+const auth = useAuthStore()
+const cart = useCartStore()
+
+const outletInfo = ref(null)
+const categories = ref([])
+const products = ref([])
+const packages = ref([])
+const paymentMethods = ref([])
+const activePromos = ref([])
+const catalogLoading = ref(false)
+const catalogError = ref("")
+
+const searchQuery = ref("")
+const selectedCategory = ref("ALL")
+const viewMode = ref("grid")
+const sortDir = ref("asc")
+const brokenImages = ref({})
+const mobileCartOpen = ref(false)
+const stockNotice = ref("")
+const notice = ref({ type: "info", message: "" })
+
+const packageDialogOpen = ref(false)
+const activePackage = ref(null)
+const checkoutOpen = ref(false)
+const recoveredOrder = ref(null)
+const recoveryOpen = ref(false)
+const recoveryAttempt = ref(null)
+const shiftDialogOpen = ref(false)
+
+let catalogSeq = 0
+let previewTimer = null
+let lastImmediatePreviewSig = ""
+
+const activeOutlet = computed(() => auth.activeOutlet?.name || "")
+const isManagerOrAdmin = computed(() =>
+	auth.canAccess(["POS 2 Manager", "POS 2 Admin"]),
+)
+const canManualDiscount = computed(() => {
+	if (isManagerOrAdmin.value) {
+		return true
+	}
+	return (
+		Number(outletInfo.value?.allow_cashier_manual_discount) === 1 &&
+		Number(outletInfo.value?.max_cashier_discount_pct) > 0
+	)
+})
+const shiftRequiredAndClosed = computed(
+	() => Number(outletInfo.value?.require_shift) === 1 && !auth.activeShift,
+)
+const allowNegativeStock = computed(
+	() => Number(outletInfo.value?.allow_negative_stock) === 1,
+)
+const sortLabel = computed(() =>
+	sortDir.value === "asc" ? t("cashier.sortAsc") : t("cashier.sortDesc"),
+)
+const cartGrandTotal = computed(() => Math.max(0, Math.round(Number(cart.displayTotal) || 0)))
+
+const directQtyByProduct = computed(() => {
+	const totals = {}
+	for (const line of cart.items) {
+		if (!line.is_package && line.product) {
+			totals[line.product] = (totals[line.product] || 0) + (Number(line.qty) || 0)
+		}
+	}
+	return totals
+})
+
+const filteredProducts = computed(() => {
+	if (selectedCategory.value === "PACKAGE") {
+		return []
+	}
+	const q = searchQuery.value.trim().toLowerCase()
+	const list = products.value.filter((product) => {
+		if (product.is_active !== undefined && Number(product.is_active) === 0) {
+			return false
+		}
+		if (selectedCategory.value !== "ALL" && product.category !== selectedCategory.value) {
+			return false
+		}
+		if (!q) {
+			return true
+		}
+		return (
+			String(product.product_name || "").toLowerCase().includes(q) ||
+			String(product.sku || "").toLowerCase().includes(q) ||
+			String(product.barcode || "").toLowerCase().includes(q)
+		)
+	})
+	return sortByName(list, "product_name")
+})
+
+const filteredPackages = computed(() => {
+	if (selectedCategory.value !== "ALL" && selectedCategory.value !== "PACKAGE") {
+		const inCategory = packages.value.filter(
+			(pkg) => pkg.category === selectedCategory.value,
+		)
+		return filterAndSortPackages(inCategory)
+	}
+	return filterAndSortPackages(packages.value)
+})
+
+const previewSignature = computed(() =>
+	JSON.stringify({
+		outlet: activeOutlet.value,
+		items: cart.items.map((line) => [
+			line.is_package ? `pkg:${line.package}` : `prod:${line.product}`,
+			line.qty,
+			(line.selected_options || []).map((opt) => opt.name || `${opt.group_title}:${opt.product}`),
+		]),
+		customer: cart.customer || "",
+		discountMode: cart.discountMode,
+		couponCode: cart.couponCode,
+		manualDiscountType: cart.manualDiscountType,
+		manualDiscountValue: cart.manualDiscountValue,
+	}),
+)
+
+async function loadCatalog(outlet, { silent = false } = {}) {
+	if (!outlet) {
+		catalogSeq += 1
+		clearPreviewTimer()
+		resetCatalogState()
+		catalogLoading.value = false
+		cart.setOutlet("")
+		return
+	}
+	const seq = ++catalogSeq
+	if (!silent) {
+		clearPreviewTimer()
+		lastImmediatePreviewSig = ""
+		resetCatalogState()
+		catalogLoading.value = true
+	}
+	try {
+		const res = await callMethod("ropi_pos_2.api.cashier.get_catalog", { outlet })
+		if (seq !== catalogSeq) {
+			return
+		}
+		outletInfo.value = res?.outlet ?? null
+		categories.value = Array.isArray(res?.categories) ? res.categories : []
+		products.value = Array.isArray(res?.products) ? res.products : []
+		packages.value = Array.isArray(res?.packages) ? res.packages : []
+		paymentMethods.value = Array.isArray(res?.payment_methods)
+			? res.payment_methods
+			: []
+		activePromos.value = Array.isArray(res?.active_promos) ? res.active_promos : []
+		auth.activeShift = res?.active_shift ?? null
+
+		if (!silent) {
+			cart.setOutlet(outlet)
+			if (cart.pendingAttempt && cart.pendingAttempt.outlet === outlet) {
+				recoveryAttempt.value = cart.pendingAttempt
+				recoveryOpen.value = true
+			}
+		}
+	} catch (error) {
+		if (seq !== catalogSeq) {
+			return
+		}
+		if (!silent) {
+			catalogError.value = error?.message || t("cashier.catalogLoadFailed")
+		}
+	} finally {
+		if (seq === catalogSeq && !silent) {
+			catalogLoading.value = false
+		}
+	}
+}
+
+function resetCatalogState() {
+	outletInfo.value = null
+	categories.value = []
+	products.value = []
+	packages.value = []
+	paymentMethods.value = []
+	activePromos.value = []
+	catalogError.value = ""
+	searchQuery.value = ""
+	selectedCategory.value = "ALL"
+	brokenImages.value = {}
+	stockNotice.value = ""
+	mobileCartOpen.value = false
+	packageDialogOpen.value = false
+	activePackage.value = null
+	checkoutOpen.value = false
+	recoveredOrder.value = null
+	recoveryOpen.value = false
+	recoveryAttempt.value = null
+	shiftDialogOpen.value = false
+}
+
+function handleAddProduct(product) {
+	if (isProductDisabled(product)) {
+		handleStockBlocked({
+			name: product.product_name,
+			available: Number(product.current_stock) || 0,
+		})
+		return
+	}
+	stockNotice.value = ""
+	cart.addProduct(product, 1)
+}
+
+function handleSearchEnter() {
+	const query = searchQuery.value.trim().toLowerCase()
+	if (!query) {
+		return
+	}
+	const matches = products.value.filter((product) => {
+		if (product.is_active !== undefined && Number(product.is_active) === 0) {
+			return false
+		}
+		const barcode = String(product.barcode || "").trim().toLowerCase()
+		const sku = String(product.sku || "").trim().toLowerCase()
+		return (barcode && barcode === query) || (sku && sku === query)
+	})
+	if (matches.length !== 1) {
+		return
+	}
+	handleAddProduct(matches[0])
+	searchQuery.value = ""
+}
+
+function openPackageBuilder(pkg) {
+	stockNotice.value = ""
+	activePackage.value = pkg
+	packageDialogOpen.value = true
+}
+
+function handlePackageConfirm({ pkg, selectedOptions, qty, itemNote }) {
+	cart.addPackage(pkg, selectedOptions, qty, itemNote)
+}
+
+function handleApplyCoupon(code) {
+	cart.setCoupon(code)
+	runPreviewNow()
+}
+
+function handleApplyManual({ type, value }) {
+	cart.setManualDiscount(type, value)
+	runPreviewNow()
+}
+
+function handleClearDiscount() {
+	cart.clearManualAndCoupon()
+	runPreviewNow()
+}
+
+function handleClearCart() {
+	clearPreviewTimer()
+	lastImmediatePreviewSig = ""
+	stockNotice.value = ""
+	cart.clearCart()
+}
+
+function runPreviewNow() {
+	clearPreviewTimer()
+	lastImmediatePreviewSig = previewSignature.value
+	if (cart.items.length && activeOutlet.value) {
+		cart.refreshPreview(activeOutlet.value)
+	}
+}
+
+function openCheckout() {
+	if (!cart.items.length || shiftRequiredAndClosed.value) {
+		return
+	}
+	if (cart.pendingAttempt && cart.pendingAttempt.outlet === activeOutlet.value) {
+		openRecoveryFromBar()
+		return
+	}
+	recoveredOrder.value = null
+	mobileCartOpen.value = false
+	checkoutOpen.value = true
+}
+
+function openRecoveryFromBar() {
+	if (!cart.pendingAttempt || cart.pendingAttempt.outlet !== activeOutlet.value) {
+		return
+	}
+	mobileCartOpen.value = false
+	recoveryAttempt.value = cart.pendingAttempt
+	recoveryOpen.value = true
+}
+
+function handleCheckoutOpenChange(isOpen) {
+	checkoutOpen.value = isOpen
+	if (!isOpen) {
+		recoveredOrder.value = null
+	}
+}
+
+function handleCheckoutCompleted() {
+	loadCatalog(activeOutlet.value, { silent: true })
+}
+
+function handleNeedsRecovery(attempt) {
+	checkoutOpen.value = false
+	recoveredOrder.value = null
+	recoveryAttempt.value = attempt
+	recoveryOpen.value = true
+}
+
+function handleRecoveryOpenChange(isOpen) {
+	recoveryOpen.value = isOpen
+	if (!isOpen) {
+		recoveryAttempt.value = null
+	}
+}
+
+function handleRecovered(order) {
+	recoveryOpen.value = false
+	recoveryAttempt.value = null
+	recoveredOrder.value = order
+	checkoutOpen.value = true
+	notice.value = { type: "success", message: t("cashier.recoverySuccessNotice") }
+	loadCatalog(activeOutlet.value, { silent: true })
+}
+
+function handleRecoveryCancelled() {
+	recoveryOpen.value = false
+	recoveryAttempt.value = null
+	notice.value = { type: "info", message: t("cashier.recoveryCancelledNotice") }
+}
+
+function handleShiftOpened(shift) {
+	if (shift && !auth.activeShift) {
+		auth.activeShift = shift
+	}
+}
+
+function handleStockBlocked({ name, available }) {
+	stockNotice.value = t("cashier.stockLimitWarning", {
+		name,
+		available: formatQty(available),
+	})
+}
+
+function toggleSort() {
+	sortDir.value = sortDir.value === "asc" ? "desc" : "asc"
+}
+
+function categoryIcon(cat) {
+	return SAFE_CATEGORY_ICONS.has(cat?.icon) ? cat.icon : "category"
+}
+
+function isProductDisabled(product) {
+	if (Number(product.track_stock) !== 1 || allowNegativeStock.value) {
+		return false
+	}
+	const available = Number(product.current_stock) || 0
+	const inCart = directQtyByProduct.value[product.name] || 0
+	return inCart >= available
+}
+
+function stockBadgeText(product) {
+	const stock = Number(product.current_stock) || 0
+	return stock <= 0
+		? t("cashier.stockOut")
+		: t("cashier.stockCount", { qty: formatQty(stock) })
+}
+
+function stockBadgeClass(product) {
+	const stock = Number(product.current_stock) || 0
+	if (stock <= 0) {
+		return "is-out"
+	}
+	return stock <= 5 ? "is-low" : "is-ok"
+}
+
+function markImageBroken(key) {
+	brokenImages.value = { ...brokenImages.value, [key]: true }
+}
+
+function filterAndSortPackages(list) {
+	const q = searchQuery.value.trim().toLowerCase()
+	const filtered = list.filter((pkg) => {
+		if (pkg.is_active !== undefined && Number(pkg.is_active) === 0) {
+			return false
+		}
+		if (!q) {
+			return true
+		}
+		return (
+			String(pkg.package_name || "").toLowerCase().includes(q) ||
+			String(pkg.package_code || "").toLowerCase().includes(q) ||
+			String(pkg.name || "").toLowerCase().includes(q)
+		)
+	})
+	return sortByName(filtered, "package_name")
+}
+
+function sortByName(list, field) {
+	const factor = sortDir.value === "asc" ? 1 : -1
+	return [...list].sort(
+		(a, b) =>
+			String(a?.[field] || "").localeCompare(String(b?.[field] || ""), "id") * factor,
+	)
+}
+
+function clearNotice() {
+	notice.value = { type: "info", message: "" }
+}
+
+function clearPreviewTimer() {
+	if (previewTimer !== null) {
+		clearTimeout(previewTimer)
+		previewTimer = null
+	}
+}
+
+function formatQty(value) {
+	const num = Number(value)
+	return Number.isFinite(num) ? num.toLocaleString("id-ID") : "0"
+}
+
+function onDocumentKeydown(event) {
+	if (event.key !== "Escape" || event.defaultPrevented || !mobileCartOpen.value) {
+		return
+	}
+	if (
+		packageDialogOpen.value ||
+		checkoutOpen.value ||
+		recoveryOpen.value ||
+		shiftDialogOpen.value
+	) {
+		return
+	}
+	mobileCartOpen.value = false
+}
+
+watch(
+	activeOutlet,
+	(nextOutlet) => {
+		loadCatalog(nextOutlet, { silent: false })
+	},
+	{ immediate: true },
+)
+
+watch(previewSignature, (sig) => {
+	if (!cart.items.length || !activeOutlet.value) {
+		clearPreviewTimer()
+		lastImmediatePreviewSig = ""
+		return
+	}
+	if (sig === lastImmediatePreviewSig) {
+		return
+	}
+	lastImmediatePreviewSig = ""
+	clearPreviewTimer()
+	const targetOutlet = activeOutlet.value
+	previewTimer = setTimeout(() => {
+		previewTimer = null
+		cart.refreshPreview(targetOutlet)
+	}, PREVIEW_DEBOUNCE_MS)
+})
+
+onMounted(() => {
+	document.addEventListener("keydown", onDocumentKeydown)
+})
+
+onBeforeUnmount(() => {
+	catalogSeq += 1
+	clearPreviewTimer()
+	document.removeEventListener("keydown", onDocumentKeydown)
+})
+</script>
+
+<style scoped>
+.cashier-page {
+	margin: -20px;
+	height: calc(100dvh - var(--header-height, 64px));
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--v2-bg, #f7f9fc);
+	color: var(--v2-ink, #0f172a);
+}
+.cashier-empty-outlet {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+}
+.cashier-layout {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	overflow: hidden;
+}
+.cashier-catalog-col {
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--v2-bg, #f7f9fc);
+}
+.cashier-shift-gate {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 16px;
+	background: #fef3c7;
+	border-bottom: 1px solid #fcd34d;
+	color: #92400e;
+	flex-shrink: 0;
+}
+.shift-gate-copy {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	min-width: 0;
+}
+.shift-gate-copy .ms {
+	font-size: 22px;
+	flex-shrink: 0;
+}
+.shift-gate-copy strong {
+	display: block;
+	font-size: 13.5px;
+}
+.shift-gate-copy p {
+	margin: 2px 0 0;
+	font-size: 12.5px;
+}
+.shift-gate-btn {
+	min-height: 40px;
+	flex-shrink: 0;
+}
+.cashier-notice-pad {
+	padding: 10px 14px 0;
+	flex-shrink: 0;
+}
+.catalog-toolbar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 12px 14px 10px;
+	background: var(--v2-surface, #ffffff);
+	border-bottom: 1px solid var(--v2-border, #e8eef6);
+	flex-shrink: 0;
+}
+.catalog-search-wrap {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+}
+.catalog-search-icon {
+	position: absolute;
+	left: 12px;
+	font-size: 19px;
+	color: var(--v2-faint, #94a3b8);
+	pointer-events: none;
+}
+.catalog-search-input {
+	width: 100%;
+	min-height: 42px;
+	padding: 0 40px 0 38px;
+	border-radius: 12px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: #f4f7fb;
+	font-size: 13.5px;
+}
+.catalog-search-clear {
+	position: absolute;
+	right: 4px;
+	min-width: 34px;
+	min-height: 34px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--v2-muted, #64748b);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+}
+.catalog-view-controls {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.catalog-sort-btn {
+	min-height: 42px;
+	padding: 0 12px;
+	border-radius: 12px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 12.5px;
+	font-weight: 600;
+}
+.catalog-view-toggle {
+	display: inline-flex;
+	padding: 3px;
+	border-radius: 12px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: #f4f7fb;
+	gap: 2px;
+}
+.catalog-view-btn {
+	min-width: 40px;
+	min-height: 40px;
+	border: 0;
+	border-radius: 9px;
+	background: transparent;
+	color: #64748b;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+}
+.catalog-view-btn.active {
+	background: #ffffff;
+	color: var(--primary, #0070cc);
+	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+}
+.catalog-categories {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 14px;
+	background: var(--v2-surface, #ffffff);
+	border-bottom: 1px solid var(--v2-border, #e8eef6);
+	overflow-x: auto;
+	scrollbar-width: none;
+	flex-shrink: 0;
+}
+.catalog-categories::-webkit-scrollbar {
+	display: none;
+}
+.catalog-cat-pill {
+	flex-shrink: 0;
+	min-height: 40px;
+	padding: 0 14px;
+	border-radius: 12px;
+	border: 1px solid transparent;
+	background: #f4f7fb;
+	color: #475569;
+	font: inherit;
+	font-size: 12.5px;
+	font-weight: 600;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.catalog-cat-pill .ms {
+	font-size: 17px;
+}
+.catalog-cat-pill.active {
+	background: rgba(0, 112, 204, 0.12);
+	border-color: rgba(0, 112, 204, 0.22);
+	color: var(--primary, #0070cc);
+}
+.catalog-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 14px;
+}
+.catalog-error-banner {
+	margin-bottom: 12px;
+}
+.catalog-retry-wrap {
+	display: flex;
+	justify-content: center;
+}
+.catalog-retry-btn {
+	min-height: 40px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.catalog-state {
+	padding: 36px 16px;
+	text-align: center;
+	color: var(--v2-muted, #64748b);
+	font-size: 14px;
+}
+.catalog-items.is-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+	gap: 12px;
+}
+.catalog-items.is-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.catalog-card {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	text-align: left;
+	padding: 8px;
+	border-radius: 16px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+	color: var(--v2-ink, #0f172a);
+	font: inherit;
+	cursor: pointer;
+	transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+.catalog-card:hover:not(:disabled) {
+	border-color: #bfdaf5;
+	box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+	transform: translateY(-1px);
+}
+.catalog-card:disabled,
+.catalog-card.disabled {
+	opacity: 0.55;
+	border-style: dashed;
+	cursor: not-allowed;
+}
+.catalog-card.is-package {
+	border-color: #c9def5;
+	background: #fbfdff;
+}
+.catalog-card-media {
+	position: relative;
+	aspect-ratio: 1 / 1;
+	border-radius: 12px;
+	background: linear-gradient(180deg, #f4f7fb 0%, #eef3f9 100%);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	margin-bottom: 8px;
+}
+.catalog-card-img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.catalog-card-placeholder {
+	font-size: 32px;
+	color: #94a3b8;
+}
+.catalog-stock-badge,
+.catalog-pkg-badge {
+	position: absolute;
+	top: 6px;
+	right: 6px;
+	padding: 3px 8px;
+	border-radius: 999px;
+	font-size: 10.5px;
+	font-weight: 700;
+	border: 1px solid transparent;
+}
+.catalog-stock-badge.is-ok {
+	background: #ecfdf3;
+	color: #15803d;
+	border-color: #bbf7d0;
+}
+.catalog-stock-badge.is-low {
+	background: #fffbeb;
+	color: #b45309;
+	border-color: #fde68a;
+}
+.catalog-stock-badge.is-out {
+	background: #fef2f2;
+	color: #b91c1c;
+	border-color: #fecaca;
+}
+.catalog-pkg-badge {
+	background: var(--v2-primary-tint, #eef6ff);
+	color: var(--primary, #0070cc);
+	border-color: #bfdaf5;
+}
+.catalog-card-body {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 0 2px 2px;
+	min-width: 0;
+}
+.catalog-card-name {
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+}
+.catalog-card-sku {
+	font-size: 11px;
+	color: var(--v2-faint, #94a3b8);
+}
+.catalog-card-price-row {
+	display: flex;
+	align-items: baseline;
+	gap: 3px;
+}
+.catalog-card-price {
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--primary, #0070cc);
+}
+.catalog-card-unit {
+	font-size: 11px;
+	color: var(--v2-muted, #64748b);
+}
+.catalog-items.is-list .catalog-card {
+	flex-direction: row;
+	align-items: center;
+	gap: 12px;
+	padding: 10px 12px;
+	border-radius: 12px;
+}
+.catalog-items.is-list .catalog-card-media {
+	width: 52px;
+	height: 52px;
+	aspect-ratio: 1 / 1;
+	margin-bottom: 0;
+	flex-shrink: 0;
+}
+.catalog-items.is-list .catalog-card-body {
+	flex: 1;
+}
+.catalog-items.is-list .catalog-stock-badge,
+.catalog-items.is-list .catalog-pkg-badge {
+	position: static;
+	align-self: flex-start;
+}
+.mobile-cart-backdrop,
+.mobile-cart-bar {
+	display: none;
+}
+.tabular-nums {
+	font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1023px) {
+	.cashier-layout {
+		flex-direction: column;
+	}
+	.cashier-shift-gate {
+		flex-direction: column;
+		align-items: stretch;
+	}
+	.shift-gate-btn,
+	.catalog-search-input,
+	.catalog-sort-btn,
+	.catalog-view-btn,
+	.catalog-cat-pill,
+	.catalog-search-clear,
+	.catalog-retry-btn {
+		min-height: 44px;
+	}
+	.catalog-view-btn,
+	.catalog-search-clear {
+		min-width: 44px;
+	}
+	.catalog-scroll {
+		padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+	}
+	.mobile-cart-backdrop {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: 199;
+		background: rgba(15, 23, 42, 0.45);
+	}
+	.mobile-cart-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+		position: fixed;
+		left: 12px;
+		right: 12px;
+		bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+		z-index: 180;
+		min-height: 52px;
+		padding: 8px 16px;
+		border: 0;
+		border-radius: 14px;
+		background: var(--primary, #0070cc);
+		color: #ffffff;
+		font: inherit;
+		font-size: 13.5px;
+		font-weight: 600;
+		box-shadow: 0 12px 28px rgba(0, 112, 204, 0.34);
+		cursor: pointer;
+	}
+	.mobile-bar-left {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.mobile-bar-action {
+		font-size: 12.5px;
+		font-weight: 700;
+	}
+}
+@media (max-width: 767px) {
+	.cashier-page {
+		margin: -14px;
+	}
+	.catalog-toolbar {
+		flex-wrap: wrap;
+	}
+	.catalog-search-wrap {
+		flex: 1 1 100%;
+	}
+	.catalog-view-controls {
+		width: 100%;
+		justify-content: space-between;
+	}
+}
+</style>

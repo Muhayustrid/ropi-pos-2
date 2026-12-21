@@ -12,6 +12,7 @@ const ADMIN_ONLY = [ROLE_ADMIN]
 
 const LoginPage = () => import("@/pages/LoginPage.vue")
 const PlaceholderPage = () => import("@/pages/PlaceholderPage.vue")
+const CashierPage = () => import("@/pages/CashierPage.vue")
 const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
 const CatalogTaxonomyPage = () => import("@/pages/CatalogTaxonomyPage.vue")
 const CatalogPackagesPage = () => import("@/pages/CatalogPackagesPage.vue")
@@ -35,7 +36,7 @@ export const appRoutes = [
 	{
 		path: "/",
 		name: "Cashier",
-		component: PlaceholderPage,
+		component: CashierPage,
 		meta: { roles: ALL_ROLES, title: "Kasir", group: "TRANSAKSI" },
 	},
 	{
