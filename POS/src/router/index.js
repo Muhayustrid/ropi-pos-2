@@ -15,6 +15,11 @@ const PlaceholderPage = () => import("@/pages/PlaceholderPage.vue")
 const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
 const CatalogTaxonomyPage = () => import("@/pages/CatalogTaxonomyPage.vue")
 const CatalogPackagesPage = () => import("@/pages/CatalogPackagesPage.vue")
+const CatalogPaymentsPage = () => import("@/pages/CatalogPaymentsPage.vue")
+const PromotionsPage = () => import("@/pages/PromotionsPage.vue")
+const CustomersPage = () => import("@/pages/CustomersPage.vue")
+const PurchasingSuppliersPage = () => import("@/pages/PurchasingSuppliersPage.vue")
+const FinanceExpensesPage = () => import("@/pages/FinanceExpensesPage.vue")
 
 export const appRoutes = [
 	{
@@ -38,7 +43,7 @@ export const appRoutes = [
 	{
 		path: "/customers",
 		name: "Customers",
-		component: PlaceholderPage,
+		component: CustomersPage,
 		meta: { roles: ALL_ROLES, title: "Pelanggan", group: "TRANSAKSI" },
 	},
 	{
@@ -94,7 +99,7 @@ export const appRoutes = [
 	{
 		path: "/purchasing/suppliers",
 		name: "PurchasingSuppliers",
-		component: PlaceholderPage,
+		component: PurchasingSuppliersPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Supplier",
@@ -104,7 +109,7 @@ export const appRoutes = [
 	{
 		path: "/finance/expenses",
 		name: "FinanceExpenses",
-		component: PlaceholderPage,
+		component: FinanceExpensesPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Pengeluaran",
@@ -184,7 +189,7 @@ export const appRoutes = [
 	{
 		path: "/catalog/payments",
 		name: "CatalogPayments",
-		component: PlaceholderPage,
+		component: CatalogPaymentsPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Metode Pembayaran",
@@ -194,7 +199,7 @@ export const appRoutes = [
 	{
 		path: "/promotions",
 		name: "Promotions",
-		component: PlaceholderPage,
+		component: PromotionsPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Promo & Kupon",
