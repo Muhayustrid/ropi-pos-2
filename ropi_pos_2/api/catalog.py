@@ -56,6 +56,57 @@ _PACKAGE_CHILD_SPECS = (
 	("groups", "POS 2 Package Group", ["name", "parent", "group_title", "min_select", "max_select", "sort_order", "idx"]),
 	("options", "POS 2 Package Option", ["name", "parent", "group_title", "product", "extra_price", "idx"]),
 )
+PAYMENT_METHOD_FIELDS = (
+	"name",
+	"outlet",
+	"method_name",
+	"payment_category",
+	"is_default",
+	"icon",
+	"sort_order",
+	"is_active",
+)
+PROMO_FIELDS = (
+	"name",
+	"outlet",
+	"promo_name",
+	"discount_type",
+	"discount_value",
+	"max_discount_amount",
+	"scope",
+	"target_category",
+	"target_product",
+	"min_order_amount",
+	"auto_apply",
+	"valid_from",
+	"valid_upto",
+	"is_active",
+)
+COUPON_FIELDS = (
+	"name",
+	"outlet",
+	"coupon_code",
+	"description",
+	"discount_type",
+	"discount_value",
+	"max_discount_amount",
+	"min_order_amount",
+	"max_uses",
+	"used_count",
+	"valid_from",
+	"valid_upto",
+	"is_active",
+)
+CUSTOMER_FIELDS = ("name", "outlet", "customer_name", "phone", "notes", "is_active")
+CUSTOMER_HISTORY_FIELDS = (
+	"name",
+	"order_no",
+	"order_datetime",
+	"status",
+	"is_return",
+	"grand_total",
+	"payment_method_name",
+)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -260,6 +311,204 @@ def upload_media(
 	)
 
 
+@frappe.whitelist(methods=["GET", "POST"])
+def list_payment_methods(outlet: str, include_inactive: int = 0) -> list:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	return _list_simple_master(
+		"POS 2 Payment Method",
+		clean_outlet,
+		include_inactive,
+		PAYMENT_METHOD_FIELDS,
+		"sort_order asc, method_name asc",
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_payment_method(outlet: str, data: dict | str) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	payload = parse_dict_arg(data, "Data metode pembayaran")
+	doc = _get_or_new_doc("POS 2 Payment Method", clean_outlet, payload.get("name"), "Metode pembayaran")
+	_apply_required_name(doc, payload, "method_name", "Nama metode pembayaran")
+	_apply_required_name(doc, payload, "payment_category", "Kategori pembayaran")
+	_apply_optional_text(doc, payload, (("icon", "Ikon"),))
+	if "is_default" in payload:
+		doc.is_default = 1 if cint(payload["is_default"]) else 0
+	_apply_common_flags(doc, payload, with_sort_order=True)
+	doc.save()
+	return _serialize_doc(doc, PAYMENT_METHOD_FIELDS)
+
+
+@frappe.whitelist(methods=["POST"])
+def reorder_payment_methods(outlet: str, ordered_names: list | str) -> list:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	clean_names = _validate_ordered_outlet_names(
+		"POS 2 Payment Method",
+		clean_outlet,
+		ordered_names,
+		"Metode pembayaran",
+	)
+	for idx, method_name in enumerate(clean_names, start=1):
+		frappe.db.set_value("POS 2 Payment Method", method_name, "sort_order", idx * 10)
+	return list_payment_methods(clean_outlet, include_inactive=1)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_payment_method(outlet: str, name: str) -> dict:
+	_, clean_name = _require_scoped_record("POS 2 Payment Method", outlet, name, "Metode pembayaran")
+	return delete_or_archive(
+		"POS 2 Payment Method",
+		clean_name,
+		[
+			("POS 2 Order", {"payment_method": clean_name}),
+			("POS 2 Shift Payment", {"payment_method": clean_name}),
+		],
+		extra_archive_fields={"is_default": 0},
+	)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_promos(outlet: str, include_inactive: int = 0) -> list:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	return _list_simple_master(
+		"POS 2 Promo",
+		clean_outlet,
+		include_inactive,
+		PROMO_FIELDS,
+		"promo_name asc, name asc",
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_promo(outlet: str, data: dict | str) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	payload = parse_dict_arg(data, "Data promo")
+	doc = _get_or_new_doc("POS 2 Promo", clean_outlet, payload.get("name"), "Promo")
+	_apply_required_name(doc, payload, "promo_name", "Nama promo")
+	if "scope" in payload:
+		doc.scope = require_str(payload.get("scope"), "Cakupan promo")
+	_apply_discount_fields(doc, payload)
+	_apply_optional_links(
+		doc,
+		payload,
+		(("target_category", "Target kategori"), ("target_product", "Target produk")),
+	)
+	if "auto_apply" in payload:
+		doc.auto_apply = 1 if cint(payload["auto_apply"]) else 0
+	_apply_common_flags(doc, payload)
+	doc.save()
+	return _serialize_doc(doc, PROMO_FIELDS)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_promo(outlet: str, name: str) -> dict:
+	_, clean_name = _require_scoped_record("POS 2 Promo", outlet, name, "Promo")
+	return delete_or_archive("POS 2 Promo", clean_name, [("POS 2 Order", {"promo": clean_name})])
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_coupons(outlet: str, include_inactive: int = 0) -> list:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	return _list_simple_master(
+		"POS 2 Coupon",
+		clean_outlet,
+		include_inactive,
+		COUPON_FIELDS,
+		"coupon_code asc, name asc",
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_coupon(outlet: str, data: dict | str) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	payload = parse_dict_arg(data, "Data kupon")
+	doc = _get_or_new_doc("POS 2 Coupon", clean_outlet, payload.get("name"), "Kupon")
+	# Allowlist only; never permit client override of outlet or used_count.
+	_apply_required_name(doc, payload, "coupon_code", "Kode kupon")
+	_apply_optional_text(doc, payload, (("description", "Deskripsi"),))
+	_apply_discount_fields(doc, payload)
+	if "max_uses" in payload:
+		doc.max_uses = _parse_optional_int(payload["max_uses"], "Maksimum pemakaian", default=0)
+	_apply_common_flags(doc, payload)
+	doc.save()
+	return _serialize_doc(doc, COUPON_FIELDS)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_coupon(outlet: str, name: str) -> dict:
+	_, clean_name = _require_scoped_record("POS 2 Coupon", outlet, name, "Kupon")
+	if cint(frappe.db.get_value("POS 2 Coupon", clean_name, "used_count")) > 0:
+		doc = frappe.get_doc("POS 2 Coupon", clean_name)
+		doc.is_active = 0
+		doc.save()
+		return {"action": "archived", "name": clean_name}
+	return delete_or_archive("POS 2 Coupon", clean_name, [("POS 2 Order", {"coupon": clean_name})])
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_customers(
+	outlet: str,
+	search: str | None = None,
+	include_inactive: int = 0,
+) -> list:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	return _list_searchable_master(
+		"POS 2 Customer",
+		clean_outlet,
+		CUSTOMER_FIELDS,
+		("customer_name", "phone"),
+		("customer_name", "name"),
+		search=search,
+		include_inactive=include_inactive,
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_customer(outlet: str, data: dict | str) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	payload = parse_dict_arg(data, "Data pelanggan")
+	name = optional_str(payload.get("name"), "ID pelanggan")
+	# Cashiers may create new customers, but updating an existing customer requires Manager+.
+	min_role = ROLE_MANAGER if name else ROLE_CASHIER
+	require_outlet_access(clean_outlet, min_role=min_role)
+	doc = _get_or_new_doc("POS 2 Customer", clean_outlet, name, "Pelanggan")
+	_apply_required_name(doc, payload, "customer_name", "Nama pelanggan")
+	_apply_optional_text(doc, payload, (("phone", "Nomor telepon"), ("notes", "Catatan")))
+	_apply_common_flags(doc, payload)
+	doc.save()
+	return _serialize_doc(doc, CUSTOMER_FIELDS)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_customer(outlet: str, name: str) -> dict:
+	_, clean_name = _require_scoped_record("POS 2 Customer", outlet, name, "Pelanggan")
+	return delete_or_archive("POS 2 Customer", clean_name, [("POS 2 Order", {"customer": clean_name})])
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_customer_history(outlet: str, customer: str, limit: int = 50) -> list:
+	clean_outlet = require_str(outlet, "Outlet")
+	clean_customer = require_str(customer, "Pelanggan")
+	require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	_assert_doc_in_outlet("POS 2 Customer", clean_customer, clean_outlet, "Pelanggan")
+	parsed_limit = _parse_optional_int(limit, "Batas data", default=50)
+	clamped_limit = max(1, min(200, parsed_limit))
+	return frappe.get_all(
+		"POS 2 Order",
+		filters={"outlet": clean_outlet, "customer": clean_customer},
+		fields=list(CUSTOMER_HISTORY_FIELDS),
+		order_by="order_datetime desc, creation desc",
+		limit=clamped_limit,
+	)
+
+
 def _list_simple_master(
 	doctype: str,
 	outlet: str,
@@ -271,6 +520,87 @@ def _list_simple_master(
 	if not cint(include_inactive):
 		filters["is_active"] = 1
 	return frappe.get_all(doctype, filters=filters, fields=list(fields), order_by=order_by, limit=LIST_LIMIT)
+
+
+def _list_searchable_master(
+	doctype: str,
+	outlet: str,
+	fields: tuple[str, ...],
+	search_fields: tuple[str, ...],
+	order_fields: tuple[str, ...],
+	*,
+	search: str | None = None,
+	include_inactive: int = 0,
+) -> list:
+	clean_search = optional_str(search, "Pencarian")
+	table = frappe.qb.DocType(doctype)
+	query = frappe.qb.from_(table).select(*(table[f] for f in fields)).where(table.outlet == outlet)
+	if not cint(include_inactive):
+		query = query.where(table.is_active == 1)
+	if clean_search:
+		pattern = f"%{_escape_like(clean_search)}%"
+		condition = table[search_fields[0]].like(pattern)
+		for fieldname in search_fields[1:]:
+			condition = condition | table[fieldname].like(pattern)
+		query = query.where(condition)
+	for fieldname in order_fields:
+		query = query.orderby(table[fieldname], order=Order.asc)
+	return query.limit(LIST_LIMIT).run(as_dict=True)
+
+
+def _validate_ordered_outlet_names(
+	doctype: str,
+	outlet: str,
+	raw_names: list | str,
+	label: str,
+) -> list[str]:
+	items = parse_list_arg(raw_names, f"Urutan {label.lower()}")
+	clean_names: list[str] = []
+	seen: set[str] = set()
+	for raw_name in items:
+		clean_name = require_str(raw_name, f"ID {label.lower()}")
+		if clean_name in seen:
+			frappe.throw(
+				f"Daftar {label.lower()} tidak boleh berisi duplikat.",
+				frappe.ValidationError,
+			)
+		seen.add(clean_name)
+		clean_names.append(clean_name)
+
+	if not clean_names:
+		return []
+
+	# Validate all names before mutating any sort_order to avoid partial updates.
+	rows = frappe.get_all(
+		doctype,
+		filters={"name": ["in", clean_names]},
+		fields=["name", "outlet"],
+		limit=0,
+	)
+	outlet_by_name = {row.name: row.outlet for row in rows}
+	for name in clean_names:
+		row_outlet = outlet_by_name.get(name)
+		if row_outlet is None:
+			frappe.throw(f"{label} '{name}' tidak ditemukan.", frappe.DoesNotExistError)
+		if row_outlet != outlet:
+			frappe.throw(f"{label} '{name}' bukan milik outlet {outlet}.", frappe.PermissionError)
+	return clean_names
+
+
+def _apply_discount_fields(doc, payload: dict) -> None:
+	if "discount_type" in payload:
+		doc.discount_type = require_str(payload.get("discount_type"), "Tipe diskon")
+	if "discount_value" in payload:
+		doc.discount_value = _parse_float(payload["discount_value"], "Nilai diskon")
+	if "max_discount_amount" in payload:
+		doc.max_discount_amount = _parse_float(payload["max_discount_amount"], "Maksimum diskon")
+	if "min_order_amount" in payload:
+		doc.min_order_amount = _parse_float(payload["min_order_amount"], "Minimum belanja")
+	_apply_optional_links(
+		doc,
+		payload,
+		(("valid_from", "Tanggal mulai"), ("valid_upto", "Tanggal berakhir")),
+	)
 
 
 def _require_scoped_record(doctype: str, outlet: str, name: str, label: str) -> tuple[str, str]:
