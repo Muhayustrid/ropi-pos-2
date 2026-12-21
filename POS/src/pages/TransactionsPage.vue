@@ -191,6 +191,7 @@
 								type="button"
 								class="btn btn-outline action-btn row-btn danger-outline"
 								:data-order-void="row.name"
+								:disabled="rowActionBusy || actionSubmitting"
 								:aria-label="`${t('transactions.actionVoid')} ${row.order_no || row.name}`"
 								@click="openVoidFromRow(row)"
 							>
@@ -202,6 +203,7 @@
 								type="button"
 								class="btn btn-secondary action-btn row-btn"
 								:data-order-return="row.name"
+								:disabled="rowActionBusy || actionSubmitting"
 								:aria-label="`${t('transactions.actionReturn')} ${row.order_no || row.name}`"
 								@click="openReturnFromRow(row)"
 							>
@@ -306,12 +308,14 @@ const detailError = ref("")
 
 const voidTarget = ref(null)
 const returnTarget = ref(null)
+const rowActionBusy = ref(false)
 const actionSubmitting = ref(false)
 const actionError = ref("")
 
 let listSeq = 0
 let metaSeq = 0
 let detailSeq = 0
+let rowActionSeq = 0
 let actionSeq = 0
 let exportSeq = 0
 let searchTimer = null
@@ -519,7 +523,8 @@ async function handleExportCsv() {
 	const seq = ++exportSeq
 	exporting.value = true
 	try {
-		const safeOutlet = outlet.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "outlet"
+		const safeOutlet =
+			outlet.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "outlet"
 		await downloadMethodFile(
 			"ropi_pos_2.api.orders.export_orders_csv",
 			buildFilterParams(outlet),
@@ -589,22 +594,50 @@ function closeDetail({ force = false } = {}) {
 	detailError.value = ""
 }
 
-async function openVoidFromRow(row) {
-	const payload = await fetchDetail(row)
-	if (!payload) {
-		if (detailError.value) {
-			setNotice("error", detailError.value)
-			detailError.value = ""
+async function fetchRowDetail(row) {
+	const outlet = activeOutlet.value
+	if (!outlet || !row?.name || rowActionBusy.value || actionSubmitting.value) {
+		return null
+	}
+	const seq = ++rowActionSeq
+	rowActionBusy.value = true
+	try {
+		const data = await callMethod("ropi_pos_2.api.orders.get_order_detail", {
+			outlet,
+			order: row.name,
+		})
+		if (seq !== rowActionSeq || activeOutlet.value !== outlet) {
+			return null
 		}
+		return { data, error: "" }
+	} catch (error) {
+		if (seq !== rowActionSeq || activeOutlet.value !== outlet) {
+			return null
+		}
+		return { data: null, error: error?.message || t("transactions.detailLoadFailed") }
+	} finally {
+		if (seq === rowActionSeq) {
+			rowActionBusy.value = false
+		}
+	}
+}
+
+async function openVoidFromRow(row) {
+	const result = await fetchRowDetail(row)
+	if (!result) {
 		return
 	}
-	if (!payload.can_void) {
+	if (result.error) {
+		setNotice("error", result.error)
+		return
+	}
+	if (!result.data?.can_void) {
 		setNotice("warning", t("transactions.voidNotAllowed"))
 		return
 	}
 	actionSeq += 1
 	actionError.value = ""
-	voidTarget.value = payload
+	voidTarget.value = result.data
 }
 
 function openVoidFromDetail(detail) {
@@ -628,21 +661,21 @@ function closeVoidDialog({ force = false } = {}) {
 }
 
 async function openReturnFromRow(row) {
-	const payload = await fetchDetail(row)
-	if (!payload) {
-		if (detailError.value) {
-			setNotice("error", detailError.value)
-			detailError.value = ""
-		}
+	const result = await fetchRowDetail(row)
+	if (!result) {
 		return
 	}
-	if (!payload.can_return) {
+	if (result.error) {
+		setNotice("error", result.error)
+		return
+	}
+	if (!result.data?.can_return) {
 		setNotice("warning", t("transactions.returnNotAllowed"))
 		return
 	}
 	actionSeq += 1
 	actionError.value = ""
-	returnTarget.value = payload
+	returnTarget.value = result.data
 }
 
 function openReturnFromDetail(detail) {
@@ -764,10 +797,12 @@ function resetOutletState() {
 	clearSearchTimer()
 	listSeq += 1
 	metaSeq += 1
+	rowActionSeq += 1
 	exportSeq += 1
 	orders.value = []
 	paymentMethods.value = []
 	loading.value = false
+	rowActionBusy.value = false
 	exporting.value = false
 	filterOpen.value = false
 	searchQuery.value = ""

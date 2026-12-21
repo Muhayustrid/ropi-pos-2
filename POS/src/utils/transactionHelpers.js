@@ -67,5 +67,5 @@ export function formatEditableQty(value) {
 	if (numeric <= 0) {
 		return ""
 	}
-	return String(Number(numeric.toFixed(9)))
+	return numeric.toFixed(9).replace(/\.?0+$/, "")
 }

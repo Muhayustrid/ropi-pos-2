@@ -372,7 +372,7 @@ export function formatShiftClosingReceipt(shift, outlet, options = {}) {
 				category && row?.payment_method_name && method !== category
 					? `${method} (${category})`
 					: method
-			const countText = `${Number(row?.order_count || 0)} trx`
+			const countText = `${safeCount(row?.order_count)} trx`
 			const totalText = formatRupiah(row?.total_amount)
 			writer.wrappedLines(label)
 			writer.twoColumn(countText, totalText, "  ")
@@ -481,9 +481,9 @@ export function formatDailyThermalSummary(summary, outlet, options = {}) {
 	if (printedAt) {
 		pushMetaRow(writer, htmlParts, "Dicetak", printedAt)
 	}
-	pushMetaRow(writer, htmlParts, "Transaksi", String(Number(safeSummary.order_count || 0)))
-	pushMetaRow(writer, htmlParts, "Void", String(Number(safeSummary.void_count || 0)))
-	pushMetaRow(writer, htmlParts, "Retur", String(Number(safeSummary.return_count || 0)))
+	pushMetaRow(writer, htmlParts, "Transaksi", String(safeCount(safeSummary.order_count)))
+	pushMetaRow(writer, htmlParts, "Void", String(safeCount(safeSummary.void_count)))
+	pushMetaRow(writer, htmlParts, "Retur", String(safeCount(safeSummary.return_count)))
 
 	writer.divider("-")
 	writer.bold(true).textLine("RINGKASAN LABA RUGI").bold(false)
@@ -523,7 +523,7 @@ export function formatDailyThermalSummary(summary, outlet, options = {}) {
 				category && row?.payment_method_name && method !== category
 					? `${method} (${category})`
 					: method
-			const countText = `${Number(row?.order_count || 0)} trx`
+			const countText = `${safeCount(row?.order_count)} trx`
 			const netText = formatRupiah(row?.net_amount)
 			writer.wrappedLines(label)
 			writer.twoColumn(countText, netText, "  ")
@@ -569,9 +569,9 @@ export function formatDailyThermalSummary(summary, outlet, options = {}) {
 	htmlParts.push(`<div class="bold section-title">RINGKASAN SHIFT</div>`)
 
 	const shifts = safeSummary.shifts || {}
-	pushMetaRow(writer, htmlParts, "Jumlah Shift", String(Number(shifts.shift_count || 0)))
-	pushMetaRow(writer, htmlParts, "Shift Terbuka", String(Number(shifts.open_count || 0)))
-	pushMetaRow(writer, htmlParts, "Shift Ditutup", String(Number(shifts.closed_count || 0)))
+	pushMetaRow(writer, htmlParts, "Jumlah Shift", String(safeCount(shifts.shift_count)))
+	pushMetaRow(writer, htmlParts, "Shift Terbuka", String(safeCount(shifts.open_count)))
+	pushMetaRow(writer, htmlParts, "Shift Ditutup", String(safeCount(shifts.closed_count)))
 	pushMoneyRow(writer, htmlParts, "Total Modal Awal", formatRupiah(shifts.total_opening_cash))
 	pushMoneyRow(writer, htmlParts, "Total Kas Akhir", formatRupiah(shifts.total_closing_cash))
 	const shiftDiffText = formatSignedRupiah(shifts.total_cash_difference)
@@ -788,6 +788,11 @@ function parsePackageSelections(item) {
 		}
 	}
 	return []
+}
+
+function safeCount(value) {
+	const numeric = Number(value)
+	return Number.isFinite(numeric) ? Math.max(0, Math.trunc(numeric)) : 0
 }
 
 function formatQty(value) {

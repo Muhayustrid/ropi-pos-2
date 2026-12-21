@@ -747,7 +747,7 @@ function clearExpenseProof() {
 
 async function handleUploadExpenseProof({ file, category }) {
 	const outlet = activeOutlet.value
-	if (!outlet || !category || expenseSaving.value) return
+	if (!outlet || !category || expenseSaving.value || uploadingProof.value) return
 	const reqDialogSeq = expenseDialogSeq
 	const seq = ++proofSeq
 	uploadingProof.value = true

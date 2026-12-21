@@ -148,7 +148,7 @@
 						{{ t("transactions.discount") }}
 						<template v-if="detail.discount_label">({{ detail.discount_label }})</template>
 					</span>
-					<span class="tabular-nums">-{{ formatRupiah(Math.abs(Number(detail.discount_amount))) }}</span>
+					<span class="tabular-nums">{{ formatDiscountDisplay(detail) }}</span>
 				</div>
 				<div v-if="Number(detail.service_charge_amount) !== 0" class="totals-row">
 					<span>{{ t("transactions.serviceCharge") }}</span>
@@ -322,6 +322,14 @@ const showItemHpp = computed(
 
 function hasNumber(value) {
 	return value !== undefined && value !== null && value !== "" && Number.isFinite(Number(value))
+}
+
+function formatDiscountDisplay(detail) {
+	const amount = Number(detail?.discount_amount || 0)
+	if (Number(detail?.is_return) === 1) {
+		return formatSignedRupiah(-amount)
+	}
+	return `-${formatRupiah(Math.abs(amount))}`
 }
 
 function selectionsFor(item) {

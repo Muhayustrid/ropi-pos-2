@@ -545,6 +545,21 @@ describe("receiptFormatter.js", () => {
 		expect(emptyDay.text).toContain("Belum ada item terjual.")
 		expect(emptyDay.text).toContain("Rp 0")
 		expect(emptyDay.text).not.toContain("STRUK TRAINING")
+
+		const invalidCounts = formatDailyThermalSummary(
+			{
+				date: "2026-12-22",
+				order_count: "invalid",
+				void_count: "oops",
+				return_count: {},
+				payment_methods: [{ payment_method_name: "Tunai", order_count: "abc", net_amount: 0 }],
+				top_items: [],
+				shifts: { shift_count: "NaN", open_count: "bad", closed_count: null },
+			},
+			makeOutlet(),
+		)
+		expect(invalidCounts.text).not.toContain("NaN")
+		expect(invalidCounts.text).toContain("0 trx")
 	})
 })
 

@@ -33,12 +33,14 @@ export const useAuthStore = defineStore("auth", () => {
 	const settings = ref({ ...DEFAULT_BRANDING })
 	const activeShift = ref(null)
 	const contextError = ref(null)
+	let contextSeq = 0
 
 	const roleLevel = computed(() => user.value?.role_level ?? null)
 	const allOutlets = computed(() => Boolean(user.value?.all_outlets))
 	const isGlobalAdmin = computed(() => Boolean(user.value?.is_global_admin))
 
 	function applyContext(payload) {
+		contextSeq += 1
 		user.value = payload?.user ?? null
 		outlets.value = Array.isArray(payload?.outlets) ? payload.outlets : []
 		activeOutlet.value = payload?.active_outlet ?? null
@@ -57,6 +59,7 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	function clearSession() {
+		contextSeq += 1
 		user.value = null
 		outlets.value = []
 		activeOutlet.value = null
@@ -76,15 +79,22 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	async function loadContext(outlet = undefined) {
+		const seq = ++contextSeq
 		const cleanOutlet =
 			typeof outlet === "string" ? outlet.trim() : outlet
 		const hasOutlet = Boolean(cleanOutlet)
 		try {
 			const args = hasOutlet ? { outlet: cleanOutlet } : {}
 			const payload = await callMethod("ropi_pos_2.api.auth.get_context", args)
+			if (seq !== contextSeq) {
+				return null
+			}
 			applyContext(payload)
 			return payload
 		} catch (error) {
+			if (seq !== contextSeq) {
+				return null
+			}
 			if (
 				isAuthenticationError(error) ||
 				(!hasOutlet && isPermissionError(error))
@@ -97,11 +107,15 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	async function login(usr, pwd, redirectTo = undefined) {
+		const seq = ++contextSeq
 		const args = { usr, pwd }
 		if (redirectTo) {
 			args.redirect_to = redirectTo
 		}
 		const response = await callMethod("ropi_pos_2.api.auth.login", args)
+		if (seq !== contextSeq) {
+			return null
+		}
 		if (typeof response?.csrf_token === "string") {
 			syncCsrfToken(response.csrf_token)
 		}
@@ -110,6 +124,7 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	async function logout() {
+		contextSeq += 1
 		try {
 			await callMethod("ropi_pos_2.api.auth.logout")
 		} finally {
@@ -119,9 +134,13 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	async function switchOutlet(outlet) {
+		const seq = ++contextSeq
 		const payload = await callMethod("ropi_pos_2.api.auth.switch_outlet", {
 			outlet,
 		})
+		if (seq !== contextSeq) {
+			return null
+		}
 		applyContext(payload)
 		return payload
 	}

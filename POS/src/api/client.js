@@ -1,5 +1,6 @@
 const CSRF_COOKIE = "csrf_token"
 const INVALID_CSRF_VALUES = new Set(["", "None", "{{ csrf_token }}"])
+const DOWNLOAD_REVOKE_DELAY_MS = 60000
 
 /**
  * Calls a Frappe whitelisted method using POST JSON, session cookies, and CSRF header.
@@ -42,7 +43,7 @@ export async function downloadMethodFile(
 	const url = query ? `/api/method/${method}?${query}` : `/api/method/${method}`
 	const response = await fetch(url, {
 		method: "GET",
-		credentials: "include",
+		credentials: "same-origin",
 	})
 	if (!response.ok) {
 		const payload = await parseJsonSafely(response)
@@ -69,7 +70,7 @@ export async function downloadMethodFile(
 			anchor.remove()
 			setTimeout(() => {
 				URL.revokeObjectURL?.(objectUrl)
-			}, 0)
+			}, DOWNLOAD_REVOKE_DELAY_MS)
 		}
 	}
 	return { filename, size: blob.size }
@@ -91,7 +92,7 @@ function extractDownloadFilename(headerValue, fallbackFilename) {
 	if (!headerValue) {
 		return safeFallback
 	}
-	const extendedMatch = headerValue.match(/filename\*\s*=\s*(?:utf-8''|UTF-8'')([^;]+)/i)
+	const extendedMatch = headerValue.match(/(?:^|;)\s*filename\*\s*=\s*utf-8'[^']*'([^;]+)/i)
 	if (extendedMatch?.[1]) {
 		const rawExtended = extendedMatch[1].trim().replace(/^"(.*)"$/, "$1")
 		try {
@@ -104,7 +105,7 @@ function extractDownloadFilename(headerValue, fallbackFilename) {
 			// Fall back to plain filename parameter if percent-encoding is malformed.
 		}
 	}
-	const quotedMatch = headerValue.match(/filename\s*=\s*"((?:\\.|[^"\\])*)"/i)
+	const quotedMatch = headerValue.match(/(?:^|;)\s*filename\s*=\s*"((?:\\.|[^"\\])*)"/i)
 	if (quotedMatch?.[1]) {
 		const unescaped = quotedMatch[1].replace(/\\(.)/g, "$1")
 		const clean = sanitizeFilename(unescaped)
@@ -112,7 +113,7 @@ function extractDownloadFilename(headerValue, fallbackFilename) {
 			return clean
 		}
 	}
-	const plainMatch = headerValue.match(/filename\s*=\s*([^;\s]+)/i)
+	const plainMatch = headerValue.match(/(?:^|;)\s*filename\s*=\s*([^;\s]+)/i)
 	if (plainMatch?.[1]) {
 		const clean = sanitizeFilename(plainMatch[1])
 		if (clean) {
@@ -131,6 +132,7 @@ function sanitizeFilename(rawName) {
 		.pop()
 		?.trim()
 		.replace(/^\.+/, "")
+		.replace(/\.+$/, "")
 		.trim()
 	if (!cleaned || cleaned === "." || cleaned === "..") {
 		return ""

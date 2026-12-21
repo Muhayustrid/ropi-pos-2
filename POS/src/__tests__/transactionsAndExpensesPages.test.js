@@ -5,6 +5,7 @@ import { downloadMethodFile } from "@/api/client"
 import FinanceExpensesPage from "@/pages/FinanceExpensesPage.vue"
 import TransactionsPage from "@/pages/TransactionsPage.vue"
 import { useAuthStore } from "@/stores/auth"
+import { formatEditableQty } from "@/utils/transactionHelpers"
 
 vi.mock("@/utils/print/printService", async () => {
 	const actual = await vi.importActual("@/utils/print/printService")
@@ -188,13 +189,42 @@ describe("downloadMethodFile", () => {
 
 		expect(fetch).toHaveBeenCalledWith(
 			"/api/method/ropi_pos_2.api.orders.export_orders_csv?outlet=OUT-1&date_to=2026-12-21",
-			{ method: "GET", credentials: "include" },
+			{ method: "GET", credentials: "same-origin" },
 		)
 		expect(capturedDownload).toBe("laporan roti.csv")
 		expect(res.filename).toBe("laporan roti.csv")
 		expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
-		vi.runAllTimers()
+		vi.advanceTimersByTime(59999)
+		expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+		vi.advanceTimersByTime(1)
 		expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:mock-url")
+	})
+
+	test("falls back on malformed RFC 5987, dot-only filenames, and trailing dots", async () => {
+		let capturedDownload = ""
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+			capturedDownload = this.download
+		})
+
+		fetch.mockResolvedValueOnce(
+			blobResponse("x", {
+				contentDisposition: `attachment; filename="plain.csv."; filename*=utf-8'en'%C0`,
+			}),
+		)
+		const malformedRes = await downloadMethodFile("ropi_pos_2.api.test", {}, "fallback.csv")
+		expect(capturedDownload).toBe("plain.csv")
+		expect(malformedRes.filename).toBe("plain.csv")
+
+		fetch.mockResolvedValueOnce(
+			blobResponse("x", {
+				contentDisposition: `attachment; filename="..."`,
+			}),
+		)
+		const dotRes = await downloadMethodFile("ropi_pos_2.api.test", {}, "fallback.csv")
+		expect(capturedDownload).toBe("fallback.csv")
+		expect(dotRes.filename).toBe("fallback.csv")
+
+		expect(formatEditableQty(0.0000005)).toBe("0.0000005")
 	})
 
 	test("sanitizes quoted filename traversal and parses non-2xx Frappe error messages", async () => {
@@ -440,6 +470,188 @@ describe("TransactionsPage", () => {
 		expect(wrapper.text()).toContain("ORD-OUT-2-0009")
 		expect(wrapper.text()).not.toContain("ORD-OUT-1-OLD")
 	})
+
+	test("auth.loadContext ignores stale responses after switchOutlet and clearSession", async () => {
+		const auth = seedUser("POS 2 Manager")
+		const staleCtx = deferred()
+		const switchRes = deferred()
+
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.auth.get_context") return staleCtx.promise
+			if (method === "ropi_pos_2.api.auth.switch_outlet") return switchRes.promise
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const loadPromise = auth.loadContext("OUT-1")
+		const switchPromise = auth.switchOutlet("OUT-2")
+		switchRes.resolve(
+			jsonResponse({
+				message: {
+					user: { name: "mgr@outlet.id", full_name: "Budi", role_level: "POS 2 Manager" },
+					outlets: [
+						{ name: "OUT-1", outlet_name: "Outlet Satu" },
+						{ name: "OUT-2", outlet_name: "Outlet Dua" },
+					],
+					active_outlet: { name: "OUT-2", outlet_name: "Outlet Dua" },
+					active_shift: null,
+				},
+			}),
+		)
+		await switchPromise
+
+		staleCtx.resolve(
+			jsonResponse({
+				message: {
+					user: { name: "mgr@outlet.id", full_name: "Budi", role_level: "POS 2 Manager" },
+					outlets: [{ name: "OUT-1", outlet_name: "Outlet Satu" }],
+					active_outlet: { name: "OUT-1", outlet_name: "Outlet Satu" },
+					active_shift: { name: "SHIFT-OLD", status: "Open" },
+				},
+			}),
+		)
+		expect(await loadPromise).toBeNull()
+		expect(auth.activeOutlet?.name).toBe("OUT-2")
+		expect(auth.activeShift).toBeNull()
+
+		const clearedCtx = deferred()
+		fetch.mockImplementationOnce(async () => clearedCtx.promise)
+		const staleAfterLogout = auth.loadContext("OUT-2")
+		auth.clearSession()
+		clearedCtx.resolve(
+			jsonResponse({
+				message: {
+					user: { name: "mgr@outlet.id", role_level: "POS 2 Manager" },
+					active_outlet: { name: "OUT-2" },
+				},
+			}),
+		)
+		expect(await staleAfterLogout).toBeNull()
+		expect(auth.user).toBeNull()
+		expect(auth.activeOutlet).toBeNull()
+	})
+
+	test("validates void blank reason, submits void, handles return-all/exceeding qty, shows return discount reversal sign, and resets busy lock on outlet switch", async () => {
+		const calls = []
+		const pendingVoid = deferred()
+		const auth = seedUser("POS 2 Manager")
+		let voidCallCount = 0
+
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [{ name: "PM-CASH", method_name: "Tunai Kasir", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				return jsonResponse({
+					message:
+						body.outlet === "OUT-1"
+							? [
+									makeOrderRow(),
+									makeOrderRow({
+										name: "RET-10",
+										order_no: "RET-OUT-1-0010",
+										status: "Returned",
+										is_return: 1,
+										subtotal: -50000,
+										discount_amount: -5000,
+										grand_total: -45000,
+									}),
+								]
+							: [makeOrderRow({ name: "ORD-2", order_no: "ORD-OUT-2-0002", outlet: "OUT-2" })],
+				})
+			}
+			if (method === "ropi_pos_2.api.orders.get_order_detail") {
+				if (body.order === "RET-10") {
+					return jsonResponse({
+						message: makeOrderDetail({
+							name: "RET-10",
+							order_no: "RET-OUT-1-0010",
+							status: "Returned",
+							is_return: 1,
+							subtotal: -50000,
+							discount_amount: -5000,
+							grand_total: -45000,
+							can_void: false,
+							can_return: false,
+						}),
+					})
+				}
+				return jsonResponse({ message: makeOrderDetail() })
+			}
+			if (method === "ropi_pos_2.api.orders.void_order") {
+				voidCallCount += 1
+				if (voidCallCount === 1) {
+					return jsonResponse({ message: makeOrderDetail({ status: "Voided", can_void: false }) })
+				}
+				return pendingVoid.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Return order detail shows positive reversal discount (+Rp 5.000)
+		await wrapper.find('[data-order-detail="RET-10"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-order-detail-dialog]").text()).toContain("+Rp 5.000")
+		await wrapper.find("[data-order-detail-dialog] .cashier-modal-close").trigger("click")
+
+		// Return-all and exceeding remaining_returnable_qty guard
+		await wrapper.find('[data-order-return="ORD-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-return-all]").trigger("click")
+		expect(wrapper.find('[data-return-qty="OI-1"]').element.value).toBe("2")
+		await wrapper.find('[data-return-qty="OI-1"]').setValue("3")
+		await wrapper.find("[data-return-reason]").setValue("Cek batas")
+		await wrapper.find("[data-return-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.orders.create_return")).toBe(false)
+		expect(wrapper.find("[data-order-return-dialog]").text()).toContain("melebihi sisa")
+		await wrapper.find("[data-order-return-dialog] .cashier-modal-close").trigger("click")
+
+		// Void blank-reason guard then valid submit
+		await wrapper.find('[data-order-void="ORD-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-void-reason]").setValue("   ")
+		await wrapper.find("[data-void-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.orders.void_order")).toBe(false)
+		expect(wrapper.find("[data-order-void-dialog]").text()).toContain("wajib diisi")
+
+		await wrapper.find("[data-void-reason]").setValue("Salah input")
+		await wrapper.find("[data-void-form]").trigger("submit")
+		await flushPromises()
+		const voidCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.void_order")
+		expect(voidCall.body).toEqual({
+			outlet: "OUT-1",
+			order: "ORD-1",
+			void_reason: "Salah input",
+		})
+
+		// Mid-flight void + outlet switch clears busy lock cleanly
+		await wrapper.find('[data-order-void="ORD-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-void-reason]").setValue("Pending void")
+		await wrapper.find("[data-void-form]").trigger("submit")
+		await flushPromises()
+		expect(wrapper.find("[data-void-submit]").element.disabled).toBe(true)
+
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
+		await flushPromises()
+		expect(wrapper.find("[data-order-void-dialog]").exists()).toBe(false)
+		expect(wrapper.find('[data-order-void="ORD-2"]').element.disabled).toBe(false)
+
+		pendingVoid.resolve(jsonResponse({ message: makeOrderDetail({ status: "Voided" }) }))
+		await flushPromises()
+		expect(wrapper.text()).toContain("ORD-OUT-2-0002")
+	})
 })
 
 describe("FinanceExpensesPage operational expenses", () => {
@@ -668,5 +880,91 @@ describe("FinanceExpensesPage operational expenses", () => {
 
 		expect(wrapper.text()).toContain("EXP-OUT-2-NEW")
 		expect(wrapper.text()).not.toContain("EXP-OUT-1-OLD")
+	})
+
+	test("clears existing proof with proof_file null on edit and resets busy lock on mid-flight outlet switch", async () => {
+		const calls = []
+		const pendingSave = deferred()
+		const auth = seedUser("POS 2 Manager")
+		let saveCount = 0
+
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.finance.list_expense_categories") {
+				return jsonResponse({
+					message: [{ name: "CAT-1", category_name: "Operasional", sort_order: 1, is_active: 1 }],
+				})
+			}
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({
+					message: [{ name: "PM-1", method_name: "Tunai", is_active: 1, is_default: 1 }],
+				})
+			}
+			if (method === "ropi_pos_2.api.finance.list_expenses") {
+				return jsonResponse({
+					message: {
+						items:
+							body.outlet === "OUT-1"
+								? [
+										{
+											name: "EXP-1",
+											expense_no: "EXP-OUT-1-0001",
+											expense_date: "2026-12-20",
+											category: "CAT-1",
+											category_name: "Operasional",
+											description: "Listrik",
+											amount: 100000,
+											payment_method_name: "Tunai",
+											proof_file: "/private/files/pos2-out-1-old.pdf",
+										},
+									]
+								: [],
+						summary: { count: body.outlet === "OUT-1" ? 1 : 0, total_amount: body.outlet === "OUT-1" ? 100000 : 0 },
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.finance.save_expense") {
+				saveCount += 1
+				if (saveCount === 1) {
+					return jsonResponse({ message: { name: "EXP-1", expense_no: "EXP-OUT-1-0001" } })
+				}
+				return pendingSave.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(FinanceExpensesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-edit-expense="EXP-1"]').trigger("click")
+		await wrapper.find("[data-clear-expense-proof]").trigger("click")
+		await wrapper.find("[data-expense-form]").trigger("submit")
+		await flushPromises()
+
+		const firstSave = calls.find((c) => c.method === "ropi_pos_2.api.finance.save_expense")
+		expect(firstSave.body.data.proof_file).toBeNull()
+
+		// Mid-flight save + outlet switch resets dialog & busy lock cleanly
+		await wrapper.find("[data-add-expense]").trigger("click")
+		await wrapper.find("[data-expense-category]").setValue("CAT-1")
+		await wrapper.find("[data-expense-description]").setValue("Air")
+		await wrapper.find("[data-expense-amount]").setValue("15000")
+		await wrapper.find("[data-expense-form]").trigger("submit")
+		await flushPromises()
+		expect(wrapper.find("[data-save-expense]").element.disabled).toBe(true)
+
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
+		await flushPromises()
+		expect(wrapper.find("[data-expense-dialog]").exists()).toBe(false)
+		expect(wrapper.find("[data-add-expense]").element.disabled).toBe(false)
+
+		pendingSave.resolve(jsonResponse({ message: { name: "EXP-STALE", expense_no: "EXP-OLD" } }))
+		await flushPromises()
+		expect(wrapper.text()).not.toContain("EXP-OLD")
 	})
 })
