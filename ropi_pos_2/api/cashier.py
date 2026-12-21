@@ -1,6 +1,6 @@
 import json
 from collections import Counter, defaultdict
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe.utils import cint, getdate, now_datetime, today
@@ -23,6 +23,7 @@ NON_CASH_CATEGORIES = frozenset({"Transfer", "E-Wallet", "QRIS", "Kartu"})
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
 _HUNDRED = Decimal("100")
+_MAX_ABS_DECIMAL = Decimal("1e18")
 
 CATEGORY_CATALOG_FIELDS = (
 	"name",
@@ -223,11 +224,15 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 
 	calc = _calculate_checkout(outlet_doc, data, access, strict_payment=True)
 	today_str = today()
+	today_date = getdate(today_str)
 	savepoint = "pos2_submit_order"
 	frappe.db.savepoint(savepoint)
 	try:
+		# Lock shift before coupon/product/queue locks to match close_shift lock ordering.
+		if active_shift:
+			_lock_and_verify_shift(active_shift, clean_outlet)
 		if calc["coupon"]:
-			_lock_and_increment_coupon(calc["coupon"])
+			_lock_and_increment_coupon(calc["coupon"], today_date)
 		_lock_and_deduct_stock(calc["tracked_deductions"], allow_negative=bool(cint(outlet_doc.allow_negative_stock)))
 		seq = _next_daily_sequence(clean_outlet, today_str)
 		order_no = f"{clean_outlet}-{today_str.replace('-', '')}-{seq:04d}"
@@ -243,7 +248,8 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 		)
 	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
 		frappe.db.rollback(save_point=savepoint)
-		existing_name = _find_order_by_request_id(clean_outlet, req_id)
+		# Locking read bypasses MariaDB REPEATABLE READ snapshot after savepoint rollback.
+		existing_name = _find_order_by_request_id_locked(clean_outlet, req_id)
 		if existing_name:
 			return {"order": _serialize_existing_order(existing_name), "idempotent_replay": True}
 		raise
@@ -306,7 +312,10 @@ def _calculate_checkout(outlet_doc, payload: dict, access: dict, *, strict_payme
 	rounding_step = int(outlet_doc.rounding_step or 0)
 	if rounding_step > 0:
 		step = Decimal(rounding_step)
-		grand_total = (pre_round_total / step).quantize(_ONE, rounding=ROUND_HALF_UP) * step
+		grand_total = _validate_decimal_bounds(
+			_round_idr(pre_round_total / step, "Total tagihan") * step,
+			"Total tagihan",
+		)
 		rounding_adjustment = grand_total - pre_round_total
 	else:
 		grand_total = pre_round_total
@@ -484,7 +493,7 @@ def _validate_raw_items(raw_items) -> list[dict]:
 			{
 				"product": product_id,
 				"package": package_id,
-				"qty": Decimal(str(qty_val)),
+				"qty": _to_decimal(qty_val, f"Qty item ke-{idx}"),
 				"item_note": optional_str(row.get("item_note"), "Catatan item") or "",
 				"selected_options": selected_options,
 			}
@@ -987,9 +996,19 @@ def _resolve_customer(outlet: str, raw_customer):
 	return customer
 
 
-def _lock_and_increment_coupon(coupon_name: str) -> None:
+def _lock_and_verify_shift(shift_name: str, outlet: str) -> None:
 	rows = frappe.db.sql(
-		"SELECT name, coupon_code, used_count, max_uses "
+		"SELECT status, outlet FROM `tabPOS 2 Shift` WHERE name = %s FOR UPDATE",
+		(shift_name,),
+		as_dict=True,
+	)
+	if not rows or rows[0].outlet != outlet or rows[0].status != "Open":
+		frappe.throw("Shift sudah ditutup. Silakan buka shift baru.", frappe.ValidationError)
+
+
+def _lock_and_increment_coupon(coupon_name: str, today_date) -> None:
+	rows = frappe.db.sql(
+		"SELECT name, coupon_code, used_count, max_uses, is_active, valid_from, valid_upto "
 		"FROM `tabPOS 2 Coupon` WHERE name = %s FOR UPDATE",
 		(coupon_name,),
 		as_dict=True,
@@ -997,6 +1016,10 @@ def _lock_and_increment_coupon(coupon_name: str) -> None:
 	if not rows:
 		frappe.throw("Kupon tidak ditemukan.", frappe.ValidationError)
 	row = rows[0]
+	if not cint(row.is_active):
+		frappe.throw(f"Kupon '{row.coupon_code}' sudah tidak aktif.", frappe.ValidationError)
+	if not _is_date_valid(row.valid_from, row.valid_upto, today_date):
+		frappe.throw(f"Kupon '{row.coupon_code}' sedang tidak berlaku.", frappe.ValidationError)
 	used = cint(row.used_count)
 	max_uses = cint(row.max_uses)
 	if max_uses > 0 and used >= max_uses:
@@ -1040,22 +1063,32 @@ def _lock_and_deduct_stock(tracked_deductions: dict[str, Decimal], *, allow_nega
 
 def _next_daily_sequence(outlet: str, queue_date: str) -> int:
 	qc_table = frappe.qb.DocType("POS 2 Queue Counter")
+	saw_duplicate = False
 	for _ in range(5):
-		rows = frappe.db.sql(
-			"SELECT name, last_number FROM `tabPOS 2 Queue Counter` "
-			"WHERE outlet = %s AND queue_date = %s FOR UPDATE",
-			(outlet, queue_date),
-			as_dict=True,
+		# Non-locking read avoids compatible InnoDB gap locks on the first order of the day.
+		exists = saw_duplicate or frappe.db.get_value(
+			"POS 2 Queue Counter",
+			{"outlet": outlet, "queue_date": queue_date},
+			"name",
 		)
-		if rows:
-			next_seq = cint(rows[0].last_number) + 1
-			(
-				frappe.qb.update(qc_table)
-				.set(qc_table.last_number, next_seq)
-				.set(qc_table.modified, now_datetime())
-				.where(qc_table.name == rows[0].name)
-			).run()
-			return next_seq
+		if exists:
+			rows = frappe.db.sql(
+				"SELECT name, last_number FROM `tabPOS 2 Queue Counter` "
+				"WHERE outlet = %s AND queue_date = %s FOR UPDATE",
+				(outlet, queue_date),
+				as_dict=True,
+			)
+			if rows:
+				next_seq = cint(rows[0].last_number) + 1
+				(
+					frappe.qb.update(qc_table)
+					.set(qc_table.last_number, next_seq)
+					.set(qc_table.modified, now_datetime())
+					.where(qc_table.name == rows[0].name)
+				).run()
+				return next_seq
+			saw_duplicate = False
+			continue
 		inner_sp = "pos2_queue_init"
 		frappe.db.savepoint(inner_sp)
 		try:
@@ -1070,6 +1103,8 @@ def _next_daily_sequence(outlet: str, queue_date: str) -> int:
 			return 1
 		except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
 			frappe.db.rollback(save_point=inner_sp)
+			# Skip stale non-locking read on retry so FOR UPDATE sees the winner's committed row.
+			saw_duplicate = True
 	frappe.throw("Gagal membuat nomor antrean. Silakan coba lagi.", frappe.ValidationError)
 
 
@@ -1308,6 +1343,16 @@ def _find_order_by_request_id(outlet: str, req_id: str) -> str | None:
 	)
 
 
+def _find_order_by_request_id_locked(outlet: str, req_id: str) -> str | None:
+	rows = frappe.db.sql(
+		"SELECT name FROM `tabPOS 2 Order` "
+		"WHERE outlet = %s AND client_request_id = %s FOR UPDATE",
+		(outlet, req_id),
+		as_dict=True,
+	)
+	return rows[0].name if rows else None
+
+
 def _validate_client_request_id(value) -> str:
 	req_id = require_str(value, "ID permintaan transaksi")
 	if len(req_id) > MAX_CLIENT_REQUEST_ID_LEN:
@@ -1332,17 +1377,34 @@ def _parse_optional_non_negative_decimal(value, label: str) -> Decimal:
 	parsed = parse_float(value, label)
 	if parsed < 0:
 		frappe.throw(f"{label} tidak boleh bernilai negatif.", frappe.ValidationError)
-	return Decimal(str(parsed))
+	return _to_decimal(parsed, label)
 
 
-def _to_decimal(value) -> Decimal:
+def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
+	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
+		frappe.throw(
+			f"{label} melebihi batas maksimum yang diizinkan.",
+			frappe.ValidationError,
+		)
+	return value
+
+
+def _to_decimal(value, label: str = "Nominal") -> Decimal:
 	if isinstance(value, Decimal):
-		return value
-	return Decimal(str(0 if value is None else value))
+		return _validate_decimal_bounds(value, label)
+	try:
+		parsed = Decimal(str(0 if value is None else value))
+	except (InvalidOperation, OverflowError, ValueError):
+		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
+	return _validate_decimal_bounds(parsed, label)
 
 
-def _round_idr(value: Decimal) -> Decimal:
-	return value.quantize(_ONE, rounding=ROUND_HALF_UP)
+def _round_idr(value: Decimal, label: str = "Nominal") -> Decimal:
+	_validate_decimal_bounds(value, label)
+	try:
+		return value.quantize(_ONE, rounding=ROUND_HALF_UP)
+	except (InvalidOperation, OverflowError, ValueError):
+		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)
 
 
 def _format_pct(value: Decimal) -> str:

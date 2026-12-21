@@ -1,5 +1,6 @@
 import inspect
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -843,3 +844,193 @@ class TestCashierApi(IntegrationTestCase):
 		# Too-long client_request_id rejected.
 		with self.assertRaises(frappe.ValidationError):
 			cashier.check_order_attempt(self.outlet_a.name, "x" * 129)
+
+	def test_concurrent_duplicate_replay_uses_locking_read(self):
+		from ropi_pos_2.api import cashier
+
+		shift = self._open_shift_for(self.cashier_a.name)
+		frappe.set_user(self.cashier_a.name)
+		initial = cashier.submit_order(
+			self.outlet_a.name,
+			{
+				"client_request_id": "req-race-001",
+				"items": [{"product": self.prod_choco.name, "qty": 1}],
+				"payment_method": self.pm_qris.name,
+			},
+		)
+		self.assertEqual(initial["order"]["shift"], shift["name"])
+
+		recorded_sql: list[tuple[str, tuple | None]] = []
+		real_sql = frappe.db.sql
+
+		def spy_sql(query, *args, **kwargs):
+			recorded_sql.append((query, args))
+			return real_sql(query, *args, **kwargs)
+
+		# Simulate pre-check missing the row and concurrent insert hitting DuplicateEntryError.
+		with (
+			patch.object(cashier, "_find_order_by_request_id", return_value=None),
+			patch.object(cashier, "_insert_order_doc", side_effect=frappe.DuplicateEntryError("dup")),
+			patch.object(frappe.db, "sql", side_effect=spy_sql),
+		):
+			replayed = cashier.submit_order(
+				self.outlet_a.name,
+				{
+					"client_request_id": "req-race-001",
+					"items": [{"product": self.prod_choco.name, "qty": 1}],
+					"payment_method": self.pm_qris.name,
+				},
+			)
+
+		self.assertTrue(replayed["idempotent_replay"])
+		self.assertEqual(replayed["order"]["name"], initial["order"]["name"])
+		self.assertTrue(
+			any(
+				"FROM `tabPOS 2 Order`" in q and "FOR UPDATE" in q
+				for q, _ in recorded_sql
+			),
+			f"Expected locking FOR UPDATE lookup on tabPOS 2 Order, got: {recorded_sql}",
+		)
+		# Stock must remain deducted once after savepoint rollback.
+		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_choco.name, "current_stock"), 9)
+
+	def test_next_daily_sequence_avoids_gap_lock_and_retries_duplicate(self):
+		from ropi_pos_2.api import cashier
+
+		q_date = today()
+		# Winner row is already committed, while our stale non-locking snapshot returns None.
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Queue Counter",
+				"outlet": self.outlet_a.name,
+				"queue_date": q_date,
+				"last_number": 1,
+			}
+		).insert(ignore_permissions=True)
+
+		sql_calls: list[str] = []
+		queue_get_value_calls = {"count": 0}
+		real_sql = frappe.db.sql
+		real_get_value = frappe.db.get_value
+
+		def spy_sql(query, *args, **kwargs):
+			sql_calls.append(query)
+			return real_sql(query, *args, **kwargs)
+
+		def stale_queue_get_value(doctype, *args, **kwargs):
+			if doctype == "POS 2 Queue Counter":
+				queue_get_value_calls["count"] += 1
+				return None
+			return real_get_value(doctype, *args, **kwargs)
+
+		# Returning None only for POS 2 Queue Counter models a stale REPEATABLE READ snapshot on retry too.
+		with (
+			patch.object(frappe.db, "get_value", side_effect=stale_queue_get_value),
+			patch.object(frappe.db, "sql", side_effect=spy_sql),
+		):
+			seq = cashier._next_daily_sequence(self.outlet_a.name, q_date)
+
+		self.assertEqual(seq, 2)
+		self.assertEqual(queue_get_value_calls["count"], 1)
+		queue_for_updates = [
+			q for q in sql_calls if "tabPOS 2 Queue Counter" in q and "FOR UPDATE" in q
+		]
+		# Exactly one FOR UPDATE ran — on retry after duplicate insert, never on the initial empty read.
+		self.assertEqual(len(queue_for_updates), 1)
+		self.assertEqual(
+			frappe.db.get_value(
+				"POS 2 Queue Counter",
+				{"outlet": self.outlet_a.name, "queue_date": q_date},
+				"last_number",
+			),
+			2,
+		)
+
+	def test_submit_order_rejects_shift_closed_before_lock(self):
+		from ropi_pos_2.api import cashier
+
+		shift = self._open_shift_for(self.cashier_a.name)
+		frappe.set_user(self.cashier_a.name)
+		real_lock_shift = cashier._lock_and_verify_shift
+		lock_order: list[str] = []
+
+		def closing_shift_before_lock(shift_name: str, outlet: str):
+			lock_order.append("shift")
+			frappe.db.set_value("POS 2 Shift", shift_name, "status", "Closed")
+			return real_lock_shift(shift_name, outlet)
+
+		with (
+			patch.object(cashier, "_lock_and_verify_shift", side_effect=closing_shift_before_lock),
+			patch.object(cashier, "_lock_and_deduct_stock", side_effect=lambda *a, **kw: lock_order.append("stock")),
+		):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				cashier.submit_order(
+					self.outlet_a.name,
+					{
+						"client_request_id": "req-closed-shift",
+						"items": [{"product": self.prod_choco.name, "qty": 1}],
+						"payment_method": self.pm_qris.name,
+					},
+				)
+		self.assertIn("Shift sudah ditutup", str(ctx.exception))
+		self.assertEqual(lock_order, ["shift"])
+		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_choco.name, "current_stock"), 10)
+		# Savepoint rollback reverts the simulated in-transaction close cleanly.
+		self.assertEqual(frappe.db.get_value("POS 2 Shift", shift["name"], "status"), "Open")
+
+	def test_lock_and_increment_coupon_rechecks_active_and_dates(self):
+		from ropi_pos_2.api import cashier
+		from frappe.utils import getdate
+
+		coupon = self._make_coupon(self.outlet_a.name, "LOCKCPN", max_uses=5, used_count=0)
+		today_date = getdate(today())
+
+		frappe.db.set_value("POS 2 Coupon", coupon.name, "is_active", 0)
+		with self.assertRaises(frappe.ValidationError) as ctx_inactive:
+			cashier._lock_and_increment_coupon(coupon.name, today_date)
+		self.assertIn("tidak aktif", str(ctx_inactive.exception))
+		self.assertEqual(frappe.db.get_value("POS 2 Coupon", coupon.name, "used_count"), 0)
+
+		frappe.db.set_value(
+			"POS 2 Coupon",
+			coupon.name,
+			{"is_active": 1, "valid_upto": add_days(today(), -1)},
+		)
+		with self.assertRaises(frappe.ValidationError) as ctx_expired:
+			cashier._lock_and_increment_coupon(coupon.name, today_date)
+		self.assertIn("tidak berlaku", str(ctx_expired.exception))
+		self.assertEqual(frappe.db.get_value("POS 2 Coupon", coupon.name, "used_count"), 0)
+
+	def test_extreme_numeric_inputs_raise_validation_error(self):
+		from decimal import Decimal
+		from ropi_pos_2.api import cashier
+
+		frappe.set_user(self.cashier_a.name)
+		for extreme in (1e30, 1e20, "1e25"):
+			with self.assertRaises(frappe.ValidationError, msg=f"qty={extreme}"):
+				cashier.preview_checkout(
+					self.outlet_a.name,
+					{"items": [{"product": self.prod_choco.name, "qty": extreme}]},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"manual_discount_amount={extreme}"):
+				cashier.preview_checkout(
+					self.outlet_a.name,
+					{
+						"items": [{"product": self.prod_choco.name, "qty": 1}],
+						"manual_discount_amount": extreme,
+					},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"tender_amount={extreme}"):
+				cashier.preview_checkout(
+					self.outlet_a.name,
+					{
+						"items": [{"product": self.prod_choco.name, "qty": 1}],
+						"payment_method": self.pm_tunai.name,
+						"tender_amount": extreme,
+					},
+				)
+
+		with self.assertRaises(frappe.ValidationError):
+			cashier._round_idr(Decimal("1e30"))
+		with self.assertRaises(frappe.ValidationError):
+			cashier._to_decimal("1e20")
