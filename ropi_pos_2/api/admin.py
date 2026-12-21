@@ -129,6 +129,7 @@ SITE_SETTINGS_FIELDS = (
 	"min_supported_apk_version_code",
 )
 MIN_PASSWORD_LEN = 8
+VALID_ROUNDING_STEPS = ("0", "100", "500", "1000")
 _EXCLUDED_COEXISTENCE_ROLES = frozenset({"All", "Guest", *ALL_ROLES})
 
 _TRAINING_UNITS = (
@@ -276,14 +277,14 @@ def duplicate_outlet_catalog(
 	include_suppliers: int = 0,
 	include_promos: int = 0,
 ) -> dict:
-	src = require_str(source_outlet, "Outlet sumber")
-	dst = require_str(target_outlet, "Outlet tujuan")
+	src = normalize_code(require_str(source_outlet, "Outlet sumber"))
+	dst = normalize_code(require_str(target_outlet, "Outlet tujuan"))
 	require_outlet_access(src, min_role=ROLE_ADMIN)
 	require_outlet_access(dst, min_role=ROLE_ADMIN)
 	if src == dst:
 		frappe.throw("Outlet sumber dan outlet tujuan tidak boleh sama.", frappe.ValidationError)
-	_get_existing_outlet(src)
-	_get_existing_outlet(dst)
+	src = _get_existing_outlet(src).name
+	dst = _get_existing_outlet(dst).name
 
 	copy_suppliers = bool(_parse_flag(include_suppliers, "Sertakan supplier"))
 	copy_promos = bool(_parse_flag(include_promos, "Sertakan promo"))
@@ -291,6 +292,8 @@ def duplicate_outlet_catalog(
 	skipped: dict[str, int] = {}
 	cloned_paths: list[Path] = []
 
+	savepoint = "pos2_duplicate_catalog"
+	frappe.db.savepoint(savepoint)
 	try:
 		unit_map = _copy_simple_masters(
 			"POS 2 Unit", src, dst, "unit_name", ("sort_order", "is_active"), "units", copied, skipped
@@ -332,6 +335,7 @@ def duplicate_outlet_catalog(
 		if copy_promos:
 			_copy_promos(src, dst, category_map, prod_map, copied, skipped)
 	except Exception:
+		frappe.db.rollback(save_point=savepoint)
 		_cleanup_paths(cloned_paths)
 		raise
 
@@ -466,6 +470,7 @@ def list_users(outlet: str | None = None, include_inactive: int = 0) -> list:
 	show_inactive = bool(_parse_flag(include_inactive, "Tampilkan nonaktif"))
 	clean_outlet = optional_str(outlet, "Outlet")
 	if clean_outlet:
+		clean_outlet = normalize_code(clean_outlet)
 		require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
 
 	filters: dict = {} if show_inactive else {"is_active": 1}
@@ -569,11 +574,14 @@ def update_user(
 ) -> dict:
 	access = _require_min_role(ROLE_MANAGER)
 	clean_user = require_str(user, "Pengguna")
-	_block_protected_target_for_non_global(access, clean_user)
+	precheck_user = frappe.db.get_value("User", clean_user, "name") or clean_user
+	_block_protected_target(access, precheck_user)
 	if not frappe.db.exists("POS 2 User Access", clean_user):
 		frappe.throw(f"Akses pengguna POS 2 '{clean_user}' tidak ditemukan.", frappe.DoesNotExistError)
 
 	ua_doc = frappe.get_doc("POS 2 User Access", clean_user)
+	canonical_user = ua_doc.user
+	_block_protected_target(access, canonical_user)
 	validate_user_access_actor(ua_doc)
 
 	if role_level is not None:
@@ -597,7 +605,7 @@ def update_user(
 
 	if full_name is not None:
 		clean_full_name = require_str(full_name, "Nama lengkap")
-		user_doc = frappe.get_doc("User", clean_user)
+		user_doc = frappe.get_doc("User", canonical_user)
 		user_doc.first_name = clean_full_name
 		user_doc.middle_name = ""
 		user_doc.last_name = ""
@@ -605,14 +613,14 @@ def update_user(
 
 	if active_flag == 0:
 		# Disable User before clear_sessions commits so logins cannot race past revocation.
-		if _is_pure_pos2_website_user(clean_user):
-			frappe.db.set_value("User", clean_user, "enabled", 0, update_modified=False)
-		clear_sessions(user=clean_user, force=True)
-	elif active_flag == 1 and _is_pure_pos2_website_user(clean_user):
-		if not cint(frappe.db.get_value("User", clean_user, "enabled")):
-			frappe.db.set_value("User", clean_user, "enabled", 1, update_modified=False)
+		if _is_pure_pos2_website_user(canonical_user):
+			frappe.db.set_value("User", canonical_user, "enabled", 0, update_modified=False)
+		clear_sessions(user=canonical_user, force=True)
+	elif active_flag == 1 and _is_pure_pos2_website_user(canonical_user):
+		if not cint(frappe.db.get_value("User", canonical_user, "enabled")):
+			frappe.db.set_value("User", canonical_user, "enabled", 1, update_modified=False)
 
-	user_row = _fetch_user_summaries([clean_user]).get(clean_user)
+	user_row = _fetch_user_summaries([canonical_user]).get(canonical_user)
 	current_outlets = [row.outlet for row in (ua_doc.outlets or []) if row.outlet]
 	return _format_user_summary(ua_doc, user_row, current_outlets)
 
@@ -622,15 +630,18 @@ def reset_user_password(user: str, new_password: str) -> dict:
 	try:
 		access = _require_min_role(ROLE_MANAGER)
 		clean_user = require_str(user, "Pengguna")
-		_block_protected_target_for_non_global(access, clean_user)
+		precheck_user = frappe.db.get_value("User", clean_user, "name") or clean_user
+		_block_protected_target(access, precheck_user)
 		if not frappe.db.exists("POS 2 User Access", clean_user):
 			frappe.throw(f"Akses pengguna POS 2 '{clean_user}' tidak ditemukan.", frappe.DoesNotExistError)
 		ua_doc = frappe.get_doc("POS 2 User Access", clean_user)
+		canonical_user = ua_doc.user
+		_block_protected_target(access, canonical_user)
 		validate_user_access_actor(ua_doc)
 		_validate_password(new_password)
-		update_password(clean_user, new_password)
-		clear_sessions(user=clean_user, force=True)
-		return {"ok": True, "user": clean_user}
+		update_password(canonical_user, new_password)
+		clear_sessions(user=canonical_user, force=True)
+		return {"ok": True, "user": canonical_user}
 	finally:
 		frappe.local.form_dict.pop("new_password", None)
 
@@ -697,15 +708,18 @@ def _get_existing_outlet(outlet_code: str):
 
 
 def _require_training_outlet(outlet: str) -> str:
-	clean_outlet = require_str(outlet, "Outlet")
-	if not frappe.db.exists("POS 2 Outlet", clean_outlet):
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	row = frappe.db.get_value(
+		"POS 2 Outlet", clean_outlet, ["name", "is_training"], as_dict=True
+	)
+	if not row:
 		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
-	if cint(frappe.db.get_value("POS 2 Outlet", clean_outlet, "is_training") or 0) != 1:
+	if cint(row.is_training or 0) != 1:
 		frappe.throw(
 			"Aksi seed/reset hanya diizinkan pada outlet mode training.",
 			frappe.PermissionError,
 		)
-	return clean_outlet
+	return row.name
 
 
 def _assert_outlet_update_keys(payload: dict, *, is_admin: bool, is_global: bool) -> None:
@@ -733,10 +747,7 @@ def _apply_outlet_operational_fields(doc, outlet_code: str, payload: dict) -> No
 	if "receipt_paper_width" in payload:
 		doc.receipt_paper_width = require_str(payload["receipt_paper_width"], "Lebar kertas struk")
 	if "rounding_step" in payload:
-		raw_step = payload["rounding_step"]
-		if isinstance(raw_step, bool):
-			frappe.throw("Langkah pembulatan tidak valid.", frappe.ValidationError)
-		doc.rounding_step = str(raw_step).strip() if isinstance(raw_step, (int, str)) else ""
+		doc.rounding_step = _parse_rounding_step(payload["rounding_step"])
 	for fieldname, label in OUTLET_FLAG_FIELDS:
 		if fieldname in payload:
 			doc.set(fieldname, _parse_flag(payload[fieldname], label))
@@ -1460,12 +1471,28 @@ def _parse_and_validate_outlets(raw_outlets) -> list[str]:
 	return unique
 
 
-def _block_protected_target_for_non_global(access: dict, target_user: str) -> None:
-	if access["is_global_admin"]:
-		return
-	if target_user == frappe.session.user:
+def _parse_rounding_step(value) -> str:
+	if isinstance(value, bool) or not isinstance(value, (int, str)):
+		frappe.throw(
+			"Langkah pembulatan harus salah satu dari: 0, 100, 500, 1000.",
+			frappe.ValidationError,
+		)
+	cleaned = str(value).strip()
+	if cleaned not in VALID_ROUNDING_STEPS:
+		frappe.throw(
+			"Langkah pembulatan harus salah satu dari: 0, 100, 500, 1000.",
+			frappe.ValidationError,
+		)
+	return cleaned
+
+
+def _block_protected_target(access: dict, target_user: str) -> None:
+	target_lower = target_user.lower()
+	if not access["is_global_admin"] and target_lower == frappe.session.user.lower():
 		frappe.throw("Anda tidak dapat mengubah akun Anda sendiri.", frappe.PermissionError)
-	if target_user == "Administrator" or "System Manager" in frappe.get_roles(target_user):
+	if not access["is_system_manager"] and (
+		target_lower == "administrator" or "System Manager" in frappe.get_roles(target_user)
+	):
 		frappe.throw("Anda tidak memiliki izin untuk mengubah akun ini.", frappe.PermissionError)
 
 

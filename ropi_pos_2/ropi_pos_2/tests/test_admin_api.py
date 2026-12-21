@@ -177,11 +177,14 @@ class TestAdminApi(IntegrationTestCase):
 		self.assertEqual(updated_mgr["logo"], logo_a)
 		self.assertFalse(HQ_KEYS & set(updated_mgr.keys()))
 
-		# Strict coercion rejects malformed percentages/flags.
+		# Strict coercion rejects malformed percentages, flags, and rounding_step values.
 		with self.assertRaises(frappe.ValidationError):
 			admin.update_outlet(self.outlet_a.name, {"tax_pct": "10abc"})
 		with self.assertRaises(frappe.ValidationError):
 			admin.update_outlet(self.outlet_a.name, {"enable_tax": "maybe"})
+		for bad_step in (100.5, [], {}, True, None, "abc", "100.5"):
+			with self.assertRaises(frappe.ValidationError, msg=f"rounding_step={bad_step!r}"):
+				admin.update_outlet(self.outlet_a.name, {"rounding_step": bad_step})
 		with self.assertRaises(frappe.PermissionError):
 			admin.update_outlet(self.outlet_a.name, {"logo": logo_b})
 
@@ -453,6 +456,19 @@ class TestAdminApi(IntegrationTestCase):
 			admin.duplicate_outlet_catalog(self.outlet_c.name, self.outlet_a.name)
 		with self.assertRaises(frappe.ValidationError):
 			admin.duplicate_outlet_catalog(self.outlet_a.name, self.outlet_a.name)
+		with self.assertRaises(frappe.ValidationError):
+			admin.duplicate_outlet_catalog(self.outlet_a.name.lower(), self.outlet_a.name)
+
+		# Mid-duplication failure rolls back DB records and deletes cloned private files.
+		private_dir = Path(frappe.get_site_path("private", "files"))
+		files_before = set(private_dir.iterdir())
+		with patch("ropi_pos_2.api.admin._copy_packages", side_effect=RuntimeError("boom")):
+			with self.assertRaises(RuntimeError):
+				admin.duplicate_outlet_catalog(self.outlet_a.name, self.outlet_b.name)
+		self.assertEqual(frappe.db.count("POS 2 Unit", {"outlet": self.outlet_b.name}), 0)
+		self.assertEqual(frappe.db.count("POS 2 Category", {"outlet": self.outlet_b.name}), 0)
+		self.assertEqual(frappe.db.count("POS 2 Product", {"outlet": self.outlet_b.name}), 0)
+		self.assertEqual(set(private_dir.iterdir()), files_before)
 
 		# Execute duplication between own outlets A -> B including suppliers and promos.
 		result = admin.duplicate_outlet_catalog(
@@ -672,12 +688,14 @@ class TestAdminApi(IntegrationTestCase):
 		frappe.db.set_value("POS 2 Outlet", self.training_outlet.name, "logo", outlet_file["file_url"])
 
 		# First reset with reset_catalog=0 keeps catalog, resets transactions/counters/stock/used_count.
+		# Lowercase outlet code and confirmation code must both canonicalize cleanly.
 		frappe.set_user(self.global_admin.name)
 		res_tx = admin.reset_training_data(
-			self.training_outlet.name,
+			self.training_outlet.name.lower(),
 			self.training_outlet.name.lower(),
 			reset_catalog=0,
 		)
+		self.assertEqual(res_tx["outlet"], self.training_outlet.name)
 		self.assertFalse(res_tx["catalog_reset"])
 		self.assertEqual(frappe.db.count("POS 2 Order", {"outlet": self.training_outlet.name}), 0)
 		self.assertEqual(frappe.db.count("POS 2 Shift", {"outlet": self.training_outlet.name}), 0)
@@ -849,6 +867,23 @@ class TestAdminApi(IntegrationTestCase):
 				ROLE_CASHIER,
 				[self.outlet_a.name],
 			)
+
+		# Non-System Manager Global Admin cannot update or reset Administrator or System Manager.
+		frappe.set_user("Administrator")
+		make_user_access(self.sys_mgr.name, ROLE_CASHIER, [self.outlet_a.name], is_active=1)
+		frappe.set_user(self.global_admin.name)
+		for protected_user in (
+			"Administrator",
+			"administrator",
+			self.sys_mgr.name,
+			self.sys_mgr.name.upper(),
+		):
+			with self.assertRaises(frappe.PermissionError, msg=f"update_user({protected_user})"):
+				admin.update_user(protected_user, is_active=0)
+			frappe.local.form_dict["new_password"] = "TakeoverPass123!"
+			with self.assertRaises(frappe.PermissionError, msg=f"reset_user_password({protected_user})"):
+				admin.reset_user_password(protected_user, "TakeoverPass123!")
+			self.assertNotIn("new_password", frappe.local.form_dict)
 
 	def test_site_settings_and_upload_site_logo_global_admin_only(self):
 		from ropi_pos_2.api import admin
