@@ -1,3 +1,4 @@
+import frappe
 from frappe.model.document import Document
 
 from ropi_pos_2.validation import (
@@ -6,6 +7,10 @@ from ropi_pos_2.validation import (
 	validate_non_negative,
 	validate_unique_per_outlet,
 )
+
+
+def on_doctype_update():
+	frappe.db.add_unique("POS 2 Coupon", ["outlet", "coupon_code"])
 
 
 class POS2Coupon(Document):

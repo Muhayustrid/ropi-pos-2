@@ -6,6 +6,10 @@ from ropi_pos_2.validation import validate_unique_per_outlet
 VALID_PAYMENT_CATEGORIES = ("Tunai", "Transfer", "E-Wallet", "QRIS", "Kartu")
 
 
+def on_doctype_update():
+	frappe.db.add_unique("POS 2 Payment Method", ["outlet", "method_name"])
+
+
 class POS2PaymentMethod(Document):
 	def validate(self):
 		self.method_name = (self.method_name or "").strip()

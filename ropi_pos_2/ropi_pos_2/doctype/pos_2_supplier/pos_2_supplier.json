@@ -20,7 +20,8 @@
    "in_list_view": 1,
    "label": "Outlet",
    "options": "POS 2 Outlet",
-   "reqd": 1
+   "reqd": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "supplier_name",
@@ -90,10 +91,6 @@
    "read": 1,
    "role": "POS 2 Manager",
    "write": 1
-  },
-  {
-   "read": 1,
-   "role": "POS 2 Cashier"
   }
  ],
  "search_fields": "supplier_name,phone,outlet",

@@ -10,12 +10,14 @@ from ropi_pos_2.validation import (
 
 def on_doctype_update():
 	frappe.db.add_index("POS 2 Product", ["outlet", "barcode"])
+	# Blank SKUs are stored as NULL so MariaDB permits multiple SKU-less products per outlet.
+	frappe.db.add_unique("POS 2 Product", ["outlet", "sku"])
 
 
 class POS2Product(Document):
 	def validate(self):
 		self.product_name = (self.product_name or "").strip()
-		self.sku = (self.sku or "").strip()
+		self.sku = (self.sku or "").strip() or None
 		self.barcode = (self.barcode or "").strip()
 		self.hq_item_code = (self.hq_item_code or "").strip()
 

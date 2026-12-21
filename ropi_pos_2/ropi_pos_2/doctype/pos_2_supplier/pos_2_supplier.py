@@ -1,6 +1,11 @@
+import frappe
 from frappe.model.document import Document
 
 from ropi_pos_2.validation import validate_unique_per_outlet
+
+
+def on_doctype_update():
+	frappe.db.add_unique("POS 2 Supplier", ["outlet", "supplier_name"])
 
 
 class POS2Supplier(Document):

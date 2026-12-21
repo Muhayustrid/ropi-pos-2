@@ -422,3 +422,134 @@ class TestMasterDoctypes(IntegrationTestCase):
 			),
 			f"Missing (outlet, phone) index on tabPOS 2 Customer: {cust_index_cols}",
 		)
+
+	def test_cashier_has_no_supplier_or_expense_category_perm(self):
+		for doctype in ("POS 2 Supplier", "POS 2 Expense Category"):
+			cashier_perms = [
+				perm for perm in frappe.get_meta(doctype).permissions if perm.role == ROLE_CASHIER
+			]
+			self.assertEqual(
+				cashier_perms,
+				[],
+				f"{ROLE_CASHIER} must not have permissions on {doctype}",
+			)
+
+	def test_outlet_field_is_immutable_on_existing_masters(self):
+		category = frappe.get_doc(
+			{
+				"doctype": "POS 2 Category",
+				"outlet": self.outlet_a.name,
+				"category_name": "Pastry",
+			}
+		).insert(ignore_permissions=True)
+		category.outlet = self.outlet_b.name
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			category.save(ignore_permissions=True)
+
+		product = frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_a.name,
+				"product_name": "Croissant",
+				"price": 18000,
+			}
+		).insert(ignore_permissions=True)
+		product.outlet = self.outlet_b.name
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			product.save(ignore_permissions=True)
+
+	def test_outlet_permlevels_protect_training_and_hq_credentials(self):
+		outlet_meta = frappe.get_meta("POS 2 Outlet")
+		for fieldname in (
+			"is_training",
+			"hq_bridge_mode",
+			"hq_base_url",
+			"hq_customer_name",
+			"hq_auto_submit_so",
+		):
+			self.assertEqual(
+				outlet_meta.get_field(fieldname).permlevel,
+				1,
+				f"{fieldname} should be permlevel 1",
+			)
+		for fieldname in ("hq_api_key", "hq_api_secret"):
+			self.assertEqual(
+				outlet_meta.get_field(fieldname).permlevel,
+				2,
+				f"{fieldname} should be permlevel 2",
+			)
+
+		manager_elevated = [
+			perm
+			for perm in outlet_meta.permissions
+			if perm.role == ROLE_MANAGER and perm.permlevel in (1, 2)
+		]
+		self.assertTrue(all(not perm.write for perm in manager_elevated))
+		self.assertFalse(any(perm.permlevel == 2 for perm in manager_elevated))
+
+	def test_db_unique_constraints_and_multiple_blank_skus(self):
+		expected = [
+			("POS 2 Unit", ["outlet", "unit_name"]),
+			("POS 2 Category", ["outlet", "category_name"]),
+			("POS 2 Payment Method", ["outlet", "method_name"]),
+			("POS 2 Supplier", ["outlet", "supplier_name"]),
+			("POS 2 Expense Category", ["outlet", "category_name"]),
+			("POS 2 Coupon", ["outlet", "coupon_code"]),
+			("POS 2 Product", ["outlet", "sku"]),
+		]
+		for doctype, expected_cols in expected:
+			rows = frappe.db.sql(
+				f"SHOW INDEX FROM `tab{doctype}` WHERE Non_unique = 0",
+				as_dict=True,
+			)
+			indexes = {}
+			for row in rows:
+				indexes.setdefault(row["Key_name"], []).append(
+					(row["Seq_in_index"], row["Column_name"])
+				)
+			self.assertTrue(
+				any([col for _, col in sorted(cols)] == expected_cols for cols in indexes.values()),
+				f"Missing unique index {expected_cols} on tab{doctype}: {indexes}",
+			)
+
+		# Multiple blank/whitespace SKUs normalize to NULL and coexist in the same outlet.
+		p1 = frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_a.name,
+				"product_name": "Roti Tanpa SKU 1",
+				"sku": "",
+				"price": 9000,
+			}
+		).insert(ignore_permissions=True)
+		p2 = frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_a.name,
+				"product_name": "Roti Tanpa SKU 2",
+				"sku": "   ",
+				"price": 9500,
+			}
+		).insert(ignore_permissions=True)
+		self.assertIsNone(p1.sku)
+		self.assertIsNone(p2.sku)
+
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_a.name,
+				"product_name": "Roti SKU 1",
+				"sku": "UNIQ-1",
+				"price": 10000,
+			}
+		).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			frappe.get_doc(
+				{
+					"doctype": "POS 2 Product",
+					"outlet": self.outlet_a.name,
+					"product_name": "Roti SKU 2",
+					"sku": "UNIQ-1",
+					"price": 11000,
+				}
+			).insert(ignore_permissions=True)

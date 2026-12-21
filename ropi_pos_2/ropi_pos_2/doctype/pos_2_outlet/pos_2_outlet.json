@@ -83,7 +83,8 @@
    "fieldname": "is_training",
    "fieldtype": "Check",
    "in_list_view": 1,
-   "label": "Is Training"
+   "label": "Is Training",
+   "permlevel": 1
   },
   {
    "fieldname": "receipt_section",
@@ -212,35 +213,39 @@
    "fieldname": "hq_bridge_mode",
    "fieldtype": "Select",
    "label": "HQ Bridge Mode",
-   "options": "Off\nRemote REST API\nSame-Site"
+   "options": "Off\nRemote REST API\nSame-Site",
+   "permlevel": 1
   },
   {
    "fieldname": "hq_base_url",
    "fieldtype": "Data",
-   "label": "HQ Base URL"
+   "label": "HQ Base URL",
+   "permlevel": 1
   },
   {
    "fieldname": "hq_api_key",
    "fieldtype": "Data",
    "label": "HQ API Key",
-   "permlevel": 1
+   "permlevel": 2
   },
   {
    "fieldname": "hq_api_secret",
    "fieldtype": "Password",
    "label": "HQ API Secret",
-   "permlevel": 1
+   "permlevel": 2
   },
   {
    "fieldname": "hq_customer_name",
    "fieldtype": "Data",
-   "label": "HQ Customer Name"
+   "label": "HQ Customer Name",
+   "permlevel": 1
   },
   {
    "default": "0",
    "fieldname": "hq_auto_submit_so",
    "fieldtype": "Check",
-   "label": "HQ Auto Submit Sales Order"
+   "label": "HQ Auto Submit Sales Order",
+   "permlevel": 1
   }
  ],
  "links": [],
@@ -269,6 +274,12 @@
    "write": 1
   },
   {
+   "permlevel": 2,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
    "create": 1,
    "delete": 1,
    "read": 1,
@@ -282,9 +293,20 @@
    "write": 1
   },
   {
+   "permlevel": 2,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
    "read": 1,
    "role": "POS 2 Manager",
    "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "POS 2 Manager"
   },
   {
    "read": 1,
