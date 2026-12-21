@@ -32,7 +32,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { callMethod } from "@/api/client"
+import { callGetMethod } from "@/api/client"
 import AppShell from "@/components/layout/AppShell.vue"
 import UpdateRequiredGate from "@/components/ui/UpdateRequiredGate.vue"
 import { sanitizeRedirect } from "@/router"
@@ -131,7 +131,7 @@ async function refreshNativeApkStatus() {
 			installedApk.versionCode !== null
 				? { current_version_code: installedApk.versionCode }
 				: {}
-		const res = await callMethod("ropi_pos_2.api.updates.check_apk_update", args)
+		const res = await callGetMethod("ropi_pos_2.api.updates.check_apk_update", args)
 		if (!isMounted || seq !== apkCheckSeq) {
 			return
 		}

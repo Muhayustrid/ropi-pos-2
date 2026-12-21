@@ -358,6 +358,12 @@ class TestTransactionDoctypes(IntegrationTestCase):
 	def test_apk_release_min_ota_compatible_validated(self):
 		with self.assertRaises(frappe.ValidationError):
 			make_apk_release(301, min_ota_compatible=-1)
+		with self.assertRaises(frappe.ValidationError):
+			make_apk_release(304, min_ota_compatible=2_147_483_648)
+		with self.assertRaises(frappe.ValidationError):
+			make_apk_release(2_147_483_648)
+		with self.assertRaises(frappe.ValidationError):
+			make_apk_release(305, version_name="1" * 65)
 
 		release = make_apk_release(302, min_ota_compatible="2")
 		self.assertEqual(release.min_ota_compatible, 2)

@@ -230,7 +230,7 @@ class FrappeConnectionPlugin : Plugin() {
                     }
                     val encodedBody = call.getString("body")
                     val bodyBytes = encodedBody?.let { encoded ->
-                        if (method == "GET" || encoded.length > MAX_BYTES / 3 * 4) {
+                        if (method == "GET" || encoded.length > ((MAX_BYTES + 2) / 3) * 4) {
                             throw TransportException(
                                 message = "Isi permintaan tidak valid.",
                                 dispatch = TransportDispatchPhase.NOT_DISPATCHED,

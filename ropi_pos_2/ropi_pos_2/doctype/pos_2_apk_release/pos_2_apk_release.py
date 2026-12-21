@@ -5,6 +5,8 @@ from frappe.model.document import Document
 from frappe.utils import cint, now_datetime
 
 MAX_APK_BYTES = 32 * 1024 * 1024
+MAX_VERSION_CODE = 2_147_483_647
+MAX_VERSION_NAME_LENGTH = 64
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 IMMUTABLE_PUBLISHED_FIELDS = (
@@ -19,18 +21,26 @@ IMMUTABLE_PUBLISHED_FIELDS = (
 class POS2APKRelease(Document):
 	def validate(self):
 		self.version_name = (self.version_name or "").strip()
+		if len(self.version_name) > MAX_VERSION_NAME_LENGTH:
+			frappe.throw(
+				f"Nama versi maksimal {MAX_VERSION_NAME_LENGTH} karakter.",
+				frappe.ValidationError,
+			)
 		self.apk_file = (self.apk_file or "").strip()
 		self.sha256 = (self.sha256 or "").strip().lower()
 		self.version_code = cint(self.version_code)
-		if self.version_code <= 0:
-			frappe.throw("Version code harus lebih dari 0.", frappe.ValidationError)
+		if self.version_code <= 0 or self.version_code > MAX_VERSION_CODE:
+			frappe.throw(
+				f"Version code harus di antara 1 dan {MAX_VERSION_CODE}.",
+				frappe.ValidationError,
+			)
 		self.size_bytes = cint(self.size_bytes)
 		if self.size_bytes < 0:
 			frappe.throw("Ukuran APK tidak boleh bernilai negatif.", frappe.ValidationError)
 		self.min_ota_compatible = cint(self.min_ota_compatible)
-		if self.min_ota_compatible < 0:
+		if self.min_ota_compatible < 0 or self.min_ota_compatible > MAX_VERSION_CODE:
 			frappe.throw(
-				"Min OTA compatible tidak boleh bernilai negatif.",
+				f"Min OTA compatible harus di antara 0 dan {MAX_VERSION_CODE}.",
 				frappe.ValidationError,
 			)
 		self.is_published = 1 if cint(self.is_published) else 0

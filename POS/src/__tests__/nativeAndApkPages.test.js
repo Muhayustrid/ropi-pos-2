@@ -562,8 +562,16 @@ describe("UpdateRequiredGate.vue and App.vue native integration", () => {
 			},
 		}
 
-		fetchMock.mockImplementation(async (url) => {
+		let checkedApkUpdate = false
+		fetchMock.mockImplementation(async (url, options) => {
 			if (parseMethodFromUrl(url) === "ropi_pos_2.api.updates.check_apk_update") {
+				checkedApkUpdate = true
+				expect(options?.method).toBe("GET")
+				expect(options?.headers?.["X-Frappe-CSRF-Token"]).toBeUndefined()
+				expect(
+					Object.keys(options?.headers || {}).map((key) => key.toLowerCase()),
+				).not.toContain("x-frappe-csrf-token")
+				expect(String(url)).toContain("current_version_code=2")
 				return jsonResponse({
 					message: {
 						min_supported_apk_version_code: 4,
@@ -589,6 +597,7 @@ describe("UpdateRequiredGate.vue and App.vue native integration", () => {
 		})
 		await flushPromises()
 
+		expect(checkedApkUpdate).toBe(true)
 		expect(document.documentElement.dataset.pos2Ready).toBe("ready")
 		expect(typeof window.__pos2Back).toBe("function")
 		expect(wrapper.find("[data-update-required-gate]").exists()).toBe(true)
