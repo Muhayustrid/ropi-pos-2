@@ -1,0 +1,1349 @@
+import json
+from collections import Counter, defaultdict
+from decimal import ROUND_HALF_UP, Decimal
+
+import frappe
+from frappe.utils import cint, getdate, now_datetime, today
+
+from ropi_pos_2.api.auth import OUTLET_OPERATIONAL_FIELDS
+from ropi_pos_2.api.catalog import _PACKAGE_CHILD_SPECS, _fetch_package_children
+from ropi_pos_2.api.common import (
+	optional_str,
+	parse_dict_arg,
+	parse_float,
+	pos2_api_context,
+	require_str,
+)
+from ropi_pos_2.api.shifts import get_active_shift
+from ropi_pos_2.security import ROLE_CASHIER, require_outlet_access
+from ropi_pos_2.validation import normalize_code
+
+MAX_CLIENT_REQUEST_ID_LEN = 128
+NON_CASH_CATEGORIES = frozenset({"Transfer", "E-Wallet", "QRIS", "Kartu"})
+_ZERO = Decimal("0")
+_ONE = Decimal("1")
+_HUNDRED = Decimal("100")
+
+CATEGORY_CATALOG_FIELDS = (
+	"name",
+	"outlet",
+	"category_name",
+	"color",
+	"icon",
+	"sort_order",
+	"is_active",
+)
+PRODUCT_CATALOG_FIELDS = (
+	"name",
+	"outlet",
+	"product_name",
+	"sku",
+	"barcode",
+	"category",
+	"unit",
+	"price",
+	"track_stock",
+	"current_stock",
+	"image",
+	"description",
+	"sort_order",
+	"is_active",
+)
+PACKAGE_CATALOG_FIELDS = (
+	"name",
+	"outlet",
+	"package_name",
+	"category",
+	"base_price",
+	"image",
+	"description",
+	"valid_from",
+	"valid_upto",
+	"is_active",
+)
+COMPONENT_META_FIELDS = (
+	"name",
+	"product_name",
+	"track_stock",
+	"current_stock",
+	"image",
+	"is_active",
+)
+PAYMENT_METHOD_CATALOG_FIELDS = (
+	"name",
+	"outlet",
+	"method_name",
+	"payment_category",
+	"is_default",
+	"icon",
+	"sort_order",
+	"is_active",
+)
+PROMO_CATALOG_FIELDS = (
+	"name",
+	"outlet",
+	"promo_name",
+	"discount_type",
+	"discount_value",
+	"max_discount_amount",
+	"scope",
+	"target_category",
+	"target_product",
+	"min_order_amount",
+	"auto_apply",
+	"valid_from",
+	"valid_upto",
+	"is_active",
+)
+ORDER_HEADER_FIELDS = (
+	"name",
+	"order_no",
+	"outlet",
+	"shift",
+	"cashier",
+	"order_datetime",
+	"client_request_id",
+	"is_training_order",
+	"status",
+	"is_return",
+	"queue_number",
+	"buyer_name",
+	"customer",
+	"order_note",
+	"subtotal",
+	"discount_source",
+	"promo",
+	"coupon",
+	"discount_label",
+	"discount_amount",
+	"service_charge_amount",
+	"tax_amount",
+	"rounding_adjustment",
+	"grand_total",
+	"payment_method",
+	"payment_method_name",
+	"payment_category",
+	"tender_amount",
+	"change_amount",
+)
+ORDER_MONEY_FIELDS = (
+	"subtotal",
+	"discount_amount",
+	"service_charge_amount",
+	"tax_amount",
+	"rounding_adjustment",
+	"grand_total",
+	"tender_amount",
+	"change_amount",
+)
+ORDER_ITEM_CASHIER_FIELDS = (
+	"name",
+	"product",
+	"package",
+	"is_package",
+	"item_name_snapshot",
+	"qty",
+	"unit_price",
+	"line_discount",
+	"line_total",
+	"item_note",
+	"package_selections_json",
+)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_catalog(outlet: str) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	outlet_doc = _load_outlet(clean_outlet, require_active=True)
+	today_str = today()
+
+	categories = frappe.get_all(
+		"POS 2 Category",
+		filters={"outlet": clean_outlet, "is_active": 1},
+		fields=list(CATEGORY_CATALOG_FIELDS),
+		order_by="sort_order asc, category_name asc",
+		limit=0,
+	)
+	products = _fetch_catalog_products(clean_outlet)
+	packages = _fetch_catalog_packages(clean_outlet, today_str)
+	payment_methods = frappe.get_all(
+		"POS 2 Payment Method",
+		filters={"outlet": clean_outlet, "is_active": 1},
+		fields=list(PAYMENT_METHOD_CATALOG_FIELDS),
+		order_by="sort_order asc, method_name asc",
+		limit=0,
+	)
+	active_promos = _fetch_active_auto_promos(clean_outlet, today_str, include_modified=False)
+
+	return {
+		"outlet": dict(outlet_doc),
+		"categories": categories,
+		"products": products,
+		"packages": packages,
+		"payment_methods": payment_methods,
+		"active_promos": active_promos,
+		"active_shift": get_active_shift(clean_outlet),
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def preview_checkout(outlet: str, payload: dict | str) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	access = require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	outlet_doc = _load_outlet(clean_outlet, require_active=True)
+	data = parse_dict_arg(payload, "Data checkout")
+
+	calc = _calculate_checkout(outlet_doc, data, access, strict_payment=False)
+	return _serialize_checkout_preview(calc, outlet_doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def submit_order(outlet: str, payload: dict | str) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	access = require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	outlet_doc = _load_outlet(clean_outlet, require_active=False)
+	data = parse_dict_arg(payload, "Data checkout")
+	req_id = _validate_client_request_id(data.get("client_request_id"))
+
+	existing_name = _find_order_by_request_id(clean_outlet, req_id)
+	if existing_name:
+		return {"order": _serialize_existing_order(existing_name), "idempotent_replay": True}
+
+	if not cint(outlet_doc.is_active):
+		frappe.throw(f"Outlet '{clean_outlet}' tidak aktif.", frappe.ValidationError)
+
+	active_shift = frappe.db.get_value(
+		"POS 2 Shift",
+		{"outlet": clean_outlet, "cashier": frappe.session.user, "status": "Open"},
+		"name",
+	)
+	if cint(outlet_doc.require_shift) == 1 and not active_shift:
+		frappe.throw("Silakan buka shift terlebih dahulu.", frappe.ValidationError)
+
+	calc = _calculate_checkout(outlet_doc, data, access, strict_payment=True)
+	today_str = today()
+	savepoint = "pos2_submit_order"
+	frappe.db.savepoint(savepoint)
+	try:
+		if calc["coupon"]:
+			_lock_and_increment_coupon(calc["coupon"])
+		_lock_and_deduct_stock(calc["tracked_deductions"], allow_negative=bool(cint(outlet_doc.allow_negative_stock)))
+		seq = _next_daily_sequence(clean_outlet, today_str)
+		order_no = f"{clean_outlet}-{today_str.replace('-', '')}-{seq:04d}"
+		queue_number = seq if cint(outlet_doc.enable_queue_number) else 0
+
+		order_doc = _insert_order_doc(
+			outlet_doc=outlet_doc,
+			req_id=req_id,
+			order_no=order_no,
+			queue_number=queue_number,
+			shift_name=active_shift,
+			calc=calc,
+		)
+	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
+		frappe.db.rollback(save_point=savepoint)
+		existing_name = _find_order_by_request_id(clean_outlet, req_id)
+		if existing_name:
+			return {"order": _serialize_existing_order(existing_name), "idempotent_replay": True}
+		raise
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
+
+	return {
+		"order": _serialize_order_doc(order_doc, customer_name=calc["customer_name"]),
+		"idempotent_replay": False,
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def check_order_attempt(outlet: str, client_request_id: str) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	_load_outlet(clean_outlet, require_active=False)
+	req_id = _validate_client_request_id(client_request_id)
+
+	existing_name = _find_order_by_request_id(clean_outlet, req_id)
+	if not existing_name:
+		return {"found": False, "order": None}
+	return {"found": True, "order": _serialize_existing_order(existing_name)}
+
+
+def _calculate_checkout(outlet_doc, payload: dict, access: dict, *, strict_payment: bool) -> dict:
+	outlet = outlet_doc.name
+	today_str = today()
+	today_date = getdate(today_str)
+
+	raw_items = _validate_raw_items(payload.get("items"))
+	products_map, packages_map, pkg_children = _load_checkout_entities(outlet, raw_items)
+	lines, tracked_deductions, subtotal, total_hpp = _price_checkout_lines(
+		outlet=outlet,
+		raw_items=raw_items,
+		products_map=products_map,
+		packages_map=packages_map,
+		pkg_children=pkg_children,
+		today_date=today_date,
+	)
+
+	discount = _resolve_discount(outlet_doc, payload, access, lines, subtotal, today_str, today_date)
+	discount_amount = min(_round_idr(discount["raw_amount"]), subtotal)
+	after_discount = subtotal - discount_amount
+
+	sc_pct = _to_decimal(outlet_doc.service_charge_pct)
+	service_charge_amount = (
+		_round_idr(after_discount * sc_pct / _HUNDRED)
+		if cint(outlet_doc.enable_service_charge) and sc_pct > _ZERO
+		else _ZERO
+	)
+	tax_pct = _to_decimal(outlet_doc.tax_pct)
+	tax_amount = (
+		_round_idr((after_discount + service_charge_amount) * tax_pct / _HUNDRED)
+		if cint(outlet_doc.enable_tax) and tax_pct > _ZERO
+		else _ZERO
+	)
+	pre_round_total = after_discount + service_charge_amount + tax_amount
+	rounding_step = int(outlet_doc.rounding_step or 0)
+	if rounding_step > 0:
+		step = Decimal(rounding_step)
+		grand_total = (pre_round_total / step).quantize(_ONE, rounding=ROUND_HALF_UP) * step
+		rounding_adjustment = grand_total - pre_round_total
+	else:
+		grand_total = pre_round_total
+		rounding_adjustment = _ZERO
+
+	payment = _resolve_payment(outlet, payload, grand_total, strict_payment=strict_payment)
+	customer_doc = _resolve_customer(outlet, payload.get("customer"))
+	buyer_name = optional_str(payload.get("buyer_name"), "Nama pembeli") or (
+		customer_doc.customer_name if customer_doc else ""
+	)
+	order_note = optional_str(payload.get("order_note"), "Catatan pesanan") or ""
+	stock_warnings = _build_stock_warnings(tracked_deductions, products_map)
+	gross_profit = after_discount - total_hpp
+
+	return {
+		"lines": lines,
+		"tracked_deductions": tracked_deductions,
+		"stock_warnings": stock_warnings,
+		"subtotal": subtotal,
+		"discount_source": discount["source"],
+		"promo": discount["promo"],
+		"coupon": discount["coupon"],
+		"discount_label": discount["label"],
+		"discount_amount": discount_amount,
+		"after_discount": after_discount,
+		"service_charge_amount": service_charge_amount,
+		"tax_amount": tax_amount,
+		"pre_round_total": pre_round_total,
+		"rounding_step": rounding_step,
+		"rounding_adjustment": rounding_adjustment,
+		"grand_total": grand_total,
+		"total_hpp": total_hpp,
+		"gross_profit": gross_profit,
+		"payment_method": payment["name"],
+		"payment_method_name": payment["method_name"],
+		"payment_category": payment["payment_category"],
+		"tender_amount": payment["tender_amount"],
+		"change_amount": payment["change_amount"],
+		"customer": customer_doc.name if customer_doc else None,
+		"customer_name": customer_doc.customer_name if customer_doc else "",
+		"buyer_name": buyer_name,
+		"order_note": order_note,
+	}
+
+
+def _fetch_catalog_products(outlet: str) -> list[dict]:
+	products = frappe.get_all(
+		"POS 2 Product",
+		filters={"outlet": outlet, "is_active": 1},
+		fields=list(PRODUCT_CATALOG_FIELDS),
+		order_by="sort_order asc, product_name asc",
+		limit=0,
+	)
+	unit_names = list({row.unit for row in products if row.unit})
+	unit_map = {}
+	if unit_names:
+		units = frappe.get_all(
+			"POS 2 Unit",
+			filters={"name": ["in", unit_names], "outlet": outlet},
+			fields=["name", "unit_name"],
+			limit=len(unit_names),
+		)
+		unit_map = {row.name: row.unit_name for row in units}
+	for row in products:
+		row["unit_name"] = unit_map.get(row.unit, "") if row.unit else ""
+	return products
+
+
+def _fetch_catalog_packages(outlet: str, today_str: str) -> list[dict]:
+	pkg_table = frappe.qb.DocType("POS 2 Package")
+	packages = (
+		frappe.qb.from_(pkg_table)
+		.select(*(pkg_table[f] for f in PACKAGE_CATALOG_FIELDS))
+		.where(pkg_table.outlet == outlet)
+		.where(pkg_table.is_active == 1)
+		.where(pkg_table.valid_from.isnull() | (pkg_table.valid_from <= today_str))
+		.where(pkg_table.valid_upto.isnull() | (pkg_table.valid_upto >= today_str))
+		.orderby(pkg_table.package_name)
+		.orderby(pkg_table.name)
+		.run(as_dict=True)
+	)
+	if not packages:
+		return []
+
+	package_names = [row["name"] for row in packages]
+	grouped = {
+		key: _fetch_package_children(doctype, fields, key, package_names)
+		for key, doctype, fields in _PACKAGE_CHILD_SPECS
+	}
+	component_ids = {
+		child["product"]
+		for key in ("items", "options")
+		for rows in grouped[key].values()
+		for child in rows
+		if child.get("product")
+	}
+	meta_map = _fetch_component_meta(outlet, component_ids)
+
+	for row in packages:
+		pkg_name = row["name"]
+		items = grouped["items"].get(pkg_name, [])
+		groups = sorted(
+			grouped["groups"].get(pkg_name, []),
+			key=lambda g: (cint(g.get("sort_order")), cint(g.get("idx"))),
+		)
+		options = grouped["options"].get(pkg_name, [])
+		for child in (*items, *options):
+			meta = meta_map.get(child.get("product"), {})
+			child["product_name"] = meta.get("product_name", "")
+			child["track_stock"] = cint(meta.get("track_stock"))
+			child["current_stock"] = float(_to_decimal(meta.get("current_stock")))
+			child["image"] = meta.get("image")
+			child["is_active"] = cint(meta.get("is_active"))
+		row["items"] = items
+		row["groups"] = groups
+		row["options"] = options
+	return packages
+
+
+def _fetch_component_meta(outlet: str, product_ids: set[str]) -> dict[str, dict]:
+	if not product_ids:
+		return {}
+	rows = frappe.get_all(
+		"POS 2 Product",
+		filters={"name": ["in", sorted(product_ids)], "outlet": outlet},
+		fields=list(COMPONENT_META_FIELDS),
+		limit=len(product_ids),
+	)
+	return {row.name: row for row in rows}
+
+
+def _fetch_active_auto_promos(outlet: str, today_str: str, *, include_modified: bool) -> list[dict]:
+	fields = (*PROMO_CATALOG_FIELDS, "modified") if include_modified else PROMO_CATALOG_FIELDS
+	promo_table = frappe.qb.DocType("POS 2 Promo")
+	return (
+		frappe.qb.from_(promo_table)
+		.select(*(promo_table[f] for f in fields))
+		.where(promo_table.outlet == outlet)
+		.where(promo_table.is_active == 1)
+		.where(promo_table.auto_apply == 1)
+		.where(promo_table.valid_from.isnull() | (promo_table.valid_from <= today_str))
+		.where(promo_table.valid_upto.isnull() | (promo_table.valid_upto >= today_str))
+		.orderby(promo_table.modified, order=frappe.qb.desc)
+		.orderby(promo_table.promo_name)
+		.run(as_dict=True)
+	)
+
+
+def _validate_raw_items(raw_items) -> list[dict]:
+	if not isinstance(raw_items, list) or not raw_items:
+		frappe.throw("Keranjang belanja tidak boleh kosong.", frappe.ValidationError)
+
+	parsed: list[dict] = []
+	for idx, row in enumerate(raw_items, start=1):
+		if not isinstance(row, dict):
+			frappe.throw(f"Baris item ke-{idx} tidak valid.", frappe.ValidationError)
+		product_id = optional_str(row.get("product"), "Produk")
+		package_id = optional_str(row.get("package"), "Paket")
+		if bool(product_id) == bool(package_id):
+			frappe.throw(
+				f"Baris item ke-{idx} harus memilih salah satu: produk atau paket.",
+				frappe.ValidationError,
+			)
+		qty_val = parse_float(row.get("qty"), f"Qty item ke-{idx}")
+		if qty_val <= 0:
+			frappe.throw(f"Qty item ke-{idx} harus lebih besar dari 0.", frappe.ValidationError)
+
+		selected_options = row.get("selected_options")
+		if selected_options is None:
+			selected_options = []
+		elif not isinstance(selected_options, list):
+			frappe.throw(f"Opsi paket pada item ke-{idx} harus berupa daftar.", frappe.ValidationError)
+
+		parsed.append(
+			{
+				"product": product_id,
+				"package": package_id,
+				"qty": Decimal(str(qty_val)),
+				"item_note": optional_str(row.get("item_note"), "Catatan item") or "",
+				"selected_options": selected_options,
+			}
+		)
+	return parsed
+
+
+def _load_checkout_entities(outlet: str, raw_items: list[dict]) -> tuple[dict, dict, dict]:
+	product_ids = {row["product"] for row in raw_items if row["product"]}
+	package_ids = sorted({row["package"] for row in raw_items if row["package"]})
+
+	packages_map: dict[str, dict] = {}
+	pkg_children: dict[str, dict[str, list]] = {}
+	if package_ids:
+		pkg_rows = frappe.get_all(
+			"POS 2 Package",
+			filters={"name": ["in", package_ids]},
+			fields=list(PACKAGE_CATALOG_FIELDS),
+			limit=len(package_ids),
+		)
+		packages_map = {row.name: row for row in pkg_rows}
+		for pkg_id in package_ids:
+			pkg = packages_map.get(pkg_id)
+			if not pkg:
+				frappe.throw(f"Paket '{pkg_id}' tidak ditemukan.", frappe.DoesNotExistError)
+			if pkg.outlet != outlet:
+				frappe.throw(f"Paket '{pkg_id}' bukan milik outlet {outlet}.", frappe.PermissionError)
+		pkg_children = {
+			key: _fetch_package_children(doctype, fields, key, package_ids)
+			for key, doctype, fields in _PACKAGE_CHILD_SPECS
+		}
+		for key in ("items", "options"):
+			for rows in pkg_children[key].values():
+				for child in rows:
+					if child.get("product"):
+						product_ids.add(child["product"])
+
+	products_map: dict[str, dict] = {}
+	if product_ids:
+		sorted_pids = sorted(product_ids)
+		# Read server-side HPP for order snapshots; never expose it in API responses.
+		prod_rows = frappe.get_all(
+			"POS 2 Product",
+			filters={"name": ["in", sorted_pids]},
+			fields=[
+				"name",
+				"outlet",
+				"product_name",
+				"category",
+				"price",
+				"hpp",
+				"track_stock",
+				"current_stock",
+				"is_active",
+			],
+			limit=len(sorted_pids),
+		)
+		products_map = {row.name: row for row in prod_rows}
+	return products_map, packages_map, pkg_children
+
+
+def _price_checkout_lines(
+	*,
+	outlet: str,
+	raw_items: list[dict],
+	products_map: dict[str, dict],
+	packages_map: dict[str, dict],
+	pkg_children: dict[str, dict[str, list]],
+	today_date,
+) -> tuple[list[dict], dict[str, Decimal], Decimal, Decimal]:
+	lines: list[dict] = []
+	tracked_deductions: dict[str, Decimal] = defaultdict(lambda: _ZERO)
+	subtotal = _ZERO
+	total_hpp = _ZERO
+
+	for row in raw_items:
+		qty = row["qty"]
+		if row["product"]:
+			prod = _require_active_outlet_product(products_map, row["product"], outlet)
+			unit_price = _to_decimal(prod.price)
+			unit_hpp = _to_decimal(prod.hpp)
+			line_total = _round_idr(unit_price * qty)
+			line_hpp = _round_idr(unit_hpp * qty)
+			if cint(prod.track_stock):
+				tracked_deductions[prod.name] += qty
+			lines.append(
+				{
+					"product": prod.name,
+					"package": None,
+					"is_package": 0,
+					"category": prod.category,
+					"item_name_snapshot": prod.product_name,
+					"qty": qty,
+					"unit_price": unit_price,
+					"unit_hpp_snapshot": unit_hpp,
+					"total_hpp": line_hpp,
+					"line_discount": _ZERO,
+					"line_total": line_total,
+					"item_note": row["item_note"],
+					"package_selections": [],
+					"package_selections_json": "",
+				}
+			)
+		else:
+			pkg = packages_map[row["package"]]
+			if not cint(pkg.is_active):
+				frappe.throw(f"Paket '{pkg.package_name}' tidak aktif.", frappe.ValidationError)
+			if not _is_date_valid(pkg.valid_from, pkg.valid_upto, today_date):
+				frappe.throw(f"Paket '{pkg.package_name}' sedang tidak berlaku.", frappe.ValidationError)
+
+			pkg_line = _build_package_line(
+				outlet=outlet,
+				pkg=pkg,
+				raw_row=row,
+				products_map=products_map,
+				pkg_children=pkg_children,
+				tracked_deductions=tracked_deductions,
+			)
+			line_total = pkg_line["line_total"]
+			line_hpp = pkg_line["total_hpp"]
+			lines.append(pkg_line)
+
+		subtotal += line_total
+		total_hpp += line_hpp
+
+	return lines, dict(tracked_deductions), subtotal, total_hpp
+
+
+def _build_package_line(
+	*,
+	outlet: str,
+	pkg: dict,
+	raw_row: dict,
+	products_map: dict[str, dict],
+	pkg_children: dict[str, dict[str, list]],
+	tracked_deductions: dict[str, Decimal],
+) -> dict:
+	pkg_name = pkg.name
+	fixed_items = pkg_children["items"].get(pkg_name, [])
+	groups = pkg_children["groups"].get(pkg_name, [])
+	options = pkg_children["options"].get(pkg_name, [])
+	selected_opts = _resolve_package_options(pkg.package_name, groups, options, raw_row["selected_options"])
+	qty = raw_row["qty"]
+
+	fixed_hpp = _ZERO
+	for item in fixed_items:
+		comp = _require_active_outlet_product(products_map, item["product"], outlet)
+		comp_qty = _to_decimal(item["qty"])
+		fixed_hpp += comp_qty * _to_decimal(comp.hpp)
+		if cint(comp.track_stock):
+			tracked_deductions[comp.name] += comp_qty * qty
+
+	extra_price = _ZERO
+	options_hpp = _ZERO
+	selections: list[dict] = []
+	for opt in selected_opts:
+		comp = _require_active_outlet_product(products_map, opt["product"], outlet)
+		opt_extra = _to_decimal(opt.get("extra_price"))
+		extra_price += opt_extra
+		options_hpp += _to_decimal(comp.hpp)
+		if cint(comp.track_stock):
+			tracked_deductions[comp.name] += qty
+		selections.append(
+			{
+				"group_title": opt["group_title"],
+				"product": comp.name,
+				"product_name": comp.product_name,
+				"extra_price": float(opt_extra),
+			}
+		)
+
+	unit_price = _to_decimal(pkg.base_price) + extra_price
+	unit_hpp = _round_idr(fixed_hpp + options_hpp)
+	return {
+		"product": None,
+		"package": pkg.name,
+		"is_package": 1,
+		"category": pkg.category,
+		"item_name_snapshot": pkg.package_name,
+		"qty": qty,
+		"unit_price": unit_price,
+		"unit_hpp_snapshot": unit_hpp,
+		"total_hpp": _round_idr(unit_hpp * qty),
+		"line_discount": _ZERO,
+		"line_total": _round_idr(unit_price * qty),
+		"item_note": raw_row["item_note"],
+		"package_selections": selections,
+		"package_selections_json": json.dumps(selections, ensure_ascii=False, separators=(",", ":")),
+	}
+
+
+def _resolve_package_options(
+	package_name: str,
+	groups: list[dict],
+	options: list[dict],
+	raw_selected: list,
+) -> list[dict]:
+	by_name = {opt["name"]: opt for opt in options}
+	by_group_product: dict[tuple[str, str], list[dict]] = defaultdict(list)
+	for opt in options:
+		by_group_product[(opt["group_title"], opt["product"])].append(opt)
+
+	selected: list[dict] = []
+	for entry in raw_selected:
+		matched = None
+		if isinstance(entry, str):
+			matched = by_name.get(entry.strip())
+		elif isinstance(entry, dict):
+			opt_name = optional_str(entry.get("name"), "ID opsi paket")
+			if opt_name:
+				candidate = by_name.get(opt_name)
+				group_title = optional_str(entry.get("group_title"), "Grup opsi")
+				product_id = optional_str(entry.get("product"), "Produk opsi")
+				if (
+					candidate
+					and (not group_title or candidate["group_title"] == group_title)
+					and (not product_id or candidate["product"] == product_id)
+				):
+					matched = candidate
+			else:
+				group_title = require_str(entry.get("group_title"), "Grup opsi")
+				product_id = require_str(entry.get("product"), "Produk opsi")
+				candidates = by_group_product.get((group_title, product_id))
+				matched = candidates[0] if candidates else None
+		if not matched:
+			frappe.throw(
+				f"Opsi paket tidak valid pada paket '{package_name}'.",
+				frappe.ValidationError,
+			)
+		selected.append(matched)
+
+	counts = Counter(opt["group_title"] for opt in selected)
+	for group in groups:
+		title = group["group_title"]
+		count = counts.get(title, 0)
+		min_select = cint(group.get("min_select"))
+		max_select = cint(group.get("max_select"))
+		if count < min_select:
+			frappe.throw(
+				f"Grup '{title}' pada paket '{package_name}' memerlukan minimal {min_select} pilihan.",
+				frappe.ValidationError,
+			)
+		if max_select > 0 and count > max_select:
+			frappe.throw(
+				f"Grup '{title}' pada paket '{package_name}' maksimal {max_select} pilihan.",
+				frappe.ValidationError,
+			)
+	return selected
+
+
+def _resolve_discount(
+	outlet_doc,
+	payload: dict,
+	access: dict,
+	lines: list[dict],
+	subtotal: Decimal,
+	today_str: str,
+	today_date,
+) -> dict:
+	raw_coupon = optional_str(payload.get("coupon_code"), "Kode kupon")
+	coupon_code = normalize_code(raw_coupon) if raw_coupon else None
+	manual_pct = _parse_optional_non_negative_decimal(payload.get("manual_discount_pct"), "Diskon manual (%)")
+	manual_amount = _parse_optional_non_negative_decimal(
+		payload.get("manual_discount_amount"), "Diskon manual (Rp)"
+	)
+	has_manual = manual_pct > _ZERO or manual_amount > _ZERO
+
+	if manual_pct > _ZERO and manual_amount > _ZERO:
+		frappe.throw("Pilih salah satu: diskon manual persen atau nominal.", frappe.ValidationError)
+	if has_manual and coupon_code:
+		frappe.throw("Diskon manual dan kupon tidak dapat digabungkan.", frappe.ValidationError)
+
+	if has_manual:
+		return _apply_manual_discount(outlet_doc, access, subtotal, manual_pct, manual_amount)
+	if coupon_code:
+		return _apply_coupon_discount(outlet_doc.name, coupon_code, subtotal, today_date)
+	return _pick_best_auto_promo(outlet_doc.name, lines, subtotal, today_str)
+
+
+def _apply_manual_discount(
+	outlet_doc,
+	access: dict,
+	subtotal: Decimal,
+	manual_pct: Decimal,
+	manual_amount: Decimal,
+) -> dict:
+	if manual_pct > _HUNDRED:
+		frappe.throw("Diskon manual (%) maksimal 100%.", frappe.ValidationError)
+
+	is_cashier = access["role_level"] == ROLE_CASHIER
+	if is_cashier:
+		max_pct = _to_decimal(outlet_doc.max_cashier_discount_pct)
+		if not cint(outlet_doc.allow_cashier_manual_discount) or max_pct <= _ZERO:
+			frappe.throw(
+				"Diskon manual kasir tidak diizinkan atau batas maksimum belum diatur.",
+				frappe.ValidationError,
+			)
+		if manual_pct > _ZERO and manual_pct > max_pct:
+			frappe.throw(
+				f"Diskon manual melebihi batas kasir ({_format_pct(max_pct)}%).",
+				frappe.ValidationError,
+			)
+		if manual_amount > _ZERO and (subtotal <= _ZERO or manual_amount * _HUNDRED > subtotal * max_pct):
+			frappe.throw(
+				f"Diskon manual melebihi batas kasir ({_format_pct(max_pct)}%).",
+				frappe.ValidationError,
+			)
+
+	if manual_pct > _ZERO:
+		raw_amount = subtotal * manual_pct / _HUNDRED
+		label = f"Diskon Manual ({_format_pct(manual_pct)}%)"
+	else:
+		raw_amount = manual_amount
+		label = "Diskon Manual"
+	return {"source": "Manual", "promo": None, "coupon": None, "label": label, "raw_amount": raw_amount}
+
+
+def _apply_coupon_discount(outlet: str, coupon_code: str, subtotal: Decimal, today_date) -> dict:
+	coupon = frappe.db.get_value(
+		"POS 2 Coupon",
+		{"outlet": outlet, "coupon_code": coupon_code},
+		[
+			"name",
+			"coupon_code",
+			"discount_type",
+			"discount_value",
+			"max_discount_amount",
+			"min_order_amount",
+			"max_uses",
+			"used_count",
+			"valid_from",
+			"valid_upto",
+			"is_active",
+		],
+		as_dict=True,
+	)
+	if not coupon:
+		frappe.throw(f"Kupon '{coupon_code}' tidak ditemukan.", frappe.ValidationError)
+	if not cint(coupon.is_active):
+		frappe.throw(f"Kupon '{coupon_code}' sudah tidak aktif.", frappe.ValidationError)
+	if not _is_date_valid(coupon.valid_from, coupon.valid_upto, today_date):
+		frappe.throw(f"Kupon '{coupon_code}' sedang tidak berlaku.", frappe.ValidationError)
+	min_order = _to_decimal(coupon.min_order_amount)
+	if subtotal < min_order:
+		frappe.throw(
+			f"Minimum belanja untuk kupon '{coupon_code}' belum terpenuhi.",
+			frappe.ValidationError,
+		)
+	max_uses = cint(coupon.max_uses)
+	if max_uses > 0 and cint(coupon.used_count) >= max_uses:
+		frappe.throw(f"Kuota kupon '{coupon_code}' telah habis.", frappe.ValidationError)
+
+	val = _to_decimal(coupon.discount_value)
+	raw_amount = subtotal * val / _HUNDRED if coupon.discount_type == "Percentage" else val
+	max_cap = _to_decimal(coupon.max_discount_amount)
+	if max_cap > _ZERO:
+		raw_amount = min(raw_amount, max_cap)
+	return {
+		"source": "Coupon",
+		"promo": None,
+		"coupon": coupon.name,
+		"label": f"Kupon {coupon.coupon_code}",
+		"raw_amount": raw_amount,
+	}
+
+
+def _pick_best_auto_promo(outlet: str, lines: list[dict], subtotal: Decimal, today_str: str) -> dict:
+	promos = _fetch_active_auto_promos(outlet, today_str, include_modified=True)
+	best_key = None
+	best_result = None
+
+	for promo in promos:
+		if subtotal < _to_decimal(promo.min_order_amount):
+			continue
+		raw_amount = _compute_promo_amount(promo, lines, subtotal)
+		max_cap = _to_decimal(promo.max_discount_amount)
+		if max_cap > _ZERO:
+			raw_amount = min(raw_amount, max_cap)
+		rounded = min(_round_idr(raw_amount), subtotal)
+		if rounded <= _ZERO:
+			continue
+		rank_key = (rounded, str(promo.modified or ""), promo.name)
+		if best_key is None or rank_key > best_key:
+			best_key = rank_key
+			best_result = {
+				"source": "Promo",
+				"promo": promo.name,
+				"coupon": None,
+				"label": promo.promo_name,
+				"raw_amount": raw_amount,
+			}
+
+	if best_result:
+		return best_result
+	return {"source": "None", "promo": None, "coupon": None, "label": "", "raw_amount": _ZERO}
+
+
+def _compute_promo_amount(promo: dict, lines: list[dict], subtotal: Decimal) -> Decimal:
+	val = _to_decimal(promo.discount_value)
+	scope = promo.scope
+	if scope == "Order":
+		return subtotal * val / _HUNDRED if promo.discount_type == "Percentage" else val
+
+	if scope == "Category":
+		matching = [row for row in lines if row.get("category") == promo.target_category]
+	elif scope == "Product":
+		matching = [
+			row for row in lines if not row["is_package"] and row["product"] == promo.target_product
+		]
+	else:
+		return _ZERO
+
+	if not matching:
+		return _ZERO
+	if promo.discount_type == "Percentage":
+		return sum((row["line_total"] for row in matching), _ZERO) * val / _HUNDRED
+	# Fixed-amount scoped promos apply once per qualifying row, capped at each row's subtotal.
+	return sum((min(val, row["line_total"]) for row in matching), _ZERO)
+
+
+def _resolve_payment(outlet: str, payload: dict, grand_total: Decimal, *, strict_payment: bool) -> dict:
+	pm_name = optional_str(payload.get("payment_method"), "Metode pembayaran")
+	raw_tender = payload.get("tender_amount")
+	tender_supplied = raw_tender is not None and not (isinstance(raw_tender, str) and not raw_tender.strip())
+	tender_input = _parse_optional_non_negative_decimal(raw_tender, "Nominal diterima")
+
+	if not pm_name:
+		if strict_payment:
+			frappe.throw("Metode pembayaran wajib dipilih.", frappe.ValidationError)
+		return {
+			"name": None,
+			"method_name": None,
+			"payment_category": None,
+			"tender_amount": _ZERO,
+			"change_amount": _ZERO,
+		}
+
+	pm = frappe.db.get_value(
+		"POS 2 Payment Method",
+		pm_name,
+		["name", "outlet", "method_name", "payment_category", "is_active"],
+		as_dict=True,
+	)
+	if not pm:
+		frappe.throw(f"Metode pembayaran '{pm_name}' tidak ditemukan.", frappe.DoesNotExistError)
+	if pm.outlet != outlet:
+		frappe.throw(
+			f"Metode pembayaran '{pm_name}' bukan milik outlet {outlet}.",
+			frappe.PermissionError,
+		)
+	if not cint(pm.is_active):
+		frappe.throw(f"Metode pembayaran '{pm.method_name}' tidak aktif.", frappe.ValidationError)
+
+	if pm.payment_category in NON_CASH_CATEGORIES:
+		return {
+			"name": pm.name,
+			"method_name": pm.method_name,
+			"payment_category": pm.payment_category,
+			"tender_amount": grand_total,
+			"change_amount": _ZERO,
+		}
+
+	if strict_payment:
+		if (not tender_supplied and grand_total > _ZERO) or tender_input < grand_total:
+			frappe.throw("Nominal diterima kurang dari total tagihan.", frappe.ValidationError)
+		return {
+			"name": pm.name,
+			"method_name": pm.method_name,
+			"payment_category": pm.payment_category,
+			"tender_amount": tender_input,
+			"change_amount": tender_input - grand_total,
+		}
+
+	change = tender_input - grand_total if tender_supplied and tender_input >= grand_total else _ZERO
+	return {
+		"name": pm.name,
+		"method_name": pm.method_name,
+		"payment_category": pm.payment_category,
+		"tender_amount": tender_input if tender_supplied else _ZERO,
+		"change_amount": change,
+	}
+
+
+def _resolve_customer(outlet: str, raw_customer):
+	customer_id = optional_str(raw_customer, "Pelanggan")
+	if not customer_id:
+		return None
+	customer = frappe.db.get_value(
+		"POS 2 Customer",
+		customer_id,
+		["name", "outlet", "customer_name", "is_active"],
+		as_dict=True,
+	)
+	if not customer:
+		frappe.throw(f"Pelanggan '{customer_id}' tidak ditemukan.", frappe.DoesNotExistError)
+	if customer.outlet != outlet:
+		frappe.throw(f"Pelanggan '{customer_id}' bukan milik outlet {outlet}.", frappe.PermissionError)
+	if not cint(customer.is_active):
+		frappe.throw(f"Pelanggan '{customer.customer_name}' tidak aktif.", frappe.ValidationError)
+	return customer
+
+
+def _lock_and_increment_coupon(coupon_name: str) -> None:
+	rows = frappe.db.sql(
+		"SELECT name, coupon_code, used_count, max_uses "
+		"FROM `tabPOS 2 Coupon` WHERE name = %s FOR UPDATE",
+		(coupon_name,),
+		as_dict=True,
+	)
+	if not rows:
+		frappe.throw("Kupon tidak ditemukan.", frappe.ValidationError)
+	row = rows[0]
+	used = cint(row.used_count)
+	max_uses = cint(row.max_uses)
+	if max_uses > 0 and used >= max_uses:
+		frappe.throw(f"Kuota kupon '{row.coupon_code}' telah habis.", frappe.ValidationError)
+	coupon_table = frappe.qb.DocType("POS 2 Coupon")
+	(
+		frappe.qb.update(coupon_table)
+		.set(coupon_table.used_count, used + 1)
+		.set(coupon_table.modified, now_datetime())
+		.where(coupon_table.name == coupon_name)
+	).run()
+
+
+def _lock_and_deduct_stock(tracked_deductions: dict[str, Decimal], *, allow_negative: bool) -> None:
+	product_table = frappe.qb.DocType("POS 2 Product")
+	# Lock products in sorted order to avoid deadlocks across concurrent checkouts.
+	for product_name in sorted(tracked_deductions.keys()):
+		required_qty = tracked_deductions[product_name]
+		rows = frappe.db.sql(
+			"SELECT name, product_name, current_stock "
+			"FROM `tabPOS 2 Product` WHERE name = %s FOR UPDATE",
+			(product_name,),
+			as_dict=True,
+		)
+		if not rows:
+			frappe.throw(f"Produk '{product_name}' tidak ditemukan.", frappe.DoesNotExistError)
+		available = _to_decimal(rows[0].current_stock)
+		new_stock = available - required_qty
+		if not allow_negative and new_stock < _ZERO:
+			frappe.throw(
+				f"Stok '{rows[0].product_name}' tidak mencukupi (tersedia {float(available)}, butuh {float(required_qty)}).",
+				frappe.ValidationError,
+			)
+		(
+			frappe.qb.update(product_table)
+			.set(product_table.current_stock, float(new_stock))
+			.set(product_table.modified, now_datetime())
+			.where(product_table.name == product_name)
+		).run()
+
+
+def _next_daily_sequence(outlet: str, queue_date: str) -> int:
+	qc_table = frappe.qb.DocType("POS 2 Queue Counter")
+	for _ in range(5):
+		rows = frappe.db.sql(
+			"SELECT name, last_number FROM `tabPOS 2 Queue Counter` "
+			"WHERE outlet = %s AND queue_date = %s FOR UPDATE",
+			(outlet, queue_date),
+			as_dict=True,
+		)
+		if rows:
+			next_seq = cint(rows[0].last_number) + 1
+			(
+				frappe.qb.update(qc_table)
+				.set(qc_table.last_number, next_seq)
+				.set(qc_table.modified, now_datetime())
+				.where(qc_table.name == rows[0].name)
+			).run()
+			return next_seq
+		inner_sp = "pos2_queue_init"
+		frappe.db.savepoint(inner_sp)
+		try:
+			frappe.get_doc(
+				{
+					"doctype": "POS 2 Queue Counter",
+					"outlet": outlet,
+					"queue_date": queue_date,
+					"last_number": 1,
+				}
+			).insert(ignore_permissions=True)
+			return 1
+		except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
+			frappe.db.rollback(save_point=inner_sp)
+	frappe.throw("Gagal membuat nomor antrean. Silakan coba lagi.", frappe.ValidationError)
+
+
+def _insert_order_doc(
+	*,
+	outlet_doc,
+	req_id: str,
+	order_no: str,
+	queue_number: int,
+	shift_name: str | None,
+	calc: dict,
+):
+	order_doc = frappe.get_doc(
+		{
+			"doctype": "POS 2 Order",
+			"order_no": order_no,
+			"outlet": outlet_doc.name,
+			"shift": shift_name,
+			"cashier": frappe.session.user,
+			"order_datetime": now_datetime(),
+			"client_request_id": req_id,
+			"is_training_order": cint(outlet_doc.is_training),
+			"status": "Paid",
+			"is_return": 0,
+			"queue_number": queue_number,
+			"buyer_name": calc["buyer_name"],
+			"customer": calc["customer"],
+			"order_note": calc["order_note"],
+			"subtotal": float(calc["subtotal"]),
+			"discount_source": calc["discount_source"],
+			"promo": calc["promo"],
+			"coupon": calc["coupon"],
+			"discount_label": calc["discount_label"],
+			"discount_amount": float(calc["discount_amount"]),
+			"service_charge_amount": float(calc["service_charge_amount"]),
+			"tax_amount": float(calc["tax_amount"]),
+			"rounding_adjustment": float(calc["rounding_adjustment"]),
+			"grand_total": float(calc["grand_total"]),
+			"payment_method": calc["payment_method"],
+			"payment_method_name": calc["payment_method_name"],
+			"payment_category": calc["payment_category"],
+			"tender_amount": float(calc["tender_amount"]),
+			"change_amount": float(calc["change_amount"]),
+			"items": [
+				{
+					"product": line["product"],
+					"package": line["package"],
+					"is_package": line["is_package"],
+					"item_name_snapshot": line["item_name_snapshot"],
+					"qty": float(line["qty"]),
+					"unit_price": float(line["unit_price"]),
+					"line_discount": 0.0,
+					"line_total": float(line["line_total"]),
+					"item_note": line["item_note"],
+					"package_selections_json": line["package_selections_json"],
+				}
+				for line in calc["lines"]
+			],
+		}
+	)
+	with pos2_api_context():
+		order_doc.insert()
+
+	# Cashier lacks permlevel-1 write access, so persist server-computed HPP snapshots explicitly.
+	frappe.db.set_value(
+		"POS 2 Order",
+		order_doc.name,
+		{"total_hpp": float(calc["total_hpp"]), "gross_profit": float(calc["gross_profit"])},
+		update_modified=False,
+	)
+	for child_row, line in zip(order_doc.items, calc["lines"]):
+		frappe.db.set_value(
+			"POS 2 Order Item",
+			child_row.name,
+			{
+				"unit_hpp_snapshot": float(line["unit_hpp_snapshot"]),
+				"total_hpp": float(line["total_hpp"]),
+			},
+			update_modified=False,
+		)
+	return order_doc
+
+
+def _serialize_checkout_preview(calc: dict, outlet_doc) -> dict:
+	return {
+		"items": [
+			{
+				"product": line["product"],
+				"package": line["package"],
+				"is_package": line["is_package"],
+				"item_name_snapshot": line["item_name_snapshot"],
+				"qty": float(line["qty"]),
+				"unit_price": float(line["unit_price"]),
+				"line_discount": 0.0,
+				"line_total": float(line["line_total"]),
+				"item_note": line["item_note"],
+				"package_selections": line["package_selections"],
+			}
+			for line in calc["lines"]
+		],
+		"subtotal": float(calc["subtotal"]),
+		"discount_source": calc["discount_source"],
+		"promo": calc["promo"],
+		"coupon": calc["coupon"],
+		"discount_label": calc["discount_label"],
+		"discount_amount": float(calc["discount_amount"]),
+		"after_discount": float(calc["after_discount"]),
+		"service_charge_label": outlet_doc.service_charge_label or "Service",
+		"service_charge_pct": float(_to_decimal(outlet_doc.service_charge_pct)),
+		"service_charge_amount": float(calc["service_charge_amount"]),
+		"tax_label": outlet_doc.tax_label or "PB1",
+		"tax_pct": float(_to_decimal(outlet_doc.tax_pct)),
+		"tax_amount": float(calc["tax_amount"]),
+		"pre_round_total": float(calc["pre_round_total"]),
+		"rounding_step": calc["rounding_step"],
+		"rounding_adjustment": float(calc["rounding_adjustment"]),
+		"grand_total": float(calc["grand_total"]),
+		"payment_method": calc["payment_method"],
+		"payment_method_name": calc["payment_method_name"],
+		"payment_category": calc["payment_category"],
+		"tender_amount": float(calc["tender_amount"]),
+		"change_amount": float(calc["change_amount"]),
+		"customer": calc["customer"],
+		"customer_name": calc["customer_name"],
+		"buyer_name": calc["buyer_name"],
+		"order_note": calc["order_note"],
+		"stock_warnings": calc["stock_warnings"],
+	}
+
+
+def _serialize_existing_order(order_name: str) -> dict:
+	header = frappe.db.get_value("POS 2 Order", order_name, list(ORDER_HEADER_FIELDS), as_dict=True)
+	items = frappe.get_all(
+		"POS 2 Order Item",
+		filters={"parent": order_name, "parenttype": "POS 2 Order", "parentfield": "items"},
+		fields=list(ORDER_ITEM_CASHIER_FIELDS),
+		order_by="idx asc",
+		limit=0,
+	)
+	customer_name = (
+		frappe.db.get_value("POS 2 Customer", header.customer, "customer_name") or ""
+		if header.customer
+		else ""
+	)
+	return _format_order_payload(header, items, customer_name=customer_name)
+
+
+def _serialize_order_doc(order_doc, *, customer_name: str) -> dict:
+	header = {field: order_doc.get(field) for field in ORDER_HEADER_FIELDS}
+	items = [{field: row.get(field) for field in ORDER_ITEM_CASHIER_FIELDS} for row in (order_doc.items or [])]
+	return _format_order_payload(header, items, customer_name=customer_name)
+
+
+def _format_order_payload(header: dict, items: list[dict], *, customer_name: str) -> dict:
+	data = {field: header.get(field) for field in ORDER_HEADER_FIELDS}
+	for field in ORDER_MONEY_FIELDS:
+		data[field] = float(_to_decimal(data[field]))
+	data["is_training_order"] = cint(data["is_training_order"])
+	data["is_return"] = cint(data["is_return"])
+	data["queue_number"] = cint(data["queue_number"])
+	data["buyer_name"] = data["buyer_name"] or ""
+	data["order_note"] = data["order_note"] or ""
+	data["customer_name"] = customer_name
+	cashier_id = data.get("cashier")
+	data["cashier_name"] = (
+		frappe.db.get_value("User", cashier_id, "full_name") or cashier_id if cashier_id else ""
+	)
+	data["items"] = [_format_order_item(row) for row in items]
+	return data
+
+
+def _format_order_item(row: dict) -> dict:
+	raw_json = row.get("package_selections_json") or ""
+	try:
+		selections = json.loads(raw_json) if raw_json else []
+	except ValueError:
+		selections = []
+	return {
+		"name": row.get("name"),
+		"product": row.get("product"),
+		"package": row.get("package"),
+		"is_package": cint(row.get("is_package")),
+		"item_name_snapshot": row.get("item_name_snapshot") or "",
+		"qty": float(_to_decimal(row.get("qty"))),
+		"unit_price": float(_to_decimal(row.get("unit_price"))),
+		"line_discount": float(_to_decimal(row.get("line_discount"))),
+		"line_total": float(_to_decimal(row.get("line_total"))),
+		"item_note": row.get("item_note") or "",
+		"package_selections_json": raw_json,
+		"package_selections": selections if isinstance(selections, list) else [],
+	}
+
+
+def _build_stock_warnings(tracked_deductions: dict[str, Decimal], products_map: dict[str, dict]) -> list[dict]:
+	warnings: list[dict] = []
+	for product_name, required_qty in sorted(tracked_deductions.items()):
+		prod = products_map[product_name]
+		available = _to_decimal(prod.current_stock)
+		if available < required_qty:
+			warnings.append(
+				{
+					"product": product_name,
+					"product_name": prod.product_name,
+					"required_qty": float(required_qty),
+					"available_qty": float(available),
+				}
+			)
+	return warnings
+
+
+def _require_active_outlet_product(products_map: dict[str, dict], product_id: str, outlet: str) -> dict:
+	prod = products_map.get(product_id)
+	if not prod:
+		frappe.throw(f"Produk '{product_id}' tidak ditemukan.", frappe.DoesNotExistError)
+	if prod.outlet != outlet:
+		frappe.throw(f"Produk '{product_id}' bukan milik outlet {outlet}.", frappe.PermissionError)
+	if not cint(prod.is_active):
+		frappe.throw(f"Produk '{prod.product_name}' tidak aktif.", frappe.ValidationError)
+	return prod
+
+
+def _load_outlet(outlet: str, *, require_active: bool):
+	row = frappe.db.get_value("POS 2 Outlet", outlet, list(OUTLET_OPERATIONAL_FIELDS), as_dict=True)
+	if not row:
+		frappe.throw(f"Outlet '{outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+	if require_active and not cint(row.is_active):
+		frappe.throw(f"Outlet '{outlet}' tidak aktif.", frappe.ValidationError)
+	return row
+
+
+def _find_order_by_request_id(outlet: str, req_id: str) -> str | None:
+	return frappe.db.get_value(
+		"POS 2 Order",
+		{"outlet": outlet, "client_request_id": req_id},
+		"name",
+	)
+
+
+def _validate_client_request_id(value) -> str:
+	req_id = require_str(value, "ID permintaan transaksi")
+	if len(req_id) > MAX_CLIENT_REQUEST_ID_LEN:
+		frappe.throw(
+			f"ID permintaan transaksi maksimal {MAX_CLIENT_REQUEST_ID_LEN} karakter.",
+			frappe.ValidationError,
+		)
+	return req_id
+
+
+def _is_date_valid(valid_from, valid_upto, today_date) -> bool:
+	if valid_from and getdate(valid_from) > today_date:
+		return False
+	if valid_upto and getdate(valid_upto) < today_date:
+		return False
+	return True
+
+
+def _parse_optional_non_negative_decimal(value, label: str) -> Decimal:
+	if value is None or (isinstance(value, str) and not value.strip()):
+		return _ZERO
+	parsed = parse_float(value, label)
+	if parsed < 0:
+		frappe.throw(f"{label} tidak boleh bernilai negatif.", frappe.ValidationError)
+	return Decimal(str(parsed))
+
+
+def _to_decimal(value) -> Decimal:
+	if isinstance(value, Decimal):
+		return value
+	return Decimal(str(0 if value is None else value))
+
+
+def _round_idr(value: Decimal) -> Decimal:
+	return value.quantize(_ONE, rounding=ROUND_HALF_UP)
+
+
+def _format_pct(value: Decimal) -> str:
+	return format(value.normalize(), "f")
