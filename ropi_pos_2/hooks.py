@@ -14,6 +14,31 @@ website_route_rules = [
 	{"from_route": "/ropi-pos-2/<path:app_path>", "to_route": "ropi-pos-2"},
 ]
 
-permission_query_conditions = {}
-has_permission = {}
-before_request = []
+_POS2_SCOPED_DOCTYPES = (
+	"POS 2 Outlet",
+	"POS 2 User Access",
+	"POS 2 APK Release",
+	"POS 2 Unit",
+	"POS 2 Category",
+	"POS 2 Product",
+	"POS 2 Package",
+	"POS 2 Payment Method",
+	"POS 2 Customer",
+	"POS 2 Supplier",
+	"POS 2 Expense Category",
+	"POS 2 Promo",
+	"POS 2 Coupon",
+	"POS 2 Shift",
+	"POS 2 Order",
+	"POS 2 Queue Counter",
+)
+
+permission_query_conditions = {
+	doctype: "ropi_pos_2.security.get_permission_query_conditions"
+	for doctype in _POS2_SCOPED_DOCTYPES
+}
+has_permission = {
+	doctype: "ropi_pos_2.security.has_permission"
+	for doctype in _POS2_SCOPED_DOCTYPES
+}
+before_request = ["ropi_pos_2.desk_guard.block_desk_for_pos2_users"]

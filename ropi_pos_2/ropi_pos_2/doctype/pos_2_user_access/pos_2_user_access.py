@@ -2,10 +2,12 @@ import frappe
 from frappe.model.document import Document
 
 from ropi_pos_2.install import ALL_ROLES, ROLE_ADMIN
+from ropi_pos_2.security import validate_user_access_actor
 
 
 class POS2UserAccess(Document):
 	def validate(self):
+		validate_user_access_actor(self)
 		if self.role_level not in ALL_ROLES:
 			frappe.throw(
 				f"Role level tidak valid: {self.role_level}.",
