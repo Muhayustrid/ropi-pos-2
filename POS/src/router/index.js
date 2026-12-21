@@ -19,6 +19,8 @@ const CatalogPackagesPage = () => import("@/pages/CatalogPackagesPage.vue")
 const CatalogPaymentsPage = () => import("@/pages/CatalogPaymentsPage.vue")
 const PromotionsPage = () => import("@/pages/PromotionsPage.vue")
 const CustomersPage = () => import("@/pages/CustomersPage.vue")
+const InventoryStockPage = () => import("@/pages/InventoryStockPage.vue")
+const InventoryEntriesPage = () => import("@/pages/InventoryEntriesPage.vue")
 const PurchasingSuppliersPage = () => import("@/pages/PurchasingSuppliersPage.vue")
 const FinanceExpensesPage = () => import("@/pages/FinanceExpensesPage.vue")
 const OutletsPage = () => import("@/pages/OutletsPage.vue")
@@ -54,7 +56,7 @@ export const appRoutes = [
 	{
 		path: "/inventory/stock",
 		name: "InventoryStock",
-		component: PlaceholderPage,
+		component: InventoryStockPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Stok & Ledger",
@@ -64,7 +66,7 @@ export const appRoutes = [
 	{
 		path: "/inventory/entries",
 		name: "InventoryEntries",
-		component: PlaceholderPage,
+		component: InventoryEntriesPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Stok Masuk/Keluar/Opname",

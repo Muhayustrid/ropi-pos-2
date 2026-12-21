@@ -1,0 +1,851 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { flushPromises, mount } from "@vue/test-utils"
+import { createPinia, setActivePinia } from "pinia"
+import InventoryStockPage from "@/pages/InventoryStockPage.vue"
+import InventoryEntriesPage from "@/pages/InventoryEntriesPage.vue"
+import { useAuthStore } from "@/stores/auth"
+
+function jsonResponse(body, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	})
+}
+
+function parseMethodFromUrl(url) {
+	return String(url).split("/api/method/")[1] || ""
+}
+
+function parseJsonBody(options) {
+	return JSON.parse(options?.body || "{}")
+}
+
+function deferred() {
+	let resolve
+	let reject
+	const promise = new Promise((res, rej) => {
+		resolve = res
+		reject = rej
+	})
+	return { promise, resolve, reject }
+}
+
+function seedOutlet(outletName = "OUT-1", displayName = "Outlet Satu", extra = {}) {
+	const auth = useAuthStore()
+	auth.applyContext({
+		user: {
+			name: "manager@example.com",
+			full_name: "Manajer Uji",
+			role_level: "POS 2 Manager",
+		},
+		outlets: [
+			{ name: "OUT-1", outlet_name: "Outlet Satu", allow_negative_stock: 0 },
+			{ name: "OUT-2", outlet_name: "Outlet Dua", allow_negative_stock: 1 },
+		],
+		active_outlet: {
+			name: outletName,
+			outlet_name: displayName,
+			allow_negative_stock: 0,
+			...extra,
+		},
+		csrf_token: "csrf-phase4-t4",
+	})
+	return auth
+}
+
+const SAMPLE_CATEGORIES = [
+	{ name: "CAT-1", category_name: "Roti Manis", is_active: 1 },
+	{ name: "CAT-2", category_name: "Minuman", is_active: 1 },
+]
+
+const SAMPLE_PRODUCTS = [
+	{
+		name: "PROD-1",
+		product_name: "Roti Coklat",
+		sku: "RC-01",
+		category: "CAT-1",
+		unit_name: "Pcs",
+		price: 12000,
+		hpp: 5000,
+		track_stock: 1,
+		current_stock: 10,
+		is_active: 1,
+	},
+	{
+		name: "PROD-2",
+		product_name: "Roti Keju",
+		sku: "RK-01",
+		category: "CAT-1",
+		unit_name: "Pcs",
+		price: 14000,
+		hpp: 6000,
+		track_stock: 1,
+		current_stock: 0,
+		is_active: 1,
+	},
+	{
+		name: "PROD-3",
+		product_name: "Jasa Bungkus",
+		sku: "JB-01",
+		category: "CAT-2",
+		unit_name: "Pcs",
+		price: 2000,
+		hpp: 0,
+		track_stock: 0,
+		current_stock: 0,
+		is_active: 1,
+	},
+]
+
+const SAMPLE_BALANCE = {
+	items: [
+		{
+			name: "PROD-1",
+			product_name: "Roti Coklat",
+			sku: "RC-01",
+			barcode: "",
+			category: "CAT-1",
+			category_name: "Roti Manis",
+			unit: "UNIT-1",
+			unit_name: "Pcs",
+			price: 12000,
+			hpp: 5000,
+			track_stock: 1,
+			current_stock: 10,
+			stock_value: 50000,
+			is_out_of_stock: false,
+			is_low_stock: false,
+			is_active: 1,
+		},
+		{
+			name: "PROD-2",
+			product_name: "Roti Keju",
+			sku: "RK-01",
+			barcode: "",
+			category: "CAT-1",
+			category_name: "Roti Manis",
+			unit: "UNIT-1",
+			unit_name: "Pcs",
+			price: 14000,
+			hpp: 6000,
+			track_stock: 1,
+			current_stock: 3,
+			stock_value: 18000,
+			is_out_of_stock: false,
+			is_low_stock: true,
+			is_active: 1,
+		},
+		{
+			name: "PROD-4",
+			product_name: "Croissant",
+			sku: "CR-01",
+			barcode: "",
+			category: "CAT-1",
+			category_name: "Roti Manis",
+			unit: "UNIT-1",
+			unit_name: "Pcs",
+			price: 18000,
+			hpp: 8000,
+			track_stock: 1,
+			current_stock: 0,
+			stock_value: 0,
+			is_out_of_stock: true,
+			is_low_stock: false,
+			is_active: 1,
+		},
+	],
+	summary: {
+		tracked_count: 3,
+		out_of_stock_count: 1,
+		low_stock_count: 1,
+		total_stock_value: 68000,
+	},
+}
+
+describe("InventoryStockPage", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		seedOutlet()
+		vi.stubGlobal("fetch", vi.fn())
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.useRealTimers()
+		vi.unstubAllGlobals()
+	})
+
+	test("loads stock balance, summary cards, and applies filters", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.inventory.get_stock_balance") {
+				return jsonResponse({ message: SAMPLE_BALANCE })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return jsonResponse({ message: SAMPLE_CATEGORIES })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryStockPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("Rp 68.000")
+		expect(wrapper.find("[data-stat-tracked]").text()).toContain("3")
+		expect(wrapper.find("[data-stat-out]").text()).toContain("1")
+		expect(wrapper.find("[data-stat-low]").text()).toContain("1")
+		expect(wrapper.text()).toContain("Roti Coklat")
+		expect(wrapper.text()).toContain("Aman")
+		expect(wrapper.text()).toContain("Rendah")
+		expect(wrapper.text()).toContain("Habis")
+
+		const firstBalanceCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.inventory.get_stock_balance",
+		)
+		expect(firstBalanceCall.body).toMatchObject({
+			outlet: "OUT-1",
+			tracked_only: 1,
+			low_stock_threshold: 5,
+		})
+
+		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
+		await wrapper.find("[data-balance-category]").setValue("CAT-1")
+		await wrapper.find("[data-balance-tracked-only]").setValue(false)
+		await wrapper.find("[data-balance-threshold]").setValue("10")
+		await wrapper.find("[data-pn-filter-apply]").trigger("click")
+		await flushPromises()
+
+		const filteredCall = calls
+			.filter((c) => c.method === "ropi_pos_2.api.inventory.get_stock_balance")
+			.at(-1)
+		expect(filteredCall.body).toMatchObject({
+			outlet: "OUT-1",
+			category: "CAT-1",
+			tracked_only: 0,
+			low_stock_threshold: 10,
+		})
+	})
+
+	test("Lihat Ledger switches to ledger tab pre-filtered to product and loads ledger", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.inventory.get_stock_balance") {
+				return jsonResponse({ message: SAMPLE_BALANCE })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return jsonResponse({ message: SAMPLE_CATEGORIES })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.inventory.get_stock_ledger") {
+				return jsonResponse({
+					message: [
+						{
+							name: "LED-1",
+							outlet: "OUT-1",
+							product: "PROD-1",
+							product_name: "Roti Coklat",
+							posting_datetime: "2026-12-21 10:00:00",
+							voucher_type: "POS 2 Stock Entry",
+							voucher_no: "SE-OUT1-20261221-001",
+							qty_change: 10,
+							balance_after: 10,
+							unit_cost: 5000,
+							hpp_after: 5000,
+							notes: "Stok awal",
+							created_by: "manager@example.com",
+							created_by_name: "Manajer Uji",
+						},
+						{
+							name: "LED-2",
+							outlet: "OUT-1",
+							product: "PROD-1",
+							product_name: "Roti Coklat",
+							posting_datetime: "2026-12-21 11:00:00",
+							voucher_type: "POS 2 Order",
+							voucher_no: "ORD-001",
+							qty_change: -2,
+							balance_after: 8,
+							unit_cost: 5000,
+							hpp_after: 5000,
+							notes: "",
+							created_by: "kasir@example.com",
+							created_by_name: "Kasir Uji",
+						},
+					],
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryStockPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-view-ledger="PROD-1"]').trigger("click")
+		await flushPromises()
+
+		expect(wrapper.find('[data-tab="ledger"]').attributes("aria-selected")).toBe("true")
+		const ledgerCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.inventory.get_stock_ledger",
+		)
+		expect(ledgerCall.body).toMatchObject({
+			outlet: "OUT-1",
+			product: "PROD-1",
+		})
+		expect(wrapper.text()).toContain("SE-OUT1-20261221-001")
+		expect(wrapper.text()).toContain("+10")
+		expect(wrapper.text()).toContain("-2")
+		expect(wrapper.text()).toContain("Stok awal")
+	})
+
+	test("Riwayat HPP opens dialog and loads get_hpp_history", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.inventory.get_stock_balance") {
+				return jsonResponse({ message: SAMPLE_BALANCE })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return jsonResponse({ message: SAMPLE_CATEGORIES })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.inventory.get_hpp_history") {
+				return jsonResponse({
+					message: [
+						{
+							name: "HPP-1",
+							outlet: "OUT-1",
+							product: "PROD-1",
+							product_name: "Roti Coklat",
+							old_hpp: 5000,
+							new_hpp: 6500,
+							source: "Stock In",
+							reference_doctype: "POS 2 Stock Entry",
+							reference_name: "SE-001",
+							changed_at: "2026-12-21 12:00:00",
+							changed_by: "manager@example.com",
+							changed_by_name: "Manajer Uji",
+							notes: "Kenaikan bahan baku",
+						},
+					],
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryStockPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-view-hpp="PROD-1"]').trigger("click")
+		await flushPromises()
+
+		const hppCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.inventory.get_hpp_history",
+		)
+		expect(hppCall.body).toEqual({ outlet: "OUT-1", product: "PROD-1" })
+		expect(wrapper.find("[data-hpp-dialog]").exists()).toBe(true)
+		expect(wrapper.text()).toContain("Rp 5.000")
+		expect(wrapper.text()).toContain("Rp 6.500")
+		expect(wrapper.text()).toContain("+Rp 1.500")
+		expect(wrapper.text()).toContain("SE-001")
+		expect(wrapper.text()).toContain("Kenaikan bahan baku")
+	})
+
+	test("outlet switch clears previous rows and dialogs synchronously and drops stale responses", async () => {
+		const auth = useAuthStore()
+		const staleHpp = deferred()
+		const out2Balance = deferred()
+		let balanceCallCount = 0
+
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+
+			if (method === "ropi_pos_2.api.inventory.get_stock_balance") {
+				balanceCallCount += 1
+				if (body.outlet === "OUT-1") {
+					return Promise.resolve(jsonResponse({ message: SAMPLE_BALANCE }))
+				}
+				return out2Balance.promise
+			}
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return Promise.resolve(jsonResponse({ message: SAMPLE_CATEGORIES }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(
+					jsonResponse({
+						message:
+							body.outlet === "OUT-1"
+								? SAMPLE_PRODUCTS
+								: [
+										{
+											name: "PROD-OUT2",
+											product_name: "Donat Outlet Dua",
+											sku: "DO-02",
+											track_stock: 1,
+											current_stock: 20,
+											hpp: 4000,
+											is_active: 1,
+										},
+									],
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.inventory.get_hpp_history") {
+				return staleHpp.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryStockPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		expect(wrapper.text()).toContain("Roti Coklat")
+
+		await wrapper.find('[data-view-hpp="PROD-1"]').trigger("click")
+		expect(wrapper.find("[data-hpp-dialog]").exists()).toBe(true)
+
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
+		await wrapper.vm.$nextTick()
+
+		// Cleared synchronously before OUT-2 resolves.
+		expect(wrapper.find("[data-hpp-dialog]").exists()).toBe(false)
+		expect(wrapper.text()).not.toContain("Roti Coklat")
+		expect(balanceCallCount).toBe(2)
+
+		staleHpp.resolve(
+			jsonResponse({
+				message: [
+					{
+						name: "HPP-STALE",
+						product: "PROD-1",
+						old_hpp: 1000,
+						new_hpp: 9999,
+						source: "Manual",
+						changed_at: "2026-12-21 12:00:00",
+					},
+				],
+			}),
+		)
+		await flushPromises()
+		expect(wrapper.find("[data-hpp-dialog]").exists()).toBe(false)
+
+		out2Balance.resolve(
+			jsonResponse({
+				message: {
+					items: [
+						{
+							name: "PROD-OUT2",
+							product_name: "Donat Outlet Dua",
+							sku: "DO-02",
+							category: null,
+							category_name: null,
+							unit: null,
+							unit_name: null,
+							price: 10000,
+							hpp: 4000,
+							track_stock: 1,
+							current_stock: 20,
+							stock_value: 80000,
+							is_out_of_stock: false,
+							is_low_stock: false,
+							is_active: 1,
+						},
+					],
+					summary: {
+						tracked_count: 1,
+						out_of_stock_count: 0,
+						low_stock_count: 0,
+						total_stock_value: 80000,
+					},
+				},
+			}),
+		)
+		await flushPromises()
+		expect(wrapper.text()).toContain("Donat Outlet Dua")
+		expect(wrapper.text()).not.toContain("Roti Coklat")
+	})
+
+	test("search debounce timer is cleared on unmount", async () => {
+		vi.useFakeTimers()
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.inventory.get_stock_balance") {
+				return jsonResponse({ message: SAMPLE_BALANCE })
+			}
+			return jsonResponse({ message: [] })
+		})
+
+		const wrapper = mount(InventoryStockPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		const initialBalanceCalls = fetch.mock.calls.filter(
+			([url]) => parseMethodFromUrl(url) === "ropi_pos_2.api.inventory.get_stock_balance",
+		).length
+
+		await wrapper.find(".filter-search-input").setValue("coklat")
+		wrapper.unmount()
+		vi.advanceTimersByTime(500)
+		await flushPromises()
+
+		const afterCalls = fetch.mock.calls.filter(
+			([url]) => parseMethodFromUrl(url) === "ropi_pos_2.api.inventory.get_stock_balance",
+		).length
+		expect(afterCalls).toBe(initialBalanceCalls)
+	})
+})
+
+describe("InventoryEntriesPage", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		seedOutlet("OUT-1", "Outlet Satu", { allow_negative_stock: 0 })
+		vi.stubGlobal("fetch", vi.fn())
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.unstubAllGlobals()
+	})
+
+	const SAMPLE_ENTRIES = [
+		{
+			name: "SE-1",
+			entry_no: "SE-OUT1-20261221-001",
+			outlet: "OUT-1",
+			entry_type: "Stock In",
+			posting_datetime: "2026-12-21 09:00:00",
+			reason: "Stok awal",
+			notes: "Batch pagi",
+			status: "Posted",
+			total_amount: 50000,
+			created_by: "manager@example.com",
+			created_by_name: "Manajer Uji",
+			item_count: 1,
+		},
+	]
+
+	test("loads entries and opens detail dialog via get_stock_entry", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.inventory.list_stock_entries") {
+				return jsonResponse({ message: SAMPLE_ENTRIES })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.inventory.get_stock_entry") {
+				return jsonResponse({
+					message: {
+						...SAMPLE_ENTRIES[0],
+						items: [
+							{
+								name: "SEI-1",
+								product: "PROD-1",
+								product_name: "Roti Coklat",
+								unit_name: "Pcs",
+								qty: 10,
+								system_qty: 0,
+								actual_qty: 0,
+								unit_cost: 5000,
+								total_cost: 50000,
+							},
+						],
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryEntriesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("SE-OUT1-20261221-001")
+		expect(wrapper.text()).toContain("Rp 50.000")
+
+		const productsCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.catalog.list_products",
+		)
+		expect(productsCall.body).toMatchObject({
+			outlet: "OUT-1",
+			include_inactive: 0,
+		})
+
+		await wrapper.find('[data-entry-detail="SE-1"]').trigger("click")
+		await flushPromises()
+
+		const detailCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.inventory.get_stock_entry",
+		)
+		expect(detailCall.body).toEqual({ outlet: "OUT-1", name: "SE-1" })
+		expect(wrapper.find("[data-entry-detail-dialog]").exists()).toBe(true)
+		expect(wrapper.text()).toContain("Batch pagi")
+		expect(wrapper.text()).toContain("Roti Coklat")
+	})
+
+	test("Stock In previews weighted-average HPP and submits clean numeric payload", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.inventory.list_stock_entries") {
+				return jsonResponse({ message: SAMPLE_ENTRIES })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.inventory.create_stock_entry") {
+				return jsonResponse({ message: { name: "SE-2", entry_no: "SE-002" } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryEntriesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-entry]").trigger("click")
+		const productSelect = wrapper.find('[data-row-product="0"]')
+		// Only tracked products appear in dropdown.
+		expect(productSelect.text()).toContain("Roti Coklat")
+		expect(productSelect.text()).not.toContain("Jasa Bungkus")
+
+		await productSelect.setValue("PROD-1")
+		// Product HPP (5000) is prefilled.
+		await wrapper.find('[data-row-qty="0"]').setValue("10")
+		await wrapper.find('[data-row-unit-cost="0"]').setValue("8000")
+		// oldStock=10, oldHpp=5000, qty=10, unitCost=8000 => weighted avg HPP = 6500, total = 80000
+		expect(wrapper.find('[data-row-hpp-preview="0"]').text()).toContain("Rp 6.500")
+		expect(wrapper.find('[data-row-line-total="0"]').text()).toContain("Rp 80.000")
+
+		await wrapper.find("[data-entry-reason]").setValue("Restok manual")
+		await wrapper.find("[data-entry-notes]").setValue("Supplier lokal")
+		await wrapper.find("[data-entry-form]").trigger("submit")
+		await flushPromises()
+
+		const createCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.inventory.create_stock_entry",
+		)
+		expect(createCall.body).toEqual({
+			outlet: "OUT-1",
+			data: {
+				entry_type: "Stock In",
+				reason: "Restok manual",
+				notes: "Supplier lokal",
+				items: [{ product: "PROD-1", qty: 10, unit_cost: 8000 }],
+			},
+		})
+	})
+
+	test("Stock Out warns inline when qty exceeds stock and negative stock is disallowed", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.inventory.list_stock_entries") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.inventory.create_stock_entry") {
+				return jsonResponse({ message: { name: "SE-3", entry_no: "SE-003" } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryEntriesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-entry]").trigger("click")
+		await wrapper.find("[data-entry-type]").setValue("Stock Out")
+		await wrapper.find('[data-row-product="0"]').setValue("PROD-1")
+		await wrapper.find('[data-row-qty="0"]').setValue("15")
+
+		expect(wrapper.find('[data-row-negative-warning="0"]').exists()).toBe(true)
+
+		await wrapper.find("[data-entry-form]").trigger("submit")
+		await flushPromises()
+
+		const createCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.inventory.create_stock_entry",
+		)
+		expect(createCall.body).toEqual({
+			outlet: "OUT-1",
+			data: {
+				entry_type: "Stock Out",
+				reason: "",
+				notes: "",
+				items: [{ product: "PROD-1", qty: 15 }],
+			},
+		})
+	})
+
+	test("Adjustment displays signed delta, blocks duplicate products, and submits actual_qty", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.inventory.list_stock_entries") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.inventory.create_stock_entry") {
+				return jsonResponse({ message: { name: "SE-4", entry_no: "SE-004" } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryEntriesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-entry]").trigger("click")
+		await wrapper.find("[data-entry-type]").setValue("Adjustment")
+		await wrapper.find('[data-row-product="0"]').setValue("PROD-1")
+		await wrapper.find('[data-row-actual-qty="0"]').setValue("7")
+		expect(wrapper.find('[data-row-delta="0"]').text()).toContain("-3")
+
+		await wrapper.find("[data-add-row]").trigger("click")
+		await wrapper.find('[data-row-product="1"]').setValue("PROD-1")
+		expect(wrapper.find("[data-duplicate-error]").exists()).toBe(true)
+		expect(wrapper.find("[data-submit-entry]").attributes("disabled")).toBeDefined()
+
+		await wrapper.find("[data-entry-form]").trigger("submit")
+		await flushPromises()
+		expect(
+			calls.some((c) => c.method === "ropi_pos_2.api.inventory.create_stock_entry"),
+		).toBe(false)
+
+		await wrapper.find('[data-row-product="1"]').setValue("PROD-2")
+		await wrapper.find('[data-row-actual-qty="1"]').setValue("4")
+		expect(wrapper.find('[data-row-delta="1"]').text()).toContain("+4")
+		expect(wrapper.find("[data-duplicate-error]").exists()).toBe(false)
+
+		await wrapper.find("[data-entry-form]").trigger("submit")
+		await flushPromises()
+
+		const createCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.inventory.create_stock_entry",
+		)
+		expect(createCall.body).toEqual({
+			outlet: "OUT-1",
+			data: {
+				entry_type: "Adjustment",
+				reason: "",
+				notes: "",
+				items: [
+					{ product: "PROD-1", actual_qty: 7 },
+					{ product: "PROD-2", actual_qty: 4 },
+				],
+			},
+		})
+	})
+
+	test("prevents double-submit and resets dialogs synchronously on outlet switch", async () => {
+		const auth = useAuthStore()
+		const submitDef = deferred()
+		let createCalls = 0
+
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+
+			if (method === "ropi_pos_2.api.inventory.list_stock_entries") {
+				return Promise.resolve(
+					jsonResponse({ message: body.outlet === "OUT-1" ? SAMPLE_ENTRIES : [] }),
+				)
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(
+					jsonResponse({
+						message:
+							body.outlet === "OUT-1"
+								? SAMPLE_PRODUCTS
+								: [
+										{
+											name: "PROD-OUT2",
+											product_name: "Donat Outlet Dua",
+											sku: "DO-02",
+											track_stock: 1,
+											current_stock: 20,
+											hpp: 4000,
+											is_active: 1,
+										},
+									],
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.inventory.create_stock_entry") {
+				createCalls += 1
+				return submitDef.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(InventoryEntriesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-entry]").trigger("click")
+		await wrapper.find('[data-row-product="0"]').setValue("PROD-1")
+		await wrapper.find('[data-row-qty="0"]').setValue("5")
+		await wrapper.find('[data-row-unit-cost="0"]').setValue("5000")
+
+		await wrapper.find("[data-entry-form]").trigger("submit")
+		await wrapper.find("[data-entry-form]").trigger("submit")
+		expect(createCalls).toBe(1)
+
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
+		await wrapper.vm.$nextTick()
+		expect(wrapper.find("[data-entry-form]").exists()).toBe(false)
+		expect(wrapper.text()).not.toContain("SE-OUT1-20261221-001")
+
+		submitDef.resolve(jsonResponse({ message: { name: "SE-STALE" } }))
+		await flushPromises()
+		expect(wrapper.text()).not.toContain("SE-STALE")
+	})
+})
