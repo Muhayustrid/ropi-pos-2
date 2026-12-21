@@ -1,8 +1,8 @@
 import inspect
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import quote
 
 import frappe
 import requests
@@ -354,6 +354,38 @@ class TestPurchasingApi(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			purchasing.cancel_purchase_order(self.outlet_a.name, ordered["name"])
 
+		# expected_date earlier than order_date is rejected.
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.save_purchase_order(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_a.name,
+					"order_date": today(),
+					"expected_date": add_days(today(), -1),
+					"items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 1000}],
+				},
+			)
+
+		# Switching a Draft PO from HQ supplier to non-HQ supplier clears hq_last_synced_at.
+		hq_draft = purchasing.save_purchase_order(
+			self.outlet_a.name,
+			{
+				"supplier": self.sup_hq_a.name,
+				"items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 1000}],
+			},
+		)
+		frappe.db.set_value("POS 2 Purchase Order", hq_draft["name"], "hq_last_synced_at", "2026-12-21 10:00:00")
+		switched = purchasing.save_purchase_order(
+			self.outlet_a.name,
+			{
+				"name": hq_draft["name"],
+				"supplier": self.sup_a.name,
+				"items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 1000}],
+			},
+		)
+		self.assertIsNone(switched["hq_last_synced_at"])
+		self.assertEqual(switched["hq_sync_status"], "None")
+
 	def test_purchase_receipt_from_po_partial_full_over_receipt_hpp_and_ledger(self):
 		frappe.set_user(self.manager_a.name)
 		date_token = today().replace("-", "")
@@ -660,6 +692,37 @@ class TestPurchasingApi(IntegrationTestCase):
 			len(purchasing.list_purchase_payments(self.outlet_a.name, purchase_order=po["name"])),
 			2,
 		)
+		self.assertEqual(
+			len(
+				purchasing.list_purchase_payments(
+					self.outlet_a.name,
+					supplier=self.sup_a.name,
+					purchase_receipt=rcpt["name"],
+					date_from=today(),
+					date_to=today(),
+					limit=1,
+				)
+			),
+			1,
+		)
+		self.assertEqual(
+			len(
+				purchasing.list_purchase_receipts(
+					self.outlet_a.name,
+					supplier=self.sup_a.name,
+					purchase_order=po["name"],
+					payment_status="Lunas",
+					date_from=today(),
+					date_to=today(),
+					limit=5,
+				)
+			),
+			1,
+		)
+		po_detail = purchasing.get_purchase_order(self.outlet_a.name, po["name"])
+		self.assertEqual(po_detail["receipts"][0]["paid_amount"], 60000.0)
+		self.assertEqual(po_detail["receipts"][0]["outstanding_amount"], 0.0)
+		self.assertEqual(po_detail["payments"][0]["amount"], 35000.0)
 
 	def test_list_payables_no_double_counting(self):
 		frappe.set_user(self.manager_a.name)
@@ -875,6 +938,93 @@ class TestPurchasingApi(IntegrationTestCase):
 		self.assertNotIn(api_secret, timeout_res["error"])
 		self.assertLessEqual(len(hq_bridge.scrub_hq_error("x" * 900)), 500)
 
+		# URL-encoded secret and Authorization header are scrubbed cleanly.
+		special_secret = "sec+ret/with=chars"
+		scrubbed = hq_bridge.scrub_hq_error(
+			f"Authorization: Basic abcdef12345 bad={quote(special_secret, safe='')} raw={special_secret}",
+			secrets=(special_secret,),
+		)
+		self.assertNotIn("abcdef12345", scrubbed)
+		self.assertNotIn(special_secret, scrubbed)
+		self.assertNotIn(quote(special_secret, safe=""), scrubbed)
+
+		# 5. Create succeeds but submit fails -> preserves hq_sales_order & Draft status; retry submits Draft.
+		po_retry = self._create_ordered_po(
+			supplier=self.sup_hq_a,
+			items=[{"product": self.prod_a1.name, "qty": 2, "unit_cost": 12000}],
+		)
+		with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+			mock_req.side_effect = [
+				_mock_response(200, {"data": []}),
+				_mock_response(
+					200,
+					{"data": {"name": "SAL-ORD-DRAFT-1", "docstatus": 0, "status": "Draft", "per_delivered": 0, "per_billed": 0}},
+				),
+				_mock_response(500, text="submit exploded"),
+			]
+			sub_fail = purchasing.sync_po_to_hq(self.outlet_a.name, po_retry["name"])
+		self.assertFalse(sub_fail["synced"])
+		self.assertEqual(sub_fail["po"]["hq_sync_status"], "Failed")
+		self.assertEqual(sub_fail["po"]["hq_sales_order"], "SAL-ORD-DRAFT-1")
+		self.assertEqual(sub_fail["po"]["hq_so_status"], "Draft")
+		self.assertIsNone(sub_fail["po"]["hq_last_synced_at"])
+
+		with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+			mock_req.side_effect = [
+				_mock_response(
+					200,
+					{"data": [{"name": "SAL-ORD-DRAFT-1", "docstatus": 0, "status": "Draft", "per_delivered": 0, "per_billed": 0}]},
+				),
+				_mock_response(
+					200,
+					{"data": {"name": "SAL-ORD-DRAFT-1", "docstatus": 1, "status": "To Deliver and Bill", "per_delivered": 0, "per_billed": 0}},
+				),
+			]
+			sub_retry = purchasing.sync_po_to_hq(self.outlet_a.name, po_retry["name"])
+		self.assertTrue(sub_retry["synced"])
+		self.assertTrue(sub_retry["already_existed"])
+		self.assertEqual(mock_req.call_args_list[1].args[0], "PUT")
+		self.assertEqual(mock_req.call_args_list[1].kwargs["json"], {"docstatus": 1})
+		self.assertEqual(sub_retry["po"]["hq_sales_order"], "SAL-ORD-DRAFT-1")
+		self.assertEqual(sub_retry["po"]["hq_so_status"], "To Deliver and Bill")
+
+		# 6. Non-dict 2xx JSON responses fail cleanly as Failed sync.
+		for bad_json in ([], "ok"):
+			with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+				mock_req.return_value = _mock_response(200, bad_json)
+				bad_res = purchasing.sync_po_to_hq(self.outlet_a.name, po_fail["name"])
+			self.assertFalse(bad_res["synced"])
+			self.assertEqual(bad_res["po"]["hq_sync_status"], "Failed")
+
+		# 7. Blank po_no is rejected before contacting HQ.
+		frappe.db.set_value("POS 2 Purchase Order", po_fail["name"], "po_no", "")
+		with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+			with self.assertRaises(frappe.ValidationError):
+				purchasing.sync_po_to_hq(self.outlet_a.name, po_fail["name"])
+			mock_req.assert_not_called()
+
+		# 8. Sync/pull update only HQ columns: paid_amount and last successful hq_last_synced_at stay intact on failure.
+		purchasing.create_purchase_payment(
+			self.outlet_a.name,
+			{"purchase_order": po["name"], "amount": 15000, "payment_method_name": "Tunai"},
+		)
+		last_synced = purchasing.get_purchase_order(self.outlet_a.name, po["name"])["hq_last_synced_at"]
+		self.assertIsNotNone(last_synced)
+		with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+			mock_req.return_value = _mock_response(503, text="hq down")
+			pull_fail = purchasing.pull_hq_po_status(self.outlet_a.name, po["name"])
+		self.assertFalse(pull_fail["synced"])
+		self.assertEqual(pull_fail["po"]["paid_amount"], 15000.0)
+		self.assertEqual(pull_fail["po"]["hq_last_synced_at"], last_synced)
+
+		with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+			mock_req.return_value = _mock_response(503, text="hq down")
+			sync_fail_again = purchasing.sync_po_to_hq(self.outlet_a.name, po["name"])
+		self.assertFalse(sync_fail_again["synced"])
+		self.assertEqual(sync_fail_again["po"]["paid_amount"], 15000.0)
+		self.assertEqual(sync_fail_again["po"]["hq_sales_order"], "SAL-ORD-2026-0001")
+		self.assertEqual(sync_fail_again["po"]["hq_last_synced_at"], last_synced)
+
 	def test_hq_bridge_remote_url_ssrf_and_redirect_guards(self):
 		frappe.set_user("Administrator")
 		outlet_doc = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
@@ -899,10 +1049,31 @@ class TestPurchasingApi(IntegrationTestCase):
 				"https://hq.example.com#frag",
 				"ftp://hq.example.com",
 				"https://",
+				"https://169.254.169.254",
+				"https://[fe80::1]",
+				"https://0.0.0.0",
+				"https://[::]",
+				"https://224.0.0.1",
 			):
 				frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "hq_base_url", bad_url)
 				with self.assertRaises(frappe.ValidationError, msg=f"bad_url={bad_url}"):
 					purchasing.sync_po_to_hq(self.outlet_a.name, po["name"])
+
+			# RFC1918 HTTPS host is permitted (LAN/VPN ERPNext HQ).
+			frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "hq_base_url", "https://10.0.0.5")
+			with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+				mock_req.side_effect = [
+					_mock_response(200, {"data": []}),
+					_mock_response(200, {"data": {"name": "SO-LAN-1", "docstatus": 1, "status": "To Deliver", "per_delivered": 0, "per_billed": 0}}),
+				]
+				lan_res = purchasing.sync_po_to_hq(self.outlet_a.name, po["name"])
+			self.assertTrue(lan_res["synced"])
+
+			# Path-traversal / invalid hq_sales_order values are rejected cleanly.
+			for bad_so in ("..", ".", "SO/1", "SO\\1", "SO\x001"):
+				frappe.db.set_value("POS 2 Purchase Order", po["name"], "hq_sales_order", bad_so)
+				with self.assertRaises(frappe.ValidationError, msg=f"bad_so={bad_so!r}"):
+					purchasing.pull_hq_po_status(self.outlet_a.name, po["name"])
 
 			# Localhost HTTP is permitted even outside developer_mode.
 			frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "hq_base_url", "http://127.0.0.1:8000")
@@ -962,7 +1133,7 @@ class TestPurchasingApi(IntegrationTestCase):
 
 		def fake_get_value(doctype, *args, **kwargs):
 			if doctype == "Sales Order":
-				return SimpleNamespace(status="Completed", per_delivered=100, per_billed=100)
+				return frappe._dict(status="Completed", per_delivered=100, per_billed=100)
 			return real_get_value(doctype, *args, **kwargs)
 
 		with (
@@ -982,3 +1153,115 @@ class TestPurchasingApi(IntegrationTestCase):
 			self.assertTrue(pull_res["synced"])
 			self.assertEqual(pull_res["po"]["hq_delivery_status"], "Terkirim Penuh")
 			self.assertEqual(pull_res["po"]["hq_invoice_status"], "Sudah Ditagih")
+
+		# Same-Site submit failure rolls back savepoint so no orphaned Draft SO remains.
+		po_fail = self._create_ordered_po(
+			supplier=self.sup_hq_a,
+			items=[{"product": self.prod_a1.name, "qty": 1, "unit_cost": 12000}],
+		)
+		failing_so = MagicMock()
+		failing_so.name = "SO-LOCAL-FAIL"
+		failing_so.insert.return_value = failing_so
+		failing_so.submit.side_effect = RuntimeError("submit failed")
+		with (
+			patch.object(frappe.db, "exists", side_effect=fake_exists),
+			patch.object(frappe, "get_all", side_effect=fake_get_all),
+			patch.object(frappe, "get_doc", side_effect=lambda arg, *a, **kw: failing_so if isinstance(arg, dict) and arg.get("doctype") == "Sales Order" else real_get_doc(arg, *a, **kw)),
+			patch.object(frappe.db, "savepoint", wraps=frappe.db.savepoint) as sp_spy,
+			patch.object(frappe.db, "rollback", wraps=frappe.db.rollback) as rb_spy,
+		):
+			fail_res = purchasing.sync_po_to_hq(self.outlet_a.name, po_fail["name"])
+		self.assertFalse(fail_res["synced"])
+		self.assertEqual(fail_res["po"]["hq_sync_status"], "Failed")
+		self.assertEqual(fail_res["po"]["hq_sales_order"], "")
+		sp_spy.assert_any_call("pos2_samesite_so")
+		rb_spy.assert_any_call(save_point="pos2_samesite_so")
+
+		# Same-Site idempotent retry on an existing Draft SO auto-submits it inside a savepoint.
+		draft_so_doc = MagicMock()
+		draft_so_doc.name = "SO-LOCAL-DRAFT"
+		draft_so_doc.docstatus = 1
+		draft_so_doc.status = "To Deliver and Bill"
+		draft_so_doc.per_delivered = 0
+		draft_so_doc.per_billed = 0
+		with (
+			patch.object(frappe.db, "exists", side_effect=fake_exists),
+			patch.object(
+				frappe,
+				"get_all",
+				side_effect=lambda dt, *a, **kw: [frappe._dict(name="SO-LOCAL-DRAFT", docstatus=0, status="Draft", per_delivered=0, per_billed=0)]
+				if dt == "Sales Order"
+				else real_get_all(dt, *a, **kw),
+			),
+			patch.object(
+				frappe,
+				"get_doc",
+				side_effect=lambda arg, *a, **kw: draft_so_doc if arg == "Sales Order" and a and a[0] == "SO-LOCAL-DRAFT" else real_get_doc(arg, *a, **kw),
+			),
+		):
+			draft_retry = purchasing.sync_po_to_hq(self.outlet_a.name, po_fail["name"])
+		self.assertTrue(draft_retry["synced"])
+		self.assertTrue(draft_retry["already_existed"])
+		self.assertEqual(draft_retry["po"]["hq_sales_order"], "SO-LOCAL-DRAFT")
+		self.assertEqual(draft_retry["po"]["hq_so_status"], "To Deliver and Bill")
+		draft_so_doc.submit.assert_called_once()
+
+	def test_for_update_locking_queries_against_stale_reads(self):
+		frappe.set_user(self.manager_a.name)
+		po = purchasing.save_purchase_order(
+			self.outlet_a.name,
+			{
+				"supplier": self.sup_a.name,
+				"items": [{"product": self.prod_a1.name, "qty": 5, "unit_cost": 10000}],
+			},
+		)
+		proof = save_private_outlet_file(
+			self.outlet_a.name,
+			"lock-proof.pdf",
+			PDF_BYTES,
+			purpose="proof",
+			attached_to_doctype="POS 2 Supplier",
+			attached_to_name=self.sup_a.name,
+		)
+		self._track(proof["file_url"])
+
+		sql_queries: list[str] = []
+		real_sql = frappe.db.sql
+
+		def spy_sql(query, *args, **kwargs):
+			sql_queries.append(query)
+			return real_sql(query, *args, **kwargs)
+
+		with patch.object(frappe.db, "sql", side_effect=spy_sql):
+			purchasing.submit_purchase_order(self.outlet_a.name, po["name"])
+			rcpt = purchasing.create_purchase_receipt(
+				self.outlet_a.name,
+				{"purchase_order": po["name"], "items": [{"product": self.prod_a1.name, "qty": 2}]},
+			)
+			purchasing.create_purchase_payment(
+				self.outlet_a.name,
+				{
+					"purchase_receipt": rcpt["name"],
+					"amount": 10000,
+					"payment_method_name": "Tunai",
+					"proof_file": proof["file_url"],
+				},
+			)
+			po_cancel = self._create_ordered_po()
+			purchasing.cancel_purchase_order(self.outlet_a.name, po_cancel["name"])
+
+		self.assertTrue(
+			any("`tabPOS 2 Purchase Order`" in q and "`status`" in q and "`paid_amount`" in q and "FOR UPDATE" in q for q in sql_queries)
+		)
+		self.assertTrue(
+			any("`tabPOS 2 Purchase Order Item`" in q and "`received_qty`" in q and "FOR UPDATE" in q for q in sql_queries)
+		)
+		self.assertTrue(
+			any("`tabPOS 2 Purchase Receipt`" in q and "status = 'Posted'" in q and "FOR UPDATE" in q for q in sql_queries)
+		)
+		self.assertTrue(
+			any("`tabPOS 2 Purchase Payment`" in q and "purchase_order = %s" in q and "FOR UPDATE" in q for q in sql_queries)
+		)
+		self.assertTrue(
+			any("`tabFile`" in q and "file_url = %s" in q and "FOR UPDATE" in q for q in sql_queries)
+		)

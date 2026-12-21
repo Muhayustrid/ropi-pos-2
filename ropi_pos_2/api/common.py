@@ -218,12 +218,19 @@ def reattach_outlet_file(
 	validated_url = validate_outlet_media_url(outlet, cleaned, "File", purpose=purpose)
 
 	if purpose == "proof":
-		rows = frappe.get_all(
-			"File",
-			filters={"file_url": validated_url, "is_private": 1},
-			fields=["name", "attached_to_doctype", "attached_to_name"],
+		# FOR UPDATE avoids stale REPEATABLE READ checks when concurrent payments claim one proof.
+		rows = frappe.db.sql(
+			"SELECT name, attached_to_doctype, attached_to_name FROM `tabFile` "
+			"WHERE file_url = %s AND is_private = 1 FOR UPDATE",
+			(validated_url,),
+			as_dict=True,
 		)
 		outlet_rows = [row for row in rows if _is_file_in_outlet(row, outlet)]
+		if not outlet_rows:
+			frappe.throw(
+				f"File bukti tidak valid atau bukan milik outlet {outlet}.",
+				frappe.PermissionError,
+			)
 		other_rows = [
 			row
 			for row in outlet_rows

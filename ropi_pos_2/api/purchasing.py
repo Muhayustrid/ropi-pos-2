@@ -108,6 +108,33 @@ PAYMENT_FIELDS = (
 	"created_by",
 )
 
+_LOCKED_PO_COLUMNS = (
+	*PO_HEADER_FIELDS,
+	"creation",
+	"modified",
+	"owner",
+)
+_LOCKED_PO_ITEM_COLUMNS = (
+	"name",
+	"parent",
+	"parenttype",
+	"parentfield",
+	"idx",
+	"product",
+	"item_name_snapshot",
+	"hq_item_code",
+	"qty",
+	"received_qty",
+	"unit_cost",
+	"line_total",
+)
+_LOCKED_RECEIPT_COLUMNS = (
+	*RECEIPT_HEADER_FIELDS,
+	"creation",
+	"modified",
+	"owner",
+)
+
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
@@ -244,23 +271,31 @@ def save_purchase_order(outlet: str, data: dict | str) -> dict:
 					"Hanya Purchase Order berstatus Draft yang dapat diubah.",
 					frappe.ValidationError,
 				)
-			po_doc.supplier = supplier_row.name
-			po_doc.order_date = spec["order_date"]
-			po_doc.expected_date = spec["expected_date"]
-			po_doc.notes = spec["notes"]
-			po_doc.set("items", child_items)
-			po_doc.grand_total = float(grand_total)
-			po_doc.paid_amount = 0.0
-			po_doc.outstanding_amount = float(grand_total)
-			po_doc.is_hq_order = is_hq_order
-			po_doc.hq_sync_status = "Pending" if is_hq_order else "None"
+			updates = {
+				"supplier": supplier_row.name,
+				"order_date": spec["order_date"],
+				"expected_date": spec["expected_date"],
+				"notes": spec["notes"],
+				"grand_total": float(grand_total),
+				"paid_amount": 0.0,
+				"outstanding_amount": float(grand_total),
+				"is_hq_order": is_hq_order,
+				"hq_sync_status": "Pending" if is_hq_order else "None",
+			}
 			if not is_hq_order:
-				po_doc.hq_sales_order = ""
-				po_doc.hq_so_status = ""
-				po_doc.hq_delivery_status = ""
-				po_doc.hq_invoice_status = ""
-				po_doc.hq_sync_error = ""
-			po_doc.save()
+				updates.update(
+					{
+						"hq_sales_order": "",
+						"hq_so_status": "",
+						"hq_delivery_status": "",
+						"hq_invoice_status": "",
+						"hq_last_synced_at": None,
+						"hq_sync_error": "",
+					}
+				)
+			frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+			po_doc.update(updates)
+			po_doc["items"] = _replace_po_items(po_doc.name, child_items)
 		else:
 			po_no = next_document_number(
 				"POS 2 Purchase Order", "po_no", clean_outlet, "PO", spec["order_date"]
@@ -299,13 +334,16 @@ def submit_purchase_order(outlet: str, name: str) -> dict:
 	po_doc = _lock_scoped_doc("POS 2 Purchase Order", clean_outlet, name, "Purchase Order")
 	if po_doc.status != "Draft":
 		frappe.throw("Hanya Purchase Order berstatus Draft yang dapat diajukan.", frappe.ValidationError)
-	if not (po_doc.items or []):
+	if not (po_doc.get("items") or []):
 		frappe.throw("Purchase Order harus memiliki minimal satu item.", frappe.ValidationError)
 	grand_total = _to_decimal(po_doc.grand_total, "Grand total PO")
 	paid_amount = _to_decimal(po_doc.paid_amount, "Nominal dibayar")
-	po_doc.status = "Ordered"
-	po_doc.outstanding_amount = float(max(_ZERO, grand_total - paid_amount))
-	po_doc.save()
+	updates = {
+		"status": "Ordered",
+		"outstanding_amount": float(max(_ZERO, grand_total - paid_amount)),
+	}
+	frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+	po_doc.update(updates)
 	return _serialize_purchase_order(po_doc)
 
 
@@ -318,25 +356,30 @@ def cancel_purchase_order(outlet: str, name: str) -> dict:
 			"Hanya Purchase Order berstatus Draft atau Ordered yang dapat dibatalkan.",
 			frappe.ValidationError,
 		)
-	if frappe.db.exists(
-		"POS 2 Purchase Receipt",
-		{"outlet": clean_outlet, "purchase_order": po_doc.name, "status": "Posted"},
-	):
+	# FOR UPDATE avoids stale REPEATABLE READ checks against concurrent receipts/payments.
+	posted_receipt = frappe.db.sql(
+		"SELECT name FROM `tabPOS 2 Purchase Receipt` "
+		"WHERE outlet = %s AND purchase_order = %s AND status = 'Posted' LIMIT 1 FOR UPDATE",
+		(clean_outlet, po_doc.name),
+	)
+	if posted_receipt:
 		frappe.throw(
 			"Purchase Order tidak dapat dibatalkan karena sudah memiliki penerimaan barang.",
 			frappe.ValidationError,
 		)
-	if _to_decimal(po_doc.paid_amount, "Nominal dibayar") > _ZERO or frappe.db.exists(
-		"POS 2 Purchase Payment",
-		{"outlet": clean_outlet, "purchase_order": po_doc.name},
-	):
+	existing_payment = frappe.db.sql(
+		"SELECT name FROM `tabPOS 2 Purchase Payment` "
+		"WHERE outlet = %s AND purchase_order = %s LIMIT 1 FOR UPDATE",
+		(clean_outlet, po_doc.name),
+	)
+	if _to_decimal(po_doc.paid_amount, "Nominal dibayar") > _ZERO or existing_payment:
 		frappe.throw(
 			"Purchase Order tidak dapat dibatalkan karena sudah memiliki pembayaran.",
 			frappe.ValidationError,
 		)
-	po_doc.status = "Cancelled"
-	po_doc.outstanding_amount = 0.0
-	po_doc.save()
+	updates = {"status": "Cancelled", "outstanding_amount": 0.0}
+	frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+	po_doc.update(updates)
 	return _serialize_purchase_order(po_doc)
 
 
@@ -420,10 +463,15 @@ def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 				)
 			supplier_name = _resolve_receipt_supplier_from_po(clean_outlet, po_doc, spec["supplier"])
 			child_items, movements, grand_total = _build_po_receipt_items(clean_outlet, po_doc, spec["items"])
-			po_doc.receipt_status = _compute_po_receipt_status(po_doc.items)
-			if po_doc.receipt_status == "Penuh":
-				po_doc.status = "Completed"
-			po_doc.save()
+			new_receipt_status = _compute_po_receipt_status(po_doc.get("items") or [])
+			po_updates = {"receipt_status": new_receipt_status}
+			if new_receipt_status == "Penuh":
+				po_updates["status"] = "Completed"
+			for item in po_doc.get("items") or []:
+				if item.get("_received_qty_updated"):
+					frappe.db.set_value("POS 2 Purchase Order Item", item.name, "received_qty", item.received_qty)
+			frappe.db.set_value("POS 2 Purchase Order", po_doc.name, po_updates)
+			po_doc.update(po_updates)
 		else:
 			if not spec["supplier"]:
 				frappe.throw("Supplier wajib diisi untuk penerimaan tanpa PO.", frappe.ValidationError)
@@ -657,16 +705,22 @@ def sync_po_to_hq(outlet: str, name: str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
 	po_doc = _lock_scoped_doc("POS 2 Purchase Order", clean_outlet, name, "Purchase Order")
 	outlet_doc = frappe.get_doc("POS 2 Outlet", clean_outlet)
+	codes_before = {row.name: (row.hq_item_code or "").strip() for row in (po_doc.get("items") or [])}
 
 	try:
 		result = sync_purchase_order_to_hq(outlet_doc, po_doc)
 	except HQBridgeError as exc:
+		_persist_backfilled_hq_item_codes(po_doc.get("items") or [], codes_before)
 		secrets = _extract_outlet_hq_secrets(outlet_doc)
 		safe_error = scrub_hq_error(str(exc), secrets=secrets)
-		po_doc.hq_sync_status = "Failed"
-		po_doc.hq_sync_error = safe_error
-		po_doc.hq_last_synced_at = now_datetime()
-		po_doc.save()
+		# Update only HQ columns so concurrent financial/status mutations are never clobbered.
+		updates = {"hq_sync_status": "Failed", "hq_sync_error": safe_error}
+		if exc.hq_sales_order:
+			updates["hq_sales_order"] = exc.hq_sales_order
+		if exc.hq_so_status is not None:
+			updates["hq_so_status"] = exc.hq_so_status
+		frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+		po_doc.update(updates)
 		return {
 			"po": _serialize_purchase_order(po_doc),
 			"synced": False,
@@ -674,14 +728,18 @@ def sync_po_to_hq(outlet: str, name: str) -> dict:
 			"error": safe_error,
 		}
 
-	po_doc.hq_sync_status = "Synced"
-	po_doc.hq_sales_order = result["hq_sales_order"]
-	po_doc.hq_so_status = result["hq_so_status"]
-	po_doc.hq_delivery_status = result["hq_delivery_status"]
-	po_doc.hq_invoice_status = result["hq_invoice_status"]
-	po_doc.hq_last_synced_at = result["hq_last_synced_at"]
-	po_doc.hq_sync_error = ""
-	po_doc.save()
+	_persist_backfilled_hq_item_codes(po_doc.get("items") or [], codes_before)
+	updates = {
+		"hq_sync_status": "Synced",
+		"hq_sales_order": result["hq_sales_order"],
+		"hq_so_status": result["hq_so_status"],
+		"hq_delivery_status": result["hq_delivery_status"],
+		"hq_invoice_status": result["hq_invoice_status"],
+		"hq_last_synced_at": result["hq_last_synced_at"],
+		"hq_sync_error": "",
+	}
+	frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+	po_doc.update(updates)
 	return {
 		"po": _serialize_purchase_order(po_doc),
 		"synced": True,
@@ -702,21 +760,24 @@ def pull_hq_po_status(outlet: str, name: str) -> dict:
 	except HQBridgeError as exc:
 		secrets = _extract_outlet_hq_secrets(outlet_doc)
 		safe_error = scrub_hq_error(str(exc), secrets=secrets)
-		po_doc.hq_sync_error = safe_error
-		po_doc.hq_last_synced_at = now_datetime()
-		po_doc.save()
+		updates = {"hq_sync_error": safe_error}
+		frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+		po_doc.update(updates)
 		return {
 			"po": _serialize_purchase_order(po_doc),
 			"synced": False,
 			"error": safe_error,
 		}
 
-	po_doc.hq_so_status = result["hq_so_status"]
-	po_doc.hq_delivery_status = result["hq_delivery_status"]
-	po_doc.hq_invoice_status = result["hq_invoice_status"]
-	po_doc.hq_last_synced_at = result["hq_last_synced_at"]
-	po_doc.hq_sync_error = ""
-	po_doc.save()
+	updates = {
+		"hq_so_status": result["hq_so_status"],
+		"hq_delivery_status": result["hq_delivery_status"],
+		"hq_invoice_status": result["hq_invoice_status"],
+		"hq_last_synced_at": result["hq_last_synced_at"],
+		"hq_sync_error": "",
+	}
+	frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+	po_doc.update(updates)
 	return {
 		"po": _serialize_purchase_order(po_doc),
 		"synced": True,
@@ -834,7 +895,7 @@ def _resolve_receipt_supplier_from_po(outlet: str, po_doc, supplier_input: str |
 
 
 def _build_po_receipt_items(outlet: str, po_doc, items: list[dict]) -> tuple[list[dict], list[dict], Decimal]:
-	po_items = po_doc.items or []
+	po_items = po_doc.get("items") or []
 	by_ref = {row.name: row for row in po_items}
 	by_product: dict[str, list] = {}
 	for row in po_items:
@@ -883,6 +944,7 @@ def _build_po_receipt_items(outlet: str, po_doc, items: list[dict]) -> tuple[lis
 		if po_item.name in pending_by_ref:
 			updated = _to_qty_decimal(po_item.received_qty, "Qty diterima") + pending_by_ref[po_item.name]
 			po_item.received_qty = float(updated)
+			po_item["_received_qty_updated"] = True
 
 	return child_items, movements, grand_total
 
@@ -1031,6 +1093,7 @@ def _validate_payment_targets(outlet: str, spec: dict, po_doc, rcpt_doc) -> str:
 
 
 def _apply_payment_to_doc(doc, amount: Decimal) -> None:
+	doctype = doc.get("doctype")
 	new_paid = _validate_db_bounds(
 		_round_idr(_to_decimal(doc.paid_amount, "Nominal dibayar") + amount, "Nominal dibayar"),
 		"Nominal dibayar",
@@ -1039,10 +1102,13 @@ def _apply_payment_to_doc(doc, amount: Decimal) -> None:
 		_ZERO,
 		_round_idr(_to_decimal(doc.outstanding_amount, "Sisa tagihan") - amount, "Sisa tagihan"),
 	)
-	doc.paid_amount = float(new_paid)
-	doc.outstanding_amount = float(new_outstanding)
-	doc.payment_status = "Lunas" if new_outstanding <= _ZERO else "Sebagian"
-	doc.save()
+	updates = {
+		"paid_amount": float(new_paid),
+		"outstanding_amount": float(new_outstanding),
+		"payment_status": "Lunas" if new_outstanding <= _ZERO else "Sebagian",
+	}
+	frappe.db.set_value(doctype, doc.name, updates)
+	doc.update(updates)
 
 
 def _compute_po_receipt_status(items: list) -> str:
@@ -1199,20 +1265,36 @@ def _serialize_purchase_order(po_doc) -> dict:
 			"unit_cost": float(_to_decimal(row.unit_cost, "Harga satuan")),
 			"line_total": float(_round_idr(_to_decimal(row.line_total, "Subtotal baris"))),
 		}
-		for row in (po_doc.items or [])
+		for row in (po_doc.get("items") or [])
 	]
-	data["receipts"] = frappe.get_all(
+	receipts = frappe.get_all(
 		"POS 2 Purchase Receipt",
 		filters={"outlet": po_doc.outlet, "purchase_order": po_doc.name},
 		fields=["name", "receipt_no", "receipt_date", "status", "payment_status", "grand_total", "paid_amount", "outstanding_amount"],
 		order_by="receipt_date desc, creation desc",
 	)
-	data["payments"] = frappe.get_all(
+	data["receipts"] = [
+		{
+			**row,
+			"grand_total": float(_round_idr(_to_decimal(row.grand_total, "Grand total penerimaan"))),
+			"paid_amount": float(_round_idr(_to_decimal(row.paid_amount, "Nominal dibayar"))),
+			"outstanding_amount": float(_round_idr(_to_decimal(row.outstanding_amount, "Sisa tagihan"))),
+		}
+		for row in receipts
+	]
+	payments = frappe.get_all(
 		"POS 2 Purchase Payment",
 		filters={"outlet": po_doc.outlet, "purchase_order": po_doc.name},
 		fields=["name", "payment_no", "purchase_receipt", "payment_date", "amount", "payment_method_name", "reference_no"],
 		order_by="payment_date desc, creation desc",
 	)
+	data["payments"] = [
+		{
+			**row,
+			"amount": float(_round_idr(_to_decimal(row.amount, "Nominal pembayaran"))),
+		}
+		for row in payments
+	]
 	return data
 
 
@@ -1236,7 +1318,7 @@ def _serialize_receipt_header(
 
 
 def _serialize_purchase_receipt(rcpt_doc) -> dict:
-	rows = rcpt_doc.items or []
+	rows = rcpt_doc.get("items") or []
 	product_names = _fetch_label_map("POS 2 Product", rcpt_doc.outlet, [r.product for r in rows], "product_name")
 	supplier_names = _fetch_label_map("POS 2 Supplier", rcpt_doc.outlet, [rcpt_doc.supplier], "supplier_name")
 	po_nos = _fetch_label_map("POS 2 Purchase Order", rcpt_doc.outlet, [rcpt_doc.purchase_order], "po_no")
@@ -1349,19 +1431,67 @@ def _get_scoped_doc(doctype: str, outlet: str, name: str, label: str):
 
 def _lock_scoped_doc(doctype: str, outlet: str, name: str, label: str):
 	clean_name = require_str(name, label)
+	if doctype == "POS 2 Purchase Order":
+		columns = _LOCKED_PO_COLUMNS
+	elif doctype == "POS 2 Purchase Receipt":
+		columns = _LOCKED_RECEIPT_COLUMNS
+	else:
+		frappe.throw(f"Tipe dokumen kunci tidak didukung: {doctype}.", frappe.ValidationError)
+
+	cols_sql = ", ".join(f"`{col}`" for col in columns)
+	# Fetch full row under FOR UPDATE so callers never act on a stale REPEATABLE READ snapshot.
 	rows = frappe.db.sql(
-		f"SELECT name, outlet FROM `tab{doctype}` WHERE name = %s FOR UPDATE",
+		f"SELECT {cols_sql} FROM `tab{doctype}` WHERE name = %s FOR UPDATE",
 		(clean_name,),
 		as_dict=True,
 	)
 	if not rows:
 		frappe.throw(f"{label} '{clean_name}' tidak ditemukan.", frappe.DoesNotExistError)
-	if rows[0].outlet != outlet:
-		frappe.throw(f"{label} '{rows[0].name}' bukan milik outlet {outlet}.", frappe.PermissionError)
-	doc = frappe.get_doc(doctype, rows[0].name)
-	if doc.outlet != outlet:
-		frappe.throw(f"{label} '{doc.name}' bukan milik outlet {outlet}.", frappe.PermissionError)
-	return doc
+	row = rows[0]
+	if row.outlet != outlet:
+		frappe.throw(f"{label} '{row.name}' bukan milik outlet {outlet}.", frappe.PermissionError)
+	row["doctype"] = doctype
+
+	if doctype == "POS 2 Purchase Order":
+		item_cols_sql = ", ".join(f"`{col}`" for col in _LOCKED_PO_ITEM_COLUMNS)
+		row["items"] = frappe.db.sql(
+			f"SELECT {item_cols_sql} FROM `tabPOS 2 Purchase Order Item` "
+			"WHERE parent = %s AND parenttype = 'POS 2 Purchase Order' AND parentfield = 'items' "
+			"ORDER BY idx ASC FOR UPDATE",
+			(row.name,),
+			as_dict=True,
+		)
+	return row
+
+
+def _replace_po_items(po_name: str, child_items: list[dict]) -> list:
+	frappe.db.sql(
+		"DELETE FROM `tabPOS 2 Purchase Order Item` "
+		"WHERE parent = %s AND parenttype = 'POS 2 Purchase Order' AND parentfield = 'items'",
+		(po_name,),
+	)
+	inserted = []
+	for idx, item in enumerate(child_items, start=1):
+		child = frappe.new_doc("POS 2 Purchase Order Item")
+		child.update(
+			{
+				**item,
+				"parent": po_name,
+				"parenttype": "POS 2 Purchase Order",
+				"parentfield": "items",
+				"idx": idx,
+			}
+		)
+		child.db_insert()
+		inserted.append(frappe._dict(child.as_dict()))
+	return inserted
+
+
+def _persist_backfilled_hq_item_codes(items: list, codes_before: dict[str, str]) -> None:
+	for row in items:
+		new_code = (row.hq_item_code or "").strip()
+		if new_code and new_code != codes_before.get(row.name, ""):
+			frappe.db.set_value("POS 2 Purchase Order Item", row.name, "hq_item_code", new_code)
 
 
 def _extract_outlet_hq_secrets(outlet_doc) -> tuple[str, ...]:
