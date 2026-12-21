@@ -855,22 +855,42 @@ class TestCashierApi(IntegrationTestCase):
 			{
 				"client_request_id": "req-race-001",
 				"items": [{"product": self.prod_choco.name, "qty": 1}],
+				"customer": self.cust_a.name,
 				"payment_method": self.pm_qris.name,
 			},
 		)
 		self.assertEqual(initial["order"]["shift"], shift["name"])
 
-		recorded_sql: list[tuple[str, tuple | None]] = []
+		recorded_sql: list[tuple[str, tuple]] = []
 		real_sql = frappe.db.sql
+		real_get_value = frappe.db.get_value
+		real_get_all = frappe.get_all
+		in_replay = {"active": False}
 
 		def spy_sql(query, *args, **kwargs):
 			recorded_sql.append((query, args))
 			return real_sql(query, *args, **kwargs)
 
-		# Simulate pre-check missing the row and concurrent insert hitting DuplicateEntryError.
+		# After DuplicateEntryError, simulate a stale REPEATABLE READ snapshot where plain reads miss the row.
+		def stale_get_value(doctype, *args, **kwargs):
+			if in_replay["active"] and doctype in ("POS 2 Order", "POS 2 Customer", "User"):
+				return None
+			return real_get_value(doctype, *args, **kwargs)
+
+		def stale_get_all(doctype, *args, **kwargs):
+			if in_replay["active"] and doctype == "POS 2 Order Item":
+				return []
+			return real_get_all(doctype, *args, **kwargs)
+
+		def fail_dup_and_flip_stale(*args, **kwargs):
+			in_replay["active"] = True
+			raise frappe.DuplicateEntryError("dup")
+
 		with (
 			patch.object(cashier, "_find_order_by_request_id", return_value=None),
-			patch.object(cashier, "_insert_order_doc", side_effect=frappe.DuplicateEntryError("dup")),
+			patch.object(cashier, "_insert_order_doc", side_effect=fail_dup_and_flip_stale),
+			patch.object(frappe.db, "get_value", side_effect=stale_get_value),
+			patch.object(frappe, "get_all", side_effect=stale_get_all),
 			patch.object(frappe.db, "sql", side_effect=spy_sql),
 		):
 			replayed = cashier.submit_order(
@@ -878,19 +898,28 @@ class TestCashierApi(IntegrationTestCase):
 				{
 					"client_request_id": "req-race-001",
 					"items": [{"product": self.prod_choco.name, "qty": 1}],
+					"customer": self.cust_a.name,
 					"payment_method": self.pm_qris.name,
 				},
 			)
 
 		self.assertTrue(replayed["idempotent_replay"])
+		self._assert_no_hpp_keys(replayed)
 		self.assertEqual(replayed["order"]["name"], initial["order"]["name"])
-		self.assertTrue(
-			any(
-				"FROM `tabPOS 2 Order`" in q and "FOR UPDATE" in q
-				for q, _ in recorded_sql
-			),
-			f"Expected locking FOR UPDATE lookup on tabPOS 2 Order, got: {recorded_sql}",
-		)
+		self.assertEqual(replayed["order"]["order_no"], initial["order"]["order_no"])
+		self.assertEqual(replayed["order"]["customer_name"], "Budi")
+		self.assertEqual(replayed["order"]["cashier_name"], "Kasir A")
+		self.assertEqual(len(replayed["order"]["items"]), 1)
+		self.assertEqual(replayed["order"]["items"][0]["item_name_snapshot"], "Roti Coklat")
+
+		for table in ("tabPOS 2 Order", "tabPOS 2 Order Item", "tabPOS 2 Customer", "tabUser"):
+			self.assertTrue(
+				any(f"FROM `{table}`" in q and "FOR UPDATE" in q for q, _ in recorded_sql),
+				f"Expected locking FOR UPDATE read on `{table}`, got: {recorded_sql}",
+			)
+		# Missing order name on locked path raises DoesNotExistError cleanly.
+		with self.assertRaises(frappe.DoesNotExistError):
+			cashier._serialize_existing_order("does-not-exist-order", locked=True)
 		# Stock must remain deducted once after savepoint rollback.
 		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_choco.name, "current_stock"), 9)
 

@@ -248,10 +248,13 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 		)
 	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
 		frappe.db.rollback(save_point=savepoint)
-		# Locking read bypasses MariaDB REPEATABLE READ snapshot after savepoint rollback.
+		# Locking reads bypass MariaDB REPEATABLE READ snapshot after savepoint rollback.
 		existing_name = _find_order_by_request_id_locked(clean_outlet, req_id)
 		if existing_name:
-			return {"order": _serialize_existing_order(existing_name), "idempotent_replay": True}
+			return {
+				"order": _serialize_existing_order(existing_name, locked=True),
+				"idempotent_replay": True,
+			}
 		raise
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
@@ -1235,21 +1238,61 @@ def _serialize_checkout_preview(calc: dict, outlet_doc) -> dict:
 	}
 
 
-def _serialize_existing_order(order_name: str) -> dict:
-	header = frappe.db.get_value("POS 2 Order", order_name, list(ORDER_HEADER_FIELDS), as_dict=True)
-	items = frappe.get_all(
-		"POS 2 Order Item",
-		filters={"parent": order_name, "parenttype": "POS 2 Order", "parentfield": "items"},
-		fields=list(ORDER_ITEM_CASHIER_FIELDS),
-		order_by="idx asc",
-		limit=0,
-	)
-	customer_name = (
-		frappe.db.get_value("POS 2 Customer", header.customer, "customer_name") or ""
-		if header.customer
-		else ""
-	)
-	return _format_order_payload(header, items, customer_name=customer_name)
+def _serialize_existing_order(order_name: str, *, locked: bool = False) -> dict:
+	cashier_name: str | None = None
+	if locked:
+		header_cols = ", ".join(f"`{field}`" for field in ORDER_HEADER_FIELDS)
+		item_cols = ", ".join(f"`{field}`" for field in ORDER_ITEM_CASHIER_FIELDS)
+		header_rows = frappe.db.sql(
+			f"SELECT {header_cols} FROM `tabPOS 2 Order` WHERE name = %s FOR UPDATE",
+			(order_name,),
+			as_dict=True,
+		)
+		header = header_rows[0] if header_rows else None
+		if not header:
+			frappe.throw(f"Order '{order_name}' tidak ditemukan.", frappe.DoesNotExistError)
+		items = frappe.db.sql(
+			f"SELECT {item_cols} FROM `tabPOS 2 Order Item` "
+			"WHERE parent = %s AND parenttype = 'POS 2 Order' AND parentfield = 'items' "
+			"ORDER BY idx ASC FOR UPDATE",
+			(order_name,),
+			as_dict=True,
+		)
+		if header.customer:
+			cust_rows = frappe.db.sql(
+				"SELECT customer_name FROM `tabPOS 2 Customer` WHERE name = %s FOR UPDATE",
+				(header.customer,),
+				as_dict=True,
+			)
+			customer_name = (cust_rows[0].customer_name or "") if cust_rows else ""
+		else:
+			customer_name = ""
+		if header.cashier:
+			user_rows = frappe.db.sql(
+				"SELECT full_name FROM `tabUser` WHERE name = %s FOR UPDATE",
+				(header.cashier,),
+				as_dict=True,
+			)
+			cashier_name = (user_rows[0].full_name or header.cashier) if user_rows else header.cashier
+		else:
+			cashier_name = ""
+	else:
+		header = frappe.db.get_value("POS 2 Order", order_name, list(ORDER_HEADER_FIELDS), as_dict=True)
+		if not header:
+			frappe.throw(f"Order '{order_name}' tidak ditemukan.", frappe.DoesNotExistError)
+		items = frappe.get_all(
+			"POS 2 Order Item",
+			filters={"parent": order_name, "parenttype": "POS 2 Order", "parentfield": "items"},
+			fields=list(ORDER_ITEM_CASHIER_FIELDS),
+			order_by="idx asc",
+			limit=0,
+		)
+		customer_name = (
+			frappe.db.get_value("POS 2 Customer", header.customer, "customer_name") or ""
+			if header.customer
+			else ""
+		)
+	return _format_order_payload(header, items, customer_name=customer_name, cashier_name=cashier_name)
 
 
 def _serialize_order_doc(order_doc, *, customer_name: str) -> dict:
@@ -1258,7 +1301,13 @@ def _serialize_order_doc(order_doc, *, customer_name: str) -> dict:
 	return _format_order_payload(header, items, customer_name=customer_name)
 
 
-def _format_order_payload(header: dict, items: list[dict], *, customer_name: str) -> dict:
+def _format_order_payload(
+	header: dict,
+	items: list[dict],
+	*,
+	customer_name: str,
+	cashier_name: str | None = None,
+) -> dict:
 	data = {field: header.get(field) for field in ORDER_HEADER_FIELDS}
 	for field in ORDER_MONEY_FIELDS:
 		data[field] = float(_to_decimal(data[field]))
@@ -1269,9 +1318,12 @@ def _format_order_payload(header: dict, items: list[dict], *, customer_name: str
 	data["order_note"] = data["order_note"] or ""
 	data["customer_name"] = customer_name
 	cashier_id = data.get("cashier")
-	data["cashier_name"] = (
-		frappe.db.get_value("User", cashier_id, "full_name") or cashier_id if cashier_id else ""
-	)
+	if cashier_name is not None:
+		data["cashier_name"] = cashier_name
+	else:
+		data["cashier_name"] = (
+			frappe.db.get_value("User", cashier_id, "full_name") or cashier_id if cashier_id else ""
+		)
 	data["items"] = [_format_order_item(row) for row in items]
 	return data
 
