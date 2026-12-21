@@ -19,7 +19,6 @@ from ropi_pos_2.ropi_pos_2.tests.test_security import make_user_access
 from ropi_pos_2.ropi_pos_2.tests.test_transaction_doctypes import make_shift
 
 PERMLEVEL1_OUTLET_FIELDS = (
-	"is_training",
 	"hq_bridge_mode",
 	"hq_base_url",
 	"hq_customer_name",
@@ -123,6 +122,7 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 		self.assertNotIn("hq_api_key", serialized_cashier)
 		self.assertNotIn("hq_api_secret", serialized_cashier)
 		self.assertEqual(cashier_ctx["active_outlet"]["name"], self.outlet_a.name)
+		self.assertEqual(cashier_ctx["active_outlet"]["is_training"], 1)
 		self.assertEqual([o["name"] for o in cashier_ctx["outlets"]], [self.outlet_a.name])
 		self.assertEqual(cashier_ctx["active_shift"]["name"], self.shift_a.name)
 		self.assertTrue(isinstance(cashier_ctx.get("csrf_token"), str) and cashier_ctx["csrf_token"])
@@ -358,6 +358,7 @@ class TestAuthRoutesWSGI(IntegrationTestCase):
 						headers={"Accept": "text/html", "X-Frappe-Site-Name": site},
 					)
 					self.assertEqual(resp.status_code, 200, f"{path} returned {resp.status_code}")
+					self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
 					body = resp.get_data(as_text=True)
 					self.assertIn('lang="id"', body)
 					self.assertIn('<div id="app"></div>', body)

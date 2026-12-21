@@ -151,6 +151,7 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		frappe.flags.in_pos2_api = False
 		frappe.local.flags.pop("redirect_location", None)
 		frappe.db.rollback()
+		frappe.clear_document_cache("POS 2 Settings", "POS 2 Settings")
 
 	def test_cashier_scoped_to_assigned_outlet(self):
 		from ropi_pos_2.security import (
@@ -265,9 +266,12 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		from ropi_pos_2.security import get_permission_query_conditions, has_permission
 
 		self.assertEqual(set(hooks.permission_query_conditions.keys()), set(EXPECTED_SCOPED_DOCTYPES))
-		self.assertEqual(set(hooks.has_permission.keys()), set(EXPECTED_SCOPED_DOCTYPES))
+		self.assertEqual(
+			set(hooks.has_permission.keys()),
+			set((*EXPECTED_SCOPED_DOCTYPES, "POS 2 Settings")),
+		)
 		self.assertNotIn("POS 2 Settings", hooks.permission_query_conditions)
-		self.assertNotIn("POS 2 Settings", hooks.has_permission)
+		self.assertIn("POS 2 Settings", hooks.has_permission)
 		self.assertIn("ropi_pos_2.desk_guard.block_desk_for_pos2_users", hooks.before_request)
 
 		outlet_cond = get_permission_query_conditions(self.cashier_a.name, "POS 2 Outlet")
@@ -373,7 +377,11 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 			self.assertIs(has_permission(doc_b, "write", self.manager_a.name), False)
 
 	def test_user_access_privilege_escalation_blocked(self):
-		from ropi_pos_2.security import has_permission
+		from ropi_pos_2.security import get_permission_query_conditions, has_permission
+
+		# Scoped SQL subset query must treat NULL outlet rows as out-of-scope.
+		mgr_ua_cond = get_permission_query_conditions(self.manager_a.name, "POS 2 User Access")
+		self.assertIn("(uao_out.outlet IS NULL OR uao_out.outlet NOT IN", mgr_ua_cond)
 
 		# Manager can read self and list only self + cashiers strictly within managed outlets.
 		self.assertIs(has_permission(self.access_manager_a, "read", self.manager_a.name), True)
@@ -550,6 +558,97 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 			self.cashier_a.name,
 		)
 		self.assertNotIn(ROLE_CASHIER, frappe.get_roles(self.website_user.name))
+
+	def test_settings_requires_global_admin(self):
+		from ropi_pos_2.security import has_permission
+
+		settings = frappe.get_single("POS 2 Settings")
+		for denied_user in ("Guest", self.cashier_a.name, self.manager_a.name, self.scoped_admin_a.name):
+			for ptype in ("read", "write"):
+				self.assertIs(has_permission(settings, ptype, denied_user), False)
+				self.assertFalse(
+					frappe.has_permission("POS 2 Settings", ptype, doc=settings, user=denied_user)
+				)
+
+		frappe.set_user(self.scoped_admin_a.name)
+		scoped_settings = frappe.get_single("POS 2 Settings")
+		scoped_settings.app_name = "Unauthorized Change"
+		with self.assertRaises(frappe.PermissionError):
+			scoped_settings.save()
+
+		for admin_user in ("Administrator", self.sys_mgr.name, self.global_admin.name):
+			self.assertIs(has_permission(settings, "read", admin_user), True)
+			self.assertIs(has_permission(settings, "write", admin_user), True)
+			frappe.set_user(admin_user)
+			doc = frappe.get_single("POS 2 Settings")
+			doc.app_name = f"ROPI {admin_user[:5]}"
+			doc.save()
+			self.assertEqual(
+				frappe.db.get_single_value("POS 2 Settings", "app_name"),
+				f"ROPI {admin_user[:5]}",
+			)
+
+	def test_outlet_training_and_active_require_global_admin(self):
+		frappe.set_user(self.scoped_admin_a.name)
+		outlet = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
+		outlet.outlet_name = "Outlet A Renamed"
+		outlet.save()
+		self.assertEqual(
+			frappe.db.get_value("POS 2 Outlet", self.outlet_a.name, "outlet_name"),
+			"Outlet A Renamed",
+		)
+
+		frappe.set_user(self.scoped_admin_a.name)
+		for fieldname, new_value in (("is_training", 1), ("is_active", 0)):
+			doc = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
+			setattr(doc, fieldname, new_value)
+			with self.assertRaises(frappe.PermissionError):
+				doc.save()
+
+		frappe.set_user(self.manager_a.name)
+		# is_active (permlevel 0) is rejected directly by validate().
+		mgr_active = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
+		mgr_active.is_active = 0
+		with self.assertRaises(frappe.PermissionError):
+			mgr_active.save()
+		# is_training (permlevel 1) is stripped on save() and rejected if validate() runs directly.
+		mgr_training = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
+		mgr_training.is_training = 1
+		mgr_training.save()
+		self.assertEqual(
+			frappe.db.get_value("POS 2 Outlet", self.outlet_a.name, "is_training"), 0
+		)
+		mgr_training.is_training = 1
+		with self.assertRaises(frappe.PermissionError):
+			mgr_training.validate()
+
+		for admin_user in (self.global_admin.name, self.sys_mgr.name):
+			frappe.set_user(admin_user)
+			doc = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
+			doc.is_training = 1
+			doc.is_active = 0
+			doc.save()
+			doc.is_training = 0
+			doc.is_active = 1
+			doc.save()
+
+	def test_user_access_on_trash_blocks_non_global_actor(self):
+		frappe.set_user(self.scoped_admin_a.name)
+		for target_name in (
+			self.access_peer_scoped_admin_a.name,
+			self.access_global_admin.name,
+			self.access_cashier_b.name,
+		):
+			doc = frappe.get_doc("POS 2 User Access", target_name)
+			with self.assertRaises(frappe.PermissionError):
+				doc.on_trash()
+			with self.assertRaises(frappe.PermissionError):
+				frappe.delete_doc("POS 2 User Access", target_name, ignore_permissions=True)
+
+		frappe.set_user(self.manager_a.name)
+		cross_doc = frappe.get_doc("POS 2 User Access", self.access_cashier_ab.name)
+		with self.assertRaises(frappe.PermissionError):
+			cross_doc.on_trash()
 
 	def test_desk_guard_blocks_pos2_cashier_and_manager(self):
 		from ropi_pos_2.desk_guard import block_desk_for_pos2_users, is_pos2_desk_blocked

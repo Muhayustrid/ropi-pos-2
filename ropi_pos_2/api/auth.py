@@ -22,6 +22,7 @@ OUTLET_OPERATIONAL_FIELDS = (
 	"phone",
 	"logo",
 	"is_active",
+	"is_training",
 	"receipt_header",
 	"receipt_footer",
 	"receipt_paper_width",
@@ -44,7 +45,6 @@ OUTLET_OPERATIONAL_FIELDS = (
 # Permlevel-1 fields for Manager/Admin only; never include hq_api_key or hq_api_secret.
 OUTLET_MANAGEMENT_FIELDS = (
 	*OUTLET_OPERATIONAL_FIELDS,
-	"is_training",
 	"hq_bridge_mode",
 	"hq_base_url",
 	"hq_customer_name",

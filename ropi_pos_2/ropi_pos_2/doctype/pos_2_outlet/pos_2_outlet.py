@@ -1,6 +1,8 @@
 import frappe
 from frappe.model.document import Document
+from frappe.utils import cint
 
+from ropi_pos_2.security import get_user_access
 from ropi_pos_2.validation import normalize_code, validate_pct
 
 VALID_ROUNDING_STEPS = ("0", "100", "500", "1000")
@@ -13,6 +15,7 @@ class POS2Outlet(Document):
 		self.outlet_code = normalize_code(self.outlet_code)
 
 	def validate(self):
+		self._validate_global_admin_fields()
 		self.outlet_code = normalize_code(self.outlet_code)
 		if not self.outlet_code:
 			frappe.throw("Kode outlet wajib diisi.", frappe.ValidationError)
@@ -23,6 +26,33 @@ class POS2Outlet(Document):
 		validate_pct(self.tax_pct, "Pajak (%)")
 		validate_pct(self.service_charge_pct, "Service charge (%)")
 		self._validate_hq_bridge()
+
+	def _validate_global_admin_fields(self):
+		if self.is_new() or (
+			frappe.flags.in_install
+			or frappe.flags.in_migrate
+			or frappe.flags.in_patch
+			or self.flags.ignore_permissions
+		):
+			return
+		previous = frappe.db.get_value(
+			self.doctype,
+			self.name,
+			["is_training", "is_active"],
+			as_dict=True,
+		)
+		if not previous:
+			return
+		if cint(previous.is_training) == cint(self.is_training) and cint(
+			previous.is_active
+		) == cint(self.is_active):
+			return
+		access = get_user_access(frappe.session.user)
+		if not access or not access["is_global_admin"]:
+			frappe.throw(
+				"Hanya Admin global POS 2 yang dapat mengubah status training atau aktif outlet.",
+				frappe.PermissionError,
+			)
 
 	def _validate_rounding(self):
 		self.rounding_step = str(
@@ -62,7 +92,7 @@ class POS2Outlet(Document):
 			)
 
 	def on_trash(self):
-		if self.is_training:
+		if cint(frappe.db.get_value(self.doctype, self.name, "is_training") or 0):
 			return
 		if frappe.db.exists("POS 2 Order", {"outlet": self.name}) or frappe.db.exists(
 			"POS 2 Shift", {"outlet": self.name}

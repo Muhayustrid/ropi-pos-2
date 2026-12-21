@@ -42,7 +42,12 @@ class TestMasterDoctypes(IntegrationTestCase):
 		frappe.db.rollback()
 
 	def test_validation_helpers(self):
-		from ropi_pos_2.validation import normalize_code, validate_pct
+		from ropi_pos_2.validation import (
+			normalize_code,
+			validate_pct,
+			validate_same_outlet,
+			validate_same_outlet_batch,
+		)
 
 		self.assertEqual(normalize_code("  jkt-01 "), "JKT-01")
 		self.assertEqual(normalize_code(None), "")
@@ -52,6 +57,12 @@ class TestMasterDoctypes(IntegrationTestCase):
 			validate_pct(-1, "Diskon")
 		with self.assertRaises(frappe.ValidationError):
 			validate_pct(101, "Diskon")
+		with self.assertRaises(frappe.ValidationError):
+			validate_same_outlet(self.outlet_a.name, "POS 2 Category", ["!=", "x"], "Kategori")
+		with self.assertRaises(frappe.ValidationError):
+			validate_same_outlet_batch(self.outlet_a.name, "POS 2 Product", [["!=", "x"]], "Produk")
+		with self.assertRaises(frappe.ValidationError):
+			validate_same_outlet_batch(self.outlet_a.name, "POS 2 Product", [123], "Produk")
 
 	def test_outlet_code_uppercased_rounding_and_hq_bridge_validated(self):
 		outlet = make_outlet("jkt-01", "Jakarta 01")
@@ -398,6 +409,7 @@ class TestMasterDoctypes(IntegrationTestCase):
 
 		product_meta = frappe.get_meta("POS 2 Product")
 		self.assertEqual(product_meta.get_field("hpp").permlevel, 1)
+		self.assertEqual(product_meta.get_field("current_stock").read_only, 1)
 
 		prod_indexes = frappe.db.sql("SHOW INDEX FROM `tabPOS 2 Product`", as_dict=True)
 		prod_index_cols = {}

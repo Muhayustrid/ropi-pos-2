@@ -38,7 +38,11 @@ permission_query_conditions = {
 	for doctype in _POS2_SCOPED_DOCTYPES
 }
 has_permission = {
-	doctype: "ropi_pos_2.security.has_permission"
-	for doctype in _POS2_SCOPED_DOCTYPES
+	**{
+		doctype: "ropi_pos_2.security.has_permission"
+		for doctype in _POS2_SCOPED_DOCTYPES
+	},
+	# Single DocType: register has_permission only (no permission_query_conditions).
+	"POS 2 Settings": "ropi_pos_2.security.has_permission",
 }
 before_request = ["ropi_pos_2.desk_guard.block_desk_for_pos2_users"]

@@ -186,6 +186,9 @@ def get_permission_query_conditions(
 
 def has_permission(doc, ptype: str = "read", user: str | None = None) -> bool:
 	doctype = _get_doctype(doc)
+	if doctype == "POS 2 Settings":
+		access = get_user_access(user)
+		return bool(access and access["is_global_admin"])
 	if not doctype or doctype not in PROTECTED_DOCTYPES:
 		return False
 
@@ -283,7 +286,7 @@ def _user_access_query_condition(access: dict) -> str:
 		" WHERE uao_out.parent = `tabPOS 2 User Access`.name"
 		" AND uao_out.parenttype = 'POS 2 User Access'"
 		" AND uao_out.parentfield = 'outlets'"
-		f" AND uao_out.outlet NOT IN ({allowed_sql})"
+		f" AND (uao_out.outlet IS NULL OR uao_out.outlet NOT IN ({allowed_sql}))"
 		")"
 	)
 	if access["role_level"] == ROLE_MANAGER:

@@ -354,10 +354,25 @@ class TestTransactionDoctypes(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			published.on_trash()
 
+	def test_apk_release_min_ota_compatible_validated(self):
+		with self.assertRaises(frappe.ValidationError):
+			make_apk_release(301, min_ota_compatible=-1)
+
+		release = make_apk_release(302, min_ota_compatible="2")
+		self.assertEqual(release.min_ota_compatible, 2)
+
+		release_zero = make_apk_release(303, min_ota_compatible=None)
+		self.assertEqual(release_zero.min_ota_compatible, 0)
+
 	def test_non_training_outlet_with_orders_cannot_be_deleted(self):
 		make_order(self.outlet_a.name, self.cashier.name)
 		with self.assertRaises(frappe.ValidationError):
 			frappe.delete_doc("POS 2 Outlet", self.outlet_a.name, ignore_permissions=True)
+
+		# Flipping in-memory is_training must not bypass the DB-backed trash guard.
+		self.outlet_a.is_training = 1
+		with self.assertRaises(frappe.ValidationError):
+			self.outlet_a.on_trash()
 
 		make_shift(self.outlet_b.name, self.cashier.name)
 		with self.assertRaises(frappe.ValidationError):

@@ -1,6 +1,6 @@
 import frappe
 from frappe.model.document import Document
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
 
 IMMUTABLE_PUBLISHED_FIELDS = (
 	("apk_file", "APK File"),
@@ -15,8 +15,15 @@ class POS2APKRelease(Document):
 		self.version_name = (self.version_name or "").strip()
 		self.apk_file = (self.apk_file or "").strip()
 		self.sha256 = (self.sha256 or "").strip().lower()
-		if int(self.version_code or 0) <= 0:
+		self.version_code = cint(self.version_code)
+		if self.version_code <= 0:
 			frappe.throw("Version code harus lebih dari 0.", frappe.ValidationError)
+		self.min_ota_compatible = cint(self.min_ota_compatible)
+		if self.min_ota_compatible < 0:
+			frappe.throw(
+				"Min OTA compatible tidak boleh bernilai negatif.",
+				frappe.ValidationError,
+			)
 
 		self._validate_published_immutability()
 

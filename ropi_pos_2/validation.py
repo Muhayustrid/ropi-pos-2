@@ -18,6 +18,8 @@ def validate_same_outlet(
 ) -> None:
 	if not linked_name:
 		return
+	if not isinstance(linked_name, str):
+		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
 	linked_outlet = frappe.db.get_value(linked_doctype, linked_name, "outlet")
 	# Missing link targets are reported by Frappe's own link validation.
 	if linked_outlet is not None and linked_outlet != parent_outlet:
@@ -33,7 +35,14 @@ def validate_same_outlet_batch(
 	linked_names: Iterable[str | None],
 	field_label: str,
 ) -> None:
-	unique_names = sorted({name for name in linked_names if name})
+	names = []
+	for name in linked_names:
+		if not name:
+			continue
+		if not isinstance(name, str):
+			frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
+		names.append(name)
+	unique_names = sorted(set(names))
 	if not unique_names:
 		return
 	# Missing link targets are omitted by get_all and reported by Frappe's link validation.

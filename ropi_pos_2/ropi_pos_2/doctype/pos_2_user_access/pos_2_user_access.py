@@ -39,6 +39,10 @@ class POS2UserAccess(Document):
 		_sync_pos2_roles(self.user, desired)
 
 	def on_trash(self):
+		if not (
+			frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch
+		):
+			validate_user_access_actor(self)
 		_sync_pos2_roles(self.user, set())
 
 
