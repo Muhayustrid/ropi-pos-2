@@ -119,19 +119,19 @@ const showClosedBy = computed(
 )
 
 function formatSignedRupiah(value) {
-	const numeric = Number(value || 0)
-	if (numeric > 0) {
-		return `+${formatRupiah(numeric)}`
+	const rounded = Math.round(Number(value) || 0)
+	if (rounded > 0) {
+		return `+${formatRupiah(rounded)}`
 	}
-	return formatRupiah(numeric)
+	return formatRupiah(rounded)
 }
 
 function diffToneClass(value) {
-	const numeric = Number(value || 0)
-	if (numeric > 0) {
+	const rounded = Math.round(Number(value) || 0)
+	if (rounded > 0) {
 		return "diff-positive"
 	}
-	if (numeric < 0) {
+	if (rounded < 0) {
 		return "diff-negative"
 	}
 	return "diff-zero"

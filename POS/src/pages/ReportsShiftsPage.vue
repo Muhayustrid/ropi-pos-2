@@ -145,7 +145,7 @@
 								type="button"
 								class="btn btn-secondary action-btn row-btn"
 								:data-shift-print="row.name"
-								:disabled="printingShiftName === row.name"
+								:disabled="Boolean(printingShiftName)"
 								:aria-label="`${t('shifts.printAction')} ${row.name}`"
 								@click="printRowRecap(row)"
 							>
@@ -180,6 +180,7 @@
 			v-if="detailTarget"
 			size="large"
 			data-shift-detail-dialog
+			:busy="detailPrinting"
 			:title="t('shifts.detailTitle', { name: detailTarget.name })"
 			@close="closeDetailDialog"
 		>
@@ -297,6 +298,7 @@ const forceCloseShift = ref(null)
 
 let listSeq = 0
 let detailSeq = 0
+let detailPrintSeq = 0
 let printSeq = 0
 let searchTimer = null
 
@@ -376,6 +378,9 @@ async function loadShifts() {
 	}
 	const seq = ++listSeq
 	loading.value = true
+	if (notice.type === "error") {
+		clearNotice()
+	}
 	try {
 		const args = { outlet }
 		if (statusFilter.value) {
@@ -441,6 +446,7 @@ async function openDetailDialog(row) {
 
 function closeDetailDialog() {
 	detailSeq += 1
+	detailPrintSeq += 1
 	detailTarget.value = null
 	detailData.value = null
 	detailError.value = ""
@@ -453,6 +459,8 @@ async function printDetail() {
 	if (!detailData.value || detailPrinting.value) {
 		return
 	}
+	const seq = ++detailPrintSeq
+	const outlet = activeOutlet.value
 	detailPrinting.value = true
 	detailPrintError.value = ""
 	try {
@@ -461,9 +469,14 @@ async function printDetail() {
 			detailData.value.outlet_info || auth.activeOutlet,
 		)
 	} catch (error) {
+		if (seq !== detailPrintSeq || activeOutlet.value !== outlet) {
+			return
+		}
 		detailPrintError.value = error?.message || t("shifts.printFailed")
 	} finally {
-		detailPrinting.value = false
+		if (seq === detailPrintSeq) {
+			detailPrinting.value = false
+		}
 	}
 }
 
@@ -513,16 +526,16 @@ function handleForceCloseCompleted(result) {
 }
 
 function formatSignedRupiah(value) {
-	const numeric = Number(value || 0)
-	return numeric > 0 ? `+${formatRupiah(numeric)}` : formatRupiah(numeric)
+	const rounded = Math.round(Number(value) || 0)
+	return rounded > 0 ? `+${formatRupiah(rounded)}` : formatRupiah(rounded)
 }
 
 function diffToneClass(value) {
-	const numeric = Number(value || 0)
-	if (numeric > 0) {
+	const rounded = Math.round(Number(value) || 0)
+	if (rounded > 0) {
 		return "diff-positive"
 	}
-	return numeric < 0 ? "diff-negative" : "diff-zero"
+	return rounded < 0 ? "diff-negative" : "diff-zero"
 }
 
 function orderStatusLabel(status) {
@@ -551,6 +564,7 @@ watch(
 		clearSearchTimer()
 		printSeq += 1
 		printingShiftName.value = ""
+		shifts.value = []
 		closeDetailDialog()
 		forceCloseOpen.value = false
 		forceCloseShift.value = null

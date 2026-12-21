@@ -43,11 +43,11 @@
 			/>
 
 			<div class="form-field">
-				<label for="shift-opening-cash" class="form-label">
+				<label :for="openingCashId" class="form-label">
 					{{ t("shifts.openingCashLabel") }}
 				</label>
 				<IndonesianNumberInput
-					id="shift-opening-cash"
+					:id="openingCashId"
 					v-model="openingCash"
 					class="field-control"
 					data-opening-cash
@@ -55,7 +55,7 @@
 			</div>
 
 			<div class="form-field">
-				<label for="shift-label-input" class="form-label">
+				<label :for="shiftLabelId" class="form-label">
 					{{ t("shifts.shiftLabel") }}
 				</label>
 				<div class="preset-row">
@@ -65,6 +65,7 @@
 						type="button"
 						class="btn preset-btn"
 						:class="shiftLabel === preset.value ? 'btn-primary' : 'btn-secondary'"
+						:aria-pressed="String(shiftLabel === preset.value)"
 						:data-shift-preset="preset.value"
 						@click="shiftLabel = preset.value"
 					>
@@ -72,7 +73,7 @@
 					</button>
 				</div>
 				<input
-					id="shift-label-input"
+					:id="shiftLabelId"
 					v-model="shiftLabel"
 					type="text"
 					class="form-input field-control"
@@ -117,11 +118,11 @@
 					@submit.prevent="submitClose"
 				>
 					<div class="form-field">
-						<label for="shift-closing-cash" class="form-label">
+						<label :for="closingCashId" class="form-label">
 							{{ t("shifts.closingCashLabel") }} <span class="required">*</span>
 						</label>
 						<IndonesianNumberInput
-							id="shift-closing-cash"
+							:id="closingCashId"
 							v-model="closingCash"
 							class="field-control"
 							data-closing-cash
@@ -135,16 +136,21 @@
 					</div>
 
 					<div class="form-field">
-						<label for="shift-closing-notes" class="form-label">
+						<label :for="closingNotesId" class="form-label">
 							{{ t("shifts.closingNotesLabel") }}
 							<span v-if="mode === 'force-close'" class="required">*</span>
 						</label>
 						<textarea
-							id="shift-closing-notes"
+							:id="closingNotesId"
 							v-model="closingNotes"
 							rows="3"
 							class="form-input form-textarea"
 							data-closing-notes
+							:aria-required="mode === 'force-close' ? 'true' : undefined"
+							:aria-invalid="isForceCloseNotesMissing ? 'true' : undefined"
+							:aria-describedby="
+								isForceCloseNotesMissing ? closingNotesErrorId : undefined
+							"
 							:placeholder="
 								mode === 'force-close'
 									? t('shifts.closingNotesRequiredPlaceholder')
@@ -152,7 +158,8 @@
 							"
 						/>
 						<p
-							v-if="mode === 'force-close' && !closingNotes.trim()"
+							v-if="isForceCloseNotesMissing"
+							:id="closingNotesErrorId"
 							class="field-hint-error"
 						>
 							{{ t("shifts.forceCloseNotesRequired") }}
@@ -239,6 +246,11 @@ const emit = defineEmits(["update:open", "completed"])
 
 const auth = useAuthStore()
 const formId = useId()
+const openingCashId = `${formId}-opening-cash`
+const shiftLabelId = `${formId}-label`
+const closingCashId = `${formId}-closing-cash`
+const closingNotesId = `${formId}-closing-notes`
+const closingNotesErrorId = `${formId}-closing-notes-error`
 
 const openingCash = ref(0)
 const shiftLabel = ref("")
@@ -271,7 +283,7 @@ const liveDiff = computed(() => {
 	if (actual === null || !summary.value) {
 		return null
 	}
-	return actual - Number(summary.value.expected_cash || 0)
+	return Math.round(actual - Number(summary.value.expected_cash || 0))
 })
 
 const formattedLiveDiff = computed(() => {
@@ -290,6 +302,10 @@ const diffToneClass = computed(() => {
 	}
 	return liveDiff.value > 0 ? "diff-positive" : "diff-negative"
 })
+
+const isForceCloseNotesMissing = computed(
+	() => props.mode === "force-close" && !closingNotes.value.trim(),
+)
 
 const submitDisabled = computed(() => {
 	if (submitting.value) {
@@ -339,8 +355,12 @@ function resetState() {
 
 async function loadSummary() {
 	const targetOutlet = props.outlet
-	const shiftName = props.shift?.name || auth.activeShift?.name || undefined
-	if (!targetOutlet) {
+	const fallbackShift =
+		props.mode === "close" && targetOutlet === auth.activeOutlet?.name
+			? auth.activeShift?.name
+			: undefined
+	const shiftName = props.shift?.name || fallbackShift
+	if (!targetOutlet || (props.mode === "force-close" && !shiftName)) {
 		return
 	}
 	const seq = ++loadSeq
@@ -377,6 +397,7 @@ async function submitOpen() {
 		errorMessage.value = t("shifts.openingCashInvalid")
 		return
 	}
+	const seq = loadSeq
 	const targetOutlet = props.outlet
 	submitting.value = true
 	errorMessage.value = ""
@@ -390,12 +411,20 @@ async function submitOpen() {
 		if (targetOutlet === auth.activeOutlet?.name) {
 			auth.activeShift = result
 		}
+		if (seq !== loadSeq) {
+			return
+		}
 		emit("completed", result)
 		emit("update:open", false)
 	} catch (error) {
+		if (seq !== loadSeq) {
+			return
+		}
 		errorMessage.value = error?.message || t("shifts.openFailed")
 	} finally {
-		submitting.value = false
+		if (seq === loadSeq) {
+			submitting.value = false
+		}
 	}
 }
 
@@ -413,13 +442,16 @@ async function submitClose() {
 		errorMessage.value = t("shifts.forceCloseNotesRequired")
 		return
 	}
+	const seq = loadSeq
+	const targetOutlet = props.outlet
+	const shiftName = summary.value.name
 	const method =
 		props.mode === "force-close"
 			? "ropi_pos_2.api.shifts.force_close_shift"
 			: "ropi_pos_2.api.shifts.close_shift"
 	const args = {
-		outlet: props.outlet,
-		shift: summary.value.name,
+		outlet: targetOutlet,
+		shift: shiftName,
 		closing_cash: cash,
 	}
 	if (notes) {
@@ -430,15 +462,23 @@ async function submitClose() {
 	errorMessage.value = ""
 	try {
 		const result = await callMethod(method, args)
-		if (summary.value.name === auth.activeShift?.name) {
+		if (shiftName === auth.activeShift?.name) {
 			auth.activeShift = null
+		}
+		if (seq !== loadSeq) {
+			return
 		}
 		closedShift.value = result
 		emit("completed", result)
 	} catch (error) {
+		if (seq !== loadSeq) {
+			return
+		}
 		errorMessage.value = error?.message || t("shifts.closeFailed")
 	} finally {
-		submitting.value = false
+		if (seq === loadSeq) {
+			submitting.value = false
+		}
 	}
 }
 
@@ -446,6 +486,7 @@ async function handlePrintClosing() {
 	if (!closedShift.value || printing.value) {
 		return
 	}
+	const seq = loadSeq
 	printing.value = true
 	printError.value = ""
 	try {
@@ -454,9 +495,14 @@ async function handlePrintClosing() {
 			closedShift.value.outlet_info || auth.activeOutlet,
 		)
 	} catch (error) {
+		if (seq !== loadSeq) {
+			return
+		}
 		printError.value = error?.message || t("shifts.printFailed")
 	} finally {
-		printing.value = false
+		if (seq === loadSeq) {
+			printing.value = false
+		}
 	}
 }
 
@@ -480,9 +526,20 @@ function parseNonNegativeCash(value, allowBlankAsZero) {
 
 watch(
 	() => [props.open, props.mode, props.outlet, props.shift?.name],
-	([isOpen]) => {
+	([isOpen, mode, outlet, shiftName], prev = []) => {
+		const [wasOpen, prevMode, prevOutlet, prevShiftName] = prev
+		// Keep confirmation/in-flight state intact when parent clears shift ref after closing.
+		const onlyShiftChangedWhileOpen =
+			isOpen &&
+			wasOpen &&
+			mode === prevMode &&
+			outlet === prevOutlet &&
+			shiftName !== prevShiftName
+		if (onlyShiftChangedWhileOpen && (closedShift.value || submitting.value)) {
+			return
+		}
 		resetState()
-		if (isOpen && (props.mode === "close" || props.mode === "force-close")) {
+		if (isOpen && (mode === "close" || mode === "force-close")) {
 			loadSummary()
 		}
 	},

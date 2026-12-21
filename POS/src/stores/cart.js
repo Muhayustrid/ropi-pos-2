@@ -10,6 +10,11 @@ const NUMERIC_EXTRA_FIELDS = new Set([
 	"manual_discount_pct",
 	"manual_discount_amount",
 ])
+const DISCOUNT_FIELDS = new Set([
+	"coupon_code",
+	"manual_discount_pct",
+	"manual_discount_amount",
+])
 
 let localLineSeq = 0
 
@@ -68,6 +73,7 @@ export const useCartStore = defineStore("cart", () => {
 		if (!productId || !qtyNum) {
 			return null
 		}
+		invalidatePreview()
 		const existing = items.value.find(
 			(line) =>
 				!line.is_package &&
@@ -107,6 +113,7 @@ export const useCartStore = defineStore("cart", () => {
 		if (!packageId || !qtyNum) {
 			return null
 		}
+		invalidatePreview()
 		const normalizedNote = cleanStr(itemNote)
 		const normalizedOptions = normalizePackageOptions(selectedOptions)
 		const signature = buildOptionSignature(normalizedOptions)
@@ -143,6 +150,14 @@ export const useCartStore = defineStore("cart", () => {
 	}
 
 	function updateQty(lineKey, qty) {
+		if (
+			typeof qty === "boolean" ||
+			qty === null ||
+			qty === undefined ||
+			(typeof qty === "string" && !qty.trim())
+		) {
+			return
+		}
 		const numeric = Number(qty)
 		if (!Number.isFinite(numeric) || numeric <= 0) {
 			removeItem(lineKey)
@@ -151,6 +166,7 @@ export const useCartStore = defineStore("cart", () => {
 		const line = items.value.find((entry) => entry.lineKey === lineKey)
 		if (line) {
 			line.qty = numeric
+			invalidatePreview()
 		}
 	}
 
@@ -162,11 +178,21 @@ export const useCartStore = defineStore("cart", () => {
 	}
 
 	function removeItem(lineKey) {
-		items.value = items.value.filter((entry) => entry.lineKey !== lineKey)
+		const nextItems = items.value.filter((entry) => entry.lineKey !== lineKey)
+		if (nextItems.length !== items.value.length) {
+			items.value = nextItems
+			invalidatePreview()
+		}
+	}
+
+	function invalidatePreview() {
+		previewSeq += 1
+		preview.value = null
+		previewLoading.value = false
+		previewError.value = ""
 	}
 
 	function clearCart() {
-		previewSeq += 1
 		items.value = []
 		customer.value = null
 		customerName.value = ""
@@ -175,9 +201,7 @@ export const useCartStore = defineStore("cart", () => {
 		clearManualAndCoupon()
 		paymentMethod.value = null
 		tenderAmount.value = null
-		preview.value = null
-		previewLoading.value = false
-		previewError.value = ""
+		invalidatePreview()
 	}
 
 	function setCoupon(code) {
@@ -186,6 +210,7 @@ export const useCartStore = defineStore("cart", () => {
 		manualDiscountType.value = "pct"
 		manualDiscountValue.value = 0
 		discountMode.value = clean ? "coupon" : "auto"
+		invalidatePreview()
 	}
 
 	function setManualDiscount(type, value) {
@@ -194,6 +219,7 @@ export const useCartStore = defineStore("cart", () => {
 		const numeric = parseOptionalNonNegative(value)
 		manualDiscountValue.value = numeric ?? 0
 		discountMode.value = numeric && numeric > 0 ? "manual" : "auto"
+		invalidatePreview()
 	}
 
 	function clearManualAndCoupon() {
@@ -201,6 +227,7 @@ export const useCartStore = defineStore("cart", () => {
 		couponCode.value = ""
 		manualDiscountType.value = "pct"
 		manualDiscountValue.value = 0
+		invalidatePreview()
 	}
 
 	function buildCheckoutPayload(extra = {}) {
@@ -248,6 +275,7 @@ export const useCartStore = defineStore("cart", () => {
 			if (seq !== previewSeq) {
 				return null
 			}
+			preview.value = null
 			previewError.value = error?.message || t("cart.previewError")
 			return null
 		} finally {
@@ -260,7 +288,9 @@ export const useCartStore = defineStore("cart", () => {
 	function createPendingAttempt(targetOutlet, payload, meta = {}) {
 		const outlet = cleanStr(targetOutlet) || outletCode.value
 		const basePayload =
-			payload && typeof payload === "object" ? { ...payload } : {}
+			payload && typeof payload === "object"
+				? JSON.parse(JSON.stringify(payload))
+				: {}
 		const requestId = cleanStr(basePayload.client_request_id) || generateRequestId()
 		basePayload.client_request_id = requestId
 		const attempt = {
@@ -278,7 +308,7 @@ export const useCartStore = defineStore("cart", () => {
 			map[outlet] = attempt
 			writePendingMap(map)
 		}
-		if (outlet === outletCode.value || !outletCode.value) {
+		if (outlet === cleanStr(outletCode.value) || !cleanStr(outletCode.value)) {
 			pendingAttempt.value = attempt
 		}
 		return attempt
@@ -293,7 +323,7 @@ export const useCartStore = defineStore("cart", () => {
 				writePendingMap(map)
 			}
 		}
-		if (outlet === outletCode.value) {
+		if (outlet === cleanStr(outletCode.value)) {
 			pendingAttempt.value = null
 		}
 	}
@@ -301,7 +331,8 @@ export const useCartStore = defineStore("cart", () => {
 	function loadPendingAttempt(targetOutlet = outletCode.value) {
 		const outlet = cleanStr(targetOutlet)
 		const map = readPendingMap()
-		pendingAttempt.value = outlet ? (map[outlet] ?? null) : null
+		pendingAttempt.value =
+			outlet && Object.hasOwn(map, outlet) ? map[outlet] : null
 		return pendingAttempt.value
 	}
 
@@ -396,21 +427,45 @@ function serializeCartItem(line) {
 }
 
 function mergeExtraPayload(payload, extra) {
-	for (const [key, value] of Object.entries(extra || {})) {
+	for (const [key, rawValue] of Object.entries(extra || {})) {
+		const value = typeof rawValue === "string" ? rawValue.trim() : rawValue
 		if (value === undefined || value === null || value === "") {
 			delete payload[key]
+			continue
+		}
+		if (key === "coupon_code") {
+			deleteConflictingDiscountFields(payload, key)
+			payload.coupon_code =
+				typeof value === "string" ? value.toUpperCase() : value
 			continue
 		}
 		if (NUMERIC_EXTRA_FIELDS.has(key)) {
 			const numeric = parseOptionalNonNegative(value)
 			if (numeric === null) {
 				delete payload[key]
-			} else {
-				payload[key] = numeric
+				continue
 			}
+			if (DISCOUNT_FIELDS.has(key)) {
+				if (numeric > 0) {
+					deleteConflictingDiscountFields(payload, key)
+					payload[key] = numeric
+				} else {
+					delete payload[key]
+				}
+				continue
+			}
+			payload[key] = numeric
 			continue
 		}
 		payload[key] = value
+	}
+}
+
+function deleteConflictingDiscountFields(payload, keepKey) {
+	for (const field of DISCOUNT_FIELDS) {
+		if (field !== keepKey) {
+			delete payload[field]
+		}
 	}
 }
 
@@ -437,7 +492,11 @@ function normalizePackageOptions(rawOptions) {
 
 function buildOptionSignature(options) {
 	return (options || [])
-		.map((opt) => opt.name || `${opt.group_title}:${opt.product}`)
+		.map((opt) =>
+			opt.name
+				? JSON.stringify(["name", opt.name])
+				: JSON.stringify([opt.group_title, opt.product]),
+		)
 		.sort()
 		.join("|")
 }
@@ -454,11 +513,27 @@ function cleanStr(value) {
 }
 
 function toNumber(value, fallback = 0) {
+	if (
+		typeof value === "boolean" ||
+		value === null ||
+		value === undefined ||
+		(typeof value === "string" && !value.trim())
+	) {
+		return fallback
+	}
 	const numeric = Number(value)
 	return Number.isFinite(numeric) ? numeric : fallback
 }
 
 function toPositiveNumber(value) {
+	if (
+		typeof value === "boolean" ||
+		value === null ||
+		value === undefined ||
+		(typeof value === "string" && !value.trim())
+	) {
+		return 0
+	}
 	const numeric = Number(value)
 	return Number.isFinite(numeric) && numeric > 0 ? numeric : 0
 }

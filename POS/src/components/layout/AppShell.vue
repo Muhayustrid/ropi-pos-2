@@ -104,6 +104,7 @@
 					<span
 						v-if="isTrainingOutlet"
 						class="shell-training-badge"
+						role="status"
 						data-training-badge
 						:aria-label="t('shell.trainingBadge')"
 					>
@@ -205,7 +206,7 @@
 			v-model:open="shiftDialogOpen"
 			:mode="shiftDialogMode"
 			:outlet="selectedOutlet"
-			:shift="auth.activeShift"
+			:shift="shiftDialogTarget"
 		/>
 	</div>
 </template>
@@ -265,6 +266,7 @@ const drawerOpen = ref(false)
 const userMenuOpen = ref(false)
 const shiftDialogOpen = ref(false)
 const shiftDialogMode = ref("open")
+const shiftDialogTarget = ref(null)
 const switchingOutlet = ref(false)
 const loggingOut = ref(false)
 const shellError = ref("")
@@ -346,16 +348,29 @@ watch(
 	},
 )
 
+watch(shiftDialogOpen, (isOpen) => {
+	if (!isOpen) {
+		shiftDialogTarget.value = null
+	}
+})
+
 watch(selectedOutlet, () => {
-	shiftDialogOpen.value = false
+	closeShiftDialog()
 })
 
 function openShiftDialog() {
 	if (!auth.activeOutlet) {
 		return
 	}
+	// Snapshot target shift so clearing auth.activeShift on close does not collapse props mid-dialog.
+	shiftDialogTarget.value = auth.activeShift ? { ...auth.activeShift } : null
 	shiftDialogMode.value = auth.activeShift ? "close" : "open"
 	shiftDialogOpen.value = true
+}
+
+function closeShiftDialog() {
+	shiftDialogOpen.value = false
+	shiftDialogTarget.value = null
 }
 
 function isActivePath(path) {
@@ -403,6 +418,7 @@ async function handleLogout() {
 	}
 	loggingOut.value = true
 	userMenuOpen.value = false
+	closeShiftDialog()
 	try {
 		await auth.logout()
 	} catch {
@@ -562,6 +578,12 @@ onBeforeUnmount(() => {
 	align-items: center;
 	gap: 10px;
 	min-width: 0;
+}
+.shell-header-left {
+	flex: 1 1 auto;
+}
+.shell-header-right {
+	flex-shrink: 0;
 }
 .shell-outlet-select {
 	width: auto;
