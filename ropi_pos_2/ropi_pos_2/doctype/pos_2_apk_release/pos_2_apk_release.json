@@ -1,0 +1,100 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "version_name",
+  "version_code",
+  "apk_file",
+  "sha256",
+  "min_ota_compatible",
+  "release_notes",
+  "is_published",
+  "published_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "version_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Version Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "version_code",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Version Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "apk_file",
+   "fieldtype": "Attach",
+   "label": "APK File"
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA256"
+  },
+  {
+   "default": "0",
+   "fieldname": "min_ota_compatible",
+   "fieldtype": "Int",
+   "label": "Min OTA Compatible"
+  },
+  {
+   "fieldname": "release_notes",
+   "fieldtype": "Small Text",
+   "label": "Release Notes"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_published",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Published"
+  },
+  {
+   "fieldname": "published_at",
+   "fieldtype": "Datetime",
+   "label": "Published At"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 APK Release",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  }
+ ],
+ "search_fields": "version_name,sha256",
+ "show_title_field_in_link": 1,
+ "sort_field": "version_code",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "version_name"
+}

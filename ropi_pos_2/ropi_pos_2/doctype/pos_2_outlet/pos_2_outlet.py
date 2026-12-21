@@ -60,3 +60,14 @@ class POS2Outlet(Document):
 				"HQ Customer Name wajib diisi untuk mode Same-Site.",
 				frappe.ValidationError,
 			)
+
+	def on_trash(self):
+		if self.is_training:
+			return
+		if frappe.db.exists("POS 2 Order", {"outlet": self.name}) or frappe.db.exists(
+			"POS 2 Shift", {"outlet": self.name}
+		):
+			frappe.throw(
+				"Outlet non-training yang memiliki riwayat transaksi atau shift tidak dapat dihapus. Nonaktifkan outlet sebagai gantinya.",
+				frappe.ValidationError,
+			)

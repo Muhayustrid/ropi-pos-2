@@ -1,0 +1,361 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "order_no",
+  "outlet",
+  "shift",
+  "cashier",
+  "order_datetime",
+  "client_request_id",
+  "is_training_order",
+  "status",
+  "is_return",
+  "return_against",
+  "restore_stock_on_return",
+  "queue_number",
+  "buyer_section",
+  "buyer_name",
+  "customer",
+  "order_note",
+  "totals_section",
+  "subtotal",
+  "discount_source",
+  "promo",
+  "coupon",
+  "discount_label",
+  "discount_amount",
+  "service_charge_amount",
+  "tax_amount",
+  "rounding_adjustment",
+  "grand_total",
+  "total_hpp",
+  "gross_profit",
+  "payment_section",
+  "payment_method",
+  "payment_method_name",
+  "payment_category",
+  "tender_amount",
+  "change_amount",
+  "audit_section",
+  "void_reason",
+  "voided_by",
+  "voided_at",
+  "return_reason",
+  "items"
+ ],
+ "fields": [
+  {
+   "fieldname": "order_no",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Order No",
+   "unique": 1
+  },
+  {
+   "fieldname": "outlet",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Outlet",
+   "options": "POS 2 Outlet",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "shift",
+   "fieldtype": "Link",
+   "label": "Shift",
+   "options": "POS 2 Shift"
+  },
+  {
+   "fieldname": "cashier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Cashier",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "order_datetime",
+   "fieldtype": "Datetime",
+   "label": "Order Datetime"
+  },
+  {
+   "fieldname": "client_request_id",
+   "fieldtype": "Data",
+   "label": "Client Request ID"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_training_order",
+   "fieldtype": "Check",
+   "label": "Is Training Order"
+  },
+  {
+   "default": "Paid",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Paid\nVoided\nReturned",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_return",
+   "fieldtype": "Check",
+   "label": "Is Return"
+  },
+  {
+   "fieldname": "return_against",
+   "fieldtype": "Link",
+   "label": "Return Against",
+   "options": "POS 2 Order"
+  },
+  {
+   "default": "1",
+   "fieldname": "restore_stock_on_return",
+   "fieldtype": "Check",
+   "label": "Restore Stock on Return"
+  },
+  {
+   "default": "0",
+   "fieldname": "queue_number",
+   "fieldtype": "Int",
+   "label": "Queue Number"
+  },
+  {
+   "fieldname": "buyer_section",
+   "fieldtype": "Section Break",
+   "label": "Pembeli"
+  },
+  {
+   "fieldname": "buyer_name",
+   "fieldtype": "Data",
+   "label": "Buyer Name"
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "POS 2 Customer"
+  },
+  {
+   "fieldname": "order_note",
+   "fieldtype": "Small Text",
+   "label": "Order Note"
+  },
+  {
+   "fieldname": "totals_section",
+   "fieldtype": "Section Break",
+   "label": "Ringkasan Total"
+  },
+  {
+   "default": "0",
+   "fieldname": "subtotal",
+   "fieldtype": "Currency",
+   "label": "Subtotal"
+  },
+  {
+   "default": "None",
+   "fieldname": "discount_source",
+   "fieldtype": "Select",
+   "label": "Discount Source",
+   "options": "None\nPromo\nCoupon\nManual"
+  },
+  {
+   "fieldname": "promo",
+   "fieldtype": "Link",
+   "label": "Promo",
+   "options": "POS 2 Promo"
+  },
+  {
+   "fieldname": "coupon",
+   "fieldtype": "Link",
+   "label": "Coupon",
+   "options": "POS 2 Coupon"
+  },
+  {
+   "fieldname": "discount_label",
+   "fieldtype": "Data",
+   "label": "Discount Label"
+  },
+  {
+   "default": "0",
+   "fieldname": "discount_amount",
+   "fieldtype": "Currency",
+   "label": "Discount Amount"
+  },
+  {
+   "default": "0",
+   "fieldname": "service_charge_amount",
+   "fieldtype": "Currency",
+   "label": "Service Charge Amount"
+  },
+  {
+   "default": "0",
+   "fieldname": "tax_amount",
+   "fieldtype": "Currency",
+   "label": "Tax Amount"
+  },
+  {
+   "default": "0",
+   "fieldname": "rounding_adjustment",
+   "fieldtype": "Currency",
+   "label": "Rounding Adjustment"
+  },
+  {
+   "default": "0",
+   "fieldname": "grand_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Grand Total"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_hpp",
+   "fieldtype": "Currency",
+   "label": "Total HPP",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "gross_profit",
+   "fieldtype": "Currency",
+   "label": "Gross Profit",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "payment_section",
+   "fieldtype": "Section Break",
+   "label": "Pembayaran"
+  },
+  {
+   "fieldname": "payment_method",
+   "fieldtype": "Link",
+   "label": "Payment Method",
+   "options": "POS 2 Payment Method"
+  },
+  {
+   "fieldname": "payment_method_name",
+   "fieldtype": "Data",
+   "label": "Payment Method Name"
+  },
+  {
+   "fieldname": "payment_category",
+   "fieldtype": "Select",
+   "label": "Payment Category",
+   "options": "Tunai\nTransfer\nE-Wallet\nQRIS\nKartu"
+  },
+  {
+   "default": "0",
+   "fieldname": "tender_amount",
+   "fieldtype": "Currency",
+   "label": "Tender Amount"
+  },
+  {
+   "default": "0",
+   "fieldname": "change_amount",
+   "fieldtype": "Currency",
+   "label": "Change Amount"
+  },
+  {
+   "fieldname": "audit_section",
+   "fieldtype": "Section Break",
+   "label": "Void & Retur"
+  },
+  {
+   "fieldname": "void_reason",
+   "fieldtype": "Small Text",
+   "label": "Void Reason"
+  },
+  {
+   "fieldname": "voided_by",
+   "fieldtype": "Link",
+   "label": "Voided By",
+   "options": "User"
+  },
+  {
+   "fieldname": "voided_at",
+   "fieldtype": "Datetime",
+   "label": "Voided At"
+  },
+  {
+   "fieldname": "return_reason",
+   "fieldtype": "Small Text",
+   "label": "Return Reason"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "POS 2 Order Item"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Order",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Manager",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "POS 2 Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "POS 2 Cashier"
+  }
+ ],
+ "search_fields": "order_no,outlet,buyer_name,client_request_id",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "order_no"
+}

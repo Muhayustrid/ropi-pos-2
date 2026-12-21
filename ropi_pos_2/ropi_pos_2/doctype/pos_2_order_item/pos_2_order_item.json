@@ -1,0 +1,109 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "product",
+  "package",
+  "is_package",
+  "item_name_snapshot",
+  "qty",
+  "unit_price",
+  "unit_hpp_snapshot",
+  "total_hpp",
+  "line_discount",
+  "line_total",
+  "item_note",
+  "package_selections_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "product",
+   "fieldtype": "Link",
+   "label": "Product",
+   "options": "POS 2 Product"
+  },
+  {
+   "fieldname": "package",
+   "fieldtype": "Link",
+   "label": "Package",
+   "options": "POS 2 Package"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_package",
+   "fieldtype": "Check",
+   "label": "Is Package"
+  },
+  {
+   "fieldname": "item_name_snapshot",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Item Name Snapshot"
+  },
+  {
+   "default": "1",
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Qty"
+  },
+  {
+   "default": "0",
+   "fieldname": "unit_price",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Unit Price"
+  },
+  {
+   "default": "0",
+   "fieldname": "unit_hpp_snapshot",
+   "fieldtype": "Currency",
+   "label": "Unit HPP Snapshot",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "total_hpp",
+   "fieldtype": "Currency",
+   "label": "Total HPP",
+   "permlevel": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "line_discount",
+   "fieldtype": "Currency",
+   "label": "Line Discount"
+  },
+  {
+   "default": "0",
+   "fieldname": "line_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Line Total"
+  },
+  {
+   "fieldname": "item_note",
+   "fieldtype": "Small Text",
+   "label": "Item Note"
+  },
+  {
+   "fieldname": "package_selections_json",
+   "fieldtype": "Long Text",
+   "label": "Package Selections JSON"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Order Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

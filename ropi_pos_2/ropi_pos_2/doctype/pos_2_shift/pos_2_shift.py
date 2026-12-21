@@ -1,0 +1,74 @@
+import frappe
+from frappe.model.document import Document
+from frappe.utils import now_datetime
+
+from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method import (
+	VALID_PAYMENT_CATEGORIES,
+)
+from ropi_pos_2.validation import validate_non_negative, validate_same_outlet
+
+VALID_SHIFT_STATUSES = ("Open", "Closed")
+
+
+class POS2Shift(Document):
+	def validate(self):
+		self.shift_label = (self.shift_label or "").strip()
+		self.closing_notes = (self.closing_notes or "").strip()
+		self.status = self.status or "Open"
+		if self.status not in VALID_SHIFT_STATUSES:
+			frappe.throw(
+				f"Status shift tidak valid: {self.status}.",
+				frappe.ValidationError,
+			)
+		if not self.opened_at:
+			self.opened_at = now_datetime()
+
+		validate_non_negative(self.opening_cash, "Modal awal")
+		self._validate_single_open_shift()
+		self._validate_force_close_notes()
+		self._validate_payments()
+
+	def _validate_single_open_shift(self):
+		if self.status != "Open":
+			return
+		existing = frappe.db.get_value(
+			"POS 2 Shift",
+			{
+				"outlet": self.outlet,
+				"cashier": self.cashier,
+				"status": "Open",
+				"name": ("!=", self.name or ""),
+			},
+			"name",
+		)
+		if existing:
+			frappe.throw(
+				f"Kasir {self.cashier} masih memiliki shift terbuka ({existing}) di outlet {self.outlet}.",
+				frappe.ValidationError,
+			)
+
+	def _validate_force_close_notes(self):
+		if (
+			self.status == "Closed"
+			and self.closed_by
+			and self.closed_by != self.cashier
+			and not self.closing_notes
+		):
+			frappe.throw(
+				"Catatan penutupan wajib diisi saat shift ditutup paksa oleh pengguna lain.",
+				frappe.ValidationError,
+			)
+
+	def _validate_payments(self):
+		for row in self.payments or []:
+			validate_same_outlet(
+				self.outlet,
+				"POS 2 Payment Method",
+				row.payment_method,
+				"Metode pembayaran shift",
+			)
+			if row.payment_category and row.payment_category not in VALID_PAYMENT_CATEGORIES:
+				frappe.throw(
+					f"Kategori pembayaran shift tidak valid: {row.payment_category}.",
+					frappe.ValidationError,
+				)

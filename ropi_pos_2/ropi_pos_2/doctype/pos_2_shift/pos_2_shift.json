@@ -1,0 +1,205 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "outlet",
+  "cashier",
+  "shift_label",
+  "status",
+  "opened_at",
+  "closed_at",
+  "closed_by",
+  "cash_section",
+  "opening_cash",
+  "expected_cash",
+  "closing_cash",
+  "cash_difference",
+  "summary_section",
+  "total_orders",
+  "total_gross_sales",
+  "total_discounts",
+  "total_voids",
+  "total_returns",
+  "total_net_sales",
+  "closing_notes",
+  "payments"
+ ],
+ "fields": [
+  {
+   "fieldname": "outlet",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Outlet",
+   "options": "POS 2 Outlet",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "cashier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Cashier",
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "shift_label",
+   "fieldtype": "Data",
+   "label": "Shift Label"
+  },
+  {
+   "default": "Open",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Open\nClosed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "opened_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Opened At"
+  },
+  {
+   "fieldname": "closed_at",
+   "fieldtype": "Datetime",
+   "label": "Closed At"
+  },
+  {
+   "fieldname": "closed_by",
+   "fieldtype": "Link",
+   "label": "Closed By",
+   "options": "User"
+  },
+  {
+   "fieldname": "cash_section",
+   "fieldtype": "Section Break",
+   "label": "Kas Laci"
+  },
+  {
+   "default": "0",
+   "fieldname": "opening_cash",
+   "fieldtype": "Currency",
+   "label": "Opening Cash"
+  },
+  {
+   "default": "0",
+   "fieldname": "expected_cash",
+   "fieldtype": "Currency",
+   "label": "Expected Cash"
+  },
+  {
+   "default": "0",
+   "fieldname": "closing_cash",
+   "fieldtype": "Currency",
+   "label": "Closing Cash"
+  },
+  {
+   "default": "0",
+   "fieldname": "cash_difference",
+   "fieldtype": "Currency",
+   "label": "Cash Difference"
+  },
+  {
+   "fieldname": "summary_section",
+   "fieldtype": "Section Break",
+   "label": "Ringkasan Shift"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_orders",
+   "fieldtype": "Int",
+   "label": "Total Orders"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_gross_sales",
+   "fieldtype": "Currency",
+   "label": "Total Gross Sales"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_discounts",
+   "fieldtype": "Currency",
+   "label": "Total Discounts"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_voids",
+   "fieldtype": "Currency",
+   "label": "Total Voids"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_returns",
+   "fieldtype": "Currency",
+   "label": "Total Returns"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_net_sales",
+   "fieldtype": "Currency",
+   "label": "Total Net Sales"
+  },
+  {
+   "fieldname": "closing_notes",
+   "fieldtype": "Small Text",
+   "label": "Closing Notes"
+  },
+  {
+   "fieldname": "payments",
+   "fieldtype": "Table",
+   "label": "Payments",
+   "options": "POS 2 Shift Payment"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Shift",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "POS 2 Cashier",
+   "write": 1
+  }
+ ],
+ "search_fields": "outlet,cashier,shift_label,status",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
