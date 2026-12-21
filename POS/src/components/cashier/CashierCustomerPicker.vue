@@ -87,7 +87,7 @@
 								type="button"
 								class="btn btn-secondary cust-control"
 								:disabled="saving"
-								@click="createMode = false"
+								@click="backToList"
 							>
 								{{ t("cashier.customerBackToList") }}
 							</button>
@@ -179,6 +179,7 @@ const newName = ref("")
 const newPhone = ref("")
 
 let loadSeq = 0
+let saveSeq = 0
 let searchTimer = null
 
 const displayCustomerName = computed(() =>
@@ -208,10 +209,18 @@ function closePicker() {
 }
 
 function openCreateForm() {
+	clearSearchTimer()
+	loadSeq += 1
+	loading.value = false
 	errorMessage.value = ""
 	newName.value = searchQuery.value.trim()
 	newPhone.value = ""
 	createMode.value = true
+}
+
+function backToList() {
+	errorMessage.value = ""
+	createMode.value = false
 }
 
 function scheduleSearch() {
@@ -264,7 +273,7 @@ async function submitNewCustomer() {
 		return
 	}
 	const targetOutlet = props.outlet
-	const seq = loadSeq
+	const seq = ++saveSeq
 	saving.value = true
 	errorMessage.value = ""
 	try {
@@ -277,20 +286,24 @@ async function submitNewCustomer() {
 			outlet: targetOutlet,
 			data,
 		})
-		if (seq !== loadSeq) {
+		if (seq !== saveSeq) {
 			return
 		}
-		cart.customer = created?.name || null
-		cart.customerName = created?.customer_name || cleanName
+		if (!created?.name) {
+			errorMessage.value = t("cashier.customerCreateFailed")
+			return
+		}
+		cart.customer = created.name
+		cart.customerName = created.customer_name || cleanName
 		dialogOpen.value = false
 		createMode.value = false
 	} catch (error) {
-		if (seq !== loadSeq) {
+		if (seq !== saveSeq) {
 			return
 		}
 		errorMessage.value = error?.message || t("cashier.customerCreateFailed")
 	} finally {
-		if (seq === loadSeq) {
+		if (seq === saveSeq) {
 			saving.value = false
 		}
 	}
@@ -319,6 +332,9 @@ watch(
 	() => {
 		clearSearchTimer()
 		loadSeq += 1
+		saveSeq += 1
+		loading.value = false
+		saving.value = false
 		dialogOpen.value = false
 		createMode.value = false
 		customers.value = []
@@ -332,6 +348,7 @@ watch(
 onBeforeUnmount(() => {
 	clearSearchTimer()
 	loadSeq += 1
+	saveSeq += 1
 })
 </script>
 
@@ -374,8 +391,8 @@ onBeforeUnmount(() => {
 	white-space: nowrap;
 }
 .cust-clear-btn {
-	min-width: 32px;
-	min-height: 32px;
+	min-width: 40px;
+	min-height: 40px;
 	border: 0;
 	border-radius: 8px;
 	background: transparent;

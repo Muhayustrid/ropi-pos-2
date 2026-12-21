@@ -246,6 +246,8 @@ function methodCalls(methodName) {
 	return fetch.mock.calls.filter(([url]) => url === `/api/method/${methodName}`)
 }
 
+const mountedWrappers = []
+
 async function mountCashier({ role = "POS 2 Cashier", contextOverrides = {}, handler } = {}) {
 	const pinia = createPinia()
 	setActivePinia(pinia)
@@ -280,6 +282,7 @@ async function mountCashier({ role = "POS 2 Cashier", contextOverrides = {}, han
 		},
 		attachTo: document.body,
 	})
+	mountedWrappers.push(wrapper)
 	await flushPromises()
 	return { wrapper, auth, cart, pinia }
 }
@@ -287,11 +290,16 @@ async function mountCashier({ role = "POS 2 Cashier", contextOverrides = {}, han
 describe("CashierPage", () => {
 	beforeEach(() => {
 		localStorage.clear()
+		globalThis.__ropiPos2DialogStack = []
 		window.boot = { csrf_token: "csrf-cashier-page", user: "kasir@example.com" }
 		vi.stubGlobal("fetch", vi.fn())
 	})
 
 	afterEach(() => {
+		while (mountedWrappers.length) {
+			mountedWrappers.pop()?.unmount()
+		}
+		globalThis.__ropiPos2DialogStack = []
 		vi.useRealTimers()
 		vi.unstubAllGlobals()
 		document.body.innerHTML = ""
@@ -308,7 +316,8 @@ describe("CashierPage", () => {
 		expect(wrapper.find("[data-cashier-empty-outlet]").exists()).toBe(true)
 	})
 
-	test("loads catalog, syncs activeShift, initializes cart, hides HPP, and clears stale state on failed outlet switch", async () => {
+	test("loads catalog, syncs activeShift, initializes cart, hides HPP, and clears cart synchronously on failed outlet switch", async () => {
+		vi.useFakeTimers()
 		const { wrapper, auth, cart } = await mountCashier({
 			handler: (url, args) => {
 				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
@@ -339,9 +348,20 @@ describe("CashierPage", () => {
 		expect(wrapper.text()).not.toContain("5.500")
 		expect(wrapper.text()).not.toContain("5500")
 
+		// Add item to OUT-1 cart, then switch to OUT-2 before preview debounce fires.
+		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
+		expect(cart.items).toHaveLength(1)
+
 		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Cabang" }
+		await nextTick()
+		expect(cart.outletCode).toBe("OUT-2")
+		expect(cart.items).toHaveLength(0)
+
+		await flushPromises()
+		await vi.advanceTimersByTimeAsync(500)
 		await flushPromises()
 
+		expect(methodCalls("ropi_pos_2.api.cashier.preview_checkout")).toHaveLength(0)
 		expect(wrapper.text()).not.toContain("Roti Coklat")
 		expect(wrapper.find('[role="alert"]').text()).toContain("Akses outlet ditolak.")
 	})
@@ -928,5 +948,231 @@ describe("CashierPage", () => {
 		await bar.trigger("click")
 		await wrapper.find("[data-mobile-cart-close]").trigger("click")
 		expect(wrapper.find("[data-cashier-cart-pane]").classes()).not.toContain("is-mobile-open")
+	})
+
+	test("does not overwrite auth.activeShift modified while get_catalog is in flight", async () => {
+		const catalogDef = makeDeferred()
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const auth = useAuthStore()
+		auth.applyContext(makeContext("POS 2 Cashier", { active_shift: null }))
+
+		fetch.mockImplementation((url) => {
+			if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+				return catalogDef.promise
+			}
+			return Promise.resolve(jsonResponse({ message: {} }))
+		})
+
+		const wrapper = mount(CashierPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await nextTick()
+
+		// Simulate AppShell opening a shift while get_catalog is still in flight.
+		auth.activeShift = { name: "SHIFT-APPSHELL", status: "Open" }
+		catalogDef.resolve(jsonResponse({ message: makeCatalog("OUT-1", { active_shift: null }) }))
+		await flushPromises()
+		expect(auth.activeShift?.name).toBe("SHIFT-APPSHELL")
+
+		// Also cover open-then-close back to null while get_catalog is in flight.
+		const pinia2 = createPinia()
+		setActivePinia(pinia2)
+		const auth2 = useAuthStore()
+		auth2.applyContext(makeContext("POS 2 Cashier", { active_shift: null }))
+		const catalogDef2 = makeDeferred()
+		fetch.mockImplementation((url) => {
+			if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+				return catalogDef2.promise
+			}
+			return Promise.resolve(jsonResponse({ message: {} }))
+		})
+		const w2 = mount(CashierPage, {
+			global: { plugins: [pinia2], stubs: { Teleport: true } },
+		})
+		await nextTick()
+		auth2.activeShift = { name: "SHIFT-TEMP", status: "Open" }
+		auth2.activeShift = null
+		catalogDef2.resolve(
+			jsonResponse({
+				message: makeCatalog("OUT-1", {
+					active_shift: { name: "SHIFT-STALE", status: "Open" },
+				}),
+			}),
+		)
+		await flushPromises()
+		expect(auth2.activeShift).toBeNull()
+		wrapper.unmount()
+		w2.unmount()
+	})
+
+	test("handles customer picker search-to-create race, mid-save outlet switch, and missing created.name", async () => {
+		vi.useFakeTimers()
+		const saveDef = makeDeferred()
+		let saveMode = "ok"
+		const { wrapper, auth, cart } = await mountCashier({
+			handler: (url, args) => {
+				if (url === "/api/method/ropi_pos_2.api.catalog.list_customers") {
+					return jsonResponse({ message: [] })
+				}
+				if (url === "/api/method/ropi_pos_2.api.catalog.save_customer") {
+					if (saveMode === "missing-name") {
+						return jsonResponse({ message: { customer_name: "Tanpa ID" } })
+					}
+					if (saveMode === "deferred") {
+						return saveDef.promise
+					}
+					return jsonResponse({
+						message: {
+							name: "CUST-FAST",
+							customer_name: args.data.customer_name,
+						},
+					})
+				}
+				return undefined
+			},
+		})
+
+		// Search then switch to create form and save within 180ms: debounced search must not fire.
+		await wrapper.find("[data-open-customer-picker]").trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-customer-search-input]").setValue("Sari")
+		await wrapper.find("[data-toggle-create-customer]").trigger("click")
+		await wrapper.find("[data-save-new-customer]").trigger("click")
+		await vi.advanceTimersByTimeAsync(250)
+		await flushPromises()
+
+		expect(methodCalls("ropi_pos_2.api.catalog.list_customers")).toHaveLength(1)
+		expect(cart.customer).toBe("CUST-FAST")
+		expect(cart.customerName).toBe("Sari")
+
+		// Missing created.name keeps dialog open and displays error without overwriting existing customer.
+		saveMode = "missing-name"
+		await wrapper.find("[data-open-customer-picker]").trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-toggle-create-customer]").trigger("click")
+		await wrapper.find("[data-new-customer-name]").setValue("Tanpa ID")
+		await wrapper.find("[data-save-new-customer]").trigger("click")
+		await flushPromises()
+
+		expect(wrapper.find("[data-save-new-customer]").exists()).toBe(true)
+		expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+		expect(cart.customer).toBe("CUST-FAST")
+
+		// Outlet switch mid-save_customer resets saving state and drops stale response.
+		saveMode = "deferred"
+		await wrapper.find("[data-save-new-customer]").trigger("click")
+		await nextTick()
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Cabang" }
+		await flushPromises()
+		saveDef.resolve(jsonResponse({ message: { name: "CUST-STALE", customer_name: "Stale" } }))
+		await flushPromises()
+
+		expect(cart.customer).toBeNull()
+		await wrapper.find("[data-open-customer-picker]").trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-toggle-create-customer]").trigger("click")
+		expect(wrapper.find("[data-save-new-customer]").attributes("disabled")).toBeUndefined()
+	})
+
+	test("ignores Escape on mobile cart sheet when a nested aria-modal dialog is open", async () => {
+		const { wrapper } = await mountCashier()
+		await wrapper.find("[data-mobile-cart-bar]").trigger("click")
+		await nextTick()
+		expect(wrapper.find("[data-cashier-cart-pane]").classes()).toContain("is-mobile-open")
+
+		const modal = document.createElement("div")
+		modal.setAttribute("aria-modal", "true")
+		document.body.appendChild(modal)
+
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+		await nextTick()
+		expect(wrapper.find("[data-cashier-cart-pane]").classes()).toContain("is-mobile-open")
+
+		modal.remove()
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+		await nextTick()
+		expect(wrapper.find("[data-cashier-cart-pane]").classes()).not.toContain("is-mobile-open")
+	})
+
+	test("blocks +1 on fractional stock, renders negative rounding, and ignores inactive or ambiguous barcode Enter", async () => {
+		const { wrapper, cart } = await mountCashier({
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							products: [
+								{
+									name: "PROD-FRAC",
+									product_name: "Kue Basah",
+									sku: "DUP-1",
+									barcode: "111",
+									price: 10000,
+									track_stock: 1,
+									current_stock: 1.5,
+									is_active: 1,
+								},
+								{
+									name: "PROD-DUP",
+									product_name: "Kue Kering",
+									sku: "DUP-1",
+									barcode: "222",
+									price: 12000,
+									track_stock: 0,
+									current_stock: 0,
+									is_active: 1,
+								},
+								{
+									name: "PROD-INACT",
+									product_name: "Produk Nonaktif",
+									sku: "OFF-1",
+									barcode: "999",
+									price: 8000,
+									track_stock: 0,
+									current_stock: 0,
+									is_active: 0,
+								},
+							],
+							packages: [],
+						}),
+					})
+				}
+				if (url === "/api/method/ropi_pos_2.api.cashier.preview_checkout") {
+					return jsonResponse({
+						message: makePreview({
+							rounding_adjustment: -40,
+							grand_total: 9960,
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+
+		const searchInput = wrapper.find("[data-cashier-search]")
+		// Ambiguous SKU match (2 active products share DUP-1) must be ignored.
+		await searchInput.setValue("dup-1")
+		await searchInput.trigger("keydown", { key: "Enter" })
+		await nextTick()
+		expect(cart.items).toHaveLength(0)
+
+		// Inactive barcode match must be ignored.
+		await searchInput.setValue("999")
+		await searchInput.trigger("keydown", { key: "Enter" })
+		await nextTick()
+		expect(cart.items).toHaveLength(0)
+
+		// Clear search before clicking PROD-FRAC card.
+		await searchInput.setValue("")
+		await nextTick()
+
+		// Fractional stock 1.5: adding 1 succeeds, then +1 must be blocked (1 + 1 > 1.5).
+		await wrapper.find('[data-product-card="PROD-FRAC"]').trigger("click")
+		await cart.refreshPreview("OUT-1")
+		await flushPromises()
+		expect(cart.items).toHaveLength(1)
+		expect(wrapper.find('[data-product-card="PROD-FRAC"]').attributes("disabled")).toBeDefined()
+		expect(wrapper.find(`[data-cart-inc="${cart.items[0].lineKey}"]`).attributes("disabled")).toBeDefined()
+		expect(wrapper.text()).toContain("-Rp 40")
 	})
 })

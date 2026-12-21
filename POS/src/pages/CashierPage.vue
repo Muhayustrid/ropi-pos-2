@@ -87,7 +87,11 @@
 							<span class="ms" aria-hidden="true">sort</span>
 							<span>{{ sortLabel }}</span>
 						</button>
-						<div class="catalog-view-toggle" role="group">
+						<div
+							class="catalog-view-toggle"
+							role="group"
+							:aria-label="t('cashier.viewModeLabel')"
+						>
 							<button
 								type="button"
 								class="catalog-view-btn"
@@ -116,16 +120,15 @@
 
 				<div
 					class="catalog-categories"
-					role="tablist"
+					role="group"
 					:aria-label="t('cashier.categoryFilterLabel')"
 				>
 					<button
 						type="button"
-						role="tab"
 						class="catalog-cat-pill"
 						:class="{ active: selectedCategory === 'ALL' }"
 						data-category-pill="ALL"
-						:aria-selected="String(selectedCategory === 'ALL')"
+						:aria-pressed="String(selectedCategory === 'ALL')"
 						@click="selectedCategory = 'ALL'"
 					>
 						{{ t("cashier.categoryAll") }}
@@ -133,11 +136,10 @@
 					<button
 						v-if="packages.length"
 						type="button"
-						role="tab"
 						class="catalog-cat-pill"
 						:class="{ active: selectedCategory === 'PACKAGE' }"
 						data-category-pill="PACKAGE"
-						:aria-selected="String(selectedCategory === 'PACKAGE')"
+						:aria-pressed="String(selectedCategory === 'PACKAGE')"
 						@click="selectedCategory = 'PACKAGE'"
 					>
 						<span class="ms" aria-hidden="true">shopping_bag</span>
@@ -147,11 +149,10 @@
 						v-for="cat in categories"
 						:key="cat.name"
 						type="button"
-						role="tab"
 						class="catalog-cat-pill"
 						:class="{ active: selectedCategory === cat.name }"
 						:data-category-pill="cat.name"
-						:aria-selected="String(selectedCategory === cat.name)"
+						:aria-pressed="String(selectedCategory === cat.name)"
 						@click="selectedCategory = cat.name"
 					>
 						<span class="ms" aria-hidden="true">{{ categoryIcon(cat) }}</span>
@@ -317,6 +318,8 @@
 				type="button"
 				class="mobile-cart-bar"
 				data-mobile-cart-bar
+				:aria-expanded="String(mobileCartOpen)"
+				aria-controls="cashier-cart-panel"
 				@click="mobileCartOpen = true"
 			>
 				<span class="mobile-bar-left">
@@ -416,6 +419,8 @@ const shiftDialogOpen = ref(false)
 let catalogSeq = 0
 let previewTimer = null
 let lastImmediatePreviewSig = ""
+let shiftChangeCount = 0
+let syncingShiftFromCatalog = false
 
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 const isManagerOrAdmin = computed(() =>
@@ -511,10 +516,14 @@ async function loadCatalog(outlet, { silent = false } = {}) {
 		return
 	}
 	const seq = ++catalogSeq
+	const shiftSnapshot = auth.activeShift
+	const shiftRev = shiftChangeCount
 	if (!silent) {
 		clearPreviewTimer()
 		lastImmediatePreviewSig = ""
 		resetCatalogState()
+		// Switch and clear cart synchronously before awaiting so OUT-1 items never preview under OUT-2.
+		cart.setOutlet(outlet)
 		catalogLoading.value = true
 	}
 	try {
@@ -530,14 +539,23 @@ async function loadCatalog(outlet, { silent = false } = {}) {
 			? res.payment_methods
 			: []
 		activePromos.value = Array.isArray(res?.active_promos) ? res.active_promos : []
-		auth.activeShift = res?.active_shift ?? null
-
-		if (!silent) {
-			cart.setOutlet(outlet)
-			if (cart.pendingAttempt && cart.pendingAttempt.outlet === outlet) {
-				recoveryAttempt.value = cart.pendingAttempt
-				recoveryOpen.value = true
+		// Skip activeShift sync if AppShell opened/closed a shift while this fetch was in flight.
+		if (
+			auth.activeOutlet?.name === outlet &&
+			auth.activeShift === shiftSnapshot &&
+			shiftChangeCount === shiftRev
+		) {
+			syncingShiftFromCatalog = true
+			try {
+				auth.activeShift = res?.active_shift ?? null
+			} finally {
+				syncingShiftFromCatalog = false
 			}
+		}
+
+		if (!silent && cart.pendingAttempt && cart.pendingAttempt.outlet === outlet) {
+			recoveryAttempt.value = cart.pendingAttempt
+			recoveryOpen.value = true
 		}
 	} catch (error) {
 		if (seq !== catalogSeq) {
@@ -565,6 +583,7 @@ function resetCatalogState() {
 	selectedCategory.value = "ALL"
 	brokenImages.value = {}
 	stockNotice.value = ""
+	clearNotice()
 	mobileCartOpen.value = false
 	packageDialogOpen.value = false
 	activePackage.value = null
@@ -736,7 +755,7 @@ function isProductDisabled(product) {
 	}
 	const available = Number(product.current_stock) || 0
 	const inCart = directQtyByProduct.value[product.name] || 0
-	return inCart >= available
+	return inCart + 1 > available
 }
 
 function stockBadgeText(product) {
@@ -804,16 +823,29 @@ function onDocumentKeydown(event) {
 	if (event.key !== "Escape" || event.defaultPrevented || !mobileCartOpen.value) {
 		return
 	}
+	// Do not dismiss the cart sheet behind CashierCustomerPicker, AppShell shift dialogs, or any modal.
 	if (
 		packageDialogOpen.value ||
 		checkoutOpen.value ||
 		recoveryOpen.value ||
-		shiftDialogOpen.value
+		shiftDialogOpen.value ||
+		globalThis.__ropiPos2DialogStack?.length > 0 ||
+		document.querySelector('[aria-modal="true"]:not([data-cashier-cart-pane])')
 	) {
 		return
 	}
 	mobileCartOpen.value = false
 }
+
+watch(
+	() => auth.activeShift,
+	() => {
+		if (!syncingShiftFromCatalog) {
+			shiftChangeCount += 1
+		}
+	},
+	{ flush: "sync" },
+)
 
 watch(
 	activeOutlet,
@@ -954,9 +986,9 @@ onBeforeUnmount(() => {
 }
 .catalog-search-clear {
 	position: absolute;
-	right: 4px;
-	min-width: 34px;
-	min-height: 34px;
+	right: 2px;
+	min-width: 40px;
+	min-height: 40px;
 	border: 0;
 	border-radius: 8px;
 	background: transparent;
@@ -1262,7 +1294,7 @@ onBeforeUnmount(() => {
 		left: 12px;
 		right: 12px;
 		bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-		z-index: 180;
+		z-index: 80;
 		min-height: 52px;
 		padding: 8px 16px;
 		border: 0;

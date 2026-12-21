@@ -1,8 +1,11 @@
 <template>
 	<aside
+		id="cashier-cart-panel"
 		class="cashier-cart-panel"
 		:class="{ 'is-mobile-open': mobileOpen }"
 		data-cashier-cart-pane
+		:role="mobileOpen ? 'dialog' : undefined"
+		:aria-modal="mobileOpen ? 'true' : undefined"
 		:aria-label="t('cashier.cartTitle')"
 	>
 		<div class="cart-sheet-grab" aria-hidden="true"><span /></div>
@@ -102,6 +105,7 @@
 						type="text"
 						class="form-input cart-note-input"
 						:data-cart-note-input="line.lineKey"
+						:aria-label="t('cashier.itemNoteToggle', { name: line.name })"
 						:value="line.item_note"
 						:placeholder="t('cashier.itemNotePlaceholder')"
 						@input="cart.updateNote(line.lineKey, $event.target.value)"
@@ -197,7 +201,11 @@
 				<div v-if="canManualDiscount" class="cart-manual-box" data-manual-discount-section>
 					<div class="cart-manual-head">
 						<span class="cart-manual-label">{{ t("cashier.manualDiscountLabel") }}</span>
-						<div class="cart-manual-toggle" role="group">
+						<div
+							class="cart-manual-toggle"
+							role="group"
+							:aria-label="t('cashier.manualDiscountTypeLabel')"
+						>
 							<button
 								type="button"
 								class="cart-type-btn"
@@ -479,7 +487,7 @@ function isLineIncDisabled(line) {
 		return false
 	}
 	const used = directQtyByProduct.value[line.product] || 0
-	return used >= info.available
+	return used + 1 > info.available
 }
 
 function handleIncrement(line) {
@@ -664,6 +672,7 @@ watch(
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	padding: 10px 12px;
 	background: var(--v2-bg, #f7f9fc);
 }
@@ -815,6 +824,8 @@ watch(
 	flex-direction: column;
 	gap: 10px;
 	flex-shrink: 0;
+	max-height: 55%;
+	overflow-y: auto;
 }
 .cart-discounts {
 	display: flex;
@@ -892,7 +903,7 @@ watch(
 }
 .cart-type-btn {
 	min-width: 40px;
-	min-height: 36px;
+	min-height: 40px;
 	border: 0;
 	background: transparent;
 	color: var(--v2-muted, #64748b);
