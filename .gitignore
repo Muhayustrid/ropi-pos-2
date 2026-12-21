@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.egg-info/
+POS/node_modules/
+ropi_pos_2/public/pos/
+ropi_pos_2/public/ota/
+*.jks
+*.keystore
+.env*
+.DS_Store

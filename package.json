@@ -1,0 +1,11 @@
+{
+  "name": "ropi_pos_2",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone POS and Outlet Operations SPA for Frappe v16",
+  "scripts": {
+    "dev": "npm --prefix POS run dev",
+    "build": "npm --prefix POS run build",
+    "test": "npm --prefix POS test"
+  }
+}
