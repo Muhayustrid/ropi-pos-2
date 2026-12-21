@@ -76,45 +76,51 @@ def get_branding() -> dict:
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def login(usr: str, pwd: str, redirect_to: str | None = None) -> dict:
-	if frappe.get_system_settings("disable_user_pass_login"):
-		frappe.throw("Login dengan username dan kata sandi tidak diizinkan.", frappe.AuthenticationError)
+	try:
+		if frappe.get_system_settings("disable_user_pass_login"):
+			frappe.throw("Login dengan username dan kata sandi tidak diizinkan.", frappe.AuthenticationError)
 
-	clean_usr = usr.strip() if isinstance(usr, str) else ""
-	if not clean_usr or not isinstance(pwd, str) or not pwd:
-		frappe.throw("Username dan kata sandi wajib diisi.", frappe.AuthenticationError)
+		clean_usr = usr.strip() if isinstance(usr, str) else ""
+		if not clean_usr or not isinstance(pwd, str) or not pwd:
+			frappe.throw("Username dan kata sandi wajib diisi.", frappe.AuthenticationError)
 
-	login_manager = _get_login_manager()
-	login_manager.run_trigger("before_login")
-	login_manager.authenticate(user=clean_usr, pwd=pwd)
+		login_manager = _get_login_manager()
+		login_manager.run_trigger("before_login")
+		login_manager.authenticate(user=clean_usr, pwd=pwd)
 
-	# Check POS 2 access only after authenticate() to avoid account enumeration.
-	if not get_user_access(login_manager.user):
-		frappe.throw("Anda tidak memiliki akses POS 2.", frappe.PermissionError)
+		# Check POS 2 access only after authenticate() to avoid account enumeration.
+		if not get_user_access(login_manager.user):
+			frappe.throw("Anda tidak memiliki akses POS 2.", frappe.PermissionError)
 
-	if should_run_2fa(login_manager.user):
-		frappe.throw(
-			"Akun ini memerlukan autentikasi dua faktor (2FA) yang belum didukung di halaman ini.",
-			frappe.AuthenticationError,
-		)
+		if should_run_2fa(login_manager.user):
+			frappe.throw(
+				"Akun ini memerlukan autentikasi dua faktor (2FA) yang belum didukung di halaman ini.",
+				frappe.AuthenticationError,
+			)
 
-	if login_manager.force_user_to_reset_password():
-		frappe.throw(
-			"Kata sandi Anda telah kedaluwarsa. Silakan reset kata sandi.",
-			frappe.AuthenticationError,
-		)
+		if login_manager.force_user_to_reset_password():
+			frappe.throw(
+				"Kata sandi Anda telah kedaluwarsa. Silakan reset kata sandi.",
+				frappe.AuthenticationError,
+			)
 
-	frappe.clear_cache(user=login_manager.user)
-	frappe.local.form_dict.pop("pwd", None)
-	login_manager.post_login()
+		frappe.clear_cache(user=login_manager.user)
+		frappe.local.form_dict.pop("pwd", None)
+		login_manager.post_login()
+		# Strip Desk redirect keys added by post_login() so clients rely on message.redirect_to.
+		frappe.local.response.pop("home_page", None)
+		frappe.local.response.pop("redirect_to", None)
 
-	return {
-		"user": frappe.session.user,
-		"redirect_to": resolve_login_redirect(
-			frappe.session.user,
-			redirect_to=redirect_to,
-			from_pos2_login=True,
-		),
-	}
+		return {
+			"user": frappe.session.user,
+			"redirect_to": resolve_login_redirect(
+				frappe.session.user,
+				redirect_to=redirect_to,
+				from_pos2_login=True,
+			),
+		}
+	finally:
+		frappe.local.form_dict.pop("pwd", None)
 
 
 @frappe.whitelist(methods=["POST"])

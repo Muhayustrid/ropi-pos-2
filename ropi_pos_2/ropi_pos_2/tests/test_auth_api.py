@@ -1,11 +1,15 @@
 import inspect
 import json
+import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import frappe
 import frappe.app
+from frappe.exceptions import FrappeTypeError
+from frappe.sessions import clear_sessions
 from frappe.tests import IntegrationTestCase
+from frappe.utils.password import update_password
 from werkzeug.test import Client
 from werkzeug.wrappers import Response
 
@@ -168,6 +172,12 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 		frappe.set_user(self.global_admin.name)
 		with self.assertRaises(frappe.ValidationError):
 			auth.get_context(outlet=self.outlet_inactive.name)
+		with self.assertRaises(frappe.ValidationError):
+			auth.switch_outlet(self.outlet_inactive.name)
+
+		frappe.set_user(self.cashier_a.name)
+		with self.assertRaises(frappe.PermissionError):
+			auth.get_context(outlet=self.outlet_b.name)
 
 	def test_switch_outlet_unauthorized_raises_permission_error(self):
 		from ropi_pos_2.api import auth
@@ -182,6 +192,19 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			auth.switch_outlet(self.outlet_a.name)
 
+	def test_non_string_type_confusion_inputs_rejected(self):
+		from ropi_pos_2.api import auth
+
+		frappe.set_user("Guest")
+		with self.assertRaises(FrappeTypeError):
+			auth.login(usr=["a"], pwd="secret-pass")
+
+		frappe.set_user(self.cashier_a.name)
+		with self.assertRaises(FrappeTypeError):
+			auth.get_context(outlet=["x"])
+		with self.assertRaises(FrappeTypeError):
+			auth.switch_outlet(outlet=["x"])
+
 	def test_login_and_logout_use_login_manager(self):
 		from ropi_pos_2.api import auth
 
@@ -191,6 +214,8 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 
 		def fake_post_login():
 			frappe.set_user(fake_lm.user)
+			frappe.local.response["home_page"] = "/app"
+			frappe.local.response["redirect_to"] = "/app/secret"
 
 		fake_lm.post_login.side_effect = fake_post_login
 
@@ -209,6 +234,8 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 		fake_lm.authenticate.assert_called_once_with(user=self.cashier_a.name, pwd="secret-pass")
 		fake_lm.post_login.assert_called_once()
 		self.assertNotIn("pwd", frappe.local.form_dict)
+		self.assertNotIn("home_page", frappe.local.response)
+		self.assertNotIn("redirect_to", frappe.local.response)
 
 		# Open-redirect targets are sanitized to /ropi-pos-2.
 		fake_lm.reset_mock()
@@ -220,28 +247,79 @@ class TestAuthApiAndRoutes(IntegrationTestCase):
 			resp_bad = auth.login(self.cashier_a.name, "secret-pass", redirect_to="https://evil.example")
 		self.assertEqual(resp_bad["redirect_to"], "/ropi-pos-2")
 
+		# Early validation failure still scrubs pwd from form_dict.
+		fake_lm.reset_mock()
+		frappe.set_user("Guest")
+		frappe.local.form_dict["pwd"] = "secret-pass"
+		with self.assertRaises(frappe.AuthenticationError):
+			auth.login("", "secret-pass")
+		self.assertNotIn("pwd", frappe.local.form_dict)
+
+		# Authentication failure still scrubs pwd from form_dict.
+		fake_lm.reset_mock()
+		fake_lm.authenticate.side_effect = frappe.AuthenticationError("Invalid login credentials")
+		frappe.set_user("Guest")
+		frappe.local.form_dict["pwd"] = "wrong-pass"
+		with patch.object(auth, "_get_login_manager", return_value=fake_lm):
+			with self.assertRaises(frappe.AuthenticationError):
+				auth.login(self.cashier_a.name, "wrong-pass")
+		self.assertNotIn("pwd", frappe.local.form_dict)
+		fake_lm.authenticate.side_effect = None
+
+		# disable_user_pass_login blocks password logins and scrubs pwd.
+		fake_lm.reset_mock()
+		frappe.set_user("Guest")
+		frappe.local.form_dict["pwd"] = "secret-pass"
+		with (
+			patch.object(auth, "_get_login_manager", return_value=fake_lm),
+			patch("ropi_pos_2.api.auth.frappe.get_system_settings", return_value=1),
+		):
+			with self.assertRaises(frappe.AuthenticationError):
+				auth.login(self.cashier_a.name, "secret-pass")
+		self.assertNotIn("pwd", frappe.local.form_dict)
+		fake_lm.authenticate.assert_not_called()
+
 		# Valid credentials for a user without POS 2 access are rejected before post_login().
 		fake_lm.reset_mock()
 		fake_lm.user = self.no_access_user.name
 		frappe.set_user("Guest")
+		frappe.local.form_dict["pwd"] = "secret-pass"
 		with (
 			patch.object(auth, "_get_login_manager", return_value=fake_lm),
 			patch("ropi_pos_2.api.auth.should_run_2fa", return_value=False),
 		):
 			with self.assertRaises(frappe.PermissionError):
 				auth.login(self.no_access_user.name, "secret-pass")
+		self.assertNotIn("pwd", frappe.local.form_dict)
 		fake_lm.post_login.assert_not_called()
 
 		# 2FA-enabled accounts must not bypass OTP verification.
 		fake_lm.reset_mock()
 		fake_lm.user = self.cashier_a.name
 		frappe.set_user("Guest")
+		frappe.local.form_dict["pwd"] = "secret-pass"
 		with (
 			patch.object(auth, "_get_login_manager", return_value=fake_lm),
 			patch("ropi_pos_2.api.auth.should_run_2fa", return_value=True),
 		):
 			with self.assertRaises(frappe.AuthenticationError):
 				auth.login(self.cashier_a.name, "secret-pass")
+		self.assertNotIn("pwd", frappe.local.form_dict)
+		fake_lm.post_login.assert_not_called()
+
+		# Expired passwords must not bypass reset enforcement.
+		fake_lm.reset_mock()
+		fake_lm.user = self.cashier_a.name
+		fake_lm.force_user_to_reset_password.return_value = True
+		frappe.set_user("Guest")
+		frappe.local.form_dict["pwd"] = "secret-pass"
+		with (
+			patch.object(auth, "_get_login_manager", return_value=fake_lm),
+			patch("ropi_pos_2.api.auth.should_run_2fa", return_value=False),
+		):
+			with self.assertRaises(frappe.AuthenticationError):
+				auth.login(self.cashier_a.name, "secret-pass")
+		self.assertNotIn("pwd", frappe.local.form_dict)
 		fake_lm.post_login.assert_not_called()
 
 		# Logout delegates to LoginManager.logout().
@@ -337,4 +415,97 @@ class TestAuthRoutesWSGI(IntegrationTestCase):
 					d.rmdir()
 			frappe.init(site, sites_path=sites_path, force=True)
 			frappe.connect()
+			frappe.set_user(self.orig_user)
+
+	def test_wsgi_login_and_logout_round_trip(self):
+		site = frappe.local.site
+		sites_path = frappe.local.sites_path
+		outlet_code = "AUTH-WSGI"
+		email = "pos2-auth-wsgi-cashier@example.com"
+		password = "Pos2-Test-Password-123!"
+
+		try:
+			frappe.set_user("Administrator")
+			outlet = make_outlet(outlet_code, "Auth WSGI Outlet")
+			user = make_user(email)
+			update_password(user.name, password)
+			make_user_access(user.name, ROLE_CASHIER, [outlet.name])
+			frappe.cache.hset("redirect_after_login", user.name, "/app/should-be-stripped")
+			frappe.db.commit()
+
+			with (
+				patch.object(frappe.app, "_site", site),
+				patch.object(frappe.app, "_sites_path", sites_path),
+			):
+				client = Client(frappe.app.application, Response)
+				login_resp = client.post(
+					"/api/method/ropi_pos_2.api.auth.login",
+					data={
+						"usr": email,
+						"pwd": password,
+						"redirect_to": "/ropi-pos-2/shifts",
+					},
+					headers={"X-Frappe-Site-Name": site, "Accept": "application/json"},
+				)
+				self.assertEqual(login_resp.status_code, 200, login_resp.get_data(as_text=True))
+				login_data = json.loads(login_resp.get_data(as_text=True))
+				self.assertEqual(
+					login_data["message"],
+					{"user": email, "redirect_to": "/ropi-pos-2/shifts"},
+				)
+				self.assertNotIn("home_page", login_data)
+				self.assertNotIn("redirect_to", login_data)
+
+				set_cookies = login_resp.headers.getlist("Set-Cookie")
+				sid_cookie = next((c for c in set_cookies if c.startswith("sid=")), "")
+				self.assertTrue(sid_cookie)
+				self.assertFalse(sid_cookie.startswith("sid=Guest"))
+
+				ctx_resp = client.get(
+					"/api/method/ropi_pos_2.api.auth.get_context",
+					headers={"X-Frappe-Site-Name": site, "Accept": "application/json"},
+				)
+				self.assertEqual(ctx_resp.status_code, 200)
+				ctx_data = json.loads(ctx_resp.get_data(as_text=True))
+				self.assertEqual(ctx_data["message"]["active_outlet"]["name"], outlet_code)
+
+				spa_resp = client.get(
+					"/ropi-pos-2",
+					headers={"X-Frappe-Site-Name": site, "Accept": "text/html"},
+				)
+				match = re.search(r"window\.boot = (\{.*?\});", spa_resp.get_data(as_text=True))
+				self.assertIsNotNone(match)
+				csrf_token = json.loads(match.group(1))["csrf_token"]
+
+				logout_resp = client.post(
+					"/api/method/ropi_pos_2.api.auth.logout",
+					headers={
+						"X-Frappe-Site-Name": site,
+						"Accept": "application/json",
+						"X-Frappe-CSRF-Token": csrf_token,
+					},
+				)
+				self.assertEqual(logout_resp.status_code, 200, logout_resp.get_data(as_text=True))
+				logout_data = json.loads(logout_resp.get_data(as_text=True))
+				self.assertEqual(logout_data["message"], {"ok": True})
+
+				after_logout = client.get(
+					"/api/method/ropi_pos_2.api.auth.get_context",
+					headers={"X-Frappe-Site-Name": site, "Accept": "application/json"},
+				)
+				self.assertEqual(after_logout.status_code, 401)
+		finally:
+			frappe.init(site, sites_path=sites_path, force=True)
+			frappe.connect()
+			frappe.set_user("Administrator")
+			frappe.cache.hdel("redirect_after_login", email)
+			clear_sessions(user=email, force=True)
+			frappe.db.delete("Activity Log", {"user": email})
+			if frappe.db.exists("POS 2 User Access", email):
+				frappe.delete_doc("POS 2 User Access", email, ignore_permissions=True, force=True)
+			if frappe.db.exists("User", email):
+				frappe.delete_doc("User", email, ignore_permissions=True, force=True)
+			if frappe.db.exists("POS 2 Outlet", outlet_code):
+				frappe.delete_doc("POS 2 Outlet", outlet_code, ignore_permissions=True, force=True)
+			frappe.db.commit()
 			frappe.set_user(self.orig_user)
