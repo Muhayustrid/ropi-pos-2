@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+import math
 
 import frappe
 from frappe.utils import flt, getdate
@@ -71,6 +72,17 @@ def validate_pct(value: float | None, field_label: str) -> None:
 def validate_non_negative(value: float | None, field_label: str) -> None:
 	if flt(value) < 0:
 		frappe.throw(f"{field_label} tidak boleh bernilai negatif.", frappe.ValidationError)
+
+
+def validate_positive(value: float | None, field_label: str) -> None:
+	if isinstance(value, bool):
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	try:
+		parsed = float(0 if value is None else value)
+	except (TypeError, ValueError):
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	if not math.isfinite(parsed) or parsed <= 0:
+		frappe.throw(f"{field_label} harus lebih besar dari 0.", frappe.ValidationError)
 
 
 def validate_unique_per_outlet(

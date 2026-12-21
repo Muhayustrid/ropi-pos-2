@@ -110,6 +110,13 @@ FUTURE_TRANSACTION_DOCTYPES = (
 	"POS 2 HPP History",
 	"POS 2 Expense",
 )
+TRANSACTION_PROOF_DOCTYPES = ("POS 2 Purchase Payment", "POS 2 Expense")
+CATALOG_MEDIA_DOCTYPES = (
+	"POS 2 Product",
+	"POS 2 Package",
+	"POS 2 Supplier",
+	"POS 2 Expense Category",
+)
 CATALOG_RESET_DOCTYPES = (
 	"POS 2 Promo",
 	"POS 2 Coupon",
@@ -423,37 +430,62 @@ def reset_training_data(outlet: str, confirm_outlet_code: str, reset_catalog: in
 	should_reset_catalog = bool(_parse_flag(reset_catalog, "Reset katalog"))
 
 	deleted: dict[str, int] = {}
-	for doctype in FUTURE_TRANSACTION_DOCTYPES:
-		if frappe.db.table_exists(doctype):
-			deleted[doctype] = _delete_outlet_docs(doctype, clean_outlet)
-
-	# Delete return orders first so return_against links never block parent deletion.
-	deleted["POS 2 Order (returns)"] = _delete_outlet_docs(
-		"POS 2 Order", clean_outlet, extra_filters={"is_return": 1}
+	# Collect proof files before deleting payment/expense docs so ownership stays resolvable.
+	file_names = set(
+		_collect_outlet_private_file_names(
+			clean_outlet,
+			include_outlet=False,
+			doctypes=TRANSACTION_PROOF_DOCTYPES,
+		)
 	)
-	deleted["POS 2 Order"] = _delete_outlet_docs("POS 2 Order", clean_outlet)
-	deleted["POS 2 Shift"] = _delete_outlet_docs("POS 2 Shift", clean_outlet)
-	deleted["POS 2 Queue Counter"] = _delete_outlet_docs("POS 2 Queue Counter", clean_outlet)
+	had_reset_flag = "in_pos2_training_reset" in frappe.flags
+	prev_reset_flag = frappe.flags.get("in_pos2_training_reset")
+	frappe.flags.in_pos2_training_reset = True
+	try:
+		for doctype in FUTURE_TRANSACTION_DOCTYPES:
+			if frappe.db.table_exists(doctype):
+				deleted[doctype] = _delete_outlet_docs(doctype, clean_outlet)
+
+		# Delete return orders first so return_against links never block parent deletion.
+		deleted["POS 2 Order (returns)"] = _delete_outlet_docs(
+			"POS 2 Order", clean_outlet, extra_filters={"is_return": 1}
+		)
+		deleted["POS 2 Order"] = _delete_outlet_docs("POS 2 Order", clean_outlet)
+		deleted["POS 2 Shift"] = _delete_outlet_docs("POS 2 Shift", clean_outlet)
+		deleted["POS 2 Queue Counter"] = _delete_outlet_docs("POS 2 Queue Counter", clean_outlet)
+	finally:
+		if had_reset_flag:
+			frappe.flags.in_pos2_training_reset = prev_reset_flag
+		else:
+			frappe.flags.pop("in_pos2_training_reset", None)
 
 	coupon = frappe.qb.DocType("POS 2 Coupon")
 	frappe.qb.update(coupon).set(coupon.used_count, 0).where(coupon.outlet == clean_outlet).run()
 	product = frappe.qb.DocType("POS 2 Product")
 	frappe.qb.update(product).set(product.current_stock, 0).where(product.outlet == clean_outlet).run()
 
-	files_deleted = 0
 	seeded = None
 	if should_reset_catalog:
-		# Collect private File rows before deleting products/packages so ownership stays resolvable.
-		file_names = _collect_outlet_private_file_names(clean_outlet)
+		# Collect private File rows before deleting masters so ownership stays resolvable.
+		file_names.update(
+			_collect_outlet_private_file_names(
+				clean_outlet,
+				include_outlet=True,
+				doctypes=CATALOG_MEDIA_DOCTYPES,
+			)
+		)
 		if frappe.db.get_value("POS 2 Outlet", clean_outlet, "logo"):
 			frappe.db.set_value("POS 2 Outlet", clean_outlet, "logo", None, update_modified=False)
 		for doctype in CATALOG_RESET_DOCTYPES:
 			deleted[doctype] = _delete_outlet_docs(doctype, clean_outlet)
-		for file_name in file_names:
-			if frappe.db.exists("File", file_name):
-				frappe.delete_doc("File", file_name, ignore_permissions=True, force=True)
-		# Count files removed either by parent-doc cascade or explicit File deletion above.
-		files_deleted = sum(1 for file_name in file_names if not frappe.db.exists("File", file_name))
+
+	for file_name in sorted(file_names):
+		if frappe.db.exists("File", file_name):
+			frappe.delete_doc("File", file_name, ignore_permissions=True, force=True)
+	# Count files removed either by parent-doc cascade or explicit File deletion above.
+	files_deleted = sum(1 for file_name in file_names if not frappe.db.exists("File", file_name))
+
+	if should_reset_catalog:
 		seeded = seed_training_data(clean_outlet)
 
 	return {
@@ -1401,16 +1433,25 @@ def _delete_outlet_docs(doctype: str, outlet: str, extra_filters: dict | None = 
 	return len(names)
 
 
-def _collect_outlet_private_file_names(outlet: str) -> list[str]:
-	names = set(
-		frappe.get_all(
-			"File",
-			filters={"is_private": 1, "attached_to_doctype": "POS 2 Outlet", "attached_to_name": outlet},
-			pluck="name",
-			limit=0,
+def _collect_outlet_private_file_names(
+	outlet: str,
+	*,
+	include_outlet: bool = True,
+	doctypes: tuple[str, ...] = (*CATALOG_MEDIA_DOCTYPES, *TRANSACTION_PROOF_DOCTYPES),
+) -> list[str]:
+	names: set[str] = set()
+	if include_outlet:
+		names.update(
+			frappe.get_all(
+				"File",
+				filters={"is_private": 1, "attached_to_doctype": "POS 2 Outlet", "attached_to_name": outlet},
+				pluck="name",
+				limit=0,
+			)
 		)
-	)
-	for doctype in ("POS 2 Product", "POS 2 Package"):
+	for doctype in doctypes:
+		if not frappe.db.table_exists(doctype):
+			continue
 		doc_names = frappe.get_all(doctype, filters={"outlet": outlet}, pluck="name", limit=0)
 		if not doc_names:
 			continue

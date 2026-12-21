@@ -245,7 +245,11 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 			_lock_and_verify_shift(active_shift, clean_outlet)
 		if calc["coupon"]:
 			_lock_and_increment_coupon(calc["coupon"], today_date, now_dt=order_dt)
-		_lock_and_deduct_stock(calc["tracked_deductions"], allow_negative=bool(cint(outlet_doc.allow_negative_stock)))
+		deducted = _lock_and_deduct_stock(
+			calc["tracked_deductions"],
+			allow_negative=bool(cint(outlet_doc.allow_negative_stock)),
+			now_dt=order_dt,
+		)
 		seq = _next_daily_sequence(clean_outlet, today_str, now_dt=order_dt)
 		order_no = f"{clean_outlet}-{today_str.replace('-', '')}-{seq:04d}"
 		queue_number = seq if cint(outlet_doc.enable_queue_number) else 0
@@ -259,6 +263,7 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 			calc=calc,
 			order_dt=order_dt,
 		)
+		_insert_stock_ledger_rows(outlet_doc.name, order_doc.name, deducted, order_dt)
 	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
 		frappe.db.rollback(save_point=savepoint)
 		# Locking reads bypass MariaDB REPEATABLE READ snapshot after savepoint rollback.
@@ -1066,13 +1071,20 @@ def _lock_and_increment_coupon(coupon_name: str, today_date, *, now_dt=None) -> 
 	).run()
 
 
-def _lock_and_deduct_stock(tracked_deductions: dict[str, Decimal], *, allow_negative: bool) -> None:
+def _lock_and_deduct_stock(
+	tracked_deductions: dict[str, Decimal],
+	*,
+	allow_negative: bool,
+	now_dt=None,
+) -> list[tuple[str, Decimal, Decimal, Decimal]]:
 	product_table = frappe.qb.DocType("POS 2 Product")
+	deducted: list[tuple[str, Decimal, Decimal, Decimal]] = []
+	modified_dt = now_dt or now_datetime()
 	# Lock products in sorted order to avoid deadlocks across concurrent checkouts.
 	for product_name in sorted(tracked_deductions.keys()):
 		required_qty = tracked_deductions[product_name]
 		rows = frappe.db.sql(
-			"SELECT name, product_name, current_stock "
+			"SELECT name, product_name, current_stock, hpp "
 			"FROM `tabPOS 2 Product` WHERE name = %s FOR UPDATE",
 			(product_name,),
 			as_dict=True,
@@ -1080,6 +1092,7 @@ def _lock_and_deduct_stock(tracked_deductions: dict[str, Decimal], *, allow_nega
 		if not rows:
 			frappe.throw(f"Produk '{product_name}' tidak ditemukan.", frappe.DoesNotExistError)
 		available = _to_decimal(rows[0].current_stock)
+		prod_hpp = _to_decimal(rows[0].hpp)
 		new_stock = available - required_qty
 		if not allow_negative and new_stock < _ZERO:
 			frappe.throw(
@@ -1089,9 +1102,35 @@ def _lock_and_deduct_stock(tracked_deductions: dict[str, Decimal], *, allow_nega
 		(
 			frappe.qb.update(product_table)
 			.set(product_table.current_stock, float(new_stock))
-			.set(product_table.modified, now_datetime())
+			.set(product_table.modified, modified_dt)
 			.where(product_table.name == product_name)
 		).run()
+		deducted.append((product_name, required_qty, new_stock, prod_hpp))
+	return deducted
+
+
+def _insert_stock_ledger_rows(
+	outlet: str,
+	order_name: str,
+	deducted: list[tuple[str, Decimal, Decimal, Decimal]],
+	posting_datetime,
+) -> None:
+	for product_name, required_qty, new_stock, prod_hpp in deducted:
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Stock Ledger",
+				"outlet": outlet,
+				"product": product_name,
+				"posting_datetime": posting_datetime,
+				"voucher_type": "POS 2 Order",
+				"voucher_no": order_name,
+				"qty_change": -float(required_qty),
+				"balance_after": float(new_stock),
+				"unit_cost": float(prod_hpp),
+				"hpp_after": float(prod_hpp),
+				"created_by": frappe.session.user,
+			}
+		).insert(ignore_permissions=True)
 
 
 def _next_daily_sequence(outlet: str, queue_date: str, *, now_dt=None) -> int:

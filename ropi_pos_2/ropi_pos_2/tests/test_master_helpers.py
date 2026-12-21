@@ -144,7 +144,19 @@ class TestMasterHelpers(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			save_private_outlet_file(self.outlet_a.name, "doc.pdf", PDF_BYTES, purpose="image")
 
-		saved_pdf = save_private_outlet_file(self.outlet_a.name, "proof.pdf", PDF_BYTES, purpose="proof")
+		supplier_a = frappe.get_doc(
+			{"doctype": "POS 2 Supplier", "outlet": self.outlet_a.name, "supplier_name": "Supplier Media"}
+		).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.PermissionError):
+			save_private_outlet_file(self.outlet_a.name, "proof.pdf", PDF_BYTES, purpose="proof")
+		saved_pdf = save_private_outlet_file(
+			self.outlet_a.name,
+			"proof.pdf",
+			PDF_BYTES,
+			purpose="proof",
+			attached_to_doctype="POS 2 Supplier",
+			attached_to_name=supplier_a.name,
+		)
 		self._track(saved_pdf["file_url"])
 		self.assertTrue(saved_pdf["file_name"].endswith(".pdf"))
 
@@ -393,8 +405,18 @@ class TestMasterHelpers(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			validate_outlet_media_url(self.outlet_b.name, saved_a["file_url"])
 
-		# PDFs are rejected for image fields but accepted when purpose="proof".
-		saved_pdf = save_private_outlet_file(self.outlet_a.name, "proof.pdf", PDF_BYTES, purpose="proof")
+		# PDFs are rejected for image fields but accepted when purpose="proof" on manager-only doctypes.
+		supplier_a = frappe.get_doc(
+			{"doctype": "POS 2 Supplier", "outlet": self.outlet_a.name, "supplier_name": "Supplier Proof"}
+		).insert(ignore_permissions=True)
+		saved_pdf = save_private_outlet_file(
+			self.outlet_a.name,
+			"proof.pdf",
+			PDF_BYTES,
+			purpose="proof",
+			attached_to_doctype="POS 2 Supplier",
+			attached_to_name=supplier_a.name,
+		)
 		self._track(saved_pdf["file_url"])
 		with self.assertRaises(frappe.ValidationError):
 			validate_outlet_media_url(self.outlet_a.name, saved_pdf["file_url"])
@@ -418,8 +440,22 @@ class TestMasterHelpers(IntegrationTestCase):
 		self._track(txt_doc.file_url)
 		with self.assertRaises(frappe.ValidationError):
 			validate_outlet_media_url(self.outlet_a.name, txt_doc.file_url)
-		with self.assertRaises(frappe.ValidationError):
+		with self.assertRaises(frappe.PermissionError):
 			validate_outlet_media_url(self.outlet_a.name, txt_doc.file_url, purpose="proof")
+
+		supplier_txt_doc = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "note-proof-check.txt",
+				"is_private": 1,
+				"attached_to_doctype": "POS 2 Supplier",
+				"attached_to_name": supplier_a.name,
+				"content": b"plain-text-proof",
+			}
+		).insert(ignore_permissions=True)
+		self._track(supplier_txt_doc.file_url)
+		with self.assertRaises(frappe.ValidationError):
+			validate_outlet_media_url(self.outlet_a.name, supplier_txt_doc.file_url, purpose="proof")
 
 	def test_clone_private_file_for_outlet_creates_independent_file(self):
 		from ropi_pos_2.api.common import clone_private_file_for_outlet, save_private_outlet_file

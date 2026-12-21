@@ -1,0 +1,217 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "po_no",
+  "outlet",
+  "supplier",
+  "order_date",
+  "expected_date",
+  "status",
+  "receipt_status",
+  "payment_status",
+  "grand_total",
+  "paid_amount",
+  "outstanding_amount",
+  "notes",
+  "hq_section",
+  "is_hq_order",
+  "hq_sync_status",
+  "hq_sales_order",
+  "hq_so_status",
+  "hq_delivery_status",
+  "hq_invoice_status",
+  "hq_last_synced_at",
+  "hq_sync_error",
+  "created_by",
+  "items"
+ ],
+ "fields": [
+  {
+   "fieldname": "po_no",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "PO No",
+   "unique": 1
+  },
+  {
+   "fieldname": "outlet",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Outlet",
+   "options": "POS 2 Outlet",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Supplier",
+   "options": "POS 2 Supplier",
+   "reqd": 1
+  },
+  {
+   "fieldname": "order_date",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Order Date",
+   "reqd": 1
+  },
+  {
+   "fieldname": "expected_date",
+   "fieldtype": "Date",
+   "label": "Expected Date"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Draft\nOrdered\nCompleted\nCancelled",
+   "reqd": 1
+  },
+  {
+   "default": "Belum",
+   "fieldname": "receipt_status",
+   "fieldtype": "Select",
+   "label": "Receipt Status",
+   "options": "Belum\nSebagian\nPenuh"
+  },
+  {
+   "default": "Belum Dibayar",
+   "fieldname": "payment_status",
+   "fieldtype": "Select",
+   "label": "Payment Status",
+   "options": "Belum Dibayar\nSebagian\nLunas"
+  },
+  {
+   "default": "0",
+   "fieldname": "grand_total",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Grand Total"
+  },
+  {
+   "default": "0",
+   "fieldname": "paid_amount",
+   "fieldtype": "Currency",
+   "label": "Paid Amount"
+  },
+  {
+   "default": "0",
+   "fieldname": "outstanding_amount",
+   "fieldtype": "Currency",
+   "label": "Outstanding Amount"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "hq_section",
+   "fieldtype": "Section Break",
+   "label": "Sinkronisasi HQ"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_hq_order",
+   "fieldtype": "Check",
+   "label": "Is HQ Order"
+  },
+  {
+   "default": "None",
+   "fieldname": "hq_sync_status",
+   "fieldtype": "Select",
+   "label": "HQ Sync Status",
+   "options": "None\nPending\nSynced\nFailed"
+  },
+  {
+   "fieldname": "hq_sales_order",
+   "fieldtype": "Data",
+   "label": "HQ Sales Order"
+  },
+  {
+   "fieldname": "hq_so_status",
+   "fieldtype": "Data",
+   "label": "HQ SO Status"
+  },
+  {
+   "fieldname": "hq_delivery_status",
+   "fieldtype": "Data",
+   "label": "HQ Delivery Status"
+  },
+  {
+   "fieldname": "hq_invoice_status",
+   "fieldtype": "Data",
+   "label": "HQ Invoice Status"
+  },
+  {
+   "fieldname": "hq_last_synced_at",
+   "fieldtype": "Datetime",
+   "label": "HQ Last Synced At"
+  },
+  {
+   "fieldname": "hq_sync_error",
+   "fieldtype": "Small Text",
+   "label": "HQ Sync Error"
+  },
+  {
+   "fieldname": "created_by",
+   "fieldtype": "Link",
+   "label": "Created By",
+   "options": "User"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Items",
+   "options": "POS 2 Purchase Order Item"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Purchase Order",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Manager",
+   "write": 1
+  }
+ ],
+ "search_fields": "po_no,outlet,supplier,hq_sales_order",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "po_no"
+}

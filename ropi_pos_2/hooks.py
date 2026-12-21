@@ -31,6 +31,13 @@ _POS2_SCOPED_DOCTYPES = (
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
+	"POS 2 Stock Ledger",
+	"POS 2 HPP History",
+	"POS 2 Stock Entry",
+	"POS 2 Purchase Order",
+	"POS 2 Purchase Receipt",
+	"POS 2 Purchase Payment",
+	"POS 2 Expense",
 )
 
 permission_query_conditions = {

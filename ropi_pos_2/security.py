@@ -38,6 +38,13 @@ OUTLET_SCOPED_DOCTYPES = (
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
+	"POS 2 Stock Ledger",
+	"POS 2 HPP History",
+	"POS 2 Stock Entry",
+	"POS 2 Purchase Order",
+	"POS 2 Purchase Receipt",
+	"POS 2 Purchase Payment",
+	"POS 2 Expense",
 )
 
 PROTECTED_DOCTYPES = (
@@ -47,7 +54,20 @@ PROTECTED_DOCTYPES = (
 	*OUTLET_SCOPED_DOCTYPES,
 )
 
-MANAGER_MIN_DOCTYPES = frozenset({"POS 2 Supplier", "POS 2 Expense Category"})
+MANAGER_MIN_DOCTYPES = frozenset(
+	{
+		"POS 2 Supplier",
+		"POS 2 Expense Category",
+		"POS 2 Stock Ledger",
+		"POS 2 HPP History",
+		"POS 2 Stock Entry",
+		"POS 2 Purchase Order",
+		"POS 2 Purchase Receipt",
+		"POS 2 Purchase Payment",
+		"POS 2 Expense",
+	}
+)
+APPEND_ONLY_LEDGER_DOCTYPES = frozenset({"POS 2 Stock Ledger", "POS 2 HPP History"})
 CASHIER_API_ONLY_WRITE_DOCTYPES = frozenset({"POS 2 Order", "POS 2 Shift"})
 WRITE_PTYPES = frozenset({"create", "write", "delete", "submit", "cancel"})
 READ_AND_WRITE_PTYPES = frozenset({"read", *WRITE_PTYPES})
@@ -194,6 +214,13 @@ def has_permission(doc, ptype: str = "read", user: str | None = None) -> bool:
 
 	access = get_user_access(user)
 	if not access:
+		return False
+	# Ledger tables stay read-only even for global POS 2 Admin; only System Manager/engine writes.
+	if (
+		doctype in APPEND_ONLY_LEDGER_DOCTYPES
+		and ptype in WRITE_PTYPES
+		and not access["is_system_manager"]
+	):
 		return False
 	if access["is_global_admin"]:
 		return True
