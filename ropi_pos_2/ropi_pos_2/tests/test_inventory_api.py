@@ -1,5 +1,6 @@
 import inspect
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -7,6 +8,7 @@ from frappe.utils import add_days, today
 
 from ropi_pos_2.api import inventory
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
+from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.ropi_pos_2.tests.test_master_doctypes import make_outlet, make_user
 from ropi_pos_2.ropi_pos_2.tests.test_master_helpers import make_category, make_product
 from ropi_pos_2.ropi_pos_2.tests.test_security import make_user_access
@@ -270,9 +272,28 @@ class TestInventoryApi(IntegrationTestCase):
 		barcode_res = inventory.get_stock_balance(self.outlet_a.name, search="8990001")
 		self.assertEqual([r["name"] for r in barcode_res["items"]], [self.prod_a1.name])
 
-		for bad_thresh in (True, -1, "abc", "1e30"):
+		for bad_thresh in (True, False, -1, "abc", "1e30", "1e12", "NaN", "Inf"):
 			with self.assertRaises(frappe.ValidationError, msg=f"threshold={bad_thresh!r}"):
 				inventory.get_stock_balance(self.outlet_a.name, low_stock_threshold=bad_thresh)
+
+		# Blank and None thresholds fall back to the default (5).
+		self.assertEqual(
+			inventory.get_stock_balance(self.outlet_a.name, low_stock_threshold="")["summary"]["low_stock_count"],
+			1,
+		)
+		self.assertEqual(
+			inventory.get_stock_balance(self.outlet_a.name, low_stock_threshold=None)["summary"]["low_stock_count"],
+			1,
+		)
+
+		# Foreign category returns empty result instead of leaking other outlet items.
+		cat_b = make_category(self.outlet_b.name, "Kategori B")
+		foreign_cat = inventory.get_stock_balance(self.outlet_a.name, category=cat_b.name)
+		self.assertEqual(foreign_cat["items"], [])
+		self.assertEqual(foreign_cat["summary"]["tracked_count"], 0)
+
+		# Backslash search is escaped safely.
+		self.assertEqual(inventory.get_stock_balance(self.outlet_a.name, search="\\")["items"], [])
 
 	def test_create_stock_entry_stock_in_updates_weighted_hpp_and_history(self):
 		frappe.set_user(self.manager_a.name)
@@ -371,19 +392,34 @@ class TestInventoryApi(IntegrationTestCase):
 		before_entries = frappe.db.count("POS 2 Stock Entry", {"outlet": self.outlet_a.name})
 		before_ledger = frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet_a.name})
 
-		# Outlet A has allow_negative_stock=0: multi-row failure must roll back entirely.
-		with self.assertRaises(frappe.ValidationError):
-			inventory.create_stock_entry(
-				self.outlet_a.name,
-				{
-					"entry_type": "Stock Out",
-					"reason": "Rusak",
-					"items": [
-						{"product": self.prod_a1.name, "qty": 6},
-						{"product": self.prod_a1.name, "qty": 5},
-					],
-				},
+		# Outlet A has allow_negative_stock=0: multi-row failure must roll back entirely
+		# and read allow_negative_stock with FOR UPDATE.
+		sql_queries: list[str] = []
+		real_sql = frappe.db.sql
+
+		def spy_sql(query, *args, **kwargs):
+			sql_queries.append(query)
+			return real_sql(query, *args, **kwargs)
+
+		with patch.object(frappe.db, "sql", side_effect=spy_sql):
+			with self.assertRaises(frappe.ValidationError):
+				inventory.create_stock_entry(
+					self.outlet_a.name,
+					{
+						"entry_type": "Stock Out",
+						"reason": "Rusak",
+						"items": [
+							{"product": self.prod_a1.name, "qty": 6},
+							{"product": self.prod_a1.name, "qty": 5},
+						],
+					},
+				)
+		self.assertTrue(
+			any(
+				"allow_negative_stock" in q and "tabPOS 2 Outlet" in q and "FOR UPDATE" in q
+				for q in sql_queries
 			)
+		)
 		self.assertEqual(frappe.db.count("POS 2 Stock Entry", {"outlet": self.outlet_a.name}), before_entries)
 		self.assertEqual(frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet_a.name}), before_ledger)
 		self.prod_a1.reload()
@@ -425,19 +461,20 @@ class TestInventoryApi(IntegrationTestCase):
 	def test_create_stock_entry_adjustment_diff_duplicate_rejection_and_zero_delta(self):
 		frappe.set_user(self.manager_a.name)
 
-		# Duplicate product in one Adjustment is rejected.
-		with self.assertRaises(frappe.ValidationError):
-			inventory.create_stock_entry(
-				self.outlet_a.name,
-				{
-					"entry_type": "Adjustment",
-					"reason": "Opname",
-					"items": [
-						{"product": self.prod_a1.name, "actual_qty": 8},
-						{"product": self.prod_a1.name, "actual_qty": 9},
-					],
-				},
-			)
+		# Duplicate product in one Adjustment (including case variant) is rejected.
+		for dup_second in (self.prod_a1.name, self.prod_a1.name.upper() if self.prod_a1.name != self.prod_a1.name.upper() else self.prod_a1.name.lower()):
+			with self.assertRaises(frappe.ValidationError, msg=f"dup={dup_second}"):
+				inventory.create_stock_entry(
+					self.outlet_a.name,
+					{
+						"entry_type": "Adjustment",
+						"reason": "Opname",
+						"items": [
+							{"product": self.prod_a1.name, "actual_qty": 8},
+							{"product": dup_second, "actual_qty": 9},
+						],
+					},
+				)
 
 		# Negative actual_qty is rejected.
 		with self.assertRaises(frappe.ValidationError):
@@ -506,7 +543,7 @@ class TestInventoryApi(IntegrationTestCase):
 			self.outlet_a.name,
 			{
 				"entry_type": "Stock In",
-				"posting_datetime": f"{yesterday} 10:00:00",
+				"posting_datetime": f"{yesterday} 23:59:59.999999",
 				"items": [{"product": self.prod_a1.name, "qty": 5, "unit_cost": 5500}],
 			},
 		)
@@ -514,7 +551,7 @@ class TestInventoryApi(IntegrationTestCase):
 			self.outlet_a.name,
 			{
 				"entry_type": "Stock Out",
-				"posting_datetime": f"{today()} 11:00:00",
+				"posting_datetime": f"{today()} 00:00:00",
 				"items": [{"product": self.prod_a2.name, "qty": 1}],
 			},
 		)
@@ -546,7 +583,21 @@ class TestInventoryApi(IntegrationTestCase):
 			limit=10,
 		)
 		self.assertEqual([r["voucher_no"] for r in ledger_filtered], [e1["name"]])
-		self.assertEqual(len(inventory.get_stock_ledger(self.outlet_a.name, limit=1)), 1)
+		self.assertEqual(len(inventory.get_stock_ledger(self.outlet_a.name, limit=0)), 1)
+		self.assertEqual(len(inventory.get_stock_ledger(self.outlet_a.name, limit=999)), 2)
+
+		entries_yesterday = inventory.list_stock_entries(
+			self.outlet_a.name,
+			date_from=yesterday,
+			date_to=yesterday,
+		)
+		self.assertEqual([r["name"] for r in entries_yesterday], [e1["name"]])
+		self.assertEqual(len(inventory.list_stock_entries(self.outlet_a.name, limit=0)), 1)
+		self.assertEqual(len(inventory.list_stock_entries(self.outlet_a.name, limit=999)), 2)
+
+		# 9999-12-31 must not overflow date arithmetic.
+		entries_max_date = inventory.list_stock_entries(self.outlet_a.name, date_to="9999-12-31")
+		self.assertEqual(len(entries_max_date), 2)
 
 		hpp_all = inventory.get_hpp_history(self.outlet_a.name)
 		self.assertEqual(len(hpp_all), 2)
@@ -563,7 +614,7 @@ class TestInventoryApi(IntegrationTestCase):
 		self.assertEqual(len(hpp_stock_in), 1)
 		self.assertEqual(hpp_stock_in[0]["product_name"], "Roti Coklat")
 
-		# Bool limits, invalid enums, invalid dates, and reversed date ranges fail cleanly.
+		# Bool limits, invalid enums, invalid/0001-01-01 dates, and reversed date ranges fail cleanly.
 		for call in (
 			lambda: inventory.get_stock_ledger(self.outlet_a.name, limit=True),
 			lambda: inventory.list_stock_entries(self.outlet_a.name, limit=True),
@@ -573,6 +624,8 @@ class TestInventoryApi(IntegrationTestCase):
 			lambda: inventory.list_stock_entries(self.outlet_a.name, status="Draft"),
 			lambda: inventory.get_hpp_history(self.outlet_a.name, source="Adjustment"),
 			lambda: inventory.get_stock_ledger(self.outlet_a.name, date_from="bad-date"),
+			lambda: inventory.get_stock_ledger(self.outlet_a.name, date_from="0001-01-01"),
+			lambda: inventory.list_stock_entries(self.outlet_a.name, date_to="0001-01-01"),
 			lambda: inventory.get_stock_ledger(self.outlet_a.name, date_from=today(), date_to=yesterday),
 			lambda: inventory.get_hpp_history(self.outlet_a.name, date_from=today(), date_to=yesterday),
 		):
@@ -596,9 +649,20 @@ class TestInventoryApi(IntegrationTestCase):
 			{"entry_type": "Transfer", "items": [{"product": self.prod_a1.name, "qty": 1}]},
 			{"entry_type": "Stock In", "items": []},
 			{"entry_type": "Stock In", "posting_datetime": "not-a-datetime", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 100}]},
+			{"entry_type": "Stock In", "posting_datetime": "123", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 100}]},
+			{"entry_type": "Stock In", "posting_datetime": "10:00:00", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 100}]},
+			{"entry_type": "Stock In", "posting_datetime": "2026-12-21T10:00:00Z", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 100}]},
+			{"entry_type": "Stock In", "posting_datetime": "2026-12-21T10:00:00+07:00", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 100}]},
+			{"entry_type": "Stock In", "posting_datetime": "0001-01-01", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 100}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 0, "unit_cost": 100}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": -2, "unit_cost": 100}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": True, "unit_cost": 100}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "1e-10", "unit_cost": 100}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "1e-400", "unit_cost": 100}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "1.0000000001", "unit_cost": 100}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "1e12", "unit_cost": 1}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": "1e12"}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1000000, "unit_cost": 1000000}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": -5}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": True}]},
@@ -607,10 +671,28 @@ class TestInventoryApi(IntegrationTestCase):
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "NaN", "unit_cost": 100}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "Inf", "unit_cost": 100}]},
 			{"entry_type": "Stock Out", "items": [{"product": self.prod_a1.name, "qty": 0}]},
+			{"entry_type": "Stock Out", "items": [{"product": self.prod_a1.name, "qty": "1e-10"}]},
+			{"entry_type": "Stock Out", "items": [{"product": self.prod_a1.name, "qty": "1e12"}]},
 			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name}]},
 			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": True}]},
+			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": "1e-10"}]},
+			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": "1e12"}]},
 			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": "1e30"}]},
 		)
 		for bad in bad_payloads:
 			with self.assertRaises(frappe.ValidationError, msg=f"payload={bad!r}"):
 				inventory.create_stock_entry(self.outlet_a.name, bad)
+
+		# Defense-in-depth inside inventory_engine against decimal(21,9) overflow and sub-scale qty.
+		for engine_move in (
+			{"product": self.prod_a1.name, "qty_change": "1e12", "unit_cost": 1},
+			{"product": self.prod_a1.name, "qty_change": "1e-10", "unit_cost": 1},
+			{"product": self.prod_a1.name, "qty_change": 1, "unit_cost": "1e12"},
+		):
+			with self.assertRaises(frappe.ValidationError, msg=f"engine_move={engine_move!r}"):
+				apply_stock_movements(
+					self.outlet_a.name,
+					[engine_move],
+					voucher_type="POS 2 Stock Entry",
+					voucher_no="SE-TEST-GUARD",
+				)

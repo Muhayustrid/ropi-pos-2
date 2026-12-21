@@ -3,7 +3,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe.query_builder import Order
-from frappe.utils import add_days, cint, get_datetime, getdate, now_datetime
+from frappe.utils import cint, get_datetime, getdate, now_datetime
 
 from ropi_pos_2.api.common import (
 	next_document_number,
@@ -81,10 +81,15 @@ HPP_HISTORY_FIELDS = (
 )
 _DEFAULT_LOW_STOCK_THRESHOLD = Decimal("5")
 _ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_ISO_DATETIME_RE = re.compile(
+	r"\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?)?"
+)
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
 _CENT = Decimal("0.01")
+_MIN_QTY = Decimal("0.000000001")
 _MAX_ABS_DECIMAL = Decimal("1e18")
+_MAX_DB_DECIMAL = Decimal("999999999999.999999999")
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -126,8 +131,8 @@ def get_stock_balance(
 		.run(as_dict=True)
 	)
 
-	category_names = _fetch_label_map("POS 2 Category", [row.category for row in rows], "category_name")
-	unit_names = _fetch_label_map("POS 2 Unit", [row.unit for row in rows], "unit_name")
+	category_names = _fetch_label_map("POS 2 Category", clean_outlet, [row.category for row in rows], "category_name")
+	unit_names = _fetch_label_map("POS 2 Unit", clean_outlet, [row.unit for row in rows], "unit_name")
 	return _build_stock_balance_response(rows, category_names, unit_names, threshold)
 
 
@@ -164,11 +169,12 @@ def get_stock_ledger(
 	rows = (
 		query.orderby(table.posting_datetime, order=Order.desc)
 		.orderby(table.creation, order=Order.desc)
+		.orderby(table.name, order=Order.desc)
 		.limit(clamped_limit)
 		.run(as_dict=True)
 	)
 
-	product_names = _fetch_label_map("POS 2 Product", [row.product for row in rows], "product_name")
+	product_names = _fetch_label_map("POS 2 Product", clean_outlet, [row.product for row in rows], "product_name")
 	user_names = _fetch_user_full_names([row.created_by for row in rows])
 	return [_serialize_ledger_row(row, product_names, user_names) for row in rows]
 
@@ -207,6 +213,7 @@ def list_stock_entries(
 	rows = (
 		query.orderby(table.posting_datetime, order=Order.desc)
 		.orderby(table.creation, order=Order.desc)
+		.orderby(table.name, order=Order.desc)
 		.limit(clamped_limit)
 		.run(as_dict=True)
 	)
@@ -255,9 +262,14 @@ def create_stock_entry(outlet: str, data: dict | str) -> dict:
 			"SE",
 			getdate(entry_spec["posting_datetime"]),
 		)
-		allow_negative_stock = bool(
-			cint(frappe.db.get_value("POS 2 Outlet", clean_outlet, "allow_negative_stock"))
+		locked_outlet = frappe.db.sql(
+			"SELECT allow_negative_stock FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE",
+			(clean_outlet,),
+			as_dict=True,
 		)
+		if not locked_outlet:
+			frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+		allow_negative_stock = bool(cint(locked_outlet[0].allow_negative_stock))
 		product_state = _lock_tracked_products(clean_outlet, [row["product"] for row in parsed_items])
 		child_items, movements, total_amount = _build_entry_lines_and_movements(
 			entry_spec["entry_type"],
@@ -331,11 +343,12 @@ def get_hpp_history(
 	rows = (
 		query.orderby(table.changed_at, order=Order.desc)
 		.orderby(table.creation, order=Order.desc)
+		.orderby(table.name, order=Order.desc)
 		.limit(clamped_limit)
 		.run(as_dict=True)
 	)
 
-	product_names = _fetch_label_map("POS 2 Product", [row.product for row in rows], "product_name")
+	product_names = _fetch_label_map("POS 2 Product", clean_outlet, [row.product for row in rows], "product_name")
 	user_names = _fetch_user_full_names([row.changed_by for row in rows])
 	return [_serialize_hpp_history_row(row, product_names, user_names) for row in rows]
 
@@ -425,14 +438,15 @@ def _parse_stock_entry_payload(payload: dict) -> dict:
 			frappe.throw(f"Baris item ke-{idx} harus berupa objek JSON.", frappe.ValidationError)
 		product = require_str(raw.get("product"), f"Produk pada baris ke-{idx}")
 		if entry_type == "Stock In":
-			qty = _parse_positive_decimal(raw.get("qty"), f"Qty baris ke-{idx}")
+			qty = _parse_qty_decimal(raw.get("qty"), f"Qty baris ke-{idx}", allow_zero=False)
 			unit_cost = _parse_non_negative_decimal(raw.get("unit_cost"), f"Biaya satuan baris ke-{idx}")
+			_validate_db_bounds(unit_cost, f"Biaya satuan baris ke-{idx}")
 			items.append({"product": product, "qty": qty, "unit_cost": unit_cost})
 		elif entry_type == "Stock Out":
-			qty = _parse_positive_decimal(raw.get("qty"), f"Qty baris ke-{idx}")
+			qty = _parse_qty_decimal(raw.get("qty"), f"Qty baris ke-{idx}", allow_zero=False)
 			items.append({"product": product, "qty": qty})
 		else:
-			actual_qty = _parse_non_negative_decimal(raw.get("actual_qty"), f"Qty fisik baris ke-{idx}")
+			actual_qty = _parse_qty_decimal(raw.get("actual_qty"), f"Qty fisik baris ke-{idx}", allow_zero=True)
 			items.append({"product": product, "actual_qty": actual_qty})
 
 	return {
@@ -518,6 +532,7 @@ def _build_entry_lines_and_movements(
 	child_items: list[dict] = []
 	movements: list[dict] = []
 	total_amount = _ZERO
+	running_stock = {pid: state["stock"] for pid, state in product_state.items()}
 
 	for idx, row in enumerate(items, start=1):
 		pid = row["product"]
@@ -526,7 +541,11 @@ def _build_entry_lines_and_movements(
 		if entry_type == "Stock In":
 			qty = row["qty"]
 			unit_cost = row["unit_cost"]
-			total_cost = _round_idr(qty * unit_cost, f"Total biaya baris ke-{idx}")
+			running_stock[pid] = _validate_db_bounds(running_stock[pid] + qty, f"Stok akhir baris ke-{idx}")
+			total_cost = _validate_db_bounds(
+				_round_idr(qty * unit_cost, f"Total biaya baris ke-{idx}"),
+				f"Total biaya baris ke-{idx}",
+			)
 			child_items.append(
 				{
 					"product": pid,
@@ -542,7 +561,11 @@ def _build_entry_lines_and_movements(
 			)
 		elif entry_type == "Stock Out":
 			qty = row["qty"]
-			total_cost = _round_idr(qty * current_hpp, f"Total biaya baris ke-{idx}")
+			running_stock[pid] = _validate_db_bounds(running_stock[pid] - qty, f"Stok akhir baris ke-{idx}")
+			total_cost = _validate_db_bounds(
+				_round_idr(qty * current_hpp, f"Total biaya baris ke-{idx}"),
+				f"Total biaya baris ke-{idx}",
+			)
 			child_items.append(
 				{
 					"product": pid,
@@ -559,8 +582,12 @@ def _build_entry_lines_and_movements(
 		else:
 			system_qty = product_state[pid]["stock"]
 			actual_qty = row["actual_qty"]
-			delta = _validate_decimal_bounds(actual_qty - system_qty, f"Selisih stok baris ke-{idx}")
-			total_cost = _round_idr(abs(delta) * current_hpp, f"Total biaya baris ke-{idx}")
+			delta = _validate_db_bounds(actual_qty - system_qty, f"Selisih stok baris ke-{idx}")
+			_validate_qty_precision(delta, f"Selisih stok baris ke-{idx}")
+			total_cost = _validate_db_bounds(
+				_round_idr(abs(delta) * current_hpp, f"Total biaya baris ke-{idx}"),
+				f"Total biaya baris ke-{idx}",
+			)
 			child_items.append(
 				{
 					"product": pid,
@@ -576,9 +603,12 @@ def _build_entry_lines_and_movements(
 					{"product": pid, "qty_change": delta, "unit_cost": current_hpp, "notes": movement_notes}
 				)
 
-		total_amount = _validate_decimal_bounds(total_amount + total_cost, "Total nilai transaksi stok")
+		total_amount = _validate_db_bounds(total_amount + total_cost, "Total nilai transaksi stok")
 
-	return child_items, movements, _round_idr(total_amount, "Total nilai transaksi stok")
+	return child_items, movements, _validate_db_bounds(
+		_round_idr(total_amount, "Total nilai transaksi stok"),
+		"Total nilai transaksi stok",
+	)
 
 
 def _serialize_stock_entry(entry_doc) -> dict:
@@ -593,7 +623,9 @@ def _serialize_stock_entry(entry_doc) -> dict:
 			limit=len(product_ids),
 		)
 		products_by_id = {row.name: row for row in product_rows}
-	unit_names = _fetch_label_map("POS 2 Unit", [row.unit for row in products_by_id.values()], "unit_name")
+	unit_names = _fetch_label_map(
+		"POS 2 Unit", entry_doc.outlet, [row.unit for row in products_by_id.values()], "unit_name"
+	)
 	user_names = _fetch_user_full_names([entry_doc.created_by])
 
 	data = _serialize_entry_header(entry_doc, user_names, len(rows))
@@ -693,13 +725,13 @@ def _validate_optional_outlet_product(outlet: str, product: str | None) -> str |
 	return row.name
 
 
-def _fetch_label_map(doctype: str, names: list[str | None], label_field: str) -> dict[str, str]:
+def _fetch_label_map(doctype: str, outlet: str, names: list[str | None], label_field: str) -> dict[str, str]:
 	unique_names = list(dict.fromkeys(name for name in names if name))
 	if not unique_names:
 		return {}
 	rows = frappe.get_all(
 		doctype,
-		filters={"name": ["in", unique_names]},
+		filters={"outlet": outlet, "name": ["in", unique_names]},
 		fields=["name", label_field],
 		limit=len(unique_names),
 	)
@@ -737,8 +769,8 @@ def _apply_datetime_range(query, column, parsed_from, parsed_to):
 	if parsed_from:
 		query = query.where(column >= f"{parsed_from.isoformat()} 00:00:00")
 	if parsed_to:
-		next_day = getdate(add_days(parsed_to, 1)).isoformat()
-		query = query.where(column < f"{next_day} 00:00:00")
+		# Inclusive microsecond upper bound avoids date.max overflow on 9999-12-31.
+		query = query.where(column <= f"{parsed_to.isoformat()} 23:59:59.999999")
 	return query
 
 
@@ -760,15 +792,20 @@ def _parse_optional_date(value: str | None, field_label: str):
 	if not _ISO_DATE_RE.fullmatch(cleaned):
 		frappe.throw(f"{field_label} harus berformat YYYY-MM-DD.", frappe.ValidationError)
 	try:
-		return getdate(cleaned)
+		parsed = getdate(cleaned)
 	except Exception:
 		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
+	if not parsed:
+		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
+	return parsed
 
 
 def _parse_posting_datetime(value):
 	cleaned = optional_str(value, "Waktu posting")
 	if not cleaned:
 		return now_datetime()
+	if not _ISO_DATETIME_RE.fullmatch(cleaned):
+		frappe.throw("Waktu posting harus berformat lokal YYYY-MM-DD HH:MM:SS.", frappe.ValidationError)
 	try:
 		parsed = get_datetime(cleaned)
 	except Exception:
@@ -781,13 +818,16 @@ def _parse_posting_datetime(value):
 def _parse_low_stock_threshold(value) -> Decimal:
 	if value is None or (isinstance(value, str) and not value.strip()):
 		return _DEFAULT_LOW_STOCK_THRESHOLD
-	return _parse_non_negative_decimal(value, "Batas stok menipis")
+	parsed = _parse_non_negative_decimal(value, "Batas stok menipis")
+	return _validate_db_bounds(parsed, "Batas stok menipis")
 
 
-def _parse_positive_decimal(value, label: str) -> Decimal:
+def _parse_qty_decimal(value, label: str, *, allow_zero: bool) -> Decimal:
 	parsed = _parse_non_negative_decimal(value, label)
-	if parsed <= _ZERO:
+	if not allow_zero and parsed <= _ZERO:
 		frappe.throw(f"{label} harus lebih besar dari 0.", frappe.ValidationError)
+	_validate_db_bounds(parsed, label)
+	_validate_qty_precision(parsed, label)
 	return parsed
 
 
@@ -798,6 +838,23 @@ def _parse_non_negative_decimal(value, label: str) -> Decimal:
 	if parsed < _ZERO:
 		frappe.throw(f"{label} tidak boleh bernilai negatif.", frappe.ValidationError)
 	return parsed
+
+
+def _validate_qty_precision(value: Decimal, label: str) -> Decimal:
+	if value == _ZERO:
+		return value
+	if abs(value) < _MIN_QTY:
+		frappe.throw(f"{label} terlalu kecil (minimum 0.000000001).", frappe.ValidationError)
+	exponent = value.normalize().as_tuple().exponent
+	if isinstance(exponent, int) and exponent < -9:
+		frappe.throw(f"{label} maksimal memiliki 9 angka di belakang koma.", frappe.ValidationError)
+	return value
+
+
+def _validate_db_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
+	if not value.is_finite() or abs(value) > _MAX_DB_DECIMAL:
+		frappe.throw(f"{label} melebihi batas maksimum penyimpanan yang diizinkan.", frappe.ValidationError)
+	return value
 
 
 def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:

@@ -12,7 +12,9 @@ from ropi_pos_2.ropi_pos_2.doctype.pos_2_stock_ledger.pos_2_stock_ledger import 
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
+_MIN_QTY = Decimal("0.000000001")
 _MAX_ABS_DECIMAL = Decimal("1e18")
+_MAX_DB_DECIMAL = Decimal("999999999999.999999999")
 
 
 def apply_stock_movements(
@@ -97,11 +99,19 @@ def _parse_movements(movements: list[dict], *, default_notes: str) -> list[dict]
 		product = raw.get("product")
 		if not isinstance(product, str) or not product.strip():
 			frappe.throw(f"Produk pada baris ke-{idx} wajib diisi.", frappe.ValidationError)
-		qty_change = _to_decimal(raw.get("qty_change"), f"Perubahan qty baris ke-{idx}", allow_none=False)
+		qty_change = _validate_db_bounds(
+			_to_decimal(raw.get("qty_change"), f"Perubahan qty baris ke-{idx}", allow_none=False),
+			f"Perubahan qty baris ke-{idx}",
+		)
+		if qty_change != _ZERO and abs(qty_change) < _MIN_QTY:
+			frappe.throw(f"Perubahan qty baris ke-{idx} terlalu kecil.", frappe.ValidationError)
 		raw_cost = raw.get("unit_cost")
 		unit_cost = None
 		if raw_cost is not None:
-			unit_cost = _to_decimal(raw_cost, f"Biaya satuan baris ke-{idx}", allow_none=False)
+			unit_cost = _validate_db_bounds(
+				_to_decimal(raw_cost, f"Biaya satuan baris ke-{idx}", allow_none=False),
+				f"Biaya satuan baris ke-{idx}",
+			)
 			if unit_cost < _ZERO:
 				frappe.throw(f"Biaya satuan baris ke-{idx} tidak boleh bernilai negatif.", frappe.ValidationError)
 		row_notes = raw.get("notes")
@@ -169,7 +179,7 @@ def _apply_single_movement(
 	new_hpp = old_hpp
 
 	if track_stock:
-		new_stock = _validate_bounds(old_stock + qty_change, "Stok akhir")
+		new_stock = _validate_db_bounds(old_stock + qty_change, "Stok akhir")
 		if not allow_negative and qty_change < _ZERO and new_stock < _ZERO:
 			frappe.throw(
 				f"Stok '{product_state['product_name']}' tidak mencukupi "
@@ -178,7 +188,10 @@ def _apply_single_movement(
 			)
 
 	if update_hpp and qty_change > _ZERO and unit_cost is not None:
-		new_hpp = _compute_weighted_hpp(old_stock, old_hpp, qty_change, unit_cost, track_stock=track_stock)
+		new_hpp = _validate_db_bounds(
+			_compute_weighted_hpp(old_stock, old_hpp, qty_change, unit_cost, track_stock=track_stock),
+			"HPP baru",
+		)
 
 	stock_changed = track_stock and qty_change != _ZERO
 	hpp_changed = new_hpp != old_hpp
@@ -276,6 +289,12 @@ def _update_product_row(
 def _validate_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
 	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
 		frappe.throw(f"{label} melebihi batas maksimum yang diizinkan.", frappe.ValidationError)
+	return value
+
+
+def _validate_db_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
+	if not value.is_finite() or abs(value) > _MAX_DB_DECIMAL:
+		frappe.throw(f"{label} melebihi batas maksimum penyimpanan yang diizinkan.", frappe.ValidationError)
 	return value
 
 
