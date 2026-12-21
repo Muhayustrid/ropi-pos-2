@@ -1,0 +1,586 @@
+/*
+ * Native mobile and tablet layer.
+ *
+ * Below 1024px the management surface stops behaving like a desktop page in a
+ * frame: it fills the viewport, dialogs fill the screen, and the navigation
+ * moves to a thumb-reachable bottom bar (phone) or a rail (tablet). Desktop
+ * keeps the existing shell and dialog sizing.
+ */
+
+/* Section tabs carry the page name on phone and tablet. */
+.template-application.has-section-tabs
+	.template-sales-page
+	> .page-topbar:not(:has(.page-topbar-actions)) {
+	display: none;
+}
+
+.template-application.has-section-tabs
+	.template-sales-page
+	> .page-topbar
+	.page-topbar-leading {
+	display: none;
+}
+
+/* The shift detail replaces the list, so its back button and title must stay
+   visible even though its section tabs are shared with the list. */
+.template-application.has-section-tabs
+	.template-sales-page
+	> .page-topbar.shift-detail-header
+	.page-topbar-leading {
+	display: flex;
+}
+
+@media (max-width: 1023px) {
+	#main-wrapper {
+		min-height: 100vh;
+		min-height: 100dvh;
+	}
+
+	/* Keep full-bleed mobile/tablet scroll surfaces edge-to-edge without a
+	   classic scrollbar gutter eating the right side of the header or content. */
+	#main-wrapper.template-management-scroll,
+	.cashier-products-area,
+	.cashier-cart-list,
+	.cashier-modal-body,
+	.dialog-content {
+		scrollbar-width: none;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	#main-wrapper.template-management-scroll::-webkit-scrollbar,
+	.cashier-products-area::-webkit-scrollbar,
+	.cashier-cart-list::-webkit-scrollbar,
+	.cashier-modal-body::-webkit-scrollbar,
+	.dialog-content::-webkit-scrollbar {
+		display: none;
+		width: 0;
+		height: 0;
+	}
+
+	#app-header {
+		flex-shrink: 0;
+	}
+
+	/* The shared bottom bar is the only navigation below 1024px. */
+	.template-application.has-bottom-nav #app-header #sidebar-toggle-btn {
+		display: none !important;
+	}
+
+	/* The desktop canvas is a convenience at wide widths. At tablet and phone
+	   width every management page uses the whole viewport instead. */
+	.template-sales-page,
+	.template-sales-page:not(#production-app),
+	#main-wrapper > main:not(.cashier-main),
+	#main-wrapper > .pn-mgmt {
+		width: 100% !important;
+		max-width: none !important;
+		margin-inline: 0 !important;
+	}
+
+	.template-sales-page,
+	#main-wrapper > main:not(.cashier-main),
+	#main-wrapper > .pn-mgmt {
+		padding: 16px !important;
+	}
+
+	/* Leave room for the shared bar on tablet and phone. */
+	.template-application.has-bottom-nav #main-wrapper > main:not(.cashier-main),
+	.template-application.has-bottom-nav #main-wrapper > .pn-mgmt,
+	.template-application.has-bottom-nav .template-sales-page {
+		padding-bottom: calc(88px + env(safe-area-inset-bottom)) !important;
+	}
+
+	.template-sales-page {
+		overflow-y: visible !important;
+	}
+
+	/* The management header is a leading block, not a centred banner. */
+	.template-sales-page .page-header,
+	#main-wrapper > main:not(.cashier-main) .page-header {
+		flex-direction: row !important;
+		align-items: center !important;
+		justify-content: flex-start !important;
+		text-align: left !important;
+	}
+
+	.template-sales-page .page-header-leading,
+	#main-wrapper > main:not(.cashier-main) .page-header-leading {
+		flex: 1 1 auto !important;
+		justify-content: flex-start !important;
+		text-align: left !important;
+	}
+
+	/* Tablet keeps a large centred dialog: near-full width and full height,
+	   without turning a one-line confirmation into an empty screen. */
+	.cashier-modal-backdrop {
+		padding: 16px !important;
+		backdrop-filter: none !important;
+	}
+
+	.cashier-modal-window {
+		max-height: calc(100dvh - 32px) !important;
+	}
+
+	.cashier-modal-window.compact {
+		width: min(100%, 520px) !important;
+		max-width: 520px !important;
+	}
+
+	.cashier-modal-window.medium {
+		width: min(100%, 760px) !important;
+		max-width: 760px !important;
+	}
+
+	.cashier-modal-window.large {
+		width: min(100%, 960px) !important;
+		max-width: 960px !important;
+	}
+
+	.cashier-modal-header {
+		padding-right: 16px !important;
+		padding-left: 16px !important;
+	}
+
+	.cashier-modal-close {
+		width: 44px !important;
+		height: 44px !important;
+	}
+
+	.cashier-modal-body {
+		padding: 16px !important;
+	}
+
+	.cashier-modal-footer {
+		padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+	}
+
+	.dialog-overlay {
+		padding: 16px !important;
+	}
+
+	.dialog-overlay > div {
+		min-height: calc(100dvh - 32px) !important;
+		padding: 0 !important;
+	}
+
+	.dialog-content {
+		max-height: calc(100dvh - 32px) !important;
+		margin-block: 0 !important;
+		overflow-y: auto !important;
+	}
+
+	.pn-tabs {
+		overflow-x: auto;
+		flex-wrap: nowrap;
+		scrollbar-width: none;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	.pn-tabs::-webkit-scrollbar {
+		display: none;
+	}
+
+	.pn-tab {
+		flex: 0 0 auto;
+		min-height: 44px;
+	}
+
+	.pagination .page-btn {
+		min-width: 44px;
+		height: 44px;
+	}
+
+	.template-document-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+
+	.page-topbar-actions .template-document-actions {
+		width: auto;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+	}
+	.page-topbar-actions .template-document-actions [data-document-primary] {
+		flex: 0 0 auto;
+	}
+
+	/* Keep the header outlet name readable below the desktop shell. */
+	#outlet-switcher-toggle .pn-outlet-context strong,
+	.pn-outlet-switcher > span > .pn-outlet-context strong {
+		font-size: 11px;
+		line-height: 1.2;
+		white-space: normal;
+		overflow: visible;
+	}
+}
+
+@media (max-width: 767px) {
+	/* Phone dialogs are screens. Compact confirmations stay small because a
+	   one-line question should not own a 390px tall empty surface. */
+	.cashier-modal-backdrop:not(.compact-backdrop) {
+		padding: 0 !important;
+		align-items: stretch !important;
+		backdrop-filter: none !important;
+	}
+
+	.cashier-modal-window:not(.compact) {
+		width: 100% !important;
+		max-width: none !important;
+		height: 100vh;
+		height: 100dvh;
+		max-height: 100dvh !important;
+		margin: 0 !important;
+		border-radius: 0 !important;
+		box-shadow: none !important;
+	}
+
+	.cashier-modal-backdrop.compact-backdrop {
+		padding: 16px !important;
+		align-items: center !important;
+	}
+
+	.cashier-modal-window.compact {
+		width: min(420px, 100%) !important;
+		max-width: 420px !important;
+		height: auto !important;
+		max-height: calc(100dvh - 32px) !important;
+		border-radius: 16px !important;
+	}
+
+	.cashier-modal-header {
+		padding-top: calc(12px + env(safe-area-inset-top)) !important;
+	}
+
+	.cashier-modal-footer {
+		padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+	}
+
+	/* Only large frappe-ui dialogs become screens on a phone. Small confirms
+	   (xs/sm/md/lg) stay centred, as the interaction expects. */
+	.dialog-overlay:has(.dialog-content.max-w-4xl),
+	.dialog-overlay:has(.dialog-content.max-w-5xl),
+	.dialog-overlay:has(.dialog-content.max-w-6xl),
+	.dialog-overlay:has(.dialog-content.max-w-7xl) {
+		padding: 0 !important;
+	}
+
+	.dialog-overlay:has(.dialog-content.max-w-4xl) > div,
+	.dialog-overlay:has(.dialog-content.max-w-5xl) > div,
+	.dialog-overlay:has(.dialog-content.max-w-6xl) > div,
+	.dialog-overlay:has(.dialog-content.max-w-7xl) > div {
+		min-height: 100vh;
+		min-height: 100dvh;
+		padding: 0 !important;
+	}
+
+	.dialog-content.max-w-4xl,
+	.dialog-content.max-w-5xl,
+	.dialog-content.max-w-6xl,
+	.dialog-content.max-w-7xl {
+		width: 100% !important;
+		max-width: none !important;
+		min-height: 100vh;
+		min-height: 100dvh;
+		margin: 0 !important;
+		padding-top: env(safe-area-inset-top);
+		padding-bottom: env(safe-area-inset-bottom);
+		border-radius: 0 !important;
+		box-shadow: none !important;
+		overflow-y: auto !important;
+	}
+
+	.dialog-content:has(.pn-dialog-shell) {
+		padding-top: 0;
+	}
+
+	.template-application.has-bottom-nav #main-wrapper > main:not(.cashier-main),
+	.template-application.has-bottom-nav #main-wrapper > .pn-mgmt,
+	.template-application.has-bottom-nav .template-sales-page {
+		padding: 12px 12px calc(88px + env(safe-area-inset-bottom)) !important;
+	}
+
+	/* The filter sheet is fixed to the viewport on phone; the controls bar must
+	   not trap it in a lower stacking context above the bottom bar. */
+	.cashier-controls-bar {
+		position: static;
+		z-index: auto;
+	}
+
+	#app-header {
+		padding-top: env(safe-area-inset-top);
+	}
+
+	/* The outlet switcher stays compact on phone. */
+	.pn-outlet-switcher {
+		display: block !important;
+		flex: 1 1 auto;
+		min-width: 0;
+		margin-left: 0;
+	}
+
+	#outlet-switcher-toggle {
+		width: 100%;
+		max-width: none;
+		min-height: 44px;
+		padding: 4px 8px;
+		gap: 6px;
+		border-color: transparent;
+		background: transparent;
+	}
+
+	#outlet-switcher-toggle .pn-outlet-icon {
+		width: 28px;
+		height: 28px;
+		font-size: 18px;
+	}
+
+	#outlet-switcher-toggle .pn-outlet-chevron {
+		margin-left: 4px;
+	}
+
+	.pn-filter-backdrop {
+		position: fixed;
+		inset: 0;
+		z-index: 94;
+		background: rgba(15, 23, 42, 0.45);
+		animation: pnNativeFade 0.16s ease-out;
+	}
+
+	.pn-filter-panel {
+		position: fixed !important;
+		top: auto !important;
+		right: 0 !important;
+		bottom: 0 !important;
+		left: 0 !important;
+		width: auto !important;
+		max-width: none !important;
+		max-height: 88vh;
+		max-height: 88dvh !important;
+		padding: 20px 16px calc(20px + env(safe-area-inset-bottom)) !important;
+		border-radius: 20px 20px 0 0 !important;
+		overflow-y: auto !important;
+		z-index: 95 !important;
+		box-shadow: 0 -12px 40px rgba(15, 23, 42, 0.22) !important;
+	}
+
+	.pn-filter-panel::before {
+		content: "";
+		display: block;
+		width: 36px;
+		height: 4px;
+		margin: -8px auto 14px;
+		border-radius: 2px;
+		background: var(--border);
+	}
+
+	.pn-filter-panel:focus {
+		outline: none;
+	}
+
+	.template-document-actions {
+		justify-content: flex-end;
+		width: 100%;
+	}
+
+	.template-document-actions [data-document-primary] {
+		flex: 1 1 100%;
+	}
+
+	.template-document-actions > .btn,
+	.template-document-actions .template-document-menu > .btn {
+		min-height: 44px;
+	}
+
+	/* Two compact KPI columns beat one full-height card stack on a phone. */
+	.template-sales-page > .grid.grid-cols-1.sm\:grid-cols-2.xl\:grid-cols-4 {
+		grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+		gap: 10px !important;
+	}
+
+	.stat-card {
+		align-items: flex-start !important;
+		padding: 12px !important;
+		gap: 10px !important;
+	}
+
+	.stat-card-body {
+		min-width: 0;
+	}
+
+	.stat-card-icon {
+		width: 36px !important;
+		height: 36px !important;
+		border-radius: 10px !important;
+	}
+
+	.stat-card-icon .ms {
+		font-size: 18px !important;
+	}
+
+	.stat-value {
+		font-size: 18px !important;
+		white-space: normal !important;
+		overflow-wrap: anywhere;
+	}
+
+	.stat-label,
+	.stat-sub-label {
+		white-space: normal !important;
+		font-size: 11px !important;
+	}
+
+	.btn,
+	.btn-sm {
+		min-height: 44px;
+	}
+
+	.pagination .page-btn {
+		min-width: 44px;
+		height: 44px;
+	}
+}
+
+@media (max-width: 400px) {
+	.stat-card {
+		padding: 10px !important;
+		gap: 8px !important;
+	}
+
+	.stat-card-icon {
+		width: 32px !important;
+		height: 32px !important;
+	}
+
+	.stat-value {
+		font-size: 16px !important;
+	}
+}
+
+@keyframes pnNativeFade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@media (max-width: 1023px) {
+	.pn-bottom-nav {
+		position: fixed;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		z-index: 70;
+		display: flex;
+		align-items: stretch;
+		min-height: 64px;
+		padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+		background: var(--surface);
+		border-top: 1px solid var(--border);
+		box-shadow: 0 -2px 14px rgba(15, 23, 42, 0.06);
+	}
+
+	.pn-bottom-nav-item {
+		position: relative;
+		display: flex;
+		flex: 1 1 0;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 3px;
+		min-width: 0;
+		min-height: 56px;
+		padding: 4px 2px;
+		border: 0;
+		border-radius: 12px;
+		background: transparent;
+		color: var(--muted);
+		font: inherit;
+		font-size: 11px;
+		font-weight: 500;
+		line-height: 1.1;
+		text-align: center;
+		text-decoration: none;
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition:
+			background 0.16s ease,
+			color 0.16s ease;
+	}
+
+	.pn-bottom-nav-item .ms {
+		position: relative;
+		z-index: 1;
+		font-size: 24px;
+	}
+
+	.pn-bottom-nav-item > span:last-child {
+		max-width: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.pn-bottom-nav-item.active {
+		color: var(--primary);
+		background: var(--primary-light);
+	}
+
+	.pn-bottom-nav-item:active {
+		background: var(--primary-light);
+	}
+
+	/* The cashier keeps its own full-width canvas but must sit above the
+	   shared bottom bar. The floating cart shortcut moves up with it. */
+	.template-application.has-bottom-nav {
+		--bottom-nav-space: calc(72px + env(safe-area-inset-bottom));
+	}
+
+	.template-application.has-bottom-nav:has(.cashier-main) #main-wrapper {
+		height: calc(100dvh - var(--bottom-nav-space)) !important;
+	}
+
+	.template-application.has-bottom-nav
+		.cashier-workspace[data-mobile-view="catalogue"]
+		.cashier-mobile-floating-bar {
+		bottom: calc(12px + var(--bottom-nav-space)) !important;
+	}
+
+	/* Hide the fixed bottom bar only while the soft keyboard actually shrinks
+	   the visual viewport — never when a select/checkbox/dismissed input merely
+	   retains DOM focus. */
+	.template-application.is-keyboard-open .pn-bottom-nav {
+		display: none;
+	}
+}
+
+/* A modal sheet owns the bottom edge, including 1024px touch tablets. */
+.template-application:has(.form-sheet-backdrop) .pn-bottom-nav {
+	display: none;
+}
+
+@media (max-width: 1023px) {
+	.cashier-modal-backdrop.drawer-backdrop {
+		padding: 0 !important;
+		align-items: stretch !important;
+	}
+
+	.cashier-modal-window.drawer {
+		height: 100vh;
+		height: 100dvh !important;
+		max-height: 100dvh !important;
+		border-radius: 0 !important;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pn-bottom-nav,
+	.pn-bottom-nav-item,
+	.pn-filter-backdrop,
+	.pn-filter-panel {
+		animation: none !important;
+		transition: none !important;
+	}
+}

@@ -1,0 +1,1444 @@
+/* ROPI POS 2 typography: bundled Plus Jakarta Sans Variable (offline-ready)
+   + subset Material Symbols Rounded + tabular numerals for amounts. */
+@font-face {
+	font-family: "Material Symbols Rounded";
+	font-style: normal;
+	font-weight: 400;
+	src: url("../assets/fonts/material-symbols-rounded-subset.ttf")
+		format("truetype");
+	font-display: block;
+}
+
+html,
+body {
+	font-family:
+		"Plus Jakarta Sans Variable",
+		"Plus Jakarta Sans",
+		system-ui,
+		-apple-system,
+		sans-serif;
+	font-optical-sizing: auto;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}
+.col-money,
+.col-qty,
+.stat-value,
+.cashier-product-price,
+.cashier-cart-item-subtotal,
+.cashier-grand-total-val,
+.cashier-totals-val,
+.invoice-summary dd {
+	font-variant-numeric: tabular-nums;
+}
+.material-symbols-rounded,
+.ms {
+	font-family: "Material Symbols Rounded", sans-serif;
+	font-weight: 400;
+	font-style: normal;
+	line-height: 1;
+	letter-spacing: normal;
+	text-transform: none;
+	display: inline-block;
+	white-space: nowrap;
+	word-wrap: normal;
+	direction: ltr;
+	font-feature-settings: "liga";
+	-webkit-font-smoothing: antialiased;
+	vertical-align: middle;
+}
+
+/* ROPI POS 2 design tokens (override template green everywhere). */
+:root {
+	--primary: #0070cc;
+	--primary-dark: #005ba6;
+	--primary-light: #eaf2fb;
+	--v2-bg: #f7f9fc;
+	--v2-surface: #ffffff;
+	--v2-ink: #0f172a;
+	--v2-muted: #64748b;
+	--v2-border: #e8eef6;
+	--v2-radius: 16px;
+}
+
+/* Auth screen uses the ROPI POS 2 blue palette instead of template green. */
+.auth-body {
+	background: linear-gradient(135deg, #f7f9fc 0%, #eaf2fb 52%, #dbeafe 100%);
+}
+.auth-bg-shape-1 {
+	background: linear-gradient(
+		135deg,
+		rgba(0, 112, 204, 0.24),
+		rgba(0, 112, 204, 0.06)
+	);
+}
+.auth-bg-shape-2 {
+	background: linear-gradient(
+		135deg,
+		rgba(0, 91, 166, 0.18),
+		rgba(59, 130, 246, 0.08)
+	);
+}
+.auth-bg-shape-3 {
+	background: linear-gradient(
+		135deg,
+		rgba(148, 163, 184, 0.18),
+		rgba(234, 242, 251, 0.12)
+	);
+}
+.form-input:focus {
+	border-color: var(--primary);
+	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.14);
+}
+/* Filter bar: search box + one "Filter" button on a single row (ERPNext style).
+   !important needed — Tailwind utilities beat bare class selectors. */
+.filter-bar {
+	display: flex !important;
+	flex-direction: row !important;
+	flex-wrap: nowrap !important;
+	align-items: center !important;
+	gap: 10px !important;
+	min-height: 58px !important;
+}
+.filter-bar .search-box {
+	flex: 1 1 auto !important;
+	min-width: 160px !important;
+	max-width: none !important;
+}
+.filter-bar .search-box input.form-input {
+	height: 38px !important;
+	font-size: 13px !important;
+}
+.filter-bar .btn,
+.filter-bar [data-pn-filter-toggle] {
+	flex: 0 0 auto !important;
+	white-space: nowrap !important;
+	height: 38px !important;
+	display: inline-flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+}
+
+/* Nav icons: the template has no .nav-ico rule at all, so the Material glyph
+   inherited the 14px row font and rendered at 14x14 next to 18x18 SVGs. */
+.nav-ico {
+	font-size: 22px !important;
+	width: 22px !important;
+	height: 22px !important;
+	flex-shrink: 0;
+}
+/* 10px + 22px icon = 42px row, matching the collapsed rail below. */
+.nav-item {
+	padding: 10px 14px !important;
+}
+.submenu-item .ms {
+	font-size: 18px !important;
+	width: 18px !important;
+	height: 18px !important;
+	flex-shrink: 0;
+}
+
+/* Collapsed rail (desktop >= 1024px only): icon-only, no horizontal scroll, icons bigger + centred.
+   The template only fades labels to opacity 0 — their box keeps its width, so
+   the nowrap section labels still push the rail past its 72px. */
+#sidebar-nav {
+	overflow-x: hidden !important;
+}
+@media (min-width: 1024px) {
+	/* a collapsed rail must stay on screen as icons; something later hid it */
+	#sidebar.collapsed {
+		display: flex !important;
+	}
+	#sidebar.collapsed .sidebar-section-label {
+		height: 37px !important;
+		padding: 0 !important;
+		overflow: hidden !important;
+	}
+	#sidebar.collapsed .sidebar-label {
+		display: none !important;
+	}
+	#sidebar.collapsed .nav-item {
+		gap: 0 !important;
+		padding: 10.5px !important;
+	}
+	#sidebar.collapsed .nav-item .ms {
+		font-size: 22px !important;
+		width: 22px !important;
+		height: 22px !important;
+	}
+	#sidebar.collapsed .nav-item svg {
+		width: 22px !important;
+		height: 22px !important;
+	}
+	#sidebar.collapsed #sidebar-user {
+		padding-left: 0 !important;
+		padding-right: 0 !important;
+	}
+	#sidebar.collapsed #sidebar-user a {
+		justify-content: center !important;
+		gap: 0 !important;
+	}
+}
+
+/* Mobile & tablet drawers (<1024px): ALWAYS expanded with full labels and submenus,
+   even when desktop preference sf_sidebar_collapsed is true. Overrides app.css collapsed rules. */
+@media (max-width: 1023px) {
+	#sidebar.collapsed {
+		width: var(--sidebar-width) !important;
+	}
+	#sidebar.collapsed .sidebar-label:not(.nav-toggle-icon) {
+		display: block !important;
+		opacity: 1 !important;
+		width: auto !important;
+		overflow: visible !important;
+		pointer-events: auto !important;
+	}
+	#sidebar.collapsed .nav-toggle-icon {
+		display: flex !important;
+		opacity: 1 !important;
+		width: 20px !important;
+		pointer-events: auto !important;
+	}
+	#sidebar.collapsed .sidebar-section-label {
+		opacity: 1 !important;
+		height: auto !important;
+		padding: 16px 12px 6px !important;
+		overflow: visible !important;
+	}
+	#sidebar.collapsed .nav-item {
+		justify-content: flex-start !important;
+		gap: 12px !important;
+		padding: 10px 14px !important;
+	}
+	#sidebar.collapsed .submenu {
+		display: block !important;
+	}
+	#sidebar.collapsed .submenu-item {
+		display: flex !important;
+	}
+	#sidebar.collapsed #sidebar-user {
+		padding: 12px !important;
+	}
+	#sidebar.collapsed #sidebar-user a {
+		justify-content: flex-start !important;
+		gap: 12px !important;
+	}
+	#mobile-overlay {
+		display: none;
+		position: fixed;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.5);
+		z-index: 65;
+	}
+	#mobile-overlay.show {
+		display: block;
+		animation: fadeIn 0.2s ease;
+	}
+}
+
+/* Breadcrumb middle crumb (the sidebar group) — the template only styles a
+   link and a current span. */
+.breadcrumb .crumb-parent {
+	color: var(--muted);
+}
+
+/* Header controls: the notification button is display:inline, so its wrapper
+   grew to 47px and its bell sat 4px higher than the theme icon. Make every
+   control the same 40px box with the same 20px glyph on one centre line. */
+#app-header button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+}
+#sidebar-toggle-btn,
+#dark-mode-btn,
+#notification-dropdown-wrapper,
+#user-dropdown-wrapper {
+	height: 40px;
+	display: flex;
+	align-items: center;
+}
+#notification-btn,
+#user-menu-btn {
+	height: 40px;
+}
+#dark-mode-btn svg,
+#notification-btn svg,
+#sidebar-toggle-btn svg {
+	width: 20px;
+	height: 20px;
+}
+#user-menu-btn > div:first-child {
+	width: 32px;
+	height: 32px;
+}
+/* Wider rhythm than the template's 8px so the theme and bell read as separate
+   controls instead of one cluster. */
+#app-header > div.flex.items-center.ml-auto {
+	gap: 12px !important;
+}
+/* The unread dot was pinned to the 18px svg's corner, drifting off-centre once
+   the button became a flex box. Anchor it to the 40px box instead. */
+#notification-btn > span.absolute {
+	top: 9px;
+	right: 9px;
+}
+/* The wrappers above are flex items, so each panel's static position became the
+   middle of the 40px row: the 423px notification list rendered at top:-191px,
+   above the viewport. Pin both panels below their button again and cap their
+   height so the footer link stays reachable on a short screen. */
+#notification-dropdown,
+#user-dropdown {
+	top: 100% !important;
+	margin-top: 12px;
+	max-height: calc(100vh - var(--header-height) - 24px) !important;
+	overflow-y: auto !important;
+}
+/* #notification-dropdown pins right:0 inside a 40px wrapper, so on a phone the
+   panel cannot fit: it hung 58px off the left edge. Anchor it to the screen
+   instead of the button below 640px. */
+@media (max-width: 640px) {
+	#notification-dropdown {
+		position: fixed !important;
+		left: 16px !important;
+		right: 16px !important;
+		width: auto !important;
+		top: calc(var(--header-height) + 8px) !important;
+		margin-top: 0 !important;
+		max-height: calc(100vh - var(--header-height) - 24px) !important;
+	}
+}
+
+/* Browser surfaces: the template leaves selection, caret, focus ring and
+   scrollbars as OS defaults, which is what makes a page read as assembled. */
+::selection {
+	background: var(--primary);
+	color: #fff;
+}
+:root {
+	caret-color: var(--primary);
+}
+#sidebar-nav {
+	-webkit-overflow-scrolling: touch;
+}
+/* Classic styled scrollbars belong to desktop pointers only. Applying
+   ::-webkit-scrollbar or scrollbar-color globally disables Android WebView's
+   0px overlay scrollbar and carves an 8px right-edge gap out of the navbar and
+   page content on phones/tablets. */
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+	:root {
+		scrollbar-color: var(--border) transparent;
+	}
+	#sidebar-nav {
+		scrollbar-width: thin;
+	}
+	::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+	::-webkit-scrollbar-thumb {
+		background: var(--border);
+		border-radius: 4px;
+	}
+	::-webkit-scrollbar-track {
+		background: transparent;
+	}
+}
+:focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: 2px;
+	border-radius: 6px;
+}
+/* Money and counts line up between rows only with tabular figures. */
+.stat-value,
+.data-table td,
+.page-btn {
+	font-variant-numeric: tabular-nums;
+}
+
+/* KPI cards: 270px card − 44 padding − 52 icon − 16 gap left the value 156px,
+   so "Rp 67.347.000" wrapped after "Rp" and the taller cards knocked the four
+   labels off one baseline. Tighten the chrome and cap the money size instead of
+   changing the template's icon-left layout. */
+.stat-card {
+	padding: 18px !important;
+	gap: 12px !important;
+}
+.stat-card-icon {
+	width: 44px !important;
+	height: 44px !important;
+	border-radius: 12px !important;
+}
+.stat-card-icon .ms {
+	font-size: 22px !important;
+}
+.stat-value {
+	font-size: 24px !important;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.stat-label {
+	white-space: nowrap;
+}
+
+/* Collapsible compact filter popover: anchored to Filter button. */
+.pn-filter-dropdown {
+	position: relative;
+	display: inline-flex;
+}
+.pn-filter-panel {
+	position: absolute !important;
+	top: calc(100% + 8px) !important;
+	right: 0 !important;
+	left: auto !important;
+	width: 320px !important;
+	max-width: calc(100vw - 24px) !important;
+	background: var(--surface, #fff) !important;
+	border: 1px solid var(--border, #e5e7eb) !important;
+	border-radius: 12px !important;
+	padding: 16px !important;
+	margin-bottom: 0 !important;
+	box-shadow:
+		0 10px 25px -5px rgba(0, 0, 0, 0.12),
+		0 8px 10px -6px rgba(0, 0, 0, 0.08) !important;
+	z-index: 85 !important;
+	box-sizing: border-box !important;
+}
+.pn-filter-panel[hidden] {
+	display: none !important;
+}
+.pn-filter-grid {
+	display: flex !important;
+	flex-direction: column !important;
+	gap: 12px !important;
+}
+.pn-filter-grid .form-select,
+.pn-filter-grid .form-input {
+	height: 38px;
+	font-size: 13px;
+	width: 100%;
+}
+
+/* Filter badge on button */
+.pn-filter-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: var(--primary, #0070cc);
+	color: #fff;
+	font-size: 11px;
+	font-weight: 600;
+	border-radius: 10px;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	margin-left: 6px;
+	line-height: 1;
+}
+
+/* Active filter chips */
+.pn-active-chips {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-top: -6px;
+	margin-bottom: 16px;
+}
+.pn-active-chips:empty {
+	display: none;
+}
+.pn-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	background: #f1f5f9;
+	border: 1px solid var(--border, #e2e8f0);
+	border-radius: 16px;
+	padding: 4px 10px;
+	font-size: 12px;
+	color: #334155;
+	line-height: 1.4;
+}
+.dark .pn-chip {
+	background: #1e293b;
+	border-color: #334155;
+	color: #e2e8f0;
+}
+.pn-chip-remove {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border: none;
+	background: transparent;
+	color: #64748b;
+	cursor: pointer;
+	border-radius: 50%;
+	font-size: 14px;
+	line-height: 1;
+	padding: 0;
+}
+.pn-chip-remove:hover {
+	background: #e2e8f0;
+	color: #ef4444;
+}
+.pn-chip-clear {
+	border: none;
+	background: transparent;
+	color: var(--primary, #0070cc);
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	padding: 2px 6px;
+	text-decoration: underline;
+}
+.pn-chip-clear:hover {
+	color: var(--primary-dark, #005ba6);
+}
+
+/* Date shortcut chips; shared so a range picker can ride the same row. */
+.pn-date-chip {
+	flex: 0 0 auto;
+	min-height: 36px;
+	padding: 0 14px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--surface);
+	color: var(--text, #0f172a);
+	font-size: 13px;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.pn-date-chip:hover {
+	border-color: var(--primary, #0070cc);
+}
+.pn-date-chip:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.pn-date-chip.active {
+	background: var(--primary, #0070cc);
+	border-color: var(--primary, #0070cc);
+	color: #fff;
+}
+@media (max-width: 1023px) {
+	.pn-date-chip {
+		min-height: 44px;
+	}
+}
+
+/* Custom Calendar Picker */
+.pn-date-trigger-wrap {
+	position: relative;
+	width: 100%;
+}
+.pn-date-trigger {
+	width: 100%;
+	height: 38px;
+	font-size: 13px;
+	padding: 0 32px 0 10px;
+	background: var(--surface, #fff);
+	border: 1px solid var(--border, #e5e7eb);
+	border-radius: 6px;
+	cursor: pointer;
+	text-overflow: ellipsis;
+	overflow: hidden;
+	white-space: nowrap;
+}
+.pn-date-trigger-icon {
+	position: absolute;
+	right: 10px;
+	top: 50%;
+	transform: translateY(-50%);
+	pointer-events: none;
+	color: #64748b;
+	font-size: 16px;
+}
+.pn-calendar-popup {
+	margin-top: 6px;
+	background: var(--surface, #fff);
+	border: 1px solid var(--border, #e5e7eb);
+	border-radius: 8px;
+	padding: 10px;
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+}
+/* Calendar + preset list share one popup, so the toolbar is a single chip. */
+.pn-cal-body {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+.pn-cal-main {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.pn-cal-shortcuts {
+	display: flex;
+	flex: 0 0 auto;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 116px;
+	padding-left: 10px;
+	border-left: 1px solid var(--border, #e5e7eb);
+}
+.pn-cal-shortcut {
+	min-height: 34px;
+	padding: 0 10px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--primary, #0070cc);
+	text-align: left;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.pn-cal-shortcut:hover {
+	background: #f1f5f9;
+}
+.pn-cal-shortcut.active {
+	background: var(--primary, #0070cc);
+	color: #fff;
+}
+.pn-date-chip-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.pn-date-chip-icon {
+	font-size: 18px;
+	line-height: 1;
+	opacity: 0.65;
+}
+.pn-cal-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	margin-bottom: 8px;
+}
+.pn-cal-title {
+	font-size: 14px;
+	font-weight: 700;
+	color: var(--text, #1e293b);
+	letter-spacing: -0.01em;
+}
+.pn-cal-title-btn {
+	min-height: 30px;
+	padding: 0 10px;
+	border: 1px solid transparent;
+	border-radius: 8px;
+	background: transparent;
+	font-family: inherit;
+	cursor: pointer;
+}
+.pn-cal-title-btn:hover {
+	border-color: var(--border, #e5e7eb);
+	background: #f8fafc;
+}
+/* Month/year jump grids keep the popup the same size as the calendar. */
+.pn-cal-grid {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 4px;
+	min-height: 216px;
+	align-content: start;
+}
+.pn-cal-cell {
+	min-height: 40px;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text, #1e293b);
+	cursor: pointer;
+}
+.pn-cal-cell:hover {
+	background: #e2e8f0;
+}
+.pn-cal-cell-active {
+	background: var(--primary, #0070cc);
+	color: #fff;
+}
+.pn-cal-nav {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border: 1px solid var(--border, #e5e7eb);
+	background: var(--surface, #fff);
+	border-radius: 6px;
+	cursor: pointer;
+	color: #475569;
+	font-size: 14px;
+}
+.pn-cal-nav:hover {
+	background: #f1f5f9;
+	color: var(--primary, #0070cc);
+}
+.pn-cal-weekdays {
+	display: grid;
+	grid-template-columns: repeat(7, 1fr);
+	text-align: center;
+	font-size: 11px;
+	font-weight: 600;
+	color: #94a3b8;
+	margin-bottom: 4px;
+}
+.pn-cal-days {
+	display: grid;
+	grid-template-columns: repeat(7, 1fr);
+	gap: 2px;
+}
+.pn-cal-day {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 30px;
+	font-size: 12px;
+	border: none;
+	background: transparent;
+	color: var(--text, #1e293b);
+	border-radius: 6px;
+	cursor: pointer;
+	padding: 0;
+	transition:
+		background 0.15s,
+		color 0.15s;
+}
+.pn-cal-day:hover:not(:disabled) {
+	background: #e2e8f0;
+}
+.pn-cal-day.pn-cal-empty {
+	visibility: hidden;
+	pointer-events: none;
+}
+.pn-cal-day.pn-cal-in-range {
+	background: #eaf2fb !important;
+	color: #0070cc !important;
+	border-radius: 0 !important;
+}
+.pn-cal-day.pn-cal-selected {
+	background: #0070cc !important;
+	color: #fff !important;
+	font-weight: 600;
+	border-radius: 6px !important;
+}
+.pn-cal-day.pn-cal-range-start {
+	border-top-right-radius: 0 !important;
+	border-bottom-right-radius: 0 !important;
+}
+.pn-cal-day.pn-cal-range-end {
+	border-top-left-radius: 0 !important;
+	border-bottom-left-radius: 0 !important;
+}
+.pn-cal-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	margin-top: 8px;
+	padding-top: 8px;
+	border-top: 1px solid var(--border, #e5e7eb);
+}
+.pn-cal-today-btn,
+.pn-cal-clear-btn {
+	min-height: 32px;
+	padding: 0 4px;
+	border: none;
+	background: transparent;
+	font-family: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	cursor: pointer;
+}
+.pn-cal-today-btn {
+	color: var(--primary, #0070cc);
+}
+.pn-cal-clear-btn {
+	border: none;
+	background: transparent;
+	color: #ef4444;
+	font-size: 12px;
+	cursor: pointer;
+	padding: 2px 4px;
+}
+.pn-cal-clear-btn:hover {
+	text-decoration: underline;
+}
+
+@media (max-width: 639px) {
+	.pn-calendar-popup {
+		max-height: calc(100dvh - 24px);
+		overflow-y: auto;
+		padding: 12px;
+	}
+	.pn-cal-body {
+		flex-direction: column;
+		align-items: stretch;
+	}
+	.pn-cal-main {
+		width: 100%;
+	}
+	.pn-cal-shortcuts {
+		order: -1;
+		flex-direction: row;
+		gap: 6px;
+		width: 100%;
+		min-width: 0;
+		padding: 0 0 10px;
+		border-left: none;
+		border-bottom: 1px solid var(--border, #e5e7eb);
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	.pn-cal-title {
+		font-size: 15px;
+	}
+	.pn-cal-grid {
+		min-height: 180px;
+	}
+	.pn-cal-cell {
+		min-height: 44px;
+	}
+	.pn-cal-shortcuts::-webkit-scrollbar {
+		display: none;
+	}
+	.pn-cal-shortcut {
+		min-height: 34px;
+		padding: 0 12px;
+		border: 1px solid var(--border, #e5e7eb);
+		border-radius: 999px;
+	}
+}
+
+/* Tablet/phone: the calendar is tap-first, so the days and footer grow. */
+@media (max-width: 1023px) {
+	.pn-cal-day {
+		height: 40px;
+		font-size: 13px;
+	}
+	.pn-cal-nav {
+		width: 36px;
+		height: 36px;
+	}
+	.pn-cal-today-btn,
+	.pn-cal-clear-btn {
+		min-height: 44px;
+		font-size: 13px;
+		padding-inline: 10px;
+	}
+}
+
+/* Empty row indicator in table */
+.pn-empty-row td {
+	padding: 32px 16px !important;
+	text-align: center !important;
+	color: var(--muted, #64748b) !important;
+	font-size: 13px !important;
+}
+
+/* Mobile: header actions shrink to icons, sidebar becomes an overlay (not a column). */
+@media (max-width: 640px) {
+	/* Stacked full-width actions, secondary above primary, the way the template
+     does it below 576px. Two buttons on one row forced the refresh label off and
+     truncated the primary at 360px; a full-width pair is the easier thumb target
+     and every label stays readable. */
+	.page-header-actions {
+		flex-direction: column !important;
+		align-items: stretch !important;
+		flex-wrap: nowrap !important;
+		gap: 8px !important;
+	}
+	.page-header-actions .btn {
+		width: 100% !important;
+		min-width: 0 !important;
+		flex: 0 0 auto !important;
+		min-height: 44px !important;
+		padding: 0 16px !important;
+		font-size: 14px !important;
+		justify-content: center !important;
+	}
+	.page-header-actions .btn .ms {
+		font-size: 18px !important;
+	}
+	/* Tab pills and inline actions: the template drops these to 29–36px, below the
+     44px thumb floor. */
+	.btn {
+		min-height: 44px !important;
+	}
+	.btn-sm {
+		min-height: 44px !important;
+		padding: 0 14px !important;
+		font-size: 13px !important;
+	}
+	.filter-bar .btn,
+	.filter-bar [data-pn-filter-toggle] {
+		height: 44px !important;
+	}
+	.filter-bar .search-box input.form-input {
+		height: 44px !important;
+		font-size: 14px !important;
+	}
+	/* Pagination: the template shrinks the buttons to 34×28 and 28×28 at these
+     widths, which a thumb cannot hit. Keep the visual size, grow the hit box. */
+	.pagination {
+		gap: 6px !important;
+	}
+	.pagination .page-btn {
+		min-width: 44px !important;
+		height: 44px !important;
+		font-size: 14px !important;
+	}
+	.pagination .page-btn svg {
+		width: 18px !important;
+		height: 18px !important;
+	}
+	.pagination .page-ellipsis {
+		min-width: 20px !important;
+		height: 44px !important;
+	}
+	/* Sidebar rows are 38–42px; in a drawer they are the primary navigation and
+     the most-tapped thing on the screen. */
+	#sidebar .nav-item {
+		min-height: 44px !important;
+	}
+	#sidebar .submenu-toggle {
+		min-height: 44px !important;
+	}
+	#sidebar .submenu-item {
+		min-height: 44px !important;
+		display: flex !important;
+		align-items: center !important;
+	}
+	/* The breadcrumb is the only pointer back to the sidebar group on a phone;
+     the template hides it below 576px. Its links are 17px text, so give them
+     a padding-driven hit box without growing the row visually. */
+	.breadcrumb {
+		display: flex !important;
+	}
+	.breadcrumb a {
+		display: inline-flex !important;
+		align-items: center !important;
+		justify-content: center !important;
+		min-height: 44px !important;
+		min-width: 44px !important;
+		padding: 0 6px !important;
+		margin: 0 -6px !important;
+	}
+	.breadcrumb .crumb-parent {
+		display: inline-flex !important;
+		align-items: center !important;
+		min-height: 44px !important;
+	}
+	/* 40px is under the thumb floor and this one opens the whole user menu. */
+	#user-menu-btn {
+		height: 44px !important;
+		padding-left: 6px !important;
+		padding-right: 6px !important;
+	}
+	/* Dashboard welcome actions drop to 34px on a phone, and they stack full
+     width, so they are the biggest things on the page with the smallest height. */
+	.welcome-banner .btn-welcome-outline,
+	.welcome-banner .btn-welcome-export {
+		min-height: 44px !important;
+	}
+	/* Invoice numbers in the dashboard table are 35px links — the row's only
+     route into the detail page.
+     shortcut: only the anchor grows, not the cell, so the row keeps its height. */
+	.data-table td a:not(.btn) {
+		display: inline-flex !important;
+		align-items: center !important;
+		min-height: 44px !important;
+	}
+	html,
+	body {
+		overflow-x: hidden !important;
+	}
+	/* Native-app chrome: no tap flash, no rubber-band scroll chaining. */
+	body {
+		-webkit-tap-highlight-color: transparent;
+		overscroll-behavior-y: contain;
+	}
+	/* The drawer sits BELOW the app header, so the hamburger that opened it stays
+     tappable and doubles as the close button. Previously #sidebar sat at
+     z-index 100 over a z-index 30 header and swallowed every tap. */
+	#app-header {
+		position: sticky;
+		z-index: 90;
+		padding: 0 16px;
+		gap: 8px;
+		padding-top: env(safe-area-inset-top);
+	}
+	#sidebar {
+		position: fixed !important;
+		top: var(--header-height);
+		left: 0;
+		z-index: 80;
+		height: calc(100vh - var(--header-height));
+		transform: translateX(-100%);
+		transition: transform 0.22s cubic-bezier(0.4, 0, 0.2, 1);
+		box-shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+	}
+	#sidebar.open {
+		transform: translateX(0);
+	}
+	#main-wrapper {
+		margin-left: 0 !important;
+	}
+	.pn-filter-panel {
+		position: fixed !important;
+		top: 80px !important;
+		bottom: auto !important;
+		right: 12px !important;
+		left: 12px !important;
+		width: auto !important;
+		max-width: none !important;
+		max-height: calc(100dvh - 96px) !important;
+		overflow-y: auto !important;
+	}
+	.pn-filter-panel > .flex.justify-end {
+		position: sticky;
+		bottom: -16px;
+		background: var(--surface);
+		padding: 12px 0;
+		margin-bottom: -8px;
+		z-index: 2;
+	}
+	.pn-date-trigger {
+		height: 44px !important;
+		font-size: 14px !important;
+	}
+	.pn-filter-grid .form-select,
+	.pn-filter-grid .form-input {
+		height: 44px !important;
+		font-size: 14px !important;
+	}
+	.pn-cal-nav {
+		min-width: 44px !important;
+		min-height: 44px !important;
+	}
+	.pn-cal-day {
+		min-height: 36px !important;
+	}
+	.pn-cal-today-btn,
+	.pn-cal-clear-btn {
+		min-height: 44px !important;
+	}
+	/* The template's own hamburger is the mobile drawer trigger. */
+	#sidebar-toggle-btn {
+		display: inline-flex !important;
+		width: 44px !important;
+		height: 44px !important;
+		align-items: center;
+		justify-content: center;
+		padding: 0 !important;
+	}
+	/* 44px, not the 40 the desk layout uses: these are the only two controls a
+     thumb has besides the hamburger. */
+	#dark-mode-btn,
+	#notification-btn {
+		width: 44px !important;
+		height: 44px !important;
+		min-width: 44px;
+		align-items: center;
+		justify-content: center;
+		padding: 0 !important;
+	}
+	#sidebar-toggle-btn svg,
+	#dark-mode-btn svg,
+	#notification-btn svg {
+		width: 22px !important;
+		height: 22px !important;
+	}
+	/* Row checkboxes render at 16×16 — too small to hit and easy to mis-tap
+     between adjacent rows. 24px is the WCAG AA floor; a 44px box on every row
+     would dominate the table, so the cell padding carries the rest.
+     shortcut: 24px not the 44px thumb target, revisit if row selection becomes
+     a primary mobile action instead of a bulk-select affordance. */
+	.data-table input[type="checkbox"] {
+		width: 24px !important;
+		height: 24px !important;
+	}
+	.data-table th:has(input[type="checkbox"]),
+	.data-table td:has(input[type="checkbox"]) {
+		padding: 8px !important;
+		text-align: center;
+	}
+	/* app.js sets the id only, never the class — the old .pn-mobile-backdrop rule
+     never matched, so there was no scrim at all and no tap-outside to dismiss. */
+	#pn-mobile-backdrop {
+		position: fixed;
+		inset: 0;
+		background: rgba(0, 0, 0, 0.45);
+		z-index: 79;
+		animation: fadeIn 0.18s ease;
+	}
+	#pn-mobile-backdrop[hidden] {
+		display: none !important;
+	}
+	/* Bigger, calmer mobile type — 26px title on a 390px screen crowds the actions. */
+	.page-header {
+		padding: 16px !important;
+		border-radius: var(--radius-lg) !important;
+	}
+	.page-header .page-title {
+		font-size: 20px !important;
+		margin-top: 2px !important;
+	}
+	.page-title {
+		font-size: 20px !important;
+	}
+	main {
+		padding: 12px !important;
+		padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+	}
+}
+
+.bg-primary {
+	background-color: var(--primary) !important;
+}
+.text-primary {
+	color: var(--primary) !important;
+}
+.border-primary {
+	border-color: var(--primary) !important;
+}
+.hover\:bg-primary:hover {
+	background-color: var(--primary-dark) !important;
+}
+/* template primary-tinted utilities that don't use the variable */
+.text-\[var\(--primary\)\] {
+	color: var(--primary) !important;
+}
+.accent-\[var\(--primary\)\] {
+	accent-color: var(--primary) !important;
+}
+/* Umpan balik tombol Refresh: ikon berputar + tombol redup selama muat ulang. */
+.ms.spin {
+	display: inline-block;
+	animation: pn-spin 0.6s linear infinite;
+}
+@keyframes pn-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+.btn.is-loading {
+	opacity: 0.6;
+	pointer-events: none;
+}
+
+.pn-outlet-switcher {
+	position: relative;
+	margin-left: 12px;
+	min-width: 0;
+}
+#outlet-switcher-toggle {
+	gap: 10px;
+	min-height: 46px;
+	max-width: 310px;
+	padding: 5px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--surface);
+	color: var(--text);
+	cursor: pointer;
+	text-align: left;
+	transition:
+		background 0.15s,
+		border-color 0.15s;
+}
+#outlet-switcher-toggle:hover,
+#outlet-switcher-toggle[aria-expanded="true"] {
+	background: var(--primary-light);
+	border-color: #99c7ec;
+}
+.pn-outlet-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 8px;
+	background: var(--primary-light);
+	color: var(--primary);
+	font-size: 21px;
+}
+.pn-outlet-context {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	gap: 2px;
+}
+.pn-outlet-context strong {
+	font-size: 13px;
+	font-weight: 600;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.pn-outlet-context small {
+	font-size: 11px;
+	color: var(--muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.pn-outlet-chevron {
+	font-size: 19px;
+	color: var(--muted);
+	margin-left: 12px;
+}
+#outlet-switcher-panel {
+	position: absolute;
+	top: calc(100% + 12px);
+	left: 0;
+	width: 352px;
+	max-width: calc(100vw - 32px);
+	padding: 16px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 14px;
+	box-shadow: 0 12px 36px rgba(23, 33, 43, 0.13);
+	z-index: 110;
+}
+#outlet-switcher-panel[hidden] {
+	display: none;
+}
+.pn-outlet-panel-heading {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 14px;
+}
+.pn-outlet-panel-heading strong {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--text);
+}
+.pn-outlet-panel-heading > span {
+	font-size: 11px;
+	color: var(--muted);
+}
+.pn-outlet-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 44px;
+	padding: 0 10px;
+	background: var(--background);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+}
+.pn-outlet-search .ms {
+	font-size: 19px;
+	color: var(--muted);
+}
+.pn-outlet-search input {
+	width: 100%;
+	min-width: 0;
+	border: 0;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	font-size: 13px;
+	min-height: 42px;
+}
+.pn-outlet-search:focus-within {
+	border-color: var(--primary);
+	outline: none;
+}
+.pn-outlet-search input:focus,
+.pn-outlet-search input:focus-visible {
+	outline: none !important;
+	box-shadow: none !important;
+}
+#outlet-switcher-results {
+	max-height: min(350px, calc(100dvh - 250px));
+	overflow-y: auto;
+	margin: 10px -4px 0;
+}
+.pn-outlet-group h3 {
+	margin: 14px 10px 6px;
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--muted);
+}
+#app-header .pn-outlet-option {
+	display: flex;
+	justify-content: flex-start;
+	gap: 10px;
+	width: 100%;
+	min-height: 46px;
+	padding: 10px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--text);
+	font: inherit;
+	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
+}
+#app-header .pn-outlet-option:hover {
+	background: var(--background);
+}
+#app-header .pn-outlet-option[aria-pressed="true"] {
+	background: var(--primary-light);
+	color: var(--primary);
+	font-weight: 500;
+}
+.pn-outlet-option .ms {
+	font-size: 19px;
+}
+.pn-outlet-check {
+	margin-left: auto;
+}
+.pn-outlet-footnote {
+	margin-top: 12px;
+	padding-top: 12px;
+	border-top: 1px solid var(--border);
+	font-size: 11px;
+	color: var(--muted);
+	line-height: 1.5;
+}
+.pn-outlet-empty {
+	padding: 16px 10px;
+	font-size: 13px;
+	color: var(--muted);
+	line-height: 1.5;
+}
+/* Mobile-only copy of the outlet options: the header switcher is hidden on a
+   phone, so the no-outlet state lists the choices itself. */
+.pn-outlet-inline {
+	display: none;
+}
+.pn-outlet-inline-option {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	min-height: 46px;
+	padding: 10px 12px;
+	border: 1px solid var(--border);
+	border-radius: 10px;
+	background: var(--surface);
+	color: var(--text);
+	font: inherit;
+	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
+}
+.pn-outlet-inline-option:hover {
+	background: var(--primary-light);
+	border-color: #99c7ec;
+}
+.pn-outlet-inline-option .ms {
+	font-size: 19px;
+	color: var(--primary);
+}
+@media (max-width: 639px) {
+	#sidebar-logo {
+		display: none !important;
+	}
+	.pn-outlet-switcher {
+		display: none !important;
+	}
+	[data-context-state="no-outlet"] [data-outlet-choose] {
+		display: none !important;
+	}
+	.pn-outlet-inline {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		margin-top: 12px;
+		text-align: left;
+	}
+}
+#app-header #user-dropdown .dropdown-item {
+	display: flex;
+	justify-content: flex-start;
+	gap: 10px;
+	width: 100%;
+	min-height: 44px;
+	border: 0;
+	background: transparent;
+	font: inherit;
+	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
+}
+#app-header #user-dropdown .dropdown-item:hover {
+	background: var(--background);
+}
+#user-dropdown .dropdown-item .ms {
+	font-size: 20px;
+	color: var(--muted);
+}
+#user-dropdown .dropdown-item.danger,
+#user-dropdown .dropdown-item.danger .ms {
+	color: #b91c1c;
+}
+.pn-profile-text-size {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 14px;
+	border-bottom: 1px solid var(--border);
+	font-size: 13px;
+}
+.pn-profile-text-size > span {
+	margin-right: auto;
+}
+#app-header .pn-profile-text-size button {
+	min-width: 36px;
+	min-height: 44px;
+	border: 0;
+	border-radius: 6px;
+	background: var(--background);
+	cursor: pointer;
+	font-size: 18px;
+}
+.pn-profile-width {
+	gap: 6px;
+}
+#app-header .pn-profile-width button {
+	min-width: 64px;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--muted);
+}
+#app-header .pn-profile-width button.active {
+	background: var(--primary);
+	color: #fff;
+}
+#user-dropdown {
+	min-width: 250px !important;
+}
+@media (prefers-reduced-motion: reduce) {
+	#outlet-switcher-toggle {
+		transition: none;
+	}
+}
+/* D9 freshness label: quiet, one line, hidden on narrow headers. */
+.pn-last-refresh {
+	flex: none;
+	color: var(--muted);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+@media (max-width: 767px) {
+	.pn-last-refresh {
+		display: none;
+	}
+}

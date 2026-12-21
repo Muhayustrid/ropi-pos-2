@@ -1,0 +1,331 @@
+import { createRouter, createWebHistory } from "vue-router"
+import { useAuthStore } from "@/stores/auth"
+
+export const ROLE_CASHIER = "POS 2 Cashier"
+export const ROLE_MANAGER = "POS 2 Manager"
+export const ROLE_ADMIN = "POS 2 Admin"
+
+const ALL_ROLES = [ROLE_CASHIER, ROLE_MANAGER, ROLE_ADMIN]
+const MANAGER_ADMIN = [ROLE_MANAGER, ROLE_ADMIN]
+const ADMIN_ONLY = [ROLE_ADMIN]
+
+const LoginPage = () => import("@/pages/LoginPage.vue")
+const PlaceholderPage = () => import("@/pages/PlaceholderPage.vue")
+
+export const appRoutes = [
+	{
+		path: "/login",
+		name: "Login",
+		component: LoginPage,
+		meta: { public: true, title: "Masuk", group: "PUBLIK" },
+	},
+	{
+		path: "/",
+		name: "Cashier",
+		component: PlaceholderPage,
+		meta: { roles: ALL_ROLES, title: "Kasir", group: "TRANSAKSI" },
+	},
+	{
+		path: "/transactions",
+		name: "Transactions",
+		component: PlaceholderPage,
+		meta: { roles: ALL_ROLES, title: "Riwayat Transaksi", group: "TRANSAKSI" },
+	},
+	{
+		path: "/customers",
+		name: "Customers",
+		component: PlaceholderPage,
+		meta: { roles: ALL_ROLES, title: "Pelanggan", group: "TRANSAKSI" },
+	},
+	{
+		path: "/inventory/stock",
+		name: "InventoryStock",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Stok & Ledger",
+			group: "STOK & BELANJA",
+		},
+	},
+	{
+		path: "/inventory/entries",
+		name: "InventoryEntries",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Stok Masuk/Keluar/Opname",
+			group: "STOK & BELANJA",
+		},
+	},
+	{
+		path: "/purchasing/orders",
+		name: "PurchasingOrders",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Purchase Order",
+			group: "STOK & BELANJA",
+		},
+	},
+	{
+		path: "/purchasing/receipts",
+		name: "PurchasingReceipts",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Purchase Receipt",
+			group: "STOK & BELANJA",
+		},
+	},
+	{
+		path: "/purchasing/payables",
+		name: "PurchasingPayables",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Tagihan & Pembayaran",
+			group: "STOK & BELANJA",
+		},
+	},
+	{
+		path: "/purchasing/suppliers",
+		name: "PurchasingSuppliers",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Supplier",
+			group: "STOK & BELANJA",
+		},
+	},
+	{
+		path: "/finance/expenses",
+		name: "FinanceExpenses",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Pengeluaran",
+			group: "KEUANGAN & LAPORAN",
+		},
+	},
+	{
+		path: "/reports/sales",
+		name: "ReportsSales",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Penjualan & Laba Rugi",
+			group: "KEUANGAN & LAPORAN",
+		},
+	},
+	{
+		path: "/reports/stock",
+		name: "ReportsStock",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Laporan Stok",
+			group: "KEUANGAN & LAPORAN",
+		},
+	},
+	{
+		path: "/reports/shifts",
+		name: "ReportsShifts",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Riwayat Shift",
+			group: "KEUANGAN & LAPORAN",
+		},
+	},
+	{
+		path: "/reports/outlets",
+		name: "ReportsOutlets",
+		component: PlaceholderPage,
+		meta: {
+			roles: ADMIN_ONLY,
+			title: "Lintas Outlet",
+			group: "KEUANGAN & LAPORAN",
+		},
+	},
+	{
+		path: "/catalog/products",
+		name: "CatalogProducts",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Produk, Harga & HPP",
+			group: "KATALOG",
+		},
+	},
+	{
+		path: "/catalog/taxonomy",
+		name: "CatalogTaxonomy",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Kategori & Satuan",
+			group: "KATALOG",
+		},
+	},
+	{
+		path: "/catalog/packages",
+		name: "CatalogPackages",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Paket / Combo",
+			group: "KATALOG",
+		},
+	},
+	{
+		path: "/catalog/payments",
+		name: "CatalogPayments",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Metode Pembayaran",
+			group: "KATALOG",
+		},
+	},
+	{
+		path: "/promotions",
+		name: "Promotions",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Promo & Kupon",
+			group: "KATALOG",
+		},
+	},
+	{
+		path: "/outlets",
+		name: "Outlets",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Outlet, HQ & Training",
+			group: "ADMIN",
+		},
+	},
+	{
+		path: "/users",
+		name: "Users",
+		component: PlaceholderPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Pengguna",
+			group: "ADMIN",
+		},
+	},
+	{
+		path: "/settings",
+		name: "Settings",
+		component: PlaceholderPage,
+		meta: {
+			roles: ALL_ROLES,
+			title: "Pengaturan",
+			group: "ADMIN",
+		},
+	},
+	{
+		path: "/:pathMatch(.*)*",
+		redirect: "/",
+	},
+]
+
+export function createAppRouter(history = createWebHistory("/ropi-pos-2")) {
+	const router = createRouter({ history, routes: appRoutes })
+
+	router.beforeEach(async (to) => {
+		const auth = useAuthStore()
+
+		if (to.name === "Login") {
+			if (!auth.initialized && isBootAuthenticated()) {
+				await auth.loadContext()
+			}
+			if (auth.user) {
+				return sanitizeRedirect(to.query["redirect-to"]) || "/"
+			}
+			return true
+		}
+
+		if (!auth.initialized) {
+			await auth.loadContext()
+		}
+
+		if (!auth.user) {
+			return {
+				name: "Login",
+				query: { "redirect-to": to.fullPath },
+			}
+		}
+
+		if (to.meta?.roles && !auth.canAccess(to.meta.roles)) {
+			return to.path === "/" ? true : "/"
+		}
+
+		return true
+	})
+
+	return router
+}
+
+export function sanitizeRedirect(rawRedirect, base = "/ropi-pos-2") {
+	if (typeof rawRedirect !== "string") {
+		return null
+	}
+	let candidate = rawRedirect.trim()
+	if (!candidate || !candidate.startsWith("/") || candidate.startsWith("//")) {
+		return null
+	}
+	if (candidate.includes("\\") || hasControlChars(candidate)) {
+		return null
+	}
+	try {
+		const parsed = new URL(candidate, "http://local.invalid")
+		if (parsed.origin !== "http://local.invalid") {
+			return null
+		}
+		candidate = stripBasePrefix(
+			`${parsed.pathname}${parsed.search}${parsed.hash}`,
+			base,
+		)
+	} catch {
+		return null
+	}
+	if (/^\/login(?:[/?#]|$)/.test(candidate)) {
+		return null
+	}
+	return candidate
+}
+
+function stripBasePrefix(pathValue, base) {
+	const normalizedBase = base.replace(/\/+$/, "")
+	if (!normalizedBase || normalizedBase === "/") {
+		return pathValue
+	}
+	if (pathValue === normalizedBase) {
+		return "/"
+	}
+	if (pathValue.startsWith(`${normalizedBase}/`)) {
+		return pathValue.slice(normalizedBase.length) || "/"
+	}
+	if (pathValue.startsWith(`${normalizedBase}?`)) {
+		return `/${pathValue.slice(normalizedBase.length)}`
+	}
+	return pathValue
+}
+
+function hasControlChars(value) {
+	for (let i = 0; i < value.length; i += 1) {
+		if (value.charCodeAt(i) < 32) {
+			return true
+		}
+	}
+	return false
+}
+
+function isBootAuthenticated() {
+	const bootUser = typeof window !== "undefined" ? window.boot?.user : null
+	return Boolean(bootUser && bootUser !== "Guest")
+}

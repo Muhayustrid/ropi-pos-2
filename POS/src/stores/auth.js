@@ -1,0 +1,130 @@
+import { computed, ref } from "vue"
+import { defineStore } from "pinia"
+import { callMethod } from "@/api/client"
+
+const DEFAULT_BRANDING = Object.freeze({
+	app_name: "ROPI POS 2",
+	app_logo: null,
+})
+
+function isAuthError(error) {
+	return (
+		error?.status === 401 ||
+		error?.status === 403 ||
+		error?.exc_type === "AuthenticationError" ||
+		error?.exc_type === "PermissionError"
+	)
+}
+
+export const useAuthStore = defineStore("auth", () => {
+	const initialized = ref(false)
+	const user = ref(null)
+	const outlets = ref([])
+	const activeOutlet = ref(null)
+	const settings = ref({ ...DEFAULT_BRANDING })
+	const activeShift = ref(null)
+
+	const roleLevel = computed(() => user.value?.role_level ?? null)
+	const allOutlets = computed(() => Boolean(user.value?.all_outlets))
+	const isGlobalAdmin = computed(() => Boolean(user.value?.is_global_admin))
+
+	function applyContext(payload) {
+		user.value = payload?.user ?? null
+		outlets.value = Array.isArray(payload?.outlets) ? payload.outlets : []
+		activeOutlet.value = payload?.active_outlet ?? null
+		activeShift.value = payload?.active_shift ?? null
+		if (payload?.branding) {
+			settings.value = {
+				app_name: payload.branding.app_name || DEFAULT_BRANDING.app_name,
+				app_logo: payload.branding.app_logo ?? null,
+			}
+		}
+		initialized.value = true
+	}
+
+	function clearSession() {
+		user.value = null
+		outlets.value = []
+		activeOutlet.value = null
+		activeShift.value = null
+		initialized.value = true
+	}
+
+	async function loadBranding() {
+		const branding = await callMethod("ropi_pos_2.api.auth.get_branding")
+		settings.value = {
+			app_name: branding?.app_name || DEFAULT_BRANDING.app_name,
+			app_logo: branding?.app_logo ?? null,
+		}
+		return settings.value
+	}
+
+	async function loadContext(outlet = undefined) {
+		try {
+			const args = outlet ? { outlet } : {}
+			const payload = await callMethod("ropi_pos_2.api.auth.get_context", args)
+			applyContext(payload)
+			return payload
+		} catch (error) {
+			if (isAuthError(error)) {
+				clearSession()
+				return null
+			}
+			throw error
+		}
+	}
+
+	async function login(usr, pwd, redirectTo = undefined) {
+		const args = { usr, pwd }
+		if (redirectTo) {
+			args.redirect_to = redirectTo
+		}
+		const response = await callMethod("ropi_pos_2.api.auth.login", args)
+		const context = await loadContext()
+		return { ...response, context }
+	}
+
+	async function logout() {
+		try {
+			await callMethod("ropi_pos_2.api.auth.logout")
+		} finally {
+			clearSession()
+		}
+		return { ok: true }
+	}
+
+	async function switchOutlet(outlet) {
+		const payload = await callMethod("ropi_pos_2.api.auth.switch_outlet", {
+			outlet,
+		})
+		applyContext(payload)
+		return payload
+	}
+
+	function canAccess(roles) {
+		if (!Array.isArray(roles) || roles.length === 0) {
+			return true
+		}
+		return Boolean(roleLevel.value && roles.includes(roleLevel.value))
+	}
+
+	return {
+		initialized,
+		user,
+		roleLevel,
+		allOutlets,
+		isGlobalAdmin,
+		outlets,
+		activeOutlet,
+		settings,
+		activeShift,
+		applyContext,
+		clearSession,
+		loadBranding,
+		loadContext,
+		login,
+		logout,
+		switchOutlet,
+		canAccess,
+	}
+})
