@@ -12,6 +12,9 @@ VALID_SHIFT_STATUSES = ("Open", "Closed")
 
 def on_doctype_update():
 	frappe.db.add_index("POS 2 Shift", ["outlet", "cashier", "status"])
+	frappe.db.add_index("POS 2 Shift", ["outlet", "status"])
+	frappe.db.add_index("POS 2 Shift", ["outlet", "opened_at"])
+	frappe.db.add_index("POS 2 Shift", ["outlet", "closed_at"])
 
 
 class POS2Shift(Document):

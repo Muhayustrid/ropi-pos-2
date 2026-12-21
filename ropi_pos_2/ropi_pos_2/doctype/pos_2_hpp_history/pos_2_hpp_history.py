@@ -9,6 +9,7 @@ VALID_HPP_SOURCES = ("Purchase Receipt", "Stock In", "Manual")
 
 def on_doctype_update():
 	frappe.db.add_index("POS 2 HPP History", ["outlet", "product", "changed_at"])
+	frappe.db.add_index("POS 2 HPP History", ["outlet", "changed_at"])
 
 
 class POS2HPPHistory(Document):

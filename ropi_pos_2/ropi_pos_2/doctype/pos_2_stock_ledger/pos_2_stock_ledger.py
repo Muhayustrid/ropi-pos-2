@@ -10,6 +10,7 @@ VALID_STOCK_VOUCHER_TYPES = ("POS 2 Order", "POS 2 Purchase Receipt", "POS 2 Sto
 def on_doctype_update():
 	frappe.db.add_index("POS 2 Stock Ledger", ["outlet", "product", "posting_datetime"])
 	frappe.db.add_index("POS 2 Stock Ledger", ["outlet", "voucher_type", "voucher_no"])
+	frappe.db.add_index("POS 2 Stock Ledger", ["outlet", "posting_datetime"])
 
 
 class POS2StockLedger(Document):

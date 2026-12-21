@@ -143,6 +143,7 @@ class TestReportsApi(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 
 	def tearDown(self):
+		frappe.local.response.clear()
 		frappe.set_user(self.orig_user)
 		frappe.db.rollback()
 		super().tearDown()
@@ -285,6 +286,9 @@ class TestReportsApi(IntegrationTestCase):
 		max_rep = reports.get_sales_report(self.outlet_a.name, "9999-12-31", "9999-12-31")
 		self.assertEqual(max_rep["date_to"], "9999-12-31")
 		self.assertEqual(max_rep["pnl"]["order_count"], 0)
+		max_thermal = reports.get_daily_thermal_summary(self.outlet_a.name, "9999-12-31")
+		self.assertEqual(max_thermal["date"], "9999-12-31")
+		self.assertEqual(max_thermal["order_count"], 0)
 
 	def test_get_sales_report_reconciles_with_finance_and_breakdowns(self):
 		ord1 = self._make_order(
@@ -381,6 +385,20 @@ class TestReportsApi(IntegrationTestCase):
 				}
 			],
 		)
+		# Return-only payment method (no Paid order) must still appear with negative net_amount.
+		self._make_order(
+			outlet=self.outlet_a.name,
+			order_no="RPT-RET-TRANSFER",
+			order_datetime="2026-12-02 15:00:00",
+			status="Returned",
+			is_return=1,
+			return_against=ord1.name,
+			subtotal=-5000,
+			grand_total=-5000,
+			total_hpp=0,
+			payment_method_name="Transfer Refund",
+			payment_category="Transfer",
+		)
 		# Voided order must be excluded from payment breakdown, top items, and category breakdown.
 		self._make_order(
 			outlet=self.outlet_a.name,
@@ -423,13 +441,16 @@ class TestReportsApi(IntegrationTestCase):
 
 		# Payment breakdown reconciles with cashflow & excludes voided orders.
 		pm_by_name = {row["payment_method_name"]: row for row in rep_with_exp["payment_breakdown"]}
-		self.assertEqual(set(pm_by_name.keys()), {"Tunai", "QRIS"})
+		self.assertEqual(set(pm_by_name.keys()), {"Tunai", "QRIS", "Transfer Refund"})
 		self.assertEqual(pm_by_name["Tunai"]["order_count"], 1)
 		self.assertEqual(pm_by_name["Tunai"]["return_count"], 1)
 		self.assertEqual(pm_by_name["Tunai"]["gross_amount"], 60500.0)
 		self.assertEqual(pm_by_name["Tunai"]["return_amount"], 10000.0)
 		self.assertEqual(pm_by_name["Tunai"]["net_amount"], 50500.0)
 		self.assertEqual(pm_by_name["QRIS"]["net_amount"], 2000.0)
+		self.assertEqual(pm_by_name["Transfer Refund"]["order_count"], 0)
+		self.assertEqual(pm_by_name["Transfer Refund"]["return_count"], 1)
+		self.assertEqual(pm_by_name["Transfer Refund"]["net_amount"], -5000.0)
 
 		# Top items sorted by revenue DESC: Paket Sarapan (22k) > Kopi Susu (15k) > Roti Coklat (10k) > Kantong (2k).
 		top_names = [row["item_name"] for row in rep_with_exp["top_items"]]
@@ -527,7 +548,7 @@ class TestReportsApi(IntegrationTestCase):
 				"cash_difference": 1000,
 			}
 		).insert(ignore_permissions=True)
-		# Open shift opened on target date.
+		# Open shift opened on target date with stale closing values (must be ignored in closed sums).
 		frappe.get_doc(
 			{
 				"doctype": "POS 2 Shift",
@@ -536,6 +557,8 @@ class TestReportsApi(IntegrationTestCase):
 				"status": "Open",
 				"opened_at": "2026-12-05 08:00:00",
 				"opening_cash": 50000,
+				"closing_cash": 999999,
+				"cash_difference": 888888,
 			}
 		).insert(ignore_permissions=True)
 
@@ -581,15 +604,16 @@ class TestReportsApi(IntegrationTestCase):
 			"\r=2",
 			"\n=3",
 			"  =4",
+			"\x00=1+1",
 		]
-		self._make_order(
+		ord_csv = self._make_order(
 			outlet=self.outlet_a.name,
 			order_no="RPT-CSV-1",
 			order_datetime="2026-12-07 10:00:00",
 			status="Paid",
-			subtotal=20000,
-			grand_total=20000,
-			total_hpp=8000,
+			subtotal=22500,
+			grand_total=22500,
+			total_hpp=9000,
 			payment_method_name=payloads[0],
 			payment_category="Tunai",
 			items=[
@@ -606,12 +630,27 @@ class TestReportsApi(IntegrationTestCase):
 				for p in payloads
 			],
 		)
+		# Add a negative return so CSV preserves negative numeric cells unescaped.
+		self._make_order(
+			outlet=self.outlet_a.name,
+			order_no="RPT-CSV-RET",
+			order_datetime="2026-12-07 11:00:00",
+			status="Returned",
+			is_return=1,
+			return_against=ord_csv.name,
+			subtotal=-10000,
+			grand_total=-10000,
+			total_hpp=0,
+			payment_method_name="Refund CSV",
+			payment_category="Transfer",
+		)
 		frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "outlet_name", "  +Outlet Evil")
 
 		frappe.set_user(self.manager_a.name)
 		reports.export_sales_csv(self.outlet_a.name, "2026-12-07", "2026-12-07", include_expenses=1)
 		resp = frappe.local.response
 		self.assertEqual(resp["type"], "download")
+		self.assertEqual(resp["content_type"], "text/csv; charset=utf-8")
 		self.assertEqual(resp["filename"], "laporan-penjualan-rpt-a-2026-12-07-2026-12-07.csv")
 		raw = resp["filecontent"]
 		self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
@@ -619,17 +658,22 @@ class TestReportsApi(IntegrationTestCase):
 		rows = list(csv.reader(io.StringIO(raw.decode("utf-8-sig"))))
 		flat_by_label = {r[1]: r[2] for r in rows if len(r) == 3}
 		self.assertEqual(flat_by_label["Nama Outlet"], "'  +Outlet Evil")
-		self.assertEqual(flat_by_label["Penjualan Kotor"], "20000.0")
-		self.assertEqual(flat_by_label["Total HPP"], "8000.0")
+		self.assertEqual(flat_by_label["Penjualan Kotor"], "22500.0")
+		self.assertEqual(flat_by_label["Total HPP"], "9000.0")
 
 		pm_idx = rows.index(["Metode Pembayaran"])
-		pm_row = rows[pm_idx + 2]
-		self.assertEqual(pm_row[0], "'=SUM(A1:A2)")
-		self.assertEqual(pm_row[4], "20000.0")
+		pm_rows = {r[0]: r for r in rows[pm_idx + 2 : pm_idx + 4]}
+		self.assertEqual(pm_rows["'=SUM(A1:A2)"][4], "22500.0")
+		self.assertEqual(pm_rows["Refund CSV"][6], "-10000.0")
 
 		top_idx = rows.index(["Top Item"])
+		self.assertEqual(rows[top_idx + 1][4], "Penjualan Item (sebelum Diskon Order)")
 		item_names = [r[2] for r in rows[top_idx + 2 : top_idx + 2 + len(payloads)]]
-		self.assertEqual(set(item_names), {f"'{p}" for p in payloads})
+		expected_names = {"'=1+1" if p == "\x00=1+1" else f"'{p}" for p in payloads}
+		self.assertEqual(set(item_names), expected_names)
+
+		cat_idx = rows.index(["Kategori"])
+		self.assertEqual(rows[cat_idx + 1][2], "Penjualan Item (sebelum Diskon Order)")
 
 	def test_get_stock_report_movements_category_filter_and_hpp_changes(self):
 		# Ledger movements: inside range and outside range.
@@ -741,6 +785,24 @@ class TestReportsApi(IntegrationTestCase):
 		self.assertEqual(rep_default["date_to"], nowdate())
 		self.assertEqual(rep_default["date_from"], add_days(nowdate(), -29))
 
+		# Single-bound dates and minimum valid date_to clamp without OverflowError.
+		rep_min = reports.get_stock_report(self.outlet_a.name, date_to="0001-01-02")
+		self.assertEqual(rep_min["date_from"], "0001-01-02")
+		self.assertEqual(rep_min["date_to"], "0001-01-02")
+
+		future_date = add_days(nowdate(), 10)
+		rep_from_only = reports.get_stock_report(self.outlet_a.name, date_from=future_date)
+		self.assertEqual(rep_from_only["date_from"], future_date)
+		self.assertEqual(rep_from_only["date_to"], future_date)
+
+		# Negative current_stock counts as out_of_stock with stock_value = 0.0.
+		frappe.db.set_value("POS 2 Product", self.prod_a3.name, "current_stock", -3)
+		rep_neg = reports.get_stock_report(self.outlet_a.name, date_from="2026-12-01", date_to="2026-12-05")
+		neg_item = next(r for r in rep_neg["items"] if r["name"] == self.prod_a3.name)
+		self.assertTrue(neg_item["is_out_of_stock"])
+		self.assertEqual(neg_item["stock_value"], 0.0)
+		self.assertEqual(rep_neg["summary"]["total_stock_value"], 98000.0)
+
 	def test_get_multi_outlet_summary_scopes_payables_training_and_totals(self):
 		# Outlet A: paid 100k (disc 10k, after 90k, tax 9k, grand 99k, HPP 40k), expense 15k, pay 30k, PO 50k, linked rcpt 999k (ignored), standalone rcpt 20k, 1 open shift.
 		self._make_order(
@@ -840,6 +902,40 @@ class TestReportsApi(IntegrationTestCase):
 			total_hpp=-4000,
 		)
 		self._make_expense(self.outlet_b.name, "MO-EXP-B", self.exp_cat_b.name, "2026-12-01", 5000)
+		# Voided order counts in void_count only; Cancelled PO/Receipt excluded from payables.
+		self._make_order(
+			outlet=self.outlet_b.name,
+			order_no="MO-B-VOID",
+			order_datetime="2026-12-01 13:00:00",
+			status="Voided",
+			subtotal=77000,
+			grand_total=77000,
+			total_hpp=10000,
+		)
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Order",
+				"po_no": "MO-PO-B-CANCEL",
+				"outlet": self.outlet_b.name,
+				"supplier": self.sup_b.name,
+				"order_date": "2026-12-01",
+				"status": "Cancelled",
+				"grand_total": 555000,
+				"outstanding_amount": 555000,
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Receipt",
+				"receipt_no": "MO-RC-B-CANCEL",
+				"outlet": self.outlet_b.name,
+				"supplier": self.sup_b.name,
+				"receipt_date": "2026-12-01",
+				"status": "Cancelled",
+				"grand_total": 444000,
+				"outstanding_amount": 444000,
+			}
+		).insert(ignore_permissions=True)
 		frappe.get_doc(
 			{
 				"doctype": "POS 2 Purchase Order",
@@ -884,7 +980,14 @@ class TestReportsApi(IntegrationTestCase):
 		self.assertEqual(by_outlet[self.outlet_b.name]["total_returns"], 10000.0)
 		self.assertEqual(by_outlet[self.outlet_b.name]["gross_profit"], 24000.0)
 		self.assertEqual(by_outlet[self.outlet_b.name]["net_profit"], 19000.0)
+		self.assertEqual(by_outlet[self.outlet_b.name]["void_count"], 1)
 		self.assertEqual(by_outlet[self.outlet_b.name]["outstanding_payables"], 10000.0)
+
+		# Outlet with zero/negative net_sales_excl_tax reports 0.0 margins.
+		res_empty_day = reports.get_multi_outlet_summary("2026-11-01", "2026-11-01")
+		zero_outlet = next(r for r in res_empty_day["outlets"] if r["outlet"] == self.outlet_a.name)
+		self.assertEqual(zero_outlet["gross_margin_pct"], 0.0)
+		self.assertEqual(zero_outlet["net_margin_pct"], 0.0)
 
 		# Global totals equal exact sum of per-outlet rows.
 		for field in (
@@ -943,3 +1046,24 @@ class TestReportsApi(IntegrationTestCase):
 		self.assertEqual(res_empty["totals"]["outlet_count"], 0)
 		self.assertEqual(res_empty["totals"]["net_sales_excl_tax"], 0.0)
 		self.assertEqual(res_empty["totals"]["outstanding_payables"], 0.0)
+
+	def test_composite_report_indexes_exist(self):
+		expected = {
+			"POS 2 Stock Ledger": {("outlet", "posting_datetime")},
+			"POS 2 HPP History": {("outlet", "changed_at")},
+			"POS 2 Shift": {
+				("outlet", "status"),
+				("outlet", "opened_at"),
+				("outlet", "closed_at"),
+			},
+		}
+		for doctype, required_prefixes in expected.items():
+			rows = frappe.db.sql(f"SHOW INDEX FROM `tab{doctype}`", as_dict=True)
+			by_key: dict[str, list[tuple[int, str]]] = {}
+			for row in rows:
+				by_key.setdefault(row.Key_name, []).append((int(row.Seq_in_index), row.Column_name))
+			existing_cols = {
+				tuple(col for _, col in sorted(cols)) for cols in by_key.values()
+			}
+			for prefix in required_prefixes:
+				self.assertIn(prefix, existing_cols, f"Missing index {prefix} on {doctype}")

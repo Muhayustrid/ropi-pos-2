@@ -38,6 +38,7 @@ _TOP_ITEMS_SALES_LIMIT = 20
 _TOP_ITEMS_THERMAL_LIMIT = 10
 _HPP_HISTORY_LIMIT = 200
 _UNCATEGORIZED_LABEL = "Tanpa Kategori"
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -297,8 +298,8 @@ def _fetch_top_items(clean_outlet: str, dt_start: str, dt_end: str, *, limit: in
 		"COALESCE(oi.item_name_snapshot, '') AS item_name, "
 		"COALESCE(SUM(CASE WHEN o.status = 'Returned' THEN -ABS(oi.qty) ELSE oi.qty END), 0) AS qty, "
 		"COALESCE(SUM(CASE WHEN o.status = 'Returned' "
-		"THEN -ABS(oi.line_total - oi.line_discount) "
-		"ELSE (oi.line_total - oi.line_discount) END), 0) AS revenue, "
+		"THEN -ABS(COALESCE(oi.line_total, 0) - COALESCE(oi.line_discount, 0)) "
+		"ELSE (COALESCE(oi.line_total, 0) - COALESCE(oi.line_discount, 0)) END), 0) AS revenue, "
 		"COALESCE(SUM(CASE WHEN o.status = 'Returned' THEN -ABS(oi.total_hpp) ELSE oi.total_hpp END), 0) AS hpp "
 		"FROM `tabPOS 2 Order Item` oi "
 		"INNER JOIN `tabPOS 2 Order` o ON o.name = oi.parent "
@@ -309,7 +310,7 @@ def _fetch_top_items(clean_outlet: str, dt_start: str, dt_end: str, *, limit: in
 		"GROUP BY "
 		"COALESCE(oi.is_package, 0), COALESCE(oi.product, ''), "
 		"COALESCE(oi.package, ''), COALESCE(oi.item_name_snapshot, '') "
-		"ORDER BY revenue DESC, qty DESC, item_name ASC "
+		"ORDER BY revenue DESC, qty DESC, item_name ASC, is_package ASC, product ASC, package ASC "
 		"LIMIT %s",
 		(clean_outlet, dt_start, dt_end, limit),
 		as_dict=True,
@@ -340,11 +341,11 @@ def _fetch_category_breakdown(clean_outlet: str, dt_start: str, dt_end: str) -> 
 	rows = frappe.db.sql(
 		"SELECT "
 		"COALESCE(c.name, '') AS category, "
-		"COALESCE(NULLIF(c.category_name, ''), %s) AS category_name, "
+		"COALESCE(NULLIF(c.category_name, ''), '') AS category_name, "
 		"COALESCE(SUM(CASE WHEN o.status = 'Returned' THEN -ABS(oi.qty) ELSE oi.qty END), 0) AS qty, "
 		"COALESCE(SUM(CASE WHEN o.status = 'Returned' "
-		"THEN -ABS(oi.line_total - oi.line_discount) "
-		"ELSE (oi.line_total - oi.line_discount) END), 0) AS revenue, "
+		"THEN -ABS(COALESCE(oi.line_total, 0) - COALESCE(oi.line_discount, 0)) "
+		"ELSE (COALESCE(oi.line_total, 0) - COALESCE(oi.line_discount, 0)) END), 0) AS revenue, "
 		"COALESCE(SUM(CASE WHEN o.status = 'Returned' THEN -ABS(oi.total_hpp) ELSE oi.total_hpp END), 0) AS hpp "
 		"FROM `tabPOS 2 Order Item` oi "
 		"INNER JOIN `tabPOS 2 Order` o ON o.name = oi.parent "
@@ -359,9 +360,8 @@ def _fetch_category_breakdown(clean_outlet: str, dt_start: str, dt_end: str) -> 
 		"AND ((o.status = 'Paid' AND o.is_return = 0) OR o.status = 'Returned') "
 		"AND o.order_datetime >= %s AND o.order_datetime <= %s "
 		"AND oi.parenttype = 'POS 2 Order' AND oi.parentfield = 'items' "
-		"GROUP BY COALESCE(c.name, ''), COALESCE(NULLIF(c.category_name, ''), %s) "
-		"ORDER BY revenue DESC, category_name ASC",
-		(_UNCATEGORIZED_LABEL, clean_outlet, dt_start, dt_end, _UNCATEGORIZED_LABEL),
+		"GROUP BY COALESCE(c.name, ''), COALESCE(NULLIF(c.category_name, ''), '')",
+		(clean_outlet, dt_start, dt_end),
 		as_dict=True,
 	)
 	items = []
@@ -376,8 +376,12 @@ def _fetch_category_breakdown(clean_outlet: str, dt_start: str, dt_end: str) -> 
 				"revenue": _money(revenue),
 				"hpp": _money(hpp),
 				"gross_profit": _money(revenue - hpp),
+				"_sort_revenue": revenue,
 			}
 		)
+	items.sort(key=lambda row: (-row["_sort_revenue"], row["category_name"], row["category"] or ""))
+	for item in items:
+		item.pop("_sort_revenue", None)
 	return items
 
 
@@ -414,10 +418,10 @@ def _build_sales_csv(report: dict) -> bytes:
 
 	writer.writerow(["Bagian", "Metrik", "Nilai"])
 	summary_rows = [
-		("Info", "Kode Outlet", escape_spreadsheet_cell(report["outlet"])),
-		("Info", "Nama Outlet", escape_spreadsheet_cell(report["outlet_name"])),
-		("Info", "Tanggal Mulai", escape_spreadsheet_cell(report["date_from"])),
-		("Info", "Tanggal Berakhir", escape_spreadsheet_cell(report["date_to"])),
+		("Info", "Kode Outlet", _safe_csv_cell(report["outlet"])),
+		("Info", "Nama Outlet", _safe_csv_cell(report["outlet_name"])),
+		("Info", "Tanggal Mulai", _safe_csv_cell(report["date_from"])),
+		("Info", "Tanggal Berakhir", _safe_csv_cell(report["date_to"])),
 		("Info", "Sertakan Pengeluaran", "Ya" if report["include_expenses"] else "Tidak"),
 		("Laba Rugi", "Jumlah Order Paid", pnl["order_count"]),
 		("Laba Rugi", "Jumlah Void", pnl["void_count"]),
@@ -447,7 +451,7 @@ def _build_sales_csv(report: dict) -> bytes:
 		("Arus Kas", "Hutang Belum Lunas", cashflow["total_outstanding_payables"]),
 	]
 	for section, label, value in summary_rows:
-		writer.writerow([escape_spreadsheet_cell(section), escape_spreadsheet_cell(label), value])
+		writer.writerow([_safe_csv_cell(section), _safe_csv_cell(label), value])
 
 	writer.writerow([])
 	writer.writerow(["Harian"])
@@ -466,7 +470,7 @@ def _build_sales_csv(report: dict) -> bytes:
 	for row in report["daily_series"]:
 		writer.writerow(
 			[
-				escape_spreadsheet_cell(row["date"]),
+				_safe_csv_cell(row["date"]),
 				row["order_count"],
 				row["net_sales_excl_tax"],
 				row["net_sales_incl_tax"],
@@ -485,8 +489,8 @@ def _build_sales_csv(report: dict) -> bytes:
 	for row in report["payment_breakdown"]:
 		writer.writerow(
 			[
-				escape_spreadsheet_cell(row["payment_method_name"]),
-				escape_spreadsheet_cell(row["payment_category"]),
+				_safe_csv_cell(row["payment_method_name"]),
+				_safe_csv_cell(row["payment_category"]),
 				row["order_count"],
 				row["return_count"],
 				row["gross_amount"],
@@ -497,13 +501,23 @@ def _build_sales_csv(report: dict) -> bytes:
 
 	writer.writerow([])
 	writer.writerow(["Top Item"])
-	writer.writerow(["Tipe", "Kode Item", "Nama Item", "Qty Bersih", "Penjualan Bersih", "Total HPP", "Laba Kotor"])
+	writer.writerow(
+		[
+			"Tipe",
+			"Kode Item",
+			"Nama Item",
+			"Qty Bersih",
+			"Penjualan Item (sebelum Diskon Order)",
+			"Total HPP",
+			"Laba Kotor",
+		]
+	)
 	for row in report["top_items"]:
 		writer.writerow(
 			[
 				"Paket" if row["is_package"] else "Produk",
-				escape_spreadsheet_cell(row["item_code"]),
-				escape_spreadsheet_cell(row["item_name"]),
+				_safe_csv_cell(row["item_code"]),
+				_safe_csv_cell(row["item_name"]),
 				row["qty"],
 				row["revenue"],
 				row["hpp"],
@@ -513,11 +527,13 @@ def _build_sales_csv(report: dict) -> bytes:
 
 	writer.writerow([])
 	writer.writerow(["Kategori"])
-	writer.writerow(["Kategori", "Qty Bersih", "Penjualan Bersih", "Total HPP", "Laba Kotor"])
+	writer.writerow(
+		["Kategori", "Qty Bersih", "Penjualan Item (sebelum Diskon Order)", "Total HPP", "Laba Kotor"]
+	)
 	for row in report["category_breakdown"]:
 		writer.writerow(
 			[
-				escape_spreadsheet_cell(row["category_name"]),
+				_safe_csv_cell(row["category_name"]),
 				row["qty"],
 				row["revenue"],
 				row["hpp"],
@@ -564,7 +580,7 @@ def _fetch_stock_report_items(
 		"COALESCE(p.sku, '') AS sku, "
 		"COALESCE(p.barcode, '') AS barcode, "
 		"p.category, "
-		"COALESCE(NULLIF(c.category_name, ''), %s) AS category_name, "
+		"COALESCE(NULLIF(c.category_name, ''), '') AS category_name, "
 		"p.unit, "
 		"COALESCE(u.unit_name, '') AS unit_name, "
 		"COALESCE(p.price, 0) AS price, "
@@ -587,7 +603,7 @@ def _fetch_stock_report_items(
 		") sl ON sl.product = p.name "
 		f"WHERE {' AND '.join(conditions)} "
 		"ORDER BY p.sort_order ASC, p.product_name ASC, p.name ASC",
-		(_UNCATEGORIZED_LABEL, *params),
+		tuple(params),
 		as_dict=True,
 	)
 
@@ -664,18 +680,17 @@ def _fetch_category_valuation(
 	clean_outlet: str, *, category: str | None, tracked_only: bool
 ) -> list[dict]:
 	conditions = ["p.outlet = %s"]
-	params: list = [_UNCATEGORIZED_LABEL, clean_outlet]
+	params: list = [clean_outlet]
 	if tracked_only:
 		conditions.append("p.track_stock = 1")
 	if category:
 		conditions.append("p.category = %s")
 		params.append(category)
-	params.append(_UNCATEGORIZED_LABEL)
 
 	rows = frappe.db.sql(
 		"SELECT "
 		"COALESCE(c.name, '') AS category, "
-		"COALESCE(NULLIF(c.category_name, ''), %s) AS category_name, "
+		"COALESCE(NULLIF(c.category_name, ''), '') AS category_name, "
 		"COUNT(*) AS product_count, "
 		"COALESCE(SUM(CASE WHEN p.track_stock = 1 THEN p.current_stock ELSE 0 END), 0) AS total_qty, "
 		"COALESCE(SUM(CASE WHEN p.track_stock = 1 AND p.current_stock > 0 "
@@ -683,21 +698,27 @@ def _fetch_category_valuation(
 		"FROM `tabPOS 2 Product` p "
 		"LEFT JOIN `tabPOS 2 Category` c ON c.name = p.category AND c.outlet = p.outlet "
 		f"WHERE {' AND '.join(conditions)} "
-		"GROUP BY COALESCE(c.name, ''), COALESCE(NULLIF(c.category_name, ''), %s) "
-		"ORDER BY total_stock_value DESC, category_name ASC",
+		"GROUP BY COALESCE(c.name, ''), COALESCE(NULLIF(c.category_name, ''), '')",
 		tuple(params),
 		as_dict=True,
 	)
-	return [
-		{
-			"category": row.category or None,
-			"category_name": row.category_name or _UNCATEGORIZED_LABEL,
-			"product_count": int(row.product_count or 0),
-			"total_qty": float(_to_decimal(row.total_qty)),
-			"total_stock_value": float(_round_idr(_to_decimal(row.total_stock_value))),
-		}
-		for row in rows
-	]
+	items = []
+	for row in rows:
+		val = _round_idr(_to_decimal(row.total_stock_value))
+		items.append(
+			{
+				"category": row.category or None,
+				"category_name": row.category_name or _UNCATEGORIZED_LABEL,
+				"product_count": int(row.product_count or 0),
+				"total_qty": float(_to_decimal(row.total_qty)),
+				"total_stock_value": float(val),
+				"_sort_val": val,
+			}
+		)
+	items.sort(key=lambda row: (-row["_sort_val"], row["category_name"], row["category"] or ""))
+	for item in items:
+		item.pop("_sort_val", None)
+	return items
 
 
 def _fetch_hpp_changes(
@@ -974,6 +995,15 @@ def _require_admin_access() -> dict:
 			frappe.PermissionError,
 		)
 	return access
+
+
+def _safe_csv_cell(value):
+	if value is None:
+		return ""
+	# Strip control characters before formula escaping so "\x00=1+1" cannot slip through.
+	if isinstance(value, str):
+		value = _CONTROL_CHARS_RE.sub("", value)
+	return escape_spreadsheet_cell(value)
 
 
 def _safe_filename_outlet(clean_outlet: str) -> str:
