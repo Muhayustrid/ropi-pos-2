@@ -341,7 +341,7 @@ function defaultDeviceSettings() {
 		paper_width: "58mm",
 		auto_print_receipt: false,
 		auto_print_kitchen_slip: false,
-		show_queue_on_slip: false,
+		show_queue_on_slip: true,
 	}
 }
 
@@ -361,7 +361,10 @@ function loadDeviceSettings() {
 			paper_width: VALID_PAPERS.has(parsed.paper_width) ? parsed.paper_width : defaults.paper_width,
 			auto_print_receipt: Boolean(parsed.auto_print_receipt),
 			auto_print_kitchen_slip: Boolean(parsed.auto_print_kitchen_slip),
-			show_queue_on_slip: Boolean(parsed.show_queue_on_slip),
+			show_queue_on_slip:
+				parsed.show_queue_on_slip === undefined
+					? defaults.show_queue_on_slip
+					: Boolean(parsed.show_queue_on_slip),
 		}
 	} catch {
 		return defaults

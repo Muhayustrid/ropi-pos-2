@@ -67,7 +67,7 @@ export function formatCustomerReceipt(order, outlet, options = {}) {
 	}
 
 	const queueNum = Number(safeOrder.queue_number || 0)
-	if (queueNum > 0 && options.showQueue !== false) {
+	if (queueNum > 0 && options.showQueueOnSlip !== false) {
 		pushMetaRow(writer, htmlParts, "Antrean", `#${queueNum}`)
 	}
 
@@ -212,7 +212,7 @@ export function formatKitchenSlip(order, outlet, options = {}) {
 	htmlParts.push(`<div class="center bold title">SLIP DAPUR</div>`)
 
 	const queueNum = Number(safeOrder.queue_number || 0)
-	const showQueue = queueNum > 0 && options.showQueue !== false
+	const showQueue = queueNum > 0 && options.showQueueOnSlip !== false
 	const orderNo = safeOrder.order_no || safeOrder.name || "-"
 
 	if (showQueue) {

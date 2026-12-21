@@ -17,6 +17,7 @@ const VALID_ADAPTERS = new Set([
 ])
 const NATIVE_ADAPTERS = new Set(["imin", "android-bt", "android-usb"])
 const VALID_PAPERS = new Set(["58mm", "80mm"])
+const DEFAULT_PRINT_CLEANUP_MS = 60000
 const BT_CHUNK_SIZE = 100
 const BT_SERVICE_UUIDS = [
 	"000018f0-0000-1000-8000-00805f9b34fb",
@@ -40,7 +41,7 @@ export function getDevicePrintSettings(outlet) {
 		paper_width: fallbackPaper,
 		auto_print_receipt: false,
 		auto_print_kitchen_slip: false,
-		show_queue_on_slip: false,
+		show_queue_on_slip: true,
 	}
 	const parsed = readRawDeviceSettings()
 	if (!parsed) {
@@ -53,7 +54,10 @@ export function getDevicePrintSettings(outlet) {
 			: defaults.paper_width,
 		auto_print_receipt: Boolean(parsed.auto_print_receipt),
 		auto_print_kitchen_slip: Boolean(parsed.auto_print_kitchen_slip),
-		show_queue_on_slip: Boolean(parsed.show_queue_on_slip),
+		show_queue_on_slip:
+			parsed.show_queue_on_slip === undefined
+				? defaults.show_queue_on_slip
+				: Boolean(parsed.show_queue_on_slip),
 	}
 }
 
@@ -81,11 +85,12 @@ export async function printDocument(formatted, options = {}) {
 export function printCustomerReceipt(order, outlet, options = {}) {
 	const settings = getDevicePrintSettings(outlet)
 	const paperWidth = options.paperWidth || settings.paper_width
-	const showQueue = options.showQueue !== undefined ? options.showQueue : true
+	const showQueueOnSlip =
+		options.showQueueOnSlip !== undefined ? options.showQueueOnSlip : true
 	const formatted = formatCustomerReceipt(order, outlet, {
 		...options,
 		paperWidth,
-		showQueue,
+		showQueueOnSlip,
 	})
 	return printDocument(formatted, {
 		...options,
@@ -98,19 +103,15 @@ export function printCustomerReceipt(order, outlet, options = {}) {
 
 export function printKitchenSlip(order, outlet, options = {}) {
 	const settings = getDevicePrintSettings(outlet)
-	const raw = readRawDeviceSettings()
 	const paperWidth = options.paperWidth || settings.paper_width
-	// Honor an explicitly saved device preference; default to showing queue on first use.
-	const defaultShowQueue =
-		raw && typeof raw.show_queue_on_slip === "boolean"
-			? raw.show_queue_on_slip
-			: true
-	const showQueue =
-		options.showQueue !== undefined ? options.showQueue : defaultShowQueue
+	const showQueueOnSlip =
+		options.showQueueOnSlip !== undefined
+			? options.showQueueOnSlip
+			: settings.show_queue_on_slip
 	const formatted = formatKitchenSlip(order, outlet, {
 		...options,
 		paperWidth,
-		showQueue,
+		showQueueOnSlip,
 	})
 	return printDocument(formatted, {
 		...options,
@@ -168,7 +169,7 @@ function printViaBrowserIframe(formatted, options = {}) {
 		)
 	}
 	const html = formatted?.html || ""
-	const cleanupDelayMs = Number(options.cleanupDelayMs ?? 1500)
+	const cleanupDelayMs = Number(options.cleanupDelayMs ?? DEFAULT_PRINT_CLEANUP_MS)
 
 	return new Promise((resolve, reject) => {
 		const iframe = document.createElement("iframe")

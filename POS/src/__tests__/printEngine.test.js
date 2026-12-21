@@ -296,6 +296,11 @@ describe("receiptFormatter.js", () => {
 			makeOutlet({ is_training: 1 }),
 		)
 		expect(fallbackTraining.text).toContain("*** STRUK TRAINING ***")
+
+		const hiddenQueueCustomer = formatCustomerReceipt(makeOrder(), makeOutlet(), {
+			showQueueOnSlip: false,
+		})
+		expect(hiddenQueueCustomer.text).not.toContain("#7")
 	})
 
 	test("formatKitchenSlip renders queue, items, package breakdown, and notes with ZERO prices or Rp", () => {
@@ -324,6 +329,11 @@ describe("receiptFormatter.js", () => {
 			expect(output).not.toContain("100.000")
 			expect(output).not.toContain("2.000")
 		}
+
+		const hiddenQueueKitchen = formatKitchenSlip(order, makeOutlet(), {
+			showQueueOnSlip: false,
+		})
+		expect(hiddenQueueKitchen.text).not.toContain("#7")
 	})
 
 	test("formatShiftClosingReceipt renders shift breakdown, cash reconciliation, force-close actor, and training watermark", () => {
@@ -429,6 +439,7 @@ describe("printService.js", () => {
 	})
 
 	afterEach(() => {
+		vi.useRealTimers()
 		vi.restoreAllMocks()
 		Object.defineProperty(navigator, "bluetooth", {
 			configurable: true,
@@ -444,7 +455,7 @@ describe("printService.js", () => {
 			paper_width: "80mm",
 			auto_print_receipt: false,
 			auto_print_kitchen_slip: false,
-			show_queue_on_slip: false,
+			show_queue_on_slip: true,
 		})
 
 		localStorage.setItem(DEVICE_SETTINGS_KEY, "{not-valid-json")
@@ -453,7 +464,7 @@ describe("printService.js", () => {
 			paper_width: "58mm",
 			auto_print_receipt: false,
 			auto_print_kitchen_slip: false,
-			show_queue_on_slip: false,
+			show_queue_on_slip: true,
 		})
 
 		localStorage.setItem(
@@ -463,7 +474,6 @@ describe("printService.js", () => {
 				paper_width: "A4",
 				auto_print_receipt: 1,
 				auto_print_kitchen_slip: 0,
-				show_queue_on_slip: true,
 			}),
 		)
 		expect(getDevicePrintSettings(makeOutlet())).toEqual({
@@ -481,7 +491,7 @@ describe("printService.js", () => {
 				paper_width: "80mm",
 				auto_print_receipt: true,
 				auto_print_kitchen_slip: true,
-				show_queue_on_slip: true,
+				show_queue_on_slip: false,
 			}),
 		)
 		expect(getDevicePrintSettings(makeOutlet())).toEqual({
@@ -489,7 +499,7 @@ describe("printService.js", () => {
 			paper_width: "80mm",
 			auto_print_receipt: true,
 			auto_print_kitchen_slip: true,
-			show_queue_on_slip: true,
+			show_queue_on_slip: false,
 		})
 	})
 
@@ -552,6 +562,31 @@ describe("printService.js", () => {
 		const failingPromise = printDocument(formatted, { adapter: "browser" })
 		document.querySelector("iframe").dispatchEvent(new Event("load"))
 		await expect(failingPromise).rejects.toThrow("Print gagal")
+		expect(document.querySelector("iframe")).toBeNull()
+
+		vi.useFakeTimers()
+		document.createElement.mockImplementation((tag) => {
+			const el = origCreateElement(tag)
+			if (tag.toLowerCase() === "iframe") {
+				Object.defineProperty(el, "contentWindow", {
+					configurable: true,
+					value: {
+						focus: vi.fn(),
+						print: vi.fn(),
+						addEventListener: vi.fn(),
+					},
+				})
+			}
+			return el
+		})
+		const fallbackPromise = printDocument(formatted, { adapter: "browser" })
+		document.querySelector("iframe").dispatchEvent(new Event("load"))
+		await fallbackPromise
+		vi.advanceTimersByTime(1500)
+		expect(document.querySelector("iframe")).not.toBeNull()
+		vi.advanceTimersByTime(58499)
+		expect(document.querySelector("iframe")).not.toBeNull()
+		vi.advanceTimersByTime(1)
 		expect(document.querySelector("iframe")).toBeNull()
 	})
 
@@ -726,5 +761,15 @@ describe("printService.js", () => {
 			decodeBase64ToBytes(urls[2].slice("rawbt:base64,".length)),
 		)
 		expect(kitchenDefaultQueue).toContain("#7")
+
+		await printKitchenSlip(makeOrder(), makeOutlet(), {
+			adapter: "rawbt",
+			showQueueOnSlip: false,
+			onRawbtIntent: (url) => urls.push(url),
+		})
+		const kitchenOverrideHidden = decodeBytes(
+			decodeBase64ToBytes(urls[3].slice("rawbt:base64,".length)),
+		)
+		expect(kitchenOverrideHidden).not.toContain("#7")
 	})
 })
