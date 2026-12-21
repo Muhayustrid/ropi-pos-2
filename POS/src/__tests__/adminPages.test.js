@@ -880,6 +880,88 @@ describe("UsersPage", () => {
 			all_outlets: 0,
 		})
 	})
+
+	test("blocks non-System Manager Global Admin self-deactivation and rejects whitespace-only passwords", async () => {
+		const auth = seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "global-admin@example.com",
+		})
+		auth.user.is_system_manager = false
+
+		const rows = [
+			{
+				user: "global-admin@example.com",
+				full_name: "Global Admin",
+				email: "global-admin@example.com",
+				enabled: true,
+				role_level: "POS 2 Admin",
+				all_outlets: true,
+				outlets: [],
+				is_active: true,
+				is_self: true,
+				is_system_manager: false,
+			},
+			...SAMPLE_USERS.map((row) => ({ ...row, is_self: false })),
+		]
+
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_users") {
+				return jsonResponse({ message: rows })
+			}
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: SAMPLE_OUTLETS })
+			}
+			if (method === "ropi_pos_2.api.admin.update_user") {
+				return jsonResponse({ message: { user: body.user, full_name: body.full_name, is_active: body.is_active } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(UsersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Self-deactivation checkbox disabled for non-SM Global Admin; attempting to uncheck keeps is_active = 1.
+		await wrapper.find('[data-edit-user="global-admin@example.com"]').trigger("click")
+		const selfActiveInput = wrapper.find("[data-user-is-active]")
+		expect(selfActiveInput.attributes("disabled")).toBeDefined()
+		await selfActiveInput.setValue(false)
+		await wrapper.find("[data-user-form]").trigger("submit.prevent")
+		await flushPromises()
+		const selfUpdateCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.update_user")
+		expect(selfUpdateCall?.body.is_active).toBe(1)
+		if (wrapper.find("[data-cancel-user]").exists()) {
+			await wrapper.find("[data-cancel-user]").trigger("click")
+		}
+
+		// Whitespace-only password rejected on create_user.
+		await wrapper.find("[data-add-user]").trigger("click")
+		await wrapper.find("[data-user-email]").setValue("spasi@example.com")
+		await wrapper.find("[data-user-full-name]").setValue("Uji Spasi")
+		await wrapper.find("[data-user-password]").setValue("        ")
+		await wrapper.find('[data-user-outlet="OUT-1"]').setValue(true)
+		await wrapper.find("[data-user-form]").trigger("submit.prevent")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.admin.create_user")).toBe(false)
+		expect(wrapper.text()).toMatch(/8 karakter/i)
+		await wrapper.find("[data-cancel-user]").trigger("click")
+
+		// Whitespace-only password rejected on reset_user_password.
+		await wrapper.find('[data-reset-user="kasir@example.com"]').trigger("click")
+		await wrapper.find("[data-reset-password-new]").setValue("        ")
+		await wrapper.find("[data-reset-password-confirm]").setValue("        ")
+		await wrapper.find("[data-reset-password-form]").trigger("submit.prevent")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.admin.reset_user_password")).toBe(false)
+		expect(wrapper.text()).toMatch(/8 karakter/i)
+	})
 })
 
 describe("SettingsPage", () => {
@@ -1061,5 +1143,97 @@ describe("SettingsPage", () => {
 		expect(wrapper.find('[data-tab="branding"]').exists()).toBe(false)
 		expect(wrapper.find('[data-tab="apk"]').exists()).toBe(false)
 		expect(wrapper.find('[data-tab="device"]').attributes("aria-selected")).toBe("true")
+	})
+
+	test("disables Save on failed get_site_settings load with retry, omits purpose on logo upload, and refreshes branding", async () => {
+		const auth = seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		const loadBrandingSpy = vi.spyOn(auth, "loadBranding")
+
+		let failLoad = true
+		let failBranding = true
+		const uploadedFormFields = []
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			calls.push({ method })
+			if (method === "ropi_pos_2.api.admin.get_site_settings") {
+				if (failLoad) {
+					return jsonResponse({ message: "Load failed" }, 500)
+				}
+				return jsonResponse({
+					message: {
+						app_name: "ROPI POS 2",
+						app_logo: "",
+						default_receipt_footer: "",
+						min_supported_apk_version_code: 1,
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.upload_site_logo") {
+				uploadedFormFields.push(options.body)
+				return jsonResponse({
+					message: {
+						file_url: "/files/new-site-logo.png",
+						file_name: "new-site-logo.png",
+						name: "FILE-1",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.auth.get_branding") {
+				if (failBranding) {
+					return jsonResponse({ message: "Branding offline" }, 500)
+				}
+				return jsonResponse({
+					message: { app_name: "ROPI POS 2", app_logo: "/files/new-site-logo.png" },
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(SettingsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-tab="branding"]').trigger("click")
+		expect(wrapper.find("[data-save-branding]").attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-retry-branding]").exists()).toBe(true)
+
+		await wrapper.find("[data-branding-form]").trigger("submit.prevent")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.admin.update_site_settings")).toBe(false)
+
+		// Retry succeeds and re-enables Save.
+		failLoad = false
+		await wrapper.find("[data-retry-branding]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-save-branding]").attributes("disabled")).toBeUndefined()
+		expect(wrapper.find("[data-retry-branding]").exists()).toBe(false)
+
+		// Upload logo omits purpose and calls auth.loadBranding(), tolerating refresh error cleanly.
+		const fileInput = wrapper.find('input[type="file"]')
+		const file = new File([new Uint8Array([137, 80, 78, 71])], "logo.png", { type: "image/png" })
+		Object.defineProperty(fileInput.element, "files", { value: [file], configurable: true })
+		await fileInput.trigger("change")
+		await flushPromises()
+
+		expect(uploadedFormFields).toHaveLength(1)
+		expect(uploadedFormFields[0].get("purpose")).toBeNull()
+		expect(loadBrandingSpy).toHaveBeenCalledTimes(1)
+		expect(wrapper.find("img.img-upload-thumb").attributes("src")).toBe("/files/new-site-logo.png")
+		expect(wrapper.find(".img-upload-error").exists()).toBe(false)
+
+		// Second upload refreshes branding successfully into store.
+		failBranding = false
+		Object.defineProperty(fileInput.element, "files", { value: [file], configurable: true })
+		await fileInput.trigger("change")
+		await flushPromises()
+		expect(loadBrandingSpy).toHaveBeenCalledTimes(2)
+		expect(auth.settings.app_logo).toBe("/files/new-site-logo.png")
 	})
 })

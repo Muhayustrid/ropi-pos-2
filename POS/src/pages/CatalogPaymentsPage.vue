@@ -30,11 +30,12 @@
 
 		<template v-else>
 			<div class="page-toolbar">
-				<label class="checkbox-control">
+				<label class="checkbox-control" :class="{ 'is-disabled': reordering }">
 					<input
 						v-model="includeInactive"
 						type="checkbox"
 						data-include-inactive
+						:disabled="reordering"
 						@change="loadMethods"
 					/>
 					<span>{{ t("common.showInactive") }}</span>
@@ -382,6 +383,9 @@ function handleActiveChange(isActive) {
 }
 
 async function loadMethods() {
+	if (reordering.value) {
+		return
+	}
 	const outlet = activeOutlet.value
 	if (!outlet) {
 		loadSeq += 1

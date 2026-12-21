@@ -1690,6 +1690,8 @@ onBeforeUnmount(() => {
 	loadSeq += 1
 	dialogSeq += 1
 	actionSeq += 1
+	form.hq_api_key = ""
+	form.hq_api_secret = ""
 })
 </script>
 

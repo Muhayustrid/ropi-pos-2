@@ -186,6 +186,17 @@
 					:message="siteError"
 					@close="siteError = ''"
 				/>
+				<div v-if="!siteLoaded && !siteLoading" class="retry-row">
+					<button
+						type="button"
+						class="btn btn-secondary action-btn"
+						data-retry-branding
+						@click="loadSiteSettings"
+					>
+						<span class="ms" aria-hidden="true">refresh</span>
+						<span>{{ t("context.retry") }}</span>
+					</button>
+				</div>
 
 				<div class="form-grid-2">
 					<div class="form-field">
@@ -218,10 +229,12 @@
 				</div>
 
 				<ImageUploadField
-					v-model="siteForm.app_logo"
+					:model-value="siteForm.app_logo"
 					method="ropi_pos_2.api.admin.upload_site_logo"
 					outlet=""
+					purpose=""
 					:label="t('settings.appLogoLabel')"
+					@update:model-value="handleLogoUpdated"
 					@uploading="siteLogoUploading = $event"
 				/>
 
@@ -244,7 +257,7 @@
 						type="submit"
 						class="btn btn-primary action-btn"
 						data-save-branding
-						:disabled="siteSaving || siteLogoUploading || siteLoading"
+						:disabled="siteSaving || siteLogoUploading || siteLoading || !siteLoaded"
 					>
 						<span class="ms" aria-hidden="true">save</span>
 						<span>{{ siteSaving ? t("common.saving") : t("common.save") }}</span>
@@ -308,6 +321,7 @@ const notice = reactive({ type: "info", message: "" })
 const deviceForm = reactive(loadDeviceSettings())
 
 const siteLoading = ref(false)
+const siteLoaded = ref(false)
 const siteSaving = ref(false)
 const siteLogoUploading = ref(false)
 const siteError = ref("")
@@ -397,10 +411,12 @@ async function loadSiteSettings() {
 		siteForm.min_supported_apk_version_code = Number(
 			res?.min_supported_apk_version_code ?? 1,
 		)
+		siteLoaded.value = true
 	} catch (error) {
 		if (!isMounted || seq !== siteSeq) {
 			return
 		}
+		siteLoaded.value = false
 		siteError.value = error?.message || t("settings.brandingLoadFailed")
 	} finally {
 		if (isMounted && seq === siteSeq) {
@@ -409,8 +425,20 @@ async function loadSiteSettings() {
 	}
 }
 
+async function handleLogoUpdated(nextUrl) {
+	siteForm.app_logo = nextUrl || ""
+	if (!nextUrl) {
+		return
+	}
+	try {
+		await auth.loadBranding()
+	} catch {
+		// Upload already persisted server-side; keep the new URL if branding refresh fails.
+	}
+}
+
 async function saveSiteSettings() {
-	if (!isGlobalAdmin.value || siteSaving.value || siteLogoUploading.value) {
+	if (!isGlobalAdmin.value || !siteLoaded.value || siteSaving.value || siteLogoUploading.value) {
 		return
 	}
 	siteError.value = ""
@@ -468,6 +496,7 @@ watch(
 			loadSiteSettings()
 		} else {
 			siteSeq += 1
+			siteLoaded.value = false
 			activeTab.value = "device"
 		}
 	},
@@ -599,6 +628,10 @@ onBeforeUnmount(() => {
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
+}
+.retry-row {
+	display: flex;
+	justify-content: flex-start;
 }
 .form-actions {
 	display: flex;

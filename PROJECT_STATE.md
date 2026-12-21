@@ -1,7 +1,7 @@
 # PROJECT_STATE — ropi_pos_2
 
 ## Status
-- **Phase 2 (Self-Service Master Data, Dynamic Payment Methods, Duplicate Catalog & Training Mode) complete on branch `feat/phase2-master-training`; pending Final Whole-Branch Review and merge to `main`.**
+- **Phase 2 (Self-Service Master Data, Dynamic Payment Methods, Duplicate Catalog & Training Mode) and Final Review Fix Wave complete on branch `feat/phase2-master-training`; ready for merge to `main`.**
 - Phase 1 complete and merged to `main` (`bea8bbc`).
 - Phase 2 Task 1 (`b081756`, `5e16bdc`): `ropi_pos_2/api/common.py`, `File.before_insert` private media hook, controller hardenings (`pos_2_promo.py`, `pos_2_package.py`, `pos_2_payment_method.py`).
 - Phase 2 Task 2 (`f7f4c99`, `dedb045`): `ropi_pos_2/api/catalog.py` Part 1 (13 endpoints: Units, Categories, Products w/ Cashier `hpp` masking & `current_stock` guard, Packages w/ 3 batch queries, `upload_media`).
@@ -12,16 +12,19 @@
 - Phase 2 Task 7 (`ffa6a7a`, `948a200`): `OutletsPage`, `UsersPage` (with `is_system_manager` batch field in `admin.py`), `SettingsPage`, `adminPages.test.js`.
 - Phase 2 Task 8 verification: 60/60 Vitest (9 files), clean Vite build (48 precache entries), 3/3 structure tests, 78/78 Frappe integration tests, empty `private/files` & `public/files`, live HTTP checks (`outlets 200 no-store`, `SW 200 /ropi-pos-2 no-cache`, 3 assets `200`).
 
+- Phase 2 Final Review Fix Wave: hardened `validate_outlet_media_url` (`purpose="image"` rejects PDFs/non-images), normalized outlet codes in `get_outlet`/`update_outlet`/`archive_outlet`/`_parse_and_validate_outlets` (and passed `doc.name` into `reattach_outlet_file`), guarded `update_site_settings` (`app_logo` prefix allowlist, `min_supported_apk_version_code >= 1`), blocked non-SM Global Admin self-deactivation (backend + `UsersPage`), validated `full_name` before `ua_doc.save()`, rejected whitespace-only passwords (backend + `UsersPage`), case-folded `duplicate_outlet_catalog` lookup/parent maps, replaced `cint()` with `_parse_optional_int()` for package group `min_select`/`sort_order`, disabled `data-include-inactive` during reorder in `CatalogPaymentsPage`, added `siteLoaded` save guard/retry + `purpose=""` + `auth.loadBranding()` on logo upload in `SettingsPage`, and cleared HQ secrets in `OutletsPage` `onBeforeUnmount`.
+
 ## Next Steps
-- Complete Phase 2 Final Whole-Branch Review (plus fix wave if needed) and fast-forward merge `feat/phase2-master-training` to `main`.
+- Fast-forward merge `feat/phase2-master-training` to `main`.
 - Start Phase 3: Cashier SPA (grid/list catalog, package builder, desktop cart + mobile bottom-sheet), Shift open/close/force-close, server-priced idempotent checkout, and Web/BT thermal receipt printing.
+- Phase 5 note: when wiring `purpose="proof"` uploads for expenses/purchases, require Manager-only `attached_to_doctype` restriction so Cashiers cannot attach proof files to arbitrary documents.
 
 ## Known Issues
-- Task 6 follow-up queued for Phase 2 final review fix wave: disable `data-include-inactive` checkbox in `CatalogPaymentsPage.vue` while `reordering` is true.
-- Four UI SFCs (`AppShell.vue`, `CashierDialog.vue`, `DataTable.vue`, `NoticeBanner.vue`) and `OutletsPage.vue` (1903 lines) exceed 300 lines due to multi-dialog forms and scoped responsive CSS.
+- Four UI SFCs (`AppShell.vue`, `CashierDialog.vue`, `DataTable.vue`, `NoticeBanner.vue`) and `OutletsPage.vue` (1955 lines) exceed 300 lines due to multi-dialog forms and scoped responsive CSS.
 - Frappe test run logs one upstream `V17FrappeDeprecationWarning` (`limit_page_length` in `frappe/model/qb_query.py:163`).
 
 ## Changelog
+- **2026-12-21:** Phase 2 Final Review Fix Wave: fixed all 12 backend/frontend review findings (`common.py`, `admin.py`, `catalog.py`, `CatalogPaymentsPage.vue`, `SettingsPage.vue`, `UsersPage.vue`, `OutletsPage.vue`, `i18n.js`, tests, rebuilt SPA assets, and `PROJECT_STATE.md`).
 - **2026-12-21:** Phase 2 (`b081756`..`948a200`): completed Tasks 1–8 covering shared media/validation helpers (`api/common.py`, private media hook), 48 whitelisted endpoints across `catalog.py`, `purchasing.py`, `finance.py`, and `admin.py`, 11 functional Vue SPA master/admin pages (`CatalogTaxonomy`, `CatalogProducts`, `CatalogPackages`, `CatalogPayments`, `Promotions`, `Customers`, `PurchasingSuppliers`, `FinanceExpenses`, `Outlets`, `Users`, `Settings`), and full E2E verification (60/60 Vitest, 78/78 Frappe integration tests, 3/3 structure tests, Vite build clean, live HTTP `200` checks).
 - **2026-12-21:** Task 8: added `AppShell.vue` (5 role-filtered nav groups derived from `appRoutes`, outlet switcher with error rollback, `MODE TRAINING` badge, shift pill, user menu/logout, responsive drawer), 10 clean UI components in `POS/src/components/ui/` (`PageHeader`, `StatCard`, `DataTable`, `FilterBar`, `NoticeBanner`, `EmptyState`, `StatusBadge`, `ConfirmDialog`, `CashierDialog`, `IndonesianNumberInput`), `useFormSheetLayout.js`, polished `PlaceholderPage.vue`, `App.vue` layout switching, Indonesian i18n keys, and Vitest tests (`appShell.test.js`, `indonesianNumberInput.test.js`). Verified 23/23 Vitest, 3/3 structure, 43/43 Frappe integration tests, Vite build, and live HTTP checks (`SPA 200`, assets `200`, SW `200` with `Service-Worker-Allowed: /ropi-pos-2` and `Cache-Control: no-cache`).
 - **2026-12-21:** Task 7 (`2e33382`, `6c4fb95`): scaffolded Vue 3 SPA, `cashier-v2` styles, 23 routes, `LoginPage.vue`, and fixed Task 7 review findings.

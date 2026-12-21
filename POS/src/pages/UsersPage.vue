@@ -235,12 +235,17 @@
 						</select>
 					</div>
 					<div v-if="isEditing" class="form-field checkbox-field">
-						<label for="user-is-active" class="checkbox-control">
+						<label
+							for="user-is-active"
+							class="checkbox-control"
+							:class="{ 'is-disabled': cannotDeactivateSelf }"
+						>
 							<input
 								id="user-is-active"
 								v-model="form.is_active"
 								type="checkbox"
 								data-user-is-active
+								:disabled="cannotDeactivateSelf"
 							/>
 							<span>{{ t("common.active") }}</span>
 						</label>
@@ -452,6 +457,9 @@ let dialogSeq = 0
 let resetSeq = 0
 
 const isEditing = computed(() => Boolean(form.editingUser))
+const cannotDeactivateSelf = computed(
+	() => Boolean(isEditing.value && form.editingIsSelf && !auth.user?.is_system_manager),
+)
 const availableOutlets = computed(() =>
 	outletOptions.value.length ? outletOptions.value : auth.outlets || [],
 )
@@ -482,6 +490,7 @@ const columns = computed(() => [
 function emptyForm() {
 	return {
 		editingUser: "",
+		editingIsSelf: false,
 		email: "",
 		full_name: "",
 		password: "",
@@ -614,6 +623,7 @@ function openEditDialog(row) {
 	formError.value = ""
 	Object.assign(form, {
 		editingUser: row.user,
+		editingIsSelf: Boolean(row.is_self),
 		email: row.email || row.user,
 		full_name: row.full_name || "",
 		password: "",
@@ -658,8 +668,12 @@ async function submitUserForm() {
 		formError.value = t("users.fullNameRequired")
 		return
 	}
-	if (creating && rawPassword.length < MIN_PASSWORD_LEN) {
+	if (creating && (!rawPassword.trim() || rawPassword.length < MIN_PASSWORD_LEN)) {
 		formError.value = t("users.passwordMinLength")
+		return
+	}
+	if (!creating && cannotDeactivateSelf.value && !form.is_active) {
+		formError.value = t("users.cannotDeactivateSelf")
 		return
 	}
 	if (!allowedRoleOptions.value.includes(form.role_level)) {
@@ -755,7 +769,7 @@ async function submitResetPassword() {
 	const newPassword = resetForm.new_password
 	const confirmPassword = resetForm.confirm_password
 
-	if (newPassword.length < MIN_PASSWORD_LEN) {
+	if (!newPassword.trim() || newPassword.length < MIN_PASSWORD_LEN) {
 		resetError.value = t("users.passwordMinLength")
 		return
 	}
@@ -912,6 +926,10 @@ onBeforeUnmount(() => {
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+}
+.checkbox-control.is-disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;

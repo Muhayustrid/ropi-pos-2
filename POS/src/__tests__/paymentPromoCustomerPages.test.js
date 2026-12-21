@@ -191,6 +191,70 @@ describe("CatalogPaymentsPage", () => {
 		expect(saveCall.body.data.is_active).toBe(0)
 		expect(saveCall.body.data.is_default).toBe(0)
 	})
+
+	test("disables include-inactive checkbox and skips reload while reorder is in flight", async () => {
+		const methods = [
+			{
+				name: "PM-1",
+				method_name: "Tunai",
+				payment_category: "Tunai",
+				icon: "payments",
+				sort_order: 10,
+				is_default: 1,
+				is_active: 1,
+			},
+			{
+				name: "PM-2",
+				method_name: "QRIS",
+				payment_category: "QRIS",
+				icon: "qr_code_2",
+				sort_order: 20,
+				is_default: 0,
+				is_active: 1,
+			},
+		]
+
+		let resolveReorder
+		let listCalls = 0
+		fetch.mockImplementation((url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				listCalls += 1
+				return Promise.resolve(jsonResponse({ message: methods }))
+			}
+			if (method === "ropi_pos_2.api.catalog.reorder_payment_methods") {
+				return new Promise((resolve) => {
+					resolveReorder = resolve
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(CatalogPaymentsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		expect(listCalls).toBe(1)
+
+		const toggle = wrapper.find("[data-include-inactive]")
+		expect(toggle.attributes("disabled")).toBeUndefined()
+
+		await wrapper.find('[data-move-down="PM-1"]').trigger("click")
+		await flushPromises()
+
+		expect(toggle.attributes("disabled")).toBeDefined()
+		await toggle.trigger("change")
+		await flushPromises()
+		expect(listCalls).toBe(1)
+
+		resolveReorder(jsonResponse({ message: [methods[1], methods[0]] }))
+		await flushPromises()
+
+		expect(toggle.attributes("disabled")).toBeUndefined()
+		await toggle.setValue(true)
+		await flushPromises()
+		expect(listCalls).toBe(2)
+	})
 })
 
 describe("PromotionsPage", () => {
