@@ -981,6 +981,7 @@ const MESSAGES = {
 	"inventory.balanceLoadFailed": "Gagal memuat saldo stok. Silakan coba lagi.",
 	"inventory.ledgerLoadFailed": "Gagal memuat buku besar stok. Silakan coba lagi.",
 	"inventory.entriesLoadFailed": "Gagal memuat daftar mutasi stok. Silakan coba lagi.",
+	"inventory.productsLoadFailed": "Gagal memuat daftar produk. Silakan muat ulang halaman.",
 }
 
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("id-ID", {

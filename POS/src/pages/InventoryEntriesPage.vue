@@ -269,250 +269,281 @@
 				class="dialog-form"
 				@submit.prevent="submitEntry"
 			>
-				<NoticeBanner
-					v-if="formError"
-					type="error"
-					:inline="true"
-					:message="formError"
-					@close="formError = ''"
-				/>
+				<fieldset :disabled="submitting" class="dialog-fieldset">
+					<NoticeBanner
+						v-if="formError"
+						type="error"
+						:inline="true"
+						:message="formError"
+						@close="formError = ''"
+					/>
 
-				<NoticeBanner
-					v-if="hasDuplicateAdjustmentProducts"
-					type="error"
-					:inline="true"
-					:dismissible="false"
-					data-duplicate-error
-					:message="t('inventory.duplicateProductError')"
-				/>
+					<NoticeBanner
+						v-if="productsLoadError"
+						type="error"
+						:inline="true"
+						:dismissible="false"
+						data-products-load-error
+						:message="productsLoadError"
+					/>
 
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label :for="`${uid}-entry-type`" class="form-label">
-							{{ t("inventory.entryTypeLabel") }}
-						</label>
-						<select
-							:id="`${uid}-entry-type`"
-							v-model="form.entry_type"
-							class="form-input form-select field-control"
-							data-entry-type
-							@change="handleEntryTypeChange"
-						>
-							<option value="Stock In">{{ t("inventory.typeStockIn") }}</option>
-							<option value="Stock Out">{{ t("inventory.typeStockOut") }}</option>
-							<option value="Adjustment">{{ t("inventory.typeAdjustment") }}</option>
-						</select>
+					<NoticeBanner
+						v-if="hasDuplicateAdjustmentProducts"
+						type="error"
+						:inline="true"
+						:dismissible="false"
+						data-duplicate-error
+						:message="t('inventory.duplicateProductError')"
+					/>
+
+					<div class="form-grid-2">
+						<div class="form-field">
+							<label :for="`${uid}-entry-type`" class="form-label">
+								{{ t("inventory.entryTypeLabel") }}
+							</label>
+							<select
+								:id="`${uid}-entry-type`"
+								v-model="form.entry_type"
+								class="form-input form-select field-control"
+								data-entry-type
+								@change="handleEntryTypeChange"
+							>
+								<option value="Stock In">{{ t("inventory.typeStockIn") }}</option>
+								<option value="Stock Out">{{ t("inventory.typeStockOut") }}</option>
+								<option value="Adjustment">{{ t("inventory.typeAdjustment") }}</option>
+							</select>
+						</div>
+
+						<div class="form-field">
+							<label :for="`${uid}-entry-reason`" class="form-label">
+								{{ t("inventory.reasonLabel") }}
+							</label>
+							<input
+								:id="`${uid}-entry-reason`"
+								v-model="form.reason"
+								type="text"
+								class="form-input field-control"
+								data-entry-reason
+								:placeholder="t('inventory.reasonPlaceholder')"
+							/>
+						</div>
 					</div>
 
 					<div class="form-field">
-						<label :for="`${uid}-entry-reason`" class="form-label">
-							{{ t("inventory.reasonLabel") }}
+						<label :for="`${uid}-entry-notes`" class="form-label">
+							{{ t("inventory.notesLabel") }}
 						</label>
-						<input
-							:id="`${uid}-entry-reason`"
-							v-model="form.reason"
-							type="text"
-							class="form-input field-control"
-							data-entry-reason
-							:placeholder="t('inventory.reasonPlaceholder')"
+						<textarea
+							:id="`${uid}-entry-notes`"
+							v-model="form.notes"
+							rows="2"
+							class="form-input form-textarea"
+							data-entry-notes
+							:placeholder="t('inventory.notesPlaceholder')"
 						/>
 					</div>
-				</div>
 
-				<div class="form-field">
-					<label :for="`${uid}-entry-notes`" class="form-label">
-						{{ t("inventory.notesLabel") }}
-					</label>
-					<textarea
-						:id="`${uid}-entry-notes`"
-						v-model="form.notes"
-						rows="2"
-						class="form-input form-textarea"
-						data-entry-notes
-						:placeholder="t('inventory.notesPlaceholder')"
-					/>
-				</div>
-
-				<div class="items-section">
-					<div class="items-head">
-						<h3 class="section-heading">{{ t("inventory.itemsHeading") }}</h3>
-						<button
-							type="button"
-							class="btn btn-secondary action-btn"
-							data-add-row
-							:disabled="!trackedProducts.length"
-							@click="addRow"
-						>
-							<span class="ms" aria-hidden="true">add</span>
-							<span>{{ t("inventory.addRow") }}</span>
-						</button>
-					</div>
-
-					<p v-if="!trackedProducts.length" class="empty-hint">
-						{{ t("inventory.noTrackedProducts") }}
-					</p>
-
-					<div
-						v-for="(row, idx) in form.items"
-						:key="row.key"
-						class="entry-row-card"
-						:class="{ 'row-has-error': isDuplicateRow(row) }"
-					>
-						<div class="entry-row-grid" :class="`mode-${entryModeClass}`">
-							<div class="form-field product-field">
-								<label :for="`${uid}-prod-${row.key}`" class="form-label">
-									{{ t("inventory.colProduct") }}
-								</label>
-								<select
-									:id="`${uid}-prod-${row.key}`"
-									v-model="row.product"
-									class="form-input form-select field-control"
-									:data-row-product="idx"
-									@change="handleProductPick(row)"
-								>
-									<option value="">{{ t("inventory.selectProduct") }}</option>
-									<option
-										v-for="prod in trackedProducts"
-										:key="prod.name"
-										:value="prod.name"
-									>
-										{{ prod.product_name }}
-									</option>
-								</select>
-							</div>
-
-							<template v-if="form.entry_type === 'Stock In'">
-								<div class="form-field">
-									<label :for="`${uid}-qty-${row.key}`" class="form-label">
-										{{ t("inventory.qtyLabel") }}
-									</label>
-									<IndonesianNumberInput
-										:id="`${uid}-qty-${row.key}`"
-										v-model="row.qty"
-										class="field-control"
-										:data-row-qty="idx"
-									/>
-								</div>
-								<div class="form-field">
-									<label :for="`${uid}-cost-${row.key}`" class="form-label">
-										{{ t("inventory.unitCostLabel") }}
-									</label>
-									<IndonesianNumberInput
-										:id="`${uid}-cost-${row.key}`"
-										v-model="row.unit_cost"
-										class="field-control"
-										:data-row-unit-cost="idx"
-									/>
-								</div>
-							</template>
-
-							<template v-else-if="form.entry_type === 'Stock Out'">
-								<div class="form-field">
-									<span class="form-label">{{ t("inventory.colCurrentStock") }}</span>
-									<div class="readonly-metric tabular-nums">
-										{{ selectedProduct(row) ? formatQuantity(selectedProduct(row).current_stock) : "-" }}
-									</div>
-								</div>
-								<div class="form-field">
-									<label :for="`${uid}-qty-${row.key}`" class="form-label">
-										{{ t("inventory.qtyLabel") }}
-									</label>
-									<IndonesianNumberInput
-										:id="`${uid}-qty-${row.key}`"
-										v-model="row.qty"
-										class="field-control"
-										:data-row-qty="idx"
-									/>
-								</div>
-							</template>
-
-							<template v-else>
-								<div class="form-field">
-									<span class="form-label">{{ t("inventory.colSystemQty") }}</span>
-									<div class="readonly-metric tabular-nums">
-										{{ selectedProduct(row) ? formatQuantity(selectedProduct(row).current_stock) : "-" }}
-									</div>
-								</div>
-								<div class="form-field">
-									<label :for="`${uid}-actual-${row.key}`" class="form-label">
-										{{ t("inventory.actualQtyLabel") }}
-									</label>
-									<IndonesianNumberInput
-										:id="`${uid}-actual-${row.key}`"
-										v-model="row.actual_qty"
-										class="field-control"
-										:data-row-actual-qty="idx"
-									/>
-								</div>
-								<div class="form-field">
-									<span class="form-label">{{ t("inventory.colDelta") }}</span>
-									<div
-										class="readonly-metric tabular-nums qty-value"
-										:class="adjustmentDeltaMeta(row).toneClass"
-										:data-row-delta="idx"
-									>
-										{{ adjustmentDeltaMeta(row).text }}
-									</div>
-								</div>
-							</template>
-
-							<div class="row-remove-wrap">
-								<button
-									type="button"
-									class="btn btn-outline btn-icon control-btn danger-outline"
-									:data-remove-row="idx"
-									:disabled="form.items.length <= 1"
-									:aria-label="t('inventory.removeRow', { index: idx + 1 })"
-									@click="removeRow(idx)"
-								>
-									<span class="ms" aria-hidden="true">delete</span>
-								</button>
-							</div>
+					<div class="items-section">
+						<div class="items-head">
+							<h3 class="section-heading">{{ t("inventory.itemsHeading") }}</h3>
+							<button
+								type="button"
+								class="btn btn-secondary action-btn"
+								data-add-row
+								:disabled="!trackedProducts.length"
+								@click="addRow"
+							>
+								<span class="ms" aria-hidden="true">add</span>
+								<span>{{ t("inventory.addRow") }}</span>
+							</button>
 						</div>
+
+						<p v-if="!productsLoadError && !trackedProducts.length" class="empty-hint">
+							{{ t("inventory.noTrackedProducts") }}
+						</p>
 
 						<div
-							v-if="form.entry_type === 'Stock In' && selectedProduct(row)"
-							class="row-preview"
+							v-for="(row, idx) in form.items"
+							:key="row.key"
+							class="entry-row-card"
+							:class="{ 'row-has-error': isDuplicateRow(row) }"
 						>
-							<span class="tabular-nums">
-								{{ t("inventory.currentStockHint", { qty: formatQuantity(selectedProduct(row).current_stock) }) }}
-							</span>
-							<span class="tabular-nums">
-								{{ t("inventory.currentHppHint", { amount: formatRupiah(selectedProduct(row).hpp) }) }}
-							</span>
-							<span v-if="stockInPreview(row)" :data-row-hpp-preview="idx" class="preview-highlight tabular-nums">
-								{{ t("inventory.projectedHppLabel") }}
-								<strong>{{ formatRupiah(stockInPreview(row).projectedHpp) }}</strong>
-							</span>
-							<span v-if="stockInPreview(row)" :data-row-line-total="idx" class="preview-highlight tabular-nums">
-								{{ t("inventory.lineTotalLabel") }}
-								<strong>{{ formatRupiah(stockInPreview(row).lineTotal) }}</strong>
-							</span>
+							<div class="entry-row-grid" :class="`mode-${entryModeClass}`">
+								<div class="form-field product-field">
+									<label :for="`${uid}-prod-${row.key}`" class="form-label">
+										{{ t("inventory.colProduct") }}
+									</label>
+									<select
+										:id="`${uid}-prod-${row.key}`"
+										v-model="row.product"
+										class="form-input form-select field-control"
+										:data-row-product="idx"
+										@change="handleProductPick(row)"
+									>
+										<option value="">{{ t("inventory.selectProduct") }}</option>
+										<option
+											v-for="prod in trackedProducts"
+											:key="prod.name"
+											:value="prod.name"
+										>
+											{{ prod.product_name }}
+										</option>
+									</select>
+								</div>
+
+								<template v-if="form.entry_type === 'Stock In'">
+									<div class="form-field">
+										<label :for="`${uid}-qty-${row.key}`" class="form-label">
+											{{ t("inventory.qtyLabel") }}
+										</label>
+										<IndonesianNumberInput
+											:id="`${uid}-qty-${row.key}`"
+											v-model="row.qty"
+											class="field-control"
+											:data-row-qty="idx"
+										/>
+									</div>
+									<div class="form-field">
+										<label :for="`${uid}-cost-${row.key}`" class="form-label">
+											{{ t("inventory.unitCostLabel") }}
+										</label>
+										<IndonesianNumberInput
+											:id="`${uid}-cost-${row.key}`"
+											v-model="row.unit_cost"
+											class="field-control"
+											:data-row-unit-cost="idx"
+										/>
+									</div>
+								</template>
+
+								<template v-else-if="form.entry_type === 'Stock Out'">
+									<div class="form-field">
+										<span class="form-label">{{ t("inventory.colCurrentStock") }}</span>
+										<div class="readonly-metric tabular-nums">
+											{{ selectedProduct(row) ? formatQuantity(selectedProduct(row).current_stock) : "-" }}
+										</div>
+									</div>
+									<div class="form-field">
+										<label :for="`${uid}-qty-${row.key}`" class="form-label">
+											{{ t("inventory.qtyLabel") }}
+										</label>
+										<IndonesianNumberInput
+											:id="`${uid}-qty-${row.key}`"
+											v-model="row.qty"
+											class="field-control"
+											:data-row-qty="idx"
+										/>
+									</div>
+								</template>
+
+								<template v-else>
+									<div class="form-field">
+										<span class="form-label">{{ t("inventory.colSystemQty") }}</span>
+										<div class="readonly-metric tabular-nums">
+											{{ selectedProduct(row) ? formatQuantity(selectedProduct(row).current_stock) : "-" }}
+										</div>
+									</div>
+									<div class="form-field">
+										<label :for="`${uid}-actual-${row.key}`" class="form-label">
+											{{ t("inventory.actualQtyLabel") }}
+										</label>
+										<IndonesianNumberInput
+											:id="`${uid}-actual-${row.key}`"
+											v-model="row.actual_qty"
+											class="field-control"
+											:data-row-actual-qty="idx"
+										/>
+									</div>
+									<div class="form-field">
+										<span class="form-label">{{ t("inventory.colDelta") }}</span>
+										<div
+											class="readonly-metric tabular-nums qty-value"
+											:class="adjustmentDeltaMeta(row).toneClass"
+											:data-row-delta="idx"
+										>
+											{{ adjustmentDeltaMeta(row).text }}
+										</div>
+									</div>
+								</template>
+
+								<div class="row-remove-wrap">
+									<button
+										type="button"
+										class="btn btn-outline btn-icon control-btn danger-outline"
+										:data-remove-row="idx"
+										:disabled="form.items.length <= 1"
+										:aria-label="t('inventory.removeRow', { index: idx + 1 })"
+										@click="removeRow(idx)"
+									>
+										<span class="ms" aria-hidden="true">delete</span>
+									</button>
+								</div>
+							</div>
+
+							<div
+								v-if="form.entry_type === 'Stock In' && selectedProduct(row)"
+								class="row-preview"
+							>
+								<span class="tabular-nums">
+									{{
+										t("inventory.currentStockHint", {
+											qty: formatQuantity(
+												stockInPreviews.get(row.key)?.stockBefore ?? selectedProduct(row).current_stock,
+											),
+										})
+									}}
+								</span>
+								<span class="tabular-nums">
+									{{
+										t("inventory.currentHppHint", {
+											amount: formatRupiah(
+												stockInPreviews.get(row.key)?.hppBefore ?? selectedProduct(row).hpp,
+											),
+										})
+									}}
+								</span>
+								<span
+									v-if="stockInPreviews.get(row.key)"
+									:data-row-hpp-preview="idx"
+									class="preview-highlight tabular-nums"
+								>
+									{{ t("inventory.projectedHppLabel") }}
+									<strong>{{ formatRupiah(stockInPreviews.get(row.key).projectedHpp) }}</strong>
+								</span>
+								<span
+									v-if="stockInPreviews.get(row.key)"
+									:data-row-line-total="idx"
+									class="preview-highlight tabular-nums"
+								>
+									{{ t("inventory.lineTotalLabel") }}
+									<strong>{{ formatRupiah(stockInPreviews.get(row.key).lineTotal) }}</strong>
+								</span>
+							</div>
+
+							<div
+								v-if="form.entry_type === 'Stock Out' && stockOutWarnings.get(row.key)"
+								class="row-warning"
+								role="status"
+								:data-row-negative-warning="idx"
+							>
+								<span class="ms" aria-hidden="true">warning</span>
+								<span>
+									{{
+										t("inventory.negativeStockWarning", {
+											qty: formatQuantity(stockOutWarnings.get(row.key).qty),
+											stock: formatQuantity(stockOutWarnings.get(row.key).availableBeforeRow),
+										})
+									}}
+								</span>
+							</div>
 						</div>
 
-						<div
-							v-if="form.entry_type === 'Stock Out' && isNegativeStockWarning(row)"
-							class="row-warning"
-							role="status"
-							:data-row-negative-warning="idx"
-						>
-							<span class="ms" aria-hidden="true">warning</span>
-							<span>
-								{{
-									t("inventory.negativeStockWarning", {
-										qty: formatQuantity(row.qty),
-										stock: formatQuantity(selectedProduct(row).current_stock),
-									})
-								}}
-							</span>
+						<div v-if="form.entry_type !== 'Adjustment'" class="estimated-total-bar">
+							<span>{{ t("inventory.estimatedTotalLabel") }}</span>
+							<strong class="tabular-nums">{{ formatRupiah(estimatedTotal) }}</strong>
 						</div>
 					</div>
-
-					<div v-if="form.entry_type !== 'Adjustment'" class="estimated-total-bar">
-						<span>{{ t("inventory.estimatedTotalLabel") }}</span>
-						<strong class="tabular-nums">{{ formatRupiah(estimatedTotal) }}</strong>
-					</div>
-				</div>
+				</fieldset>
 			</form>
 
 			<template #footer>
@@ -571,6 +602,7 @@ const allowNegativeStock = computed(() => Boolean(Number(auth.activeOutlet?.allo
 
 const entries = ref([])
 const products = ref([])
+const productsLoadError = ref("")
 const loading = ref(false)
 const filterOpen = ref(false)
 const entryTypeFilter = ref("")
@@ -659,6 +691,60 @@ const duplicateProductIds = computed(() => {
 
 const hasDuplicateAdjustmentProducts = computed(() => duplicateProductIds.value.size > 0)
 
+// Track running stock/HPP sequentially per product to mirror inventory_engine.py.
+const stockInPreviews = computed(() => {
+	const map = new Map()
+	if (form.entry_type !== "Stock In") {
+		return map
+	}
+	const running = new Map()
+	for (const row of form.items) {
+		const product = selectedProduct(row)
+		if (!product) continue
+		const qty = parseStrictNumber(row.qty, { allowZero: false })
+		const unitCost = parseStrictNumber(row.unit_cost, { allowZero: true })
+		if (qty === null || unitCost === null) continue
+		const state = running.get(product.name) || {
+			stock: toFiniteNumber(product.current_stock, 0),
+			hpp: toFiniteNumber(product.hpp, 0),
+		}
+		const projectedHpp = computeWeightedAverageHpp(state.stock, state.hpp, qty, unitCost)
+		map.set(row.key, {
+			stockBefore: state.stock,
+			hppBefore: state.hpp,
+			projectedHpp,
+			lineTotal: Math.round(qty * unitCost),
+		})
+		running.set(product.name, {
+			stock: roundQty(state.stock + qty),
+			hpp: projectedHpp,
+		})
+	}
+	return map
+})
+
+const stockOutWarnings = computed(() => {
+	const map = new Map()
+	if (form.entry_type !== "Stock Out" || allowNegativeStock.value) {
+		return map
+	}
+	const runningStock = new Map()
+	for (const row of form.items) {
+		const product = selectedProduct(row)
+		if (!product) continue
+		const qty = parseStrictNumber(row.qty, { allowZero: false })
+		if (qty === null) continue
+		const availableBeforeRow = runningStock.has(product.name)
+			? runningStock.get(product.name)
+			: toFiniteNumber(product.current_stock, 0)
+		if (qty > availableBeforeRow) {
+			map.set(row.key, { qty, availableBeforeRow })
+		}
+		runningStock.set(product.name, roundQty(availableBeforeRow - qty))
+	}
+	return map
+})
+
 const estimatedTotal = computed(() => {
 	let total = 0
 	for (const row of form.items) {
@@ -736,37 +822,6 @@ function removeRow(index) {
 	}
 }
 
-function stockInPreview(row) {
-	const product = selectedProduct(row)
-	if (!product) return null
-	const qty = parseStrictNumber(row.qty, { allowZero: false })
-	const unitCost = parseStrictNumber(row.unit_cost, { allowZero: true })
-	if (qty === null || unitCost === null) {
-		return null
-	}
-	const projectedHpp = computeWeightedAverageHpp(
-		product.current_stock,
-		product.hpp,
-		qty,
-		unitCost,
-	)
-	return {
-		projectedHpp,
-		lineTotal: Math.round(qty * unitCost),
-	}
-}
-
-function isNegativeStockWarning(row) {
-	if (allowNegativeStock.value) {
-		return false
-	}
-	const product = selectedProduct(row)
-	if (!product) return false
-	const qty = parseStrictNumber(row.qty, { allowZero: false })
-	if (qty === null) return false
-	return qty > toFiniteNumber(product.current_stock, 0)
-}
-
 function adjustmentDeltaMeta(row) {
 	const product = selectedProduct(row)
 	const actual = parseStrictNumber(row.actual_qty, { allowZero: true })
@@ -803,6 +858,8 @@ async function loadEntries() {
 	}
 	const rangeError = validateDateRange(dateFrom.value, dateTo.value)
 	if (rangeError) {
+		listSeq += 1
+		loading.value = false
 		setNotice("error", rangeError)
 		return
 	}
@@ -844,9 +901,11 @@ async function loadProducts() {
 	if (!outlet) {
 		productsSeq += 1
 		products.value = []
+		productsLoadError.value = ""
 		return
 	}
 	const seq = ++productsSeq
+	productsLoadError.value = ""
 	try {
 		const rows = await callMethod("ropi_pos_2.api.catalog.list_products", {
 			outlet,
@@ -860,7 +919,9 @@ async function loadProducts() {
 		if (seq !== productsSeq || activeOutlet.value !== outlet) {
 			return
 		}
-		setNotice("error", error?.message || t("common.loadFailed"))
+		products.value = []
+		productsLoadError.value = error?.message || t("inventory.productsLoadFailed")
+		setNotice("error", productsLoadError.value)
 	}
 }
 
@@ -1014,7 +1075,9 @@ function resetOutletState() {
 	productsSeq += 1
 	entries.value = []
 	products.value = []
+	productsLoadError.value = ""
 	loading.value = false
+	filterOpen.value = false
 	closeDetailDialog()
 	closeCreateDialog({ force: true })
 	clearNotice()
@@ -1066,6 +1129,15 @@ watch(
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
+}
+.dialog-fieldset {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	border: 0;
+	padding: 0;
+	margin: 0;
+	min-width: 0;
 }
 .form-grid-2 {
 	display: grid;

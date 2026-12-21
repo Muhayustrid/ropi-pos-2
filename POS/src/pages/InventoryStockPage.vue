@@ -54,28 +54,34 @@
 			>
 				<button
 					:id="`${uid}-tab-balance`"
+					ref="balanceTabBtn"
 					type="button"
 					role="tab"
 					data-tab="balance"
 					class="tab-btn"
 					:class="{ active: activeTab === 'balance' }"
 					:aria-selected="String(activeTab === 'balance')"
+					:tabindex="activeTab === 'balance' ? 0 : -1"
 					:aria-controls="`${uid}-panel-balance`"
 					@click="selectTab('balance')"
+					@keydown="onTabKeydown"
 				>
 					<span class="ms" aria-hidden="true">inventory</span>
 					<span>{{ t("inventory.tabBalance") }}</span>
 				</button>
 				<button
 					:id="`${uid}-tab-ledger`"
+					ref="ledgerTabBtn"
 					type="button"
 					role="tab"
 					data-tab="ledger"
 					class="tab-btn"
 					:class="{ active: activeTab === 'ledger' }"
 					:aria-selected="String(activeTab === 'ledger')"
+					:tabindex="activeTab === 'ledger' ? 0 : -1"
 					:aria-controls="`${uid}-panel-ledger`"
 					@click="selectTab('ledger')"
+					@keydown="onTabKeydown"
 				>
 					<span class="ms" aria-hidden="true">receipt_long</span>
 					<span>{{ t("inventory.tabLedger") }}</span>
@@ -238,9 +244,15 @@
 								v-model="ledgerProduct"
 								class="form-input form-select field-control"
 								data-ledger-product
-								@change="loadLedger"
+								@change="handleLedgerProductChange"
 							>
 								<option value="">{{ t("inventory.allProducts") }}</option>
+								<option
+									v-if="showLedgerFallbackOption"
+									:value="ledgerFallbackProduct.name"
+								>
+									{{ ledgerFallbackProduct.product_name }}
+								</option>
 								<option
 									v-for="prod in products"
 									:key="prod.name"
@@ -400,7 +412,7 @@
 				<template #cell-diff="{ row }">
 					<span
 						class="tabular-nums qty-value"
-						:class="qtyToneClass(toFiniteNumber(row.new_hpp) - toFiniteNumber(row.old_hpp))"
+						:class="qtyToneClass(Math.round(toFiniteNumber(row.new_hpp) - toFiniteNumber(row.old_hpp)))"
 					>
 						{{ formatSignedRupiah(toFiniteNumber(row.new_hpp) - toFiniteNumber(row.old_hpp)) }}
 					</span>
@@ -468,6 +480,8 @@ const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 
 const activeTab = ref("balance")
+const balanceTabBtn = ref(null)
+const ledgerTabBtn = ref(null)
 const notice = reactive({ type: "info", message: "" })
 const categories = ref([])
 const products = ref([])
@@ -485,6 +499,7 @@ const ledgerRows = ref([])
 const ledgerLoading = ref(false)
 const ledgerFilterOpen = ref(false)
 const ledgerProduct = ref("")
+const ledgerFallbackProduct = ref(null)
 const ledgerVoucherType = ref("")
 const ledgerDateFrom = ref("")
 const ledgerDateTo = ref("")
@@ -556,6 +571,14 @@ const ledgerFilterCount = computed(() => {
 	return count
 })
 
+const showLedgerFallbackOption = computed(() =>
+	Boolean(
+		ledgerProduct.value &&
+			ledgerFallbackProduct.value?.name === ledgerProduct.value &&
+			!products.value.some((prod) => prod.name === ledgerProduct.value),
+	),
+)
+
 function emptySummary() {
 	return {
 		tracked_count: 0,
@@ -591,9 +614,42 @@ function scheduleBalanceLoad() {
 
 function selectTab(tab) {
 	activeTab.value = tab
-	if (tab === "ledger" && !ledgerLoaded) {
-		loadLedger()
+	if (tab === "ledger") {
+		clearSearchTimer()
+		if (!ledgerLoaded) {
+			loadLedger()
+		}
 	}
+}
+
+function onTabKeydown(event) {
+	const tabs = ["balance", "ledger"]
+	const currentIndex = tabs.indexOf(activeTab.value)
+	let nextIndex = -1
+	if (event.key === "ArrowRight") {
+		nextIndex = (currentIndex + 1) % tabs.length
+	} else if (event.key === "ArrowLeft") {
+		nextIndex = (currentIndex - 1 + tabs.length) % tabs.length
+	} else if (event.key === "Home") {
+		nextIndex = 0
+	} else if (event.key === "End") {
+		nextIndex = tabs.length - 1
+	}
+	if (nextIndex < 0) {
+		return
+	}
+	event.preventDefault()
+	const targetTab = tabs[nextIndex]
+	selectTab(targetTab)
+	const targetBtn = targetTab === "balance" ? balanceTabBtn.value : ledgerTabBtn.value
+	targetBtn?.focus()
+}
+
+function handleLedgerProductChange() {
+	if (!ledgerProduct.value || products.value.some((prod) => prod.name === ledgerProduct.value)) {
+		ledgerFallbackProduct.value = null
+	}
+	loadLedger()
 }
 
 function applyBalanceFilters() {
@@ -619,6 +675,7 @@ function applyLedgerFilters() {
 
 function resetLedgerFilters() {
 	ledgerProduct.value = ""
+	ledgerFallbackProduct.value = null
 	ledgerVoucherType.value = ""
 	ledgerDateFrom.value = ""
 	ledgerDateTo.value = ""
@@ -628,7 +685,25 @@ function resetLedgerFilters() {
 }
 
 function openLedgerForProduct(row) {
+	clearSearchTimer()
 	ledgerProduct.value = row.name
+	ledgerFallbackProduct.value = {
+		name: row.name,
+		product_name: row.product_name || row.name,
+	}
+	if (validateDateRange(ledgerDateFrom.value, ledgerDateTo.value)) {
+		ledgerDateFrom.value = ""
+		ledgerDateTo.value = ""
+	}
+	if (
+		parseCleanPositiveInt(ledgerLimit.value, {
+			min: 1,
+			max: 500,
+			defaultValue: DEFAULT_LEDGER_LIMIT,
+		}) === null
+	) {
+		ledgerLimit.value = DEFAULT_LEDGER_LIMIT
+	}
 	activeTab.value = "ledger"
 	clearNotice()
 	loadLedger()
@@ -676,6 +751,8 @@ async function loadBalance() {
 		defaultValue: DEFAULT_THRESHOLD,
 	})
 	if (threshold === null) {
+		balanceSeq += 1
+		balanceLoading.value = false
 		setNotice("error", t("inventory.invalidThreshold"))
 		return
 	}
@@ -725,6 +802,8 @@ async function loadLedger() {
 	}
 	const rangeError = validateDateRange(ledgerDateFrom.value, ledgerDateTo.value)
 	if (rangeError) {
+		ledgerSeq += 1
+		ledgerLoading.value = false
 		setNotice("error", rangeError)
 		return
 	}
@@ -734,6 +813,8 @@ async function loadLedger() {
 		defaultValue: DEFAULT_LEDGER_LIMIT,
 	})
 	if (limit === null) {
+		ledgerSeq += 1
+		ledgerLoading.value = false
 		setNotice("error", t("inventory.invalidLimit"))
 		return
 	}
@@ -846,6 +927,9 @@ function resetOutletState() {
 	products.value = []
 	selectedCategory.value = ""
 	ledgerProduct.value = ""
+	ledgerFallbackProduct.value = null
+	balanceFilterOpen.value = false
+	ledgerFilterOpen.value = false
 	closeHppDialog()
 	clearNotice()
 }

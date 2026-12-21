@@ -90,10 +90,11 @@ export function qtyToneClass(value) {
 export function computeWeightedAverageHpp(oldStock, oldHpp, qty, unitCost) {
 	const safeStock = toFiniteNumber(oldStock, 0)
 	const safeHpp = toFiniteNumber(oldHpp, 0)
+	const safeCost = toFiniteNumber(unitCost, 0)
 	if (safeStock <= 0) {
-		return unitCost
+		return Math.round(safeCost)
 	}
-	return Math.round((safeStock * safeHpp + qty * unitCost) / (safeStock + qty))
+	return Math.round((safeStock * safeHpp + qty * safeCost) / (safeStock + qty))
 }
 
 export function validateDateRange(dateFrom, dateTo) {
