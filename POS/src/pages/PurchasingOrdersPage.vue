@@ -396,7 +396,7 @@ const activeFilterCount = computed(() => {
 })
 
 function isRowBusy(name) {
-	return Boolean(actionBusyName.value) || hqBusyName.value === name || formLoadingName.value === name
+	return Boolean(actionBusyName.value) || Boolean(hqBusyName.value) || formLoadingName.value === name
 }
 
 function setNotice(type, message) {

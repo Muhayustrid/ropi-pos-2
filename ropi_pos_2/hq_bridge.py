@@ -15,7 +15,7 @@ _AUTH_HEADER_RE = re.compile(r"(?i)\bauthorization\s*:\s*[^\r\n,;]+")
 _WHITESPACE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
 _MAX_ERROR_LEN = 500
 _REQUEST_TIMEOUT_SECONDS = 15
-_SO_FIELDS = ["name", "docstatus", "status", "per_delivered", "per_billed"]
+_SO_FIELDS = ["name", "docstatus", "status", "customer", "po_no", "per_delivered", "per_billed"]
 
 
 class HQBridgeError(Exception):
@@ -53,6 +53,7 @@ def pull_purchase_order_hq_status(outlet_doc, po_doc) -> dict:
 	so_name = _validate_hq_sales_order_name((po_doc.hq_sales_order or "").strip())
 	adapter = _build_adapter(outlet_doc, mode)
 	so_data = adapter.pull_status(so_name)
+	_validate_pulled_so_identity(so_name, so_data, outlet_doc, po_doc)
 	return {
 		"hq_so_status": so_data.get("status") or "",
 		"hq_delivery_status": _format_delivery_status(so_data.get("per_delivered")),
@@ -262,7 +263,7 @@ class _SameSiteAdapter:
 		row = frappe.db.get_value(
 			"Sales Order",
 			so_name,
-			["status", "per_delivered", "per_billed"],
+			["customer", "po_no", "status", "per_delivered", "per_billed"],
 			as_dict=True,
 		)
 		if not row:
@@ -403,6 +404,25 @@ def _validate_hq_sales_order_name(so_name: str) -> str:
 	return so_name
 
 
+def _validate_pulled_so_identity(so_name: str, so_data: dict, outlet_doc, po_doc) -> None:
+	expected_customer = (outlet_doc.hq_customer_name or "").strip()
+	expected_po_no = (po_doc.po_no or "").strip()
+	raw_customer = so_data.get("customer")
+	raw_po_no = so_data.get("po_no")
+	if (raw_customer is not None and not isinstance(raw_customer, str)) or (
+		(raw_customer or "").strip() != expected_customer
+	):
+		raise HQBridgeError(
+			f"Customer Sales Order HQ '{so_name}' tidak cocok dengan customer HQ outlet."
+		)
+	if (raw_po_no is not None and not isinstance(raw_po_no, str)) or (
+		(raw_po_no or "").strip() != expected_po_no
+	):
+		raise HQBridgeError(
+			f"Nomor PO Sales Order HQ '{so_name}' tidak cocok dengan nomor PO lokal."
+		)
+
+
 def _require_safe_remote_so_name(raw_name) -> str:
 	so_name = (raw_name or "").strip() if isinstance(raw_name, str) else ""
 	if not so_name or so_name in (".", "..") or any(ch in so_name for ch in ("/", "\\", "\x00")):
@@ -458,6 +478,8 @@ def _row_to_so_dict(row) -> dict:
 		"name": getter("name", "") or "",
 		"docstatus": cint(getter("docstatus", 0)),
 		"status": getter("status", "") or "",
+		"customer": getter("customer", "") or "",
+		"po_no": getter("po_no", "") or "",
 		"per_delivered": getter("per_delivered", 0),
 		"per_billed": getter("per_billed", 0),
 	}

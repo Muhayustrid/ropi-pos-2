@@ -594,6 +594,62 @@ describe("PurchasingOrdersPage", () => {
 		expect(wrapper.find('[data-po-edit="PO-DOC-2"]').attributes("disabled")).toBeUndefined()
 	})
 
+	test("disables row actions on PO-2 while PO-1 HQ sync is in flight", async () => {
+		const syncPo1 = deferred()
+		const poHq1 = { ...SAMPLE_PO_HQ, name: "PO-HQ-1", po_no: "OUT-1-PO-20261221-0010" }
+		const poHq2 = { ...SAMPLE_PO_HQ, name: "PO-HQ-2", po_no: "OUT-1-PO-20261221-0011" }
+		const syncCalls = []
+
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return Promise.resolve(jsonResponse({ message: [poHq1, poHq2] }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return Promise.resolve(jsonResponse({ message: SAMPLE_SUPPLIERS }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(jsonResponse({ message: SAMPLE_PRODUCTS }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.sync_po_to_hq") {
+				syncCalls.push(body)
+				return syncPo1.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-po-sync-hq="PO-HQ-1"]').trigger("click")
+		await wrapper.vm.$nextTick()
+
+		expect(wrapper.find('[data-po-sync-hq="PO-HQ-2"]').attributes("disabled")).toBeDefined()
+		expect(wrapper.find('[data-po-pull-hq="PO-HQ-2"]').attributes("disabled")).toBeDefined()
+		expect(wrapper.find('[data-po-cancel="PO-HQ-2"]').attributes("disabled")).toBeDefined()
+		await wrapper.find('[data-po-sync-hq="PO-HQ-2"]').trigger("click")
+		expect(syncCalls).toHaveLength(1)
+		expect(syncCalls[0]).toEqual({ outlet: "OUT-1", name: "PO-HQ-1" })
+
+		syncPo1.resolve(
+			jsonResponse({
+				message: {
+					po: { ...poHq1, hq_sync_status: "Synced", hq_sync_error: "" },
+					synced: true,
+					already_existed: false,
+				},
+			}),
+		)
+		await flushPromises()
+
+		expect(wrapper.find('[data-po-sync-hq="PO-HQ-2"]').attributes("disabled")).toBeUndefined()
+		expect(wrapper.find('[data-po-pull-hq="PO-HQ-2"]').attributes("disabled")).toBeUndefined()
+		expect(wrapper.find('[data-po-cancel="PO-HQ-2"]').attributes("disabled")).toBeUndefined()
+	})
+
 	test("canSyncPoToHq strictly scopes to Ordered/Completed HQ POs", () => {
 		expect(canSyncPoToHq({ is_hq_order: 1, status: "Draft", hq_sync_status: "Failed" })).toBe(false)
 		expect(canSyncPoToHq({ is_hq_order: 1, status: "Cancelled", hq_sync_status: "Failed" })).toBe(false)

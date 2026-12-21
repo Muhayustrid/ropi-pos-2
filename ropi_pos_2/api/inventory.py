@@ -89,7 +89,8 @@ _ONE = Decimal("1")
 _CENT = Decimal("0.01")
 _MIN_QTY = Decimal("0.000000001")
 _MAX_ABS_DECIMAL = Decimal("1e18")
-_MAX_DB_DECIMAL = Decimal("999999999999.999999999")
+# Cap below 1e12 so float64 values never round up to decimal(21,9) overflow.
+_MAX_DB_DECIMAL = Decimal("999999999999")
 
 
 @frappe.whitelist(methods=["GET", "POST"])

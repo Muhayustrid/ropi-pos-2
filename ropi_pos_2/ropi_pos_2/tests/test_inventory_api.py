@@ -661,7 +661,9 @@ class TestInventoryApi(IntegrationTestCase):
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "1e-400", "unit_cost": 100}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "1.0000000001", "unit_cost": 100}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "1e12", "unit_cost": 1}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": "999999999999.999999999", "unit_cost": 1}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": "1e12"}]},
+			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": "999999999999.999999999"}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1000000, "unit_cost": 1000000}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1}]},
 			{"entry_type": "Stock In", "items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": -5}]},
@@ -677,6 +679,7 @@ class TestInventoryApi(IntegrationTestCase):
 			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": True}]},
 			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": "1e-10"}]},
 			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": "1e12"}]},
+			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": "999999999999.999999999"}]},
 			{"entry_type": "Adjustment", "items": [{"product": self.prod_a1.name, "actual_qty": "1e30"}]},
 		)
 		for bad in bad_payloads:
@@ -686,8 +689,10 @@ class TestInventoryApi(IntegrationTestCase):
 		# Defense-in-depth inside inventory_engine against decimal(21,9) overflow and sub-scale qty.
 		for engine_move in (
 			{"product": self.prod_a1.name, "qty_change": "1e12", "unit_cost": 1},
+			{"product": self.prod_a1.name, "qty_change": "999999999999.999999999", "unit_cost": 1},
 			{"product": self.prod_a1.name, "qty_change": "1e-10", "unit_cost": 1},
 			{"product": self.prod_a1.name, "qty_change": 1, "unit_cost": "1e12"},
+			{"product": self.prod_a1.name, "qty_change": 1, "unit_cost": "999999999999.999999999"},
 		):
 			with self.assertRaises(frappe.ValidationError, msg=f"engine_move={engine_move!r}"):
 				apply_stock_movements(

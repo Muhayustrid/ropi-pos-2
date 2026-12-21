@@ -350,6 +350,8 @@ def submit_purchase_order(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def cancel_purchase_order(outlet: str, name: str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
+	# Match global Outlet -> PO -> Receipt -> Payment lock order to prevent AB-BA deadlocks.
+	frappe.db.sql("SELECT name FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE", (clean_outlet,))
 	po_doc = _lock_scoped_doc("POS 2 Purchase Order", clean_outlet, name, "Purchase Order")
 	if po_doc.status not in ("Draft", "Ordered"):
 		frappe.throw(

@@ -900,6 +900,8 @@ class TestPurchasingApi(IntegrationTestCase):
 				{
 					"data": {
 						"name": "SAL-ORD-2026-0001",
+						"customer": "Outlet Purchasing A",
+						"po_no": po["po_no"],
 						"status": "Completed",
 						"per_delivered": 100,
 						"per_billed": 33.3,
@@ -911,6 +913,26 @@ class TestPurchasingApi(IntegrationTestCase):
 		self.assertEqual(pull_res["po"]["hq_so_status"], "Completed")
 		self.assertEqual(pull_res["po"]["hq_delivery_status"], "Terkirim Penuh")
 		self.assertEqual(pull_res["po"]["hq_invoice_status"], "Ditagih Sebagian (33.3%)")
+
+		# 3b. Pull HQ status rejects mismatched/missing customer or po_no and persists hq_sync_error.
+		po_doc_local = frappe.get_doc("POS 2 Purchase Order", po["name"])
+		prev_synced_at = pull_res["po"]["hq_last_synced_at"]
+		for bad_so_data in (
+			{"name": "SAL-ORD-2026-0001", "customer": "Outlet Lain", "po_no": po["po_no"], "status": "Cancelled", "per_delivered": 0, "per_billed": 0},
+			{"name": "SAL-ORD-2026-0001", "customer": "Outlet Purchasing A", "po_no": "PO-LAIN-999", "status": "Cancelled", "per_delivered": 0, "per_billed": 0},
+			{"name": "SAL-ORD-2026-0001", "status": "Cancelled", "per_delivered": 0, "per_billed": 0},
+		):
+			with patch("ropi_pos_2.hq_bridge.requests.request") as mock_req:
+				mock_req.return_value = _mock_response(200, {"data": bad_so_data})
+				with self.assertRaises(hq_bridge.HQBridgeError):
+					hq_bridge.pull_purchase_order_hq_status(outlet_doc, po_doc_local)
+				mismatch_res = purchasing.pull_hq_po_status(self.outlet_a.name, po["name"])
+			self.assertFalse(mismatch_res["synced"])
+			self.assertTrue(mismatch_res["po"]["hq_sync_error"])
+			self.assertEqual(mismatch_res["po"]["hq_so_status"], "Completed")
+			self.assertEqual(mismatch_res["po"]["hq_delivery_status"], "Terkirim Penuh")
+			self.assertEqual(mismatch_res["po"]["hq_invoice_status"], "Ditagih Sebagian (33.3%)")
+			self.assertEqual(mismatch_res["po"]["hq_last_synced_at"], prev_synced_at)
 
 		# 4. Remote HTTP 500 and timeout preserve PO Ordered, set Failed, and scrub secrets.
 		po_fail = self._create_ordered_po(
@@ -1131,9 +1153,19 @@ class TestPurchasingApi(IntegrationTestCase):
 				return fake_so
 			return real_get_doc(arg, *args, **kwargs)
 
+		seen_so_fields = []
+
 		def fake_get_value(doctype, *args, **kwargs):
 			if doctype == "Sales Order":
-				return frappe._dict(status="Completed", per_delivered=100, per_billed=100)
+				if len(args) >= 2:
+					seen_so_fields.append(args[1])
+				return frappe._dict(
+					customer="Outlet Same Site",
+					po_no=po["po_no"],
+					status="Completed",
+					per_delivered=100,
+					per_billed=100,
+				)
 			return real_get_value(doctype, *args, **kwargs)
 
 		with (
@@ -1153,6 +1185,31 @@ class TestPurchasingApi(IntegrationTestCase):
 			self.assertTrue(pull_res["synced"])
 			self.assertEqual(pull_res["po"]["hq_delivery_status"], "Terkirim Penuh")
 			self.assertEqual(pull_res["po"]["hq_invoice_status"], "Sudah Ditagih")
+			self.assertTrue(seen_so_fields)
+			self.assertIn("customer", seen_so_fields[-1])
+			self.assertIn("po_no", seen_so_fields[-1])
+
+		# Same-Site status pull rejects mismatched customer or po_no and persists hq_sync_error.
+		po_local_doc = frappe.get_doc("POS 2 Purchase Order", po["name"])
+		for bad_row in (
+			frappe._dict(customer="Customer Lain", po_no=po["po_no"], status="Cancelled", per_delivered=0, per_billed=0),
+			frappe._dict(customer="Outlet Same Site", po_no="PO-WRONG-1", status="Cancelled", per_delivered=0, per_billed=0),
+		):
+			def fake_bad_so_get_value(doctype, *args, _row=bad_row, **kwargs):
+				if doctype == "Sales Order":
+					return _row
+				return real_get_value(doctype, *args, **kwargs)
+
+			with (
+				patch.object(frappe.db, "exists", side_effect=fake_exists),
+				patch.object(frappe.db, "get_value", side_effect=fake_bad_so_get_value),
+			):
+				with self.assertRaises(hq_bridge.HQBridgeError):
+					hq_bridge.pull_purchase_order_hq_status(outlet_doc, po_local_doc)
+				bad_pull = purchasing.pull_hq_po_status(self.outlet_a.name, po["name"])
+			self.assertFalse(bad_pull["synced"])
+			self.assertTrue(bad_pull["po"]["hq_sync_error"])
+			self.assertEqual(bad_pull["po"]["hq_so_status"], "Completed")
 
 		# Same-Site submit failure rolls back savepoint so no orphaned Draft SO remains.
 		po_fail = self._create_ordered_po(
@@ -1248,7 +1305,20 @@ class TestPurchasingApi(IntegrationTestCase):
 				},
 			)
 			po_cancel = self._create_ordered_po()
+			cancel_start = len(sql_queries)
 			purchasing.cancel_purchase_order(self.outlet_a.name, po_cancel["name"])
+			cancel_queries = sql_queries[cancel_start:]
+
+		outlet_lock_idx = next(
+			(i for i, q in enumerate(cancel_queries) if "`tabPOS 2 Outlet`" in q and "FOR UPDATE" in q),
+			-1,
+		)
+		po_lock_idx = next(
+			(i for i, q in enumerate(cancel_queries) if "`tabPOS 2 Purchase Order`" in q and "FOR UPDATE" in q),
+			-1,
+		)
+		self.assertGreaterEqual(outlet_lock_idx, 0, f"Missing Outlet lock in {cancel_queries}")
+		self.assertGreater(po_lock_idx, outlet_lock_idx, f"Outlet must lock before PO in {cancel_queries}")
 
 		self.assertTrue(
 			any("`tabPOS 2 Purchase Order`" in q and "`status`" in q and "`paid_amount`" in q and "FOR UPDATE" in q for q in sql_queries)
