@@ -189,6 +189,8 @@ def clone_private_file_for_outlet(
 	target_outlet: str,
 	attached_to_doctype: str,
 	attached_to_name: str,
+	*,
+	source_outlet: str | None = None,
 ) -> str | None:
 	cleaned = optional_str(source_file_url, "File sumber")
 	if cleaned is None:
@@ -198,20 +200,35 @@ def clone_private_file_for_outlet(
 
 	rows = frappe.get_all(
 		"File",
-		filters={"file_url": cleaned, "is_private": 1},
-		fields=["name", "file_name", "attached_to_doctype"],
-		limit=5,
+		filters={
+			"file_url": cleaned,
+			"is_private": 1,
+			"attached_to_doctype": ["in", list(ALLOWED_MEDIA_DOCTYPES)],
+		},
+		fields=["name", "file_name", "attached_to_doctype", "attached_to_name"],
+		order_by="creation asc, name asc",
+		limit=1,
 	)
-	source_row = next(
-		(row for row in rows if row.attached_to_doctype in ALLOWED_MEDIA_DOCTYPES),
-		None,
-	)
-	if not source_row:
+	if not rows:
 		frappe.throw("File sumber tidak ditemukan atau tidak diizinkan.", frappe.ValidationError)
 
+	source_row = rows[0]
 	source_doc = frappe.get_doc("File", source_row.name)
-	raw_content = source_doc.get_content()
-	content = raw_content.encode() if isinstance(raw_content, str) else raw_content
+	if source_outlet is not None:
+		source_outlet = require_str(source_outlet, "Outlet sumber")
+		if not _is_file_in_outlet(source_row, source_outlet):
+			frappe.throw(
+				"File sumber bukan milik outlet sumber yang ditentukan.",
+				frappe.PermissionError,
+			)
+	else:
+		source_doc.check_permission("read")
+
+	if source_doc.is_remote_file:
+		frappe.throw("File sumber jarak jauh tidak didukung.", frappe.ValidationError)
+	source_doc.validate_file_path()
+	# Read raw bytes directly because File.get_content() may decode binary files as windows-1252.
+	content = Path(source_doc.get_full_path()).read_bytes()
 	saved = save_private_outlet_file(
 		target_outlet,
 		source_doc.file_name or "clone.png",
@@ -247,31 +264,44 @@ def enforce_pos2_private_file(doc, method=None) -> None:
 	if doc.attached_to_doctype not in ALLOWED_MEDIA_DOCTYPES:
 		return
 	doc.is_private = 1
+	# Reset owner on direct uploads so revoked users cannot keep access via doc.owner == user.
+	doc.owner = "Administrator"
 	file_url = doc.file_url or ""
 	if not file_url.startswith("/files/"):
 		return
 
 	# File.before_insert runs before doc_events and may already have written to public/files.
 	public_name = file_url.removeprefix("/files/")
-	if "/" in public_name or ".." in public_name:
-		frappe.throw("URL file tidak valid.", frappe.ValidationError)
-	public_path = Path(frappe.get_site_path("public", "files", public_name))
+	public_root = Path(frappe.get_site_path("public", "files"))
+	private_root = Path(frappe.get_site_path("private", "files"))
+	public_path = _safe_confined_file_path(public_root, public_name)
 	if not public_path.exists():
 		return
+	private_path = _safe_confined_file_path(private_root, public_name)
 
 	shared_public = frappe.db.exists(
 		"File",
 		{"file_url": file_url, "name": ("!=", doc.name or "")},
 	)
-	if shared_public:
-		doc.save_file(content=public_path.read_bytes(), ignore_existing_file_check=True)
-		return
-
-	private_path = Path(frappe.get_site_path("private", "files", public_name))
-	if private_path.exists():
-		data = public_path.read_bytes()
-		public_path.unlink()
-		doc.save_file(content=data, ignore_existing_file_check=True)
+	if shared_public or private_path.exists():
+		raw_bytes = public_path.read_bytes()
+		orig_file_name = doc.file_name
+		orig_content = doc.get("content")
+		# Clear file_url before save_file() so validate_file_path() does not mix is_private=1 with /files/.
+		doc.file_url = ""
+		doc.file_name = public_name
+		doc.content = raw_bytes
+		doc.flags.new_file = True
+		doc.set_file_type()
+		try:
+			doc.save_file(content=raw_bytes, ignore_existing_file_check=True)
+		except Exception:
+			doc.file_url = file_url
+			doc.file_name = orig_file_name
+			doc.content = orig_content
+			raise
+		if not shared_public and doc.file_url and doc.file_url != file_url:
+			public_path.unlink()
 		return
 
 	shutil.move(public_path, private_path)
@@ -367,3 +397,18 @@ def _is_file_in_outlet(file_row, outlet: str) -> bool:
 	if doctype in ("POS 2 Product", "POS 2 Package"):
 		return frappe.db.get_value(doctype, docname, "outlet") == outlet
 	return False
+
+
+def _safe_confined_file_path(root: Path, filename: str) -> Path:
+	if (
+		not filename
+		or "\x00" in filename
+		or "/" in filename
+		or "\\" in filename
+		or filename in (".", "..")
+	):
+		frappe.throw("URL file tidak valid.", frappe.ValidationError)
+	candidate = root / filename
+	if candidate.is_symlink() or candidate.resolve().parent != root.resolve():
+		frappe.throw("URL file tidak valid.", frappe.ValidationError)
+	return candidate

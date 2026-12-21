@@ -81,7 +81,7 @@ class TestMasterHelpers(IntegrationTestCase):
 		frappe.set_user(self.orig_user)
 		frappe.db.rollback()
 		for path in self._created_file_paths:
-			if path.exists():
+			if path.exists() or path.is_symlink():
 				path.unlink()
 
 	def _track(self, file_url: str | None) -> None:
@@ -211,6 +211,7 @@ class TestMasterHelpers(IntegrationTestCase):
 			).insert(ignore_permissions=True)
 			self._track(file_doc.file_url)
 			self.assertEqual(file_doc.is_private, 1, f"{doctype} file must be forced private")
+			self.assertEqual(file_doc.owner, "Administrator")
 			self.assertTrue(
 				file_doc.file_url.startswith("/private/files/"),
 				f"{doctype} file_url must be private: {file_doc.file_url}",
@@ -220,7 +221,28 @@ class TestMasterHelpers(IntegrationTestCase):
 			)
 			self.assertFalse(public_candidate.exists())
 
+		# Direct upload by a non-Administrator still resets owner to Administrator and allows benign '..'.
+		uploader = make_user("pos2-hook-uploader@example.com")
+		frappe.set_user(uploader.name)
+		benign_doc = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "photo..v2.png",
+				"is_private": 0,
+				"attached_to_doctype": "POS 2 Product",
+				"attached_to_name": product.name,
+				"content": PNG_BYTES + b"benign-double-dot",
+			}
+		).insert(ignore_permissions=True)
+		self._track(benign_doc.file_url)
+		self.assertEqual(benign_doc.is_private, 1)
+		self.assertEqual(benign_doc.owner, "Administrator")
+		self.assertTrue(benign_doc.file_url.startswith("/private/files/"))
+		self.assertIn("photo..v2", benign_doc.file_url)
+		frappe.set_user("Administrator")
+
 		# POS 2 Settings logo remains public for /login.
+		shared_bytes = PNG_BYTES + b"settings-logo"
 		settings_file = frappe.get_doc(
 			{
 				"doctype": "File",
@@ -228,12 +250,101 @@ class TestMasterHelpers(IntegrationTestCase):
 				"is_private": 0,
 				"attached_to_doctype": "POS 2 Settings",
 				"attached_to_name": "POS 2 Settings",
-				"content": PNG_BYTES + b"settings-logo",
+				"content": shared_bytes,
 			}
 		).insert(ignore_permissions=True)
 		self._track(settings_file.file_url)
 		self.assertEqual(settings_file.is_private, 0)
 		self.assertTrue(settings_file.file_url.startswith("/files/"))
+
+		# shared_public branch: identical bytes attached to POS 2 Product must keep public logo intact.
+		shared_product_file = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "product-dup-logo.png",
+				"is_private": 0,
+				"attached_to_doctype": "POS 2 Product",
+				"attached_to_name": product.name,
+				"content": shared_bytes,
+			}
+		).insert(ignore_permissions=True)
+		self._track(shared_product_file.file_url)
+		self.assertEqual(shared_product_file.is_private, 1)
+		self.assertEqual(shared_product_file.owner, "Administrator")
+		self.assertTrue(shared_product_file.file_url.startswith("/private/files/"))
+		self.assertEqual(_disk_path(shared_product_file.file_url).read_bytes(), shared_bytes)
+		self.assertTrue(_disk_path(settings_file.file_url).exists())
+		self.assertEqual(_disk_path(settings_file.file_url).read_bytes(), shared_bytes)
+
+		# private_path.exists() branch: failed save_file leaves public_path intact; success preserves existing private file.
+		from ropi_pos_2.api.common import enforce_pos2_private_file
+
+		collision_name = "pos2-hook-collision.png"
+		public_col_path = Path(frappe.get_site_path("public", "files", collision_name))
+		private_col_path = Path(frappe.get_site_path("private", "files", collision_name))
+		self._created_file_paths.extend([public_col_path, private_col_path])
+		public_col_bytes = PNG_BYTES + b"public-collision-src"
+		private_col_bytes = PNG_BYTES + b"existing-private-sentinel"
+		public_col_path.write_bytes(public_col_bytes)
+		private_col_path.write_bytes(private_col_bytes)
+
+		col_doc = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": collision_name,
+				"file_url": f"/files/{collision_name}",
+				"is_private": 0,
+				"attached_to_doctype": "POS 2 Product",
+				"attached_to_name": product.name,
+			}
+		)
+		with patch.object(col_doc, "save_file", side_effect=RuntimeError("save failed")):
+			with self.assertRaises(RuntimeError):
+				enforce_pos2_private_file(col_doc)
+		self.assertTrue(public_col_path.exists())
+		self.assertEqual(public_col_path.read_bytes(), public_col_bytes)
+
+		enforce_pos2_private_file(col_doc)
+		self._track(col_doc.file_url)
+		self.assertEqual(col_doc.is_private, 1)
+		self.assertEqual(col_doc.owner, "Administrator")
+		self.assertTrue(col_doc.file_url.startswith("/private/files/"))
+		self.assertNotEqual(col_doc.file_url, f"/private/files/{collision_name}")
+		self.assertFalse(public_col_path.exists())
+		self.assertEqual(private_col_path.read_bytes(), private_col_bytes)
+		self.assertEqual(_disk_path(col_doc.file_url).read_bytes(), public_col_bytes)
+
+		# Path traversal and symlink checks reject unsafe public file URLs.
+		for bad_url in ("/files/sub/escape.png", "/files/bad\\slash.png", "/files/nul\x00.png"):
+			bad_doc = frappe.get_doc(
+				{
+					"doctype": "File",
+					"file_name": "escape.png",
+					"file_url": bad_url,
+					"is_private": 0,
+					"attached_to_doctype": "POS 2 Product",
+					"attached_to_name": product.name,
+				}
+			)
+			with self.assertRaises(frappe.ValidationError, msg=f"Should reject {bad_url!r}"):
+				enforce_pos2_private_file(bad_doc)
+
+		symlink_name = "pos2-hook-symlink.png"
+		symlink_path = Path(frappe.get_site_path("public", "files", symlink_name))
+		self._created_file_paths.append(symlink_path)
+		symlink_path.symlink_to(private_col_path)
+		sym_doc = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": symlink_name,
+				"file_url": f"/files/{symlink_name}",
+				"is_private": 0,
+				"attached_to_doctype": "POS 2 Product",
+				"attached_to_name": product.name,
+			}
+		)
+		with self.assertRaises(frappe.ValidationError):
+			enforce_pos2_private_file(sym_doc)
 
 	def test_validate_outlet_media_url_and_reattach(self):
 		from ropi_pos_2.api.common import (
@@ -310,6 +421,7 @@ class TestMasterHelpers(IntegrationTestCase):
 			self.outlet_b.name,
 			"POS 2 Product",
 			prod_b.name,
+			source_outlet=self.outlet_a.name,
 		)
 		self._track(cloned_url)
 
@@ -329,6 +441,61 @@ class TestMasterHelpers(IntegrationTestCase):
 		self.assertEqual(cloned_row.owner, "Administrator")
 		self.assertEqual(cloned_row.attached_to_doctype, "POS 2 Product")
 		self.assertEqual(cloned_row.attached_to_name, prod_b.name)
+
+		# Binary payloads (JPEG, WebP, and cp1252-decodable high bytes) clone without corruption.
+		cp1252_high_bytes = bytes(b for b in range(0x80, 0x100) if b not in {0x81, 0x8D, 0x8F, 0x90, 0x9D})
+		for label, fname, payload in (
+			("cp1252", "cp1252.png", PNG_BYTES + cp1252_high_bytes),
+			("jpeg", "photo.jpg", JPG_BYTES),
+			("webp", "photo.webp", WEBP_BYTES + cp1252_high_bytes),
+		):
+			bin_src = save_private_outlet_file(
+				self.outlet_a.name,
+				fname,
+				payload,
+				attached_to_doctype="POS 2 Product",
+				attached_to_name=prod_a.name,
+			)
+			self._track(bin_src["file_url"])
+			stored_src_bytes = _disk_path(bin_src["file_url"]).read_bytes()
+			bin_clone_url = clone_private_file_for_outlet(
+				bin_src["file_url"],
+				self.outlet_b.name,
+				"POS 2 Product",
+				prod_b.name,
+				source_outlet=self.outlet_a.name,
+			)
+			self._track(bin_clone_url)
+			self.assertEqual(
+				_disk_path(bin_clone_url).read_bytes(),
+				stored_src_bytes,
+				f"Binary clone mismatch for {label}",
+			)
+			if label != "jpeg":
+				self.assertEqual(_disk_path(bin_clone_url).read_bytes(), payload)
+
+		# Foreign source_outlet rejected.
+		with self.assertRaises(frappe.PermissionError):
+			clone_private_file_for_outlet(
+				src["file_url"],
+				self.outlet_b.name,
+				"POS 2 Product",
+				prod_b.name,
+				source_outlet=self.outlet_b.name,
+			)
+
+		# Unauthorized caller rejected when source_outlet is omitted.
+		mgr_b = make_user("pos2-clone-mgr-b@example.com")
+		make_user_access(mgr_b.name, ROLE_MANAGER, [self.outlet_b.name])
+		frappe.set_user(mgr_b.name)
+		with self.assertRaises(frappe.PermissionError):
+			clone_private_file_for_outlet(
+				src["file_url"],
+				self.outlet_b.name,
+				"POS 2 Product",
+				prod_b.name,
+			)
+		frappe.set_user("Administrator")
 
 	def test_delete_or_archive_behavior(self):
 		from ropi_pos_2.api.common import delete_or_archive
