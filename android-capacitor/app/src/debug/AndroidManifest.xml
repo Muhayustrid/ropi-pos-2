@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug builds only: permit cleartext HTTP to local lab servers and trust
+         the locally installed development CA. Release builds keep
+         usesCleartextTraffic="false" and Android's default trust store. -->
+    <application android:networkSecurityConfig="@xml/network_security_config" />
+</manifest>

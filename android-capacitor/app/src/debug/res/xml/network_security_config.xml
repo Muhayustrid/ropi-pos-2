@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Development/lab debug builds only. Release builds omit this file and
+         enforce HTTPS with Android's default trust store. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+            <certificates src="@raw/development_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

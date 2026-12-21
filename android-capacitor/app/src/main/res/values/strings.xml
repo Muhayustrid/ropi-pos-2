@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">ROPI POS 2</string>
+    <string name="change_server">Ubah URL server ROPI POS 2</string>
+</resources>

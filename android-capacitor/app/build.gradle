@@ -1,0 +1,124 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.isFile()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def releaseValue = { String key ->
+    def envVal = System.getenv(key)
+    if (envVal != null && !envVal.trim().isEmpty()) {
+        return envVal.trim()
+    }
+    def propVal = keystoreProps.getProperty(key)
+    return propVal != null && !propVal.trim().isEmpty() ? propVal.trim() : null
+}
+def releaseKeystorePath = releaseValue('ROPI_POS2_KEYSTORE_FILE')
+def releaseKeystorePassword = releaseValue('ROPI_POS2_KEYSTORE_PASSWORD')
+def releaseKeyAlias = releaseValue('ROPI_POS2_KEY_ALIAS')
+def releaseKeyPassword = releaseValue('ROPI_POS2_KEY_PASSWORD')
+def releaseKeystoreFile = releaseKeystorePath ? {
+    def candidate = new File(releaseKeystorePath)
+    candidate.isAbsolute() ? candidate : rootProject.file(releaseKeystorePath)
+}() : null
+def hasReleaseSigning = releaseKeystoreFile != null &&
+    releaseKeystoreFile.isFile() &&
+    releaseKeystorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null
+
+def frontend = rootProject.file('../POS')
+def vueAssets = layout.buildDirectory.dir('generated/vue')
+def bundleVue = tasks.register('bundleVue', Exec) {
+    workingDir frontend
+    environment 'ROPI_POS2_APK_BUILD', '1'
+    environment 'ROPI_POS2_OTA_OUT_DIR', vueAssets.get().dir('public').asFile.absolutePath
+    commandLine 'npm', 'exec', '--', 'vite', 'build', '--mode', 'production'
+    inputs.files(fileTree(frontend) { exclude 'node_modules/**', '.vitest/**', 'graphify-out/**', 'dist/**' })
+    outputs.dir(vueAssets)
+}
+
+android {
+    namespace 'id.ropi.pos2'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'id.ropi.pos2'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    sourceSets.main.assets.srcDir(vueAssets)
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    kotlinOptions {
+        jvmTarget = '21'
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile releaseKeystoreFile
+                storePassword releaseKeystorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (project.hasProperty('isolatedDebug')) {
+                applicationIdSuffix '.debug'
+            }
+        }
+        release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def needsSigning = graph.allTasks.any { task ->
+        task.project == project && task.name in ['assembleRelease', 'bundleRelease', 'packageRelease']
+    }
+    if (needsSigning && !hasReleaseSigning) {
+        throw new GradleException(
+            'Release signing is not configured. Set ROPI_POS2_KEYSTORE_FILE, ' +
+                'ROPI_POS2_KEYSTORE_PASSWORD, ROPI_POS2_KEY_ALIAS, and ROPI_POS2_KEY_PASSWORD ' +
+                'via environment variables or android-capacitor/keystore.properties.'
+        )
+    }
+}
+
+tasks.matching {
+    (it.name.startsWith('merge') && it.name.endsWith('Assets')) ||
+        it.name.contains('Lint') || it.name.startsWith('lint')
+}.configureEach {
+    dependsOn(bundleVue)
+}
+
+dependencies {
+    implementation project(':capacitor-android')
+    def localIminAar = findProperty('iminV2Aar')
+    if (localIminAar) {
+        implementation files(localIminAar)
+    } else {
+        implementation 'com.github.iminsoftware:IminPrinterLibrary:V2.0.0.18'
+    }
+    implementation 'com.imin.legacy:iminPrinterSDK:15_V1.3.2_2505261539@jar'
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.webkit:webkit:1.14.0'
+    testImplementation 'junit:junit:4.13.2'
+}

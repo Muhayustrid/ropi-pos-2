@@ -1,0 +1,24 @@
+plugins {
+    id 'com.android.application' version '8.13.0' apply false
+    id 'org.jetbrains.kotlin.android' version '2.2.10' apply false
+}
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+        exclusiveContent {
+            forRepository { maven { url = uri('https://jitpack.io') } }
+            filter { includeModule('com.github.iminsoftware', 'IminPrinterLibrary') }
+        }
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri('https://raw.githubusercontent.com/iminsoftware/imin_printer/fb8a7266a48b6ca120981e0859cbf7fdfa09865a/android/libs')
+                    patternLayout { artifact('[artifact]-[revision].[ext]') }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule('com.imin.legacy', 'iminPrinterSDK') }
+        }
+    }
+}

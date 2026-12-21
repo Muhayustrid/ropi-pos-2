@@ -8,3 +8,10 @@ ropi_pos_2/public/ota/
 *.keystore
 .env*
 .DS_Store
+android-capacitor/.gradle/
+android-capacitor/.kotlin/
+android-capacitor/build/
+android-capacitor/app/build/
+android-capacitor/local.properties
+android-capacitor/keystore.properties
+android-capacitor/*.apk

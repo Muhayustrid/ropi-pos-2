@@ -1,0 +1,4 @@
+pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+rootProject.name = 'RopiPos2'
+include ':app', ':capacitor-android'
+project(':capacitor-android').projectDir = file('../POS/node_modules/@capacitor/android/capacitor')
