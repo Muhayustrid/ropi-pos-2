@@ -188,12 +188,14 @@ def void_order(outlet: str, order: str, void_reason: str) -> dict:
 			_lock_and_decrement_coupon(clean_outlet, locked_order.coupon)
 
 		movements = _build_restore_movements(locked_items)
+		void_dt = now_datetime()
 		if movements:
 			apply_stock_movements(
 				clean_outlet,
 				movements,
 				voucher_type="POS 2 Order",
 				voucher_no=locked_order.name,
+				posting_datetime=void_dt,
 				allow_negative=True,
 				update_hpp=False,
 				notes=f"Void {locked_order.order_no or locked_order.name}: {clean_reason}",
@@ -203,7 +205,7 @@ def void_order(outlet: str, order: str, void_reason: str) -> dict:
 			"status": "Voided",
 			"void_reason": clean_reason,
 			"voided_by": frappe.session.user,
-			"voided_at": now_datetime(),
+			"voided_at": void_dt,
 		}
 		if assigned_shift:
 			updates["shift"] = assigned_shift
@@ -234,15 +236,20 @@ def create_return(
 	savepoint = "pos2_create_return"
 	frappe.db.savepoint(savepoint)
 	try:
+		peek = frappe.db.get_value("POS 2 Order", clean_order, ["name", "outlet"], as_dict=True)
+		if not peek:
+			frappe.throw(f"Order '{clean_order}' tidak ditemukan.", frappe.DoesNotExistError)
+		if peek.outlet != clean_outlet:
+			frappe.throw(f"Order '{clean_order}' bukan milik outlet {clean_outlet}.", frappe.PermissionError)
+
 		return_dt = now_datetime()
 		today_date = getdate(return_dt)
 
-		# Global lock order: next_document_number locks Outlet before Shift -> Order -> Product.
-		order_no = next_document_number("POS 2 Order", "order_no", clean_outlet, "RET", today_date)
+		# Global lock order: Outlet -> Shift -> Order -> Order numbering -> Product.
 		locked_outlet = _lock_outlet(clean_outlet)
 		active_shift_name = _lock_open_shift_for_return(clean_outlet, locked_outlet)
 
-		orig_order, orig_items = _lock_order_for_return(clean_outlet, clean_order)
+		orig_order, orig_items = _lock_order_for_return(clean_outlet, peek.name)
 		prev_returns, prev_return_items = _lock_existing_returns(clean_outlet, orig_order.name)
 		refund_pm = _resolve_refund_payment(clean_outlet, orig_order, override_pm, access)
 
@@ -253,6 +260,8 @@ def create_return(
 			prev_return_items=prev_return_items,
 			requested_items=requested_items,
 		)
+		# Allocate number after validation/calculation so failed returns never take sequence locks.
+		order_no = next_document_number("POS 2 Order", "order_no", clean_outlet, "RET", today_date)
 		ret_doc = _insert_return_order(
 			clean_outlet=clean_outlet,
 			order_no=order_no,
@@ -308,11 +317,14 @@ def export_orders_csv(
 		shift=None,
 		limit=_EXPORT_LIMIT,
 	)
-	serialized = _serialize_order_list(clean_outlet, rows, include_hpp=include_hpp)
+	serialized = _serialize_order_list(
+		clean_outlet, rows, include_hpp=include_hpp, include_detail_meta=False
+	)
 	csv_bytes = _build_orders_csv(serialized, include_hpp=include_hpp)
+	safe_outlet = re.sub(r"[^a-z0-9-]+", "-", clean_outlet.lower()).strip("-") or "outlet"
 	frappe.local.response.update(
 		{
-			"filename": f"transaksi-{clean_outlet}.csv",
+			"filename": f"transaksi-{safe_outlet}.csv",
 			"filecontent": csv_bytes,
 			"type": "download",
 			"content_type": "text/csv; charset=utf-8",
@@ -378,20 +390,31 @@ def _query_orders(
 	)
 
 
-def _serialize_order_list(clean_outlet: str, rows: list[dict], *, include_hpp: bool) -> list[dict]:
+def _serialize_order_list(
+	clean_outlet: str,
+	rows: list[dict],
+	*,
+	include_hpp: bool,
+	include_detail_meta: bool = True,
+) -> list[dict]:
 	if not rows:
 		return []
 	customer_names = _fetch_outlet_label_map(
 		"POS 2 Customer", clean_outlet, [r.customer for r in rows], "customer_name"
 	)
-	shift_statuses = _fetch_outlet_label_map(
-		"POS 2 Shift", clean_outlet, [r.shift for r in rows], "status"
-	)
-	user_ids: list[str | None] = []
-	for row in rows:
-		user_ids.extend((row.cashier, row.voided_by))
+	if include_detail_meta:
+		shift_statuses = _fetch_outlet_label_map(
+			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "status"
+		)
+		user_ids: list[str | None] = []
+		for row in rows:
+			user_ids.extend((row.cashier, row.voided_by))
+		orders_with_returns = _fetch_orders_with_returns(clean_outlet, [r.name for r in rows])
+	else:
+		shift_statuses = {}
+		user_ids = [r.cashier for r in rows]
+		orders_with_returns = set()
 	user_names = _fetch_user_full_names(user_ids)
-	orders_with_returns = _fetch_orders_with_returns(clean_outlet, [r.name for r in rows])
 
 	return [
 		_serialize_order_header(
@@ -447,7 +470,11 @@ def _build_order_detail(clean_outlet: str, order_name: str, access: dict, outlet
 		has_returns=bool(linked_returns),
 	)
 	if header.return_against:
-		data["return_against_order_no"] = frappe.db.get_value("POS 2 Order", header.return_against, "order_no")
+		data["return_against_order_no"] = frappe.db.get_value(
+			"POS 2 Order",
+			{"name": header.return_against, "outlet": clean_outlet},
+			"order_no",
+		)
 	else:
 		data["return_against_order_no"] = None
 
@@ -873,6 +900,9 @@ def _calculate_return_amounts(
 			diff = rev_grand - rem_grand
 			rev_rounding -= diff
 			rev_grand = rem_grand
+		elif rev_grand < _ZERO:
+			rev_rounding -= rev_grand
+			rev_grand = _ZERO
 		reversed_totals = {
 			"subtotal": rev_subtotal,
 			"discount_amount": rev_discount,
@@ -917,20 +947,20 @@ def _insert_return_order(
 			"buyer_name": orig_order.buyer_name or "",
 			"customer": orig_order.customer,
 			"order_note": "",
-			"subtotal": -float(totals["subtotal"]),
+			"subtotal": _neg(totals["subtotal"]),
 			"discount_source": orig_order.discount_source or "None",
 			"promo": orig_order.promo,
 			"coupon": orig_order.coupon,
 			"discount_label": orig_order.discount_label or "",
-			"discount_amount": -float(totals["discount_amount"]),
-			"service_charge_amount": -float(totals["service_charge_amount"]),
-			"tax_amount": -float(totals["tax_amount"]),
-			"rounding_adjustment": -float(totals["rounding_adjustment"]),
-			"grand_total": -float(totals["grand_total"]),
+			"discount_amount": _neg(totals["discount_amount"]),
+			"service_charge_amount": _neg(totals["service_charge_amount"]),
+			"tax_amount": _neg(totals["tax_amount"]),
+			"rounding_adjustment": _neg(totals["rounding_adjustment"]),
+			"grand_total": _neg(totals["grand_total"]),
 			"payment_method": refund_pm["name"],
 			"payment_method_name": refund_pm["method_name"],
 			"payment_category": refund_pm["payment_category"],
-			"tender_amount": -float(totals["grand_total"]),
+			"tender_amount": _neg(totals["grand_total"]),
 			"change_amount": 0.0,
 			"return_reason": return_reason,
 			"items": [
@@ -939,10 +969,10 @@ def _insert_return_order(
 					"package": line["orig_item"].package,
 					"is_package": cint(line["orig_item"].is_package),
 					"item_name_snapshot": line["orig_item"].item_name_snapshot or "",
-					"qty": -float(line["qty"]),
+					"qty": _neg(line["qty"]),
 					"unit_price": float(line["unit_price"]),
-					"line_discount": -float(line["line_discount"]),
-					"line_total": -float(line["line_total"]),
+					"line_discount": _neg(line["line_discount"]),
+					"line_total": _neg(line["line_total"]),
 					"item_note": line["orig_item"].item_note or "",
 					"package_selections_json": line["orig_item"].package_selections_json or "",
 					"source_order_item": line["orig_item"].name,
@@ -959,8 +989,8 @@ def _insert_return_order(
 		"POS 2 Order",
 		ret_doc.name,
 		{
-			"total_hpp": -float(totals["total_hpp"]),
-			"gross_profit": -float(totals["gross_profit"]),
+			"total_hpp": _neg(totals["total_hpp"]),
+			"gross_profit": _neg(totals["gross_profit"]),
 		},
 		update_modified=False,
 	)
@@ -970,7 +1000,7 @@ def _insert_return_order(
 			child_row.name,
 			{
 				"unit_hpp_snapshot": float(line["unit_hpp_snapshot"]),
-				"total_hpp": -float(line["total_hpp"]),
+				"total_hpp": _neg(line["total_hpp"]),
 			},
 			update_modified=False,
 		)
@@ -1001,11 +1031,13 @@ def _build_restore_movements(items: list[dict]) -> list[dict]:
 			continue
 		if cint(row.get("is_package")) and row.get("package"):
 			for comp in pkg_fixed.get(row.get("package"), []):
-				if comp.product:
-					restore_map[comp.product] += _to_decimal(comp.qty) * qty
+				comp_qty = _to_decimal(comp.qty)
+				if comp.product and comp_qty > _ZERO:
+					restore_map[comp.product] += comp_qty * qty
 			for sel in _parse_package_selections(row.get("package_selections_json") or ""):
-				if isinstance(sel, dict) and isinstance(sel.get("product"), str) and sel["product"]:
-					restore_map[sel["product"]] += qty
+				sel_prod = sel.get("product").strip() if isinstance(sel, dict) and isinstance(sel.get("product"), str) else ""
+				if sel_prod:
+					restore_map[sel_prod] += qty
 		elif row.get("product"):
 			restore_map[row["product"]] += qty
 
@@ -1058,10 +1090,23 @@ def _match_return_item_to_source(
 	return allocations
 
 
+def _iter_return_items_linked_first(orig_by_name: dict[str, dict], return_items: list[dict]):
+	linked = []
+	legacy = []
+	for ret_item in return_items:
+		src = ret_item.get("source_order_item")
+		if src and src in orig_by_name:
+			linked.append(ret_item)
+		else:
+			legacy.append(ret_item)
+	return (*linked, *legacy)
+
+
 def _compute_returned_qty_by_item(orig_items: list[dict], return_items: list[dict]) -> dict[str, Decimal]:
 	orig_by_name = {row["name"]: row for row in orig_items}
 	already_qty: dict[str, Decimal] = defaultdict(lambda: _ZERO)
-	for ret_item in return_items:
+	# Process linked source_order_item rows first so legacy fallbacks cannot claim them.
+	for ret_item in _iter_return_items_linked_first(orig_by_name, return_items):
 		for orig_name, qty in _match_return_item_to_source(ret_item, orig_by_name, orig_items, already_qty):
 			already_qty[orig_name] += qty
 	return already_qty
@@ -1076,7 +1121,7 @@ def _aggregate_previous_return_items(
 	prev_line_hpp: dict[str, Decimal] = defaultdict(lambda: _ZERO)
 	prev_line_discount: dict[str, Decimal] = defaultdict(lambda: _ZERO)
 
-	for ret_item in prev_return_items:
+	for ret_item in _iter_return_items_linked_first(orig_by_name, prev_return_items):
 		full_qty = abs(_to_decimal(ret_item.get("qty")))
 		if full_qty <= _ZERO:
 			continue
@@ -1378,6 +1423,10 @@ def _round_idr(value: Decimal, label: str = "Nominal") -> Decimal:
 		return value.quantize(_ONE, rounding=ROUND_HALF_UP)
 	except (InvalidOperation, OverflowError, ValueError):
 		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)
+
+
+def _neg(value: Decimal) -> float:
+	return 0.0 if value == _ZERO else -float(value)
 
 
 def _money(value: Decimal, label: str = "Nominal") -> float:

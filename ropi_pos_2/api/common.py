@@ -30,7 +30,7 @@ _NUMBERED_DOC_FIELDS = {
 	"POS 2 Purchase Payment": "payment_no",
 	"POS 2 Expense": "expense_no",
 }
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 _DOC_PREFIX_RE = re.compile(r"[A-Za-z0-9-]+")
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -465,7 +465,8 @@ def escape_spreadsheet_cell(value):
 	if isinstance(value, (bool, int, float, Decimal)):
 		return value
 	text = str(value)
-	if text and text[0] in _FORMULA_PREFIXES:
+	stripped = text.lstrip(" \t\r\n\x0b\x0c")
+	if text and (text[0] in _FORMULA_PREFIXES or (stripped and stripped[0] in _FORMULA_PREFIXES)):
 		return f"'{text}"
 	return text
 

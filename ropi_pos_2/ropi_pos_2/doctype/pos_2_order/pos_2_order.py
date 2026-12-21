@@ -24,6 +24,9 @@ def on_doctype_update():
 			"ON `tabPOS 2 Order` (`outlet`, `client_request_id`)"
 		)
 	frappe.db.add_index("POS 2 Order", ["outlet", "shift"])
+	frappe.db.add_index("POS 2 Order", ["outlet", "is_return", "return_against"])
+	frappe.db.add_index("POS 2 Order", ["outlet", "order_no"])
+	frappe.db.add_index("POS 2 Order", ["outlet", "order_datetime"])
 
 
 class POS2Order(Document):

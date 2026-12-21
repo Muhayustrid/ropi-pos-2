@@ -1,7 +1,9 @@
 import csv
 import inspect
 import io
+import math
 from decimal import Decimal
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -237,6 +239,11 @@ class TestOrdersApi(IntegrationTestCase):
 		self.assertEqual(common.escape_spreadsheet_cell("@cmd"), "'@cmd")
 		self.assertEqual(common.escape_spreadsheet_cell("\tfoo"), "'\tfoo")
 		self.assertEqual(common.escape_spreadsheet_cell("\rbar"), "'\rbar")
+		self.assertEqual(common.escape_spreadsheet_cell("\n=1+1"), "'\n=1+1")
+		self.assertEqual(common.escape_spreadsheet_cell("  =1+1"), "'  =1+1")
+		self.assertEqual(common.escape_spreadsheet_cell("\x0b=1+1"), "'\x0b=1+1")
+		self.assertIs(common.escape_spreadsheet_cell(True), True)
+		self.assertIs(common.escape_spreadsheet_cell(False), False)
 		self.assertEqual(common.escape_spreadsheet_cell(-12500.0), -12500.0)
 		self.assertEqual(common.escape_spreadsheet_cell(Decimal("-500")), Decimal("-500"))
 		self.assertEqual(common.escape_spreadsheet_cell(42), 42)
@@ -564,7 +571,7 @@ class TestOrdersApi(IntegrationTestCase):
 		cashier_bytes = frappe.local.response["filecontent"]
 		self.assertTrue(cashier_bytes.startswith(b"\xef\xbb\xbf"))
 		self.assertEqual(frappe.local.response["type"], "download")
-		self.assertEqual(frappe.local.response["filename"], f"transaksi-{self.outlet_a.name}.csv")
+		self.assertEqual(frappe.local.response["filename"], "transaksi-ord-a.csv")
 		cashier_rows = list(csv.reader(io.StringIO(cashier_bytes.decode("utf-8-sig"))))
 		self.assertNotIn("Total HPP", cashier_rows[0])
 		self.assertNotIn("Laba Kotor", cashier_rows[0])
@@ -585,3 +592,309 @@ class TestOrdersApi(IntegrationTestCase):
 		mgr_rows = list(csv.reader(io.StringIO(mgr_bytes.decode("utf-8-sig"))))
 		self.assertIn("Total HPP", mgr_rows[0])
 		self.assertIn("Laba Kotor", mgr_rows[0])
+
+		# Foreign manager blocked from exporting outlet A orders (IDOR guard).
+		frappe.set_user(self.manager_b.name)
+		with self.assertRaises(frappe.PermissionError):
+			orders.export_orders_csv(self.outlet_a.name)
+
+	def test_return_rounding_zero_clamp_negative_profit_and_cashier_returns_masking(self):
+		from ropi_pos_2.api import orders
+
+		frappe.set_user("Administrator")
+		# Configure 1000 rounding step with zero tax/service so small subtotal rounds down to 0.
+		outlet_round = make_outlet(
+			"ORD-RND",
+			"Rounding Outlet",
+			is_active=1,
+			require_shift=0,
+			enable_tax=0,
+			enable_service_charge=0,
+			rounding_step="1000",
+		)
+		for user_name in (self.cashier_a.name, self.manager_a.name):
+			access_doc = frappe.get_doc("POS 2 User Access", user_name)
+			access_doc.append("outlets", {"outlet": outlet_round.name})
+			access_doc.save(ignore_permissions=True)
+		pm_rnd = self._make_payment(outlet_round.name, "Tunai", "Tunai", is_default=1)
+		# Sell below HPP (price=200 < hpp=500) so gross_profit is negative, and 2*200=400 rounds down to 0!
+		prod_loss = self._make_product(
+			outlet_round.name,
+			"Sample Rugi",
+			price=200,
+			hpp=500,
+			track_stock=1,
+			current_stock=10,
+		)
+		orig = self._submit_order(
+			self.cashier_a.name,
+			outlet_round.name,
+			req_id="ord-rnd-zero-1",
+			items=[{"product": prod_loss.name, "qty": 2}],
+			payment_method=pm_rnd.name,
+			tender_amount=0,
+		)
+		self.assertEqual(orig["grand_total"], 0.0)
+		self.assertEqual(orig["rounding_adjustment"], -400.0)
+
+		frappe.set_user(self.cashier_a.name)
+		ret_1 = orders.create_return(
+			outlet_round.name,
+			orig["name"],
+			[{"order_item": orig["items"][0]["name"], "qty": 1}],
+			"Retur 1",
+		)
+		self.assertLessEqual(ret_1["grand_total"], 0.0)
+		self.assertEqual(ret_1["grand_total"], 0.0)
+		self.assertEqual(math.copysign(1.0, ret_1["grand_total"]), 1.0)
+		self.assertEqual(math.copysign(1.0, ret_1["tax_amount"]), 1.0)
+
+		# Cashier detail strictly masks HPP/gross_profit inside linked returns summary too.
+		cashier_detail = orders.get_order_detail(outlet_round.name, orig["name"])
+		self.assertEqual(len(cashier_detail["returns"]), 1)
+		for field in ("total_hpp", "gross_profit"):
+			self.assertNotIn(field, cashier_detail["returns"][0])
+
+		frappe.set_user(self.manager_a.name)
+		orig_mgr = orders.get_order_detail(outlet_round.name, orig["name"])
+		self.assertEqual(orig_mgr["gross_profit"], -600.0)
+		self.assertIn("total_hpp", orig_mgr["returns"][0])
+		self.assertIn("gross_profit", orig_mgr["returns"][0])
+
+		ret_2 = orders.create_return(
+			outlet_round.name,
+			orig["name"],
+			[{"order_item": orig["items"][0]["name"], "qty": 1}],
+			"Retur 2",
+		)
+		for field in ("subtotal", "rounding_adjustment", "grand_total", "total_hpp", "gross_profit"):
+			total = (
+				Decimal(str(orig_mgr[field]))
+				+ Decimal(str(ret_1_val := orig_mgr["returns"][0][field] if field in orig_mgr["returns"][0] else frappe.db.get_value("POS 2 Order", ret_1["name"], field)))
+				+ Decimal(str(ret_2[field]))
+			)
+			self.assertEqual(total, Decimal("0"), f"Mismatch on {field}: {total}")
+
+		# Partial return with rounding_step=500 where grand_total=0 must never return positive grand_total.
+		frappe.set_user("Administrator")
+		frappe.db.set_value("POS 2 Outlet", outlet_round.name, "rounding_step", "500")
+		prod_rnd500 = self._make_product(
+			outlet_round.name,
+			"Sample 500",
+			price=100,
+			hpp=50,
+			track_stock=0,
+		)
+		orig_500 = self._submit_order(
+			self.manager_a.name,
+			outlet_round.name,
+			req_id="ord-rnd-500-1",
+			items=[{"product": prod_rnd500.name, "qty": 2}],
+			payment_method=pm_rnd.name,
+			tender_amount=0,
+		)
+		self.assertEqual(orig_500["grand_total"], 0.0)
+		frappe.set_user(self.manager_a.name)
+		ret_500 = orders.create_return(
+			outlet_round.name,
+			orig_500["name"],
+			[{"order_item": orig_500["items"][0]["name"], "qty": 1}],
+			"Cek clamp 500",
+		)
+		self.assertLessEqual(ret_500["grand_total"], 0.0)
+		self.assertEqual(ret_500["grand_total"], 0.0)
+
+	def test_void_shiftless_order_idor_and_return_input_validation_and_package_restore(self):
+		from ropi_pos_2.api import orders
+
+		# Create shiftless Tunai and QRIS orders while require_shift=0, then enable require_shift=1.
+		frappe.set_user("Administrator")
+		frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "require_shift", 0)
+		order_cash = self._submit_order(
+			self.manager_a.name,
+			self.outlet_a.name,
+			req_id="ord-noshift-cash",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_tunai_a.name,
+		)
+		order_qris = self._submit_order(
+			self.manager_a.name,
+			self.outlet_a.name,
+			req_id="ord-noshift-qris",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_qris_a.name,
+		)
+		order_pkg = self._submit_order(
+			self.manager_a.name,
+			self.outlet_a.name,
+			req_id="ord-pkg-ret",
+			items=[
+				{
+					"package": self.pkg_bundle.name,
+					"qty": 2,
+					"selected_options": [{"group_title": "Topping", "product": self.prod_topping.name}],
+				}
+			],
+			payment_method=self.pm_qris_a.name,
+		)
+		frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "require_shift", 1)
+
+		# Foreign manager IDOR guards on void_order and create_return.
+		frappe.set_user(self.manager_b.name)
+		with self.assertRaises(frappe.PermissionError):
+			orders.void_order(self.outlet_b.name, order_cash["name"], "IDOR void")
+		with self.assertRaises(frappe.PermissionError):
+			orders.create_return(
+				self.outlet_b.name,
+				order_pkg["name"],
+				[{"order_item": order_pkg["items"][0]["name"], "qty": 1}],
+				"IDOR return",
+			)
+
+		# Shiftless non-Tunai voids cleanly with require_shift=1 and no Open shift.
+		frappe.set_user(self.manager_a.name)
+		voided_qris = orders.void_order(self.outlet_a.name, order_qris["name"], "Void QRIS tanpa shift")
+		self.assertEqual(voided_qris["status"], "Voided")
+		self.assertIsNone(voided_qris["shift"])
+
+		# Shiftless Tunai requires an Open shift when require_shift=1, then links that shift.
+		with self.assertRaises(frappe.ValidationError):
+			orders.void_order(self.outlet_a.name, order_cash["name"], "Void Tunai tanpa shift")
+		mgr_shift = self._open_shift(self.manager_a.name, self.outlet_a.name)
+		voided_cash = orders.void_order(self.outlet_a.name, order_cash["name"], "Void Tunai dengan shift")
+		self.assertEqual(voided_cash["status"], "Voided")
+		self.assertEqual(voided_cash["shift"], mgr_shift["name"])
+
+		# create_return input validation guards.
+		pkg_item_id = order_pkg["items"][0]["name"]
+		with self.assertRaises(frappe.ValidationError):
+			orders.create_return(
+				self.outlet_a.name,
+				order_pkg["name"],
+				[{"order_item": pkg_item_id, "qty": 1}],
+				"Flag invalid",
+				restore_stock_on_return="maybe",
+			)
+		with self.assertRaises(frappe.ValidationError):
+			orders.create_return(
+				self.outlet_a.name,
+				order_pkg["name"],
+				[{"order_item": pkg_item_id, "qty": 1}, {"order_item": pkg_item_id, "qty": 1}],
+				"Duplikat item",
+			)
+		with self.assertRaises(frappe.ValidationError):
+			orders.create_return(
+				self.outlet_a.name,
+				order_pkg["name"],
+				[{"order_item": pkg_item_id, "qty": 0}],
+				"Qty nol",
+			)
+		with self.assertRaises(frappe.ValidationError):
+			orders.create_return(
+				self.outlet_a.name,
+				order_pkg["name"],
+				[{"order_item": pkg_item_id, "qty": "0.1234567891"}],
+				"Presisi berlebih",
+			)
+
+		# Package return restores fixed component + selected option stock.
+		bread_before = self._stock_of(self.prod_bread.name)
+		topping_before = self._stock_of(self.prod_topping.name)
+		orders.create_return(
+			self.outlet_a.name,
+			order_pkg["name"],
+			[{"order_item": pkg_item_id, "qty": 1}],
+			"Retur paket",
+			restore_stock_on_return=1,
+		)
+		self.assertEqual(self._stock_of(self.prod_bread.name), bread_before + 1.0)
+		self.assertEqual(self._stock_of(self.prod_topping.name), topping_before + 1.0)
+
+	def test_for_update_lock_order_and_composite_indexes(self):
+		from ropi_pos_2.api import orders
+
+		# Verify required composite indexes exist on tabPOS 2 Order after migrate.
+		index_rows = frappe.db.sql("SHOW INDEX FROM `tabPOS 2 Order`", as_dict=True)
+		cols_by_key: dict[str, list[tuple[int, str]]] = {}
+		for row in index_rows:
+			cols_by_key.setdefault(row.Key_name, []).append((int(row.Seq_in_index), row.Column_name))
+		indexed_tuples = {
+			tuple(col for _, col in sorted(cols))
+			for cols in cols_by_key.values()
+		}
+		self.assertIn(("outlet", "is_return", "return_against"), indexed_tuples)
+		self.assertIn(("outlet", "order_no"), indexed_tuples)
+		self.assertIn(("outlet", "order_datetime"), indexed_tuples)
+
+		self._open_shift(self.manager_a.name, self.outlet_a.name)
+		order_void = self._submit_order(
+			self.manager_a.name,
+			self.outlet_a.name,
+			req_id="ord-lock-void",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_tunai_a.name,
+			coupon_code="HEMAT10",
+		)
+		order_ret = self._submit_order(
+			self.manager_a.name,
+			self.outlet_a.name,
+			req_id="ord-lock-ret",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_tunai_a.name,
+		)
+
+		real_sql = frappe.db.sql
+
+		def _capture_locks(queries: list[str]):
+			def _wrapped(query, *args, **kwargs):
+				if isinstance(query, str) and "FOR UPDATE" in query:
+					queries.append(query)
+				return real_sql(query, *args, **kwargs)
+
+			return _wrapped
+
+		void_locks: list[str] = []
+		frappe.set_user(self.manager_a.name)
+		with patch.object(frappe.db, "sql", side_effect=_capture_locks(void_locks)):
+			orders.void_order(self.outlet_a.name, order_void["name"], "Cek lock void")
+		void_tables = [self._extract_locked_table(q) for q in void_locks]
+		self.assertEqual(
+			void_tables,
+			[
+				"tabPOS 2 Outlet",
+				"tabPOS 2 Shift",
+				"tabPOS 2 Order",
+				"tabPOS 2 Order",  # return_against existence check
+				"tabPOS 2 Order Item",
+				"tabPOS 2 Coupon",
+				"tabPOS 2 Product",
+			],
+		)
+
+		ret_locks: list[str] = []
+		with patch.object(frappe.db, "sql", side_effect=_capture_locks(ret_locks)):
+			orders.create_return(
+				self.outlet_a.name,
+				order_ret["name"],
+				[{"order_item": order_ret["items"][0]["name"], "qty": 1}],
+				"Cek lock retur",
+			)
+		ret_tables = [self._extract_locked_table(q) for q in ret_locks]
+		self.assertEqual(
+			ret_tables,
+			[
+				"tabPOS 2 Outlet",
+				"tabPOS 2 Shift",
+				"tabPOS 2 Order",
+				"tabPOS 2 Order Item",
+				"tabPOS 2 Order",  # existing returns check
+				"tabPOS 2 Outlet",  # next_document_number re-entrant outlet lock
+				"tabPOS 2 Order",  # next_document_number sequence scan
+				"tabPOS 2 Product",
+			],
+		)
+
+	@staticmethod
+	def _extract_locked_table(sql: str) -> str:
+		after_from = sql.split("FROM `", 1)[1]
+		return after_from.split("`", 1)[0]
