@@ -1,0 +1,64 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "app_name",
+  "app_logo",
+  "default_receipt_footer",
+  "min_supported_apk_version_code"
+ ],
+ "fields": [
+  {
+   "default": "ROPI POS 2",
+   "fieldname": "app_name",
+   "fieldtype": "Data",
+   "label": "App Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "app_logo",
+   "fieldtype": "Attach Image",
+   "label": "App Logo"
+  },
+  {
+   "fieldname": "default_receipt_footer",
+   "fieldtype": "Small Text",
+   "label": "Default Receipt Footer"
+  },
+  {
+   "default": "1",
+   "fieldname": "min_supported_apk_version_code",
+   "fieldtype": "Int",
+   "label": "Min Supported APK Version Code"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -1,0 +1,156 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "outlet",
+  "promo_name",
+  "discount_type",
+  "discount_value",
+  "max_discount_amount",
+  "scope",
+  "target_category",
+  "target_product",
+  "min_order_amount",
+  "auto_apply",
+  "valid_from",
+  "valid_upto",
+  "is_active"
+ ],
+ "fields": [
+  {
+   "fieldname": "outlet",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Outlet",
+   "options": "POS 2 Outlet",
+   "reqd": 1
+  },
+  {
+   "fieldname": "promo_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Promo Name",
+   "reqd": 1
+  },
+  {
+   "default": "Percentage",
+   "fieldname": "discount_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Discount Type",
+   "options": "Percentage\nAmount",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "discount_value",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Discount Value",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "max_discount_amount",
+   "fieldtype": "Currency",
+   "label": "Max Discount Amount"
+  },
+  {
+   "default": "Order",
+   "fieldname": "scope",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Scope",
+   "options": "Order\nCategory\nProduct",
+   "reqd": 1
+  },
+  {
+   "fieldname": "target_category",
+   "fieldtype": "Link",
+   "label": "Target Category",
+   "options": "POS 2 Category"
+  },
+  {
+   "fieldname": "target_product",
+   "fieldtype": "Link",
+   "label": "Target Product",
+   "options": "POS 2 Product"
+  },
+  {
+   "default": "0",
+   "fieldname": "min_order_amount",
+   "fieldtype": "Currency",
+   "label": "Min Order Amount"
+  },
+  {
+   "default": "0",
+   "fieldname": "auto_apply",
+   "fieldtype": "Check",
+   "label": "Auto Apply"
+  },
+  {
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "label": "Valid From"
+  },
+  {
+   "fieldname": "valid_upto",
+   "fieldtype": "Date",
+   "label": "Valid Upto"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Active"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Promo",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Cashier"
+  }
+ ],
+ "search_fields": "promo_name,scope,outlet",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "promo_name"
+}

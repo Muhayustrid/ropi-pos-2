@@ -1,0 +1,62 @@
+import frappe
+from frappe.model.document import Document
+
+from ropi_pos_2.validation import normalize_code, validate_pct
+
+VALID_ROUNDING_STEPS = ("0", "100", "500", "1000")
+VALID_HQ_BRIDGE_MODES = ("Off", "Remote REST API", "Same-Site")
+
+
+class POS2Outlet(Document):
+	def before_naming(self):
+		# Normalize before autoname so doc.name matches the uppercased outlet_code.
+		self.outlet_code = normalize_code(self.outlet_code)
+
+	def validate(self):
+		self.outlet_code = normalize_code(self.outlet_code)
+		if not self.outlet_code:
+			frappe.throw("Kode outlet wajib diisi.", frappe.ValidationError)
+		self.outlet_name = (self.outlet_name or "").strip()
+
+		self._validate_rounding()
+		validate_pct(self.max_cashier_discount_pct, "Batas diskon kasir (%)")
+		validate_pct(self.tax_pct, "Pajak (%)")
+		validate_pct(self.service_charge_pct, "Service charge (%)")
+		self._validate_hq_bridge()
+
+	def _validate_rounding(self):
+		self.rounding_step = str(
+			self.rounding_step if self.rounding_step not in (None, "") else "0"
+		)
+		if self.rounding_step not in VALID_ROUNDING_STEPS:
+			frappe.throw(
+				"Langkah pembulatan harus salah satu dari: 0, 100, 500, 1000.",
+				frappe.ValidationError,
+			)
+
+	def _validate_hq_bridge(self):
+		self.hq_bridge_mode = self.hq_bridge_mode or "Off"
+		if self.hq_bridge_mode not in VALID_HQ_BRIDGE_MODES:
+			frappe.throw(
+				f"Mode HQ Bridge tidak valid: {self.hq_bridge_mode}.",
+				frappe.ValidationError,
+			)
+		self.hq_base_url = (self.hq_base_url or "").strip()
+		self.hq_customer_name = (self.hq_customer_name or "").strip()
+
+		if self.hq_bridge_mode == "Remote REST API":
+			if not self.hq_base_url:
+				frappe.throw(
+					"HQ Base URL wajib diisi untuk mode Remote REST API.",
+					frappe.ValidationError,
+				)
+			if not self.hq_customer_name:
+				frappe.throw(
+					"HQ Customer Name wajib diisi untuk mode Remote REST API.",
+					frappe.ValidationError,
+				)
+		elif self.hq_bridge_mode == "Same-Site" and not self.hq_customer_name:
+			frappe.throw(
+				"HQ Customer Name wajib diisi untuk mode Same-Site.",
+				frappe.ValidationError,
+			)

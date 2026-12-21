@@ -1,0 +1,300 @@
+{
+ "actions": [],
+ "autoname": "field:outlet_code",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "outlet_code",
+  "outlet_name",
+  "address",
+  "phone",
+  "logo",
+  "is_active",
+  "is_training",
+  "receipt_section",
+  "receipt_header",
+  "receipt_footer",
+  "receipt_paper_width",
+  "enable_queue_number",
+  "enable_kitchen_slip",
+  "policy_section",
+  "require_shift",
+  "allow_negative_stock",
+  "allow_cashier_void",
+  "allow_cashier_manual_discount",
+  "max_cashier_discount_pct",
+  "tax_section",
+  "enable_tax",
+  "tax_label",
+  "tax_pct",
+  "enable_service_charge",
+  "service_charge_label",
+  "service_charge_pct",
+  "rounding_step",
+  "hq_bridge_section",
+  "hq_bridge_mode",
+  "hq_base_url",
+  "hq_api_key",
+  "hq_api_secret",
+  "hq_customer_name",
+  "hq_auto_submit_so"
+ ],
+ "fields": [
+  {
+   "fieldname": "outlet_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Outlet Code",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "outlet_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Outlet Name",
+   "reqd": 1
+  },
+  {
+   "fieldname": "address",
+   "fieldtype": "Small Text",
+   "label": "Address"
+  },
+  {
+   "fieldname": "phone",
+   "fieldtype": "Data",
+   "label": "Phone"
+  },
+  {
+   "fieldname": "logo",
+   "fieldtype": "Attach Image",
+   "label": "Logo"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Active"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_training",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Training"
+  },
+  {
+   "fieldname": "receipt_section",
+   "fieldtype": "Section Break",
+   "label": "Struk & Cetak"
+  },
+  {
+   "fieldname": "receipt_header",
+   "fieldtype": "Small Text",
+   "label": "Receipt Header"
+  },
+  {
+   "fieldname": "receipt_footer",
+   "fieldtype": "Small Text",
+   "label": "Receipt Footer"
+  },
+  {
+   "default": "58mm",
+   "fieldname": "receipt_paper_width",
+   "fieldtype": "Select",
+   "label": "Receipt Paper Width",
+   "options": "58mm\n80mm"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_queue_number",
+   "fieldtype": "Check",
+   "label": "Enable Queue Number"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_kitchen_slip",
+   "fieldtype": "Check",
+   "label": "Enable Kitchen Slip"
+  },
+  {
+   "fieldname": "policy_section",
+   "fieldtype": "Section Break",
+   "label": "Kebijakan Operasional"
+  },
+  {
+   "default": "1",
+   "fieldname": "require_shift",
+   "fieldtype": "Check",
+   "label": "Require Shift"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_negative_stock",
+   "fieldtype": "Check",
+   "label": "Allow Negative Stock"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_cashier_void",
+   "fieldtype": "Check",
+   "label": "Allow Cashier Void"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_cashier_manual_discount",
+   "fieldtype": "Check",
+   "label": "Allow Cashier Manual Discount"
+  },
+  {
+   "default": "0",
+   "fieldname": "max_cashier_discount_pct",
+   "fieldtype": "Float",
+   "label": "Max Cashier Discount (%)"
+  },
+  {
+   "fieldname": "tax_section",
+   "fieldtype": "Section Break",
+   "label": "Pajak, Service Charge & Pembulatan"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_tax",
+   "fieldtype": "Check",
+   "label": "Enable Tax"
+  },
+  {
+   "default": "PB1",
+   "fieldname": "tax_label",
+   "fieldtype": "Data",
+   "label": "Tax Label"
+  },
+  {
+   "default": "0",
+   "fieldname": "tax_pct",
+   "fieldtype": "Float",
+   "label": "Tax (%)"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_service_charge",
+   "fieldtype": "Check",
+   "label": "Enable Service Charge"
+  },
+  {
+   "default": "Service",
+   "fieldname": "service_charge_label",
+   "fieldtype": "Data",
+   "label": "Service Charge Label"
+  },
+  {
+   "default": "0",
+   "fieldname": "service_charge_pct",
+   "fieldtype": "Float",
+   "label": "Service Charge (%)"
+  },
+  {
+   "default": "0",
+   "fieldname": "rounding_step",
+   "fieldtype": "Select",
+   "label": "Rounding Step",
+   "options": "0\n100\n500\n1000"
+  },
+  {
+   "fieldname": "hq_bridge_section",
+   "fieldtype": "Section Break",
+   "label": "ERPNext HQ Bridge"
+  },
+  {
+   "default": "Off",
+   "fieldname": "hq_bridge_mode",
+   "fieldtype": "Select",
+   "label": "HQ Bridge Mode",
+   "options": "Off\nRemote REST API\nSame-Site"
+  },
+  {
+   "fieldname": "hq_base_url",
+   "fieldtype": "Data",
+   "label": "HQ Base URL"
+  },
+  {
+   "fieldname": "hq_api_key",
+   "fieldtype": "Data",
+   "label": "HQ API Key",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "hq_api_secret",
+   "fieldtype": "Password",
+   "label": "HQ API Secret",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "hq_customer_name",
+   "fieldtype": "Data",
+   "label": "HQ Customer Name"
+  },
+  {
+   "default": "0",
+   "fieldname": "hq_auto_submit_so",
+   "fieldtype": "Check",
+   "label": "HQ Auto Submit Sales Order"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Outlet",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Cashier"
+  }
+ ],
+ "search_fields": "outlet_name",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "outlet_name"
+}

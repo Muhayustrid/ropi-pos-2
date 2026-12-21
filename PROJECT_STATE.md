@@ -3,12 +3,15 @@
 ## Status
 - Phase 1 (Foundation) in progress on branch `feat/phase1-foundation`.
 - Task 1 complete: standalone Frappe v16 app scaffold (`ropi_pos_2`) with zero ERPNext/HRMS dependency, SPA route `/ropi-pos-2`, and role/settings install hooks.
+- Task 2 complete: isolated Frappe-only Docker lab (`ropi-pos-2-lab`, site `ropi-pos-2.localhost` on port `8006`).
+- Task 3 complete: `ropi_pos_2/validation.py` plus 13 master DocTypes and 4 child tables (`POS 2 Settings` through `POS 2 Coupon`) migrated and passing integration + structure tests.
 
 ## Next Steps
-- Complete remaining Phase 1 foundation tasks (DocTypes, settings, auth/session, and POS frontend scaffold).
+- Complete Task 4 (transaction/shift/utility DocTypes and `POS 2 Outlet.on_trash()` guard), Task 5 (security/desk guard/auth), and remaining Phase 1 tasks.
 
 ## Known Issues
-- None at initial scaffold stage.
+- None. Role/outlet scoping hooks (`permission_query_conditions`, `has_permission`) and private media upload guards land in Task 5 / Phase 2.
 
 ## Changelog
+- **2026-12-21:** Added `ropi_pos_2.validation`, 13 master DocTypes, 4 child tables, DB indexes on `(outlet, barcode)` and `(outlet, phone)`, role sync in `POS 2 User Access`, and 9 Frappe integration tests.
 - **2026-12-21:** Initialized `ropi_pos_2` standalone Frappe app scaffold, install hooks, and structural/AST tests.

@@ -1,0 +1,53 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "group_title",
+  "min_select",
+  "max_select",
+  "sort_order"
+ ],
+ "fields": [
+  {
+   "fieldname": "group_title",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Group Title",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "min_select",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Min Select"
+  },
+  {
+   "default": "1",
+   "fieldname": "max_select",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Max Select"
+  },
+  {
+   "default": "0",
+   "fieldname": "sort_order",
+   "fieldtype": "Int",
+   "label": "Sort Order"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Package Group",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}
