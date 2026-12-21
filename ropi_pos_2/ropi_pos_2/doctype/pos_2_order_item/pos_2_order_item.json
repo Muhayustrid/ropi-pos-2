@@ -16,7 +16,8 @@
   "line_discount",
   "line_total",
   "item_note",
-  "package_selections_json"
+  "package_selections_json",
+  "source_order_item"
  ],
  "fields": [
   {
@@ -93,11 +94,16 @@
    "fieldname": "package_selections_json",
    "fieldtype": "Long Text",
    "label": "Package Selections JSON"
+  },
+  {
+   "fieldname": "source_order_item",
+   "fieldtype": "Data",
+   "label": "Source Order Item"
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-21 00:00:00.000000",
+ "modified": "2026-12-21 10:40:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 Order Item",

@@ -3,6 +3,7 @@ import math
 import re
 import shutil
 from contextlib import contextmanager
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -22,12 +23,14 @@ ALLOWED_MEDIA_DOCTYPES = CATALOG_IMAGE_DOCTYPES | MANAGER_ONLY_MEDIA_DOCTYPES
 _PROOF_HOLDER_DOCTYPES = frozenset({"POS 2 Supplier", "POS 2 Expense Category"})
 _PROOF_TARGET_DOCTYPES = frozenset({"POS 2 Purchase Payment", "POS 2 Expense"})
 _NUMBERED_DOC_FIELDS = {
+	"POS 2 Order": "order_no",
 	"POS 2 Stock Entry": "entry_no",
 	"POS 2 Purchase Order": "po_no",
 	"POS 2 Purchase Receipt": "receipt_no",
 	"POS 2 Purchase Payment": "payment_no",
 	"POS 2 Expense": "expense_no",
 }
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _DOC_PREFIX_RE = re.compile(r"[A-Za-z0-9-]+")
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
@@ -453,6 +456,18 @@ def pos2_api_context():
 			frappe.flags.in_pos2_api = previous
 		else:
 			frappe.flags.pop("in_pos2_api", None)
+
+
+def escape_spreadsheet_cell(value):
+	"""Prefix spreadsheet formula triggers with an apostrophe; leave numbers untouched."""
+	if value is None:
+		return ""
+	if isinstance(value, (bool, int, float, Decimal)):
+		return value
+	text = str(value)
+	if text and text[0] in _FORMULA_PREFIXES:
+		return f"'{text}"
+	return text
 
 
 def parse_float(value, field_label: str) -> float:
