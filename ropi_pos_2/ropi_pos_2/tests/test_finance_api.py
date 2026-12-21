@@ -118,6 +118,7 @@ class TestFinanceApi(IntegrationTestCase):
 		for path in self._created_file_paths:
 			if path.exists() or path.is_symlink():
 				path.unlink()
+		super().tearDown()
 
 	def _track(self, file_url: str | None) -> None:
 		if file_url:
@@ -363,10 +364,71 @@ class TestFinanceApi(IntegrationTestCase):
 			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": -500, "payment_method_name": "Tunai"},
 			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": 1000000000000, "payment_method_name": "Tunai"},
 			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": 0.001, "payment_method_name": "Tunai"},
+			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": True, "payment_method_name": "Tunai"},
+			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": False, "payment_method_name": "Tunai"},
+			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": "NaN", "payment_method_name": "Tunai"},
+			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": "Inf", "payment_method_name": "Tunai"},
 			{"category": self.cat_util_a.name, "expense_date": d1, "description": "x", "amount": 1000, "payment_method_name": "  "},
 		):
 			with self.assertRaises(frappe.ValidationError):
 				finance.save_expense(self.outlet_a.name, bad_payload)
+
+		# Archived category rejected on create and when switching category, allowed if retained on edit.
+		archived_cat = frappe.get_doc(
+			{
+				"doctype": "POS 2 Expense Category",
+				"outlet": self.outlet_a.name,
+				"category_name": "Arsip",
+				"is_active": 1,
+			}
+		).insert(ignore_permissions=True)
+		exp_archived = finance.save_expense(
+			self.outlet_a.name,
+			{
+				"category": archived_cat.name,
+				"expense_date": d1,
+				"description": "Sebelum arsip",
+				"amount": 10000,
+				"payment_method_name": "Tunai",
+			},
+		)
+		frappe.db.set_value("POS 2 Expense Category", archived_cat.name, "is_active", 0)
+		with self.assertRaises(frappe.ValidationError):
+			finance.save_expense(
+				self.outlet_a.name,
+				{
+					"category": archived_cat.name,
+					"expense_date": d1,
+					"description": "Baru di arsip",
+					"amount": 10000,
+					"payment_method_name": "Tunai",
+				},
+			)
+		with self.assertRaises(frappe.ValidationError):
+			finance.save_expense(
+				self.outlet_a.name,
+				{
+					"name": exp1["name"],
+					"category": archived_cat.name,
+					"expense_date": d1,
+					"description": "Pindah ke arsip",
+					"amount": 150000,
+					"payment_method_name": "QRIS",
+				},
+			)
+		kept_archived = finance.save_expense(
+			self.outlet_a.name,
+			{
+				"name": exp_archived["name"],
+				"category": archived_cat.name,
+				"expense_date": d1,
+				"description": "Edit tetap arsip",
+				"amount": 12000,
+				"payment_method_name": "Tunai",
+			},
+		)
+		self.assertEqual(kept_archived["category"], archived_cat.name)
+		self.assertEqual(kept_archived["amount"], 12000.0)
 
 		with self.assertRaises(frappe.ValidationError):
 			finance.list_expenses(self.outlet_a.name, date_from="0001-01-01")
@@ -540,6 +602,151 @@ class TestFinanceApi(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("File", proof3["name"]))
 		self.assertTrue(_has_queued_file_delete(proof3["name"]))
 
+		# Shared proof on delete_expense (another Expense) reattaches File instead of deleting.
+		shared_exp_proof = self._upload_proof(
+			self.outlet_a.name, self.cat_util_a.name, "shared-exp.pdf", PDF_BYTES + b"SE"
+		)
+		exp_owner = finance.save_expense(
+			self.outlet_a.name,
+			{
+				"category": self.cat_util_a.name,
+				"expense_date": "2026-12-04",
+				"description": "Owner shared",
+				"amount": 20000,
+				"payment_method_name": "Tunai",
+				"proof_file": shared_exp_proof["file_url"],
+			},
+		)
+		exp_sibling = frappe.get_doc(
+			{
+				"doctype": "POS 2 Expense",
+				"expense_no": "FIN-A-EXP-SHARED-1",
+				"outlet": self.outlet_a.name,
+				"expense_date": "2026-12-04",
+				"category": self.cat_util_a.name,
+				"description": "Legacy shared ref",
+				"amount": 21000,
+				"payment_method_name": "Tunai",
+				"proof_file": shared_exp_proof["file_url"],
+			}
+		).insert(ignore_permissions=True)
+		finance.delete_expense(self.outlet_a.name, exp_owner["name"])
+		self.assertFalse(frappe.db.exists("POS 2 Expense", exp_owner["name"]))
+		self.assertTrue(frappe.db.exists("File", shared_exp_proof["name"]))
+		reattached_exp = frappe.db.get_value(
+			"File",
+			shared_exp_proof["name"],
+			["attached_to_doctype", "attached_to_name"],
+			as_dict=True,
+		)
+		self.assertEqual(reattached_exp.attached_to_doctype, "POS 2 Expense")
+		self.assertEqual(reattached_exp.attached_to_name, exp_sibling.name)
+
+		# Shared proof on proof replacement reattaches old File to sibling Expense.
+		replacement_proof = self._upload_proof(
+			self.outlet_a.name, self.cat_util_a.name, "replace-new.pdf", PDF_BYTES + b"RN"
+		)
+		exp_rep_owner = finance.save_expense(
+			self.outlet_a.name,
+			{
+				"category": self.cat_util_a.name,
+				"expense_date": "2026-12-04",
+				"description": "Replace shared owner",
+				"amount": 22000,
+				"payment_method_name": "Tunai",
+				"proof_file": self._upload_proof(
+					self.outlet_a.name, self.cat_util_a.name, "replace-old.pdf", PDF_BYTES + b"RO"
+				)["file_url"],
+			},
+		)
+		old_shared_url = exp_rep_owner["proof_file"]
+		old_shared_file = frappe.db.get_value("File", {"file_url": old_shared_url}, "name")
+		exp_rep_sibling = frappe.get_doc(
+			{
+				"doctype": "POS 2 Expense",
+				"expense_no": "FIN-A-EXP-SHARED-2",
+				"outlet": self.outlet_a.name,
+				"expense_date": "2026-12-04",
+				"category": self.cat_util_a.name,
+				"description": "Replace shared sibling",
+				"amount": 23000,
+				"payment_method_name": "Tunai",
+				"proof_file": old_shared_url,
+			}
+		).insert(ignore_permissions=True)
+		finance.save_expense(
+			self.outlet_a.name,
+			{
+				"name": exp_rep_owner["name"],
+				"category": self.cat_util_a.name,
+				"expense_date": "2026-12-04",
+				"description": "Replaced away from shared",
+				"amount": 22000,
+				"payment_method_name": "Tunai",
+				"proof_file": replacement_proof["file_url"],
+			},
+		)
+		self.assertTrue(frappe.db.exists("File", old_shared_file))
+		reattached_rep = frappe.db.get_value(
+			"File",
+			old_shared_file,
+			["attached_to_doctype", "attached_to_name"],
+			as_dict=True,
+		)
+		self.assertEqual(reattached_rep.attached_to_doctype, "POS 2 Expense")
+		self.assertEqual(reattached_rep.attached_to_name, exp_rep_sibling.name)
+
+		# Shared proof on delete_expense (Purchase Payment) reattaches File instead of deleting.
+		shared_pay_proof = self._upload_proof(
+			self.outlet_a.name, self.cat_util_a.name, "shared-pay.pdf", PDF_BYTES + b"SP"
+		)
+		exp_pay_owner = finance.save_expense(
+			self.outlet_a.name,
+			{
+				"category": self.cat_util_a.name,
+				"expense_date": "2026-12-04",
+				"description": "Shared with payment",
+				"amount": 24000,
+				"payment_method_name": "Tunai",
+				"proof_file": shared_pay_proof["file_url"],
+			},
+		)
+		po_shared = frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Order",
+				"po_no": "FIN-PO-SHARED-PAY",
+				"outlet": self.outlet_a.name,
+				"supplier": self.sup_a.name,
+				"order_date": "2026-12-04",
+				"status": "Ordered",
+				"grand_total": 10000,
+				"outstanding_amount": 10000,
+			}
+		).insert(ignore_permissions=True)
+		pay_shared = frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Payment",
+				"payment_no": "FIN-PAY-SHARED",
+				"outlet": self.outlet_a.name,
+				"supplier": self.sup_a.name,
+				"purchase_order": po_shared.name,
+				"payment_date": "2026-12-04",
+				"amount": 10000,
+				"payment_method_name": "Transfer",
+				"proof_file": shared_pay_proof["file_url"],
+			}
+		).insert(ignore_permissions=True)
+		finance.delete_expense(self.outlet_a.name, exp_pay_owner["name"])
+		self.assertTrue(frappe.db.exists("File", shared_pay_proof["name"]))
+		reattached_pay = frappe.db.get_value(
+			"File",
+			shared_pay_proof["name"],
+			["attached_to_doctype", "attached_to_name"],
+			as_dict=True,
+		)
+		self.assertEqual(reattached_pay.attached_to_doctype, "POS 2 Purchase Payment")
+		self.assertEqual(reattached_pay.attached_to_name, pay_shared.name)
+
 	def test_get_pnl_report_spec_6_9_and_include_expenses_toggle(self):
 		# Paid order: subtotal 100k, discount 10k (after=90k), service 4.5k, tax 9.45k, rounding 50, grand 104k, HPP 40k.
 		paid = self._make_order(
@@ -704,6 +911,43 @@ class TestFinanceApi(IntegrationTestCase):
 		empty = finance.get_pnl_report(self.outlet_a.name, "2026-11-01", "2026-11-02")
 		self.assertEqual(empty["gross_margin_pct"], 0.0)
 		self.assertEqual(empty["net_margin_pct"], 0.0)
+
+		# Microsecond upper bound includes 23:59:59.999999 and excludes next day 00:00:00.
+		self._make_order(
+			order_no="FIN-ORD-EDGE-IN",
+			order_datetime="2026-12-20 23:59:59.999999",
+			status="Paid",
+			subtotal=10000,
+			grand_total=10000,
+			total_hpp=4000,
+		)
+		self._make_order(
+			order_no="FIN-ORD-EDGE-OUT",
+			order_datetime="2026-12-21 00:00:00",
+			status="Paid",
+			subtotal=77000,
+			grand_total=77000,
+			total_hpp=10000,
+		)
+		edge = finance.get_pnl_report(self.outlet_a.name, "2026-12-20", "2026-12-20")
+		self.assertEqual(edge["order_count"], 1)
+		self.assertEqual(edge["net_sales_excl_tax"], 10000.0)
+
+		# Negative net_sales_excl_tax yields 0.0 margins.
+		self._make_order(
+			order_no="FIN-RET-ONLY",
+			order_datetime="2026-12-22 10:00:00",
+			status="Returned",
+			is_return=1,
+			return_against=paid.name,
+			subtotal=-15000,
+			grand_total=-15000,
+			total_hpp=-5000,
+		)
+		neg_pnl = finance.get_pnl_report(self.outlet_a.name, "2026-12-22", "2026-12-22")
+		self.assertEqual(neg_pnl["net_sales_excl_tax"], -15000.0)
+		self.assertEqual(neg_pnl["gross_margin_pct"], 0.0)
+		self.assertEqual(neg_pnl["net_margin_pct"], 0.0)
 
 	def test_get_cashflow_summary_and_non_double_counted_payables(self):
 		# Orders: Tunai 100k, QRIS 60k, Voided 50k, Returned Tunai -20k.
@@ -1076,3 +1320,76 @@ class TestFinanceApi(IntegrationTestCase):
 		self.assertEqual(stk_rows[0][8].data_type, "s")
 		self.assertEqual(stk_rows[0][4].value, -2)
 		self.assertIsInstance(stk_rows[0][4].value, (int, float))
+
+	def test_export_report_xlsx_edge_cases_and_xml_sanitization(self):
+		# Empty single-day period (date_from == date_to) across all 6 sheets with include_expenses=0.
+		frappe.set_user(self.manager_a.name)
+		frappe.local.response = frappe._dict()
+		finance.export_report_xlsx(self.outlet_a.name, "2026-10-01", "2026-10-01", include_expenses=0)
+		empty_wb = openpyxl.load_workbook(io.BytesIO(frappe.local.response["filecontent"]))
+		self.assertEqual(
+			empty_wb.sheetnames,
+			["Ringkasan", "Penjualan", "Item Terjual", "Pembelian & Hutang", "Pengeluaran", "Mutasi Stok"],
+		)
+		empty_sum = {
+			empty_wb["Ringkasan"].cell(r, 1).value: empty_wb["Ringkasan"].cell(r, 2).value
+			for r in range(1, empty_wb["Ringkasan"].max_row + 1)
+		}
+		self.assertEqual(empty_sum["Sertakan Pengeluaran"], "Tidak")
+		self.assertEqual(empty_sum["Penjualan Bersih (excl. Pajak)"], 0)
+		for sheet_name in ("Penjualan", "Item Terjual", "Pembelian & Hutang", "Pengeluaran", "Mutasi Stok"):
+			self.assertEqual(empty_wb[sheet_name].max_row, 1)
+
+		# Formula escaping on Ringkasan (outlet_name), Pembelian & Hutang (supplier_name), and XML control char stripping.
+		frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "outlet_name", "\x00=SUM(1,2)")
+		evil_sup = frappe.get_doc(
+			{
+				"doctype": "POS 2 Supplier",
+				"outlet": self.outlet_a.name,
+				"supplier_name": '=HYPERLINK("x")',
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Order",
+				"po_no": "XLS-EVIL-PO",
+				"outlet": self.outlet_a.name,
+				"supplier": evil_sup.name,
+				"order_date": "2026-10-02",
+				"status": "Ordered",
+				"grand_total": 10000,
+				"outstanding_amount": 10000,
+			}
+		).insert(ignore_permissions=True)
+		exp_ctrl = finance.save_expense(
+			self.outlet_a.name,
+			{
+				"category": self.cat_util_a.name,
+				"expense_date": "2026-10-02",
+				"description": "placeholder",
+				"amount": 5000,
+				"payment_method_name": "Tunai",
+			},
+		)
+		frappe.db.set_value("POS 2 Expense", exp_ctrl["name"], "description", "\x00=1+1")
+
+		frappe.local.response = frappe._dict()
+		finance.export_report_xlsx(self.outlet_a.name, "2026-10-02", "2026-10-02", include_expenses=0)
+		wb = openpyxl.load_workbook(io.BytesIO(frappe.local.response["filecontent"]))
+		sum_cells = {
+			wb["Ringkasan"].cell(r, 1).value: wb["Ringkasan"].cell(r, 2)
+			for r in range(1, wb["Ringkasan"].max_row + 1)
+		}
+		self.assertEqual(sum_cells["Nama Outlet"].value, "'=SUM(1,2)")
+		self.assertEqual(sum_cells["Nama Outlet"].data_type, "s")
+		self.assertEqual(sum_cells["Total Pengeluaran"].value, 5000)
+		self.assertEqual(sum_cells["Pengeluaran Diterapkan"].value, 0)
+		self.assertEqual(sum_cells["Laba Bersih"].value, 0)
+
+		po_cell = list(wb["Pembelian & Hutang"].iter_rows(min_row=2, values_only=False))[0][3]
+		self.assertEqual(po_cell.value, '\'=HYPERLINK("x")')
+		self.assertEqual(po_cell.data_type, "s")
+
+		exp_cell = list(wb["Pengeluaran"].iter_rows(min_row=2, values_only=False))[0][3]
+		self.assertEqual(exp_cell.value, "'=1+1")
+		self.assertEqual(exp_cell.data_type, "s")

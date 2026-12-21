@@ -48,7 +48,8 @@ EXPENSE_FIELDS = (
 	"created_by",
 )
 
-_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+_XML_ILLEGAL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _MIN_DATE = date(1, 1, 1)
 _ZERO = Decimal("0")
 _CENT = Decimal("0.01")
@@ -166,7 +167,6 @@ def save_expense(outlet: str, data: dict | str) -> dict:
 	try:
 		# Global lock order: POS 2 Outlet -> POS 2 Expense -> File (in reattach_outlet_file).
 		_lock_outlet(clean_outlet)
-		_require_outlet_category(clean_outlet, spec["category"])
 		if spec["name"]:
 			row = _update_expense_locked(clean_outlet, spec)
 		else:
@@ -192,7 +192,8 @@ def delete_expense(outlet: str, name: str) -> dict:
 	try:
 		_lock_outlet(clean_outlet)
 		_lock_scoped_expense(clean_outlet, clean_name)
-		_delete_expense_proof_files(clean_name)
+		# Reattach shared proofs before delete_doc so Frappe's remove_all only deletes unshared files.
+		_cleanup_expense_proof_files(clean_name, delete_unshared=False)
 		frappe.delete_doc("POS 2 Expense", clean_name, ignore_permissions=True)
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
@@ -255,16 +256,26 @@ def build_pnl_report(
 ) -> dict:
 	dt_start, dt_end = _datetime_bounds(parsed_from, parsed_to)
 	orders = frappe.db.sql(
-		"SELECT order_datetime, status, is_return, subtotal, discount_amount, "
-		"service_charge_amount, tax_amount, rounding_adjustment, grand_total, total_hpp "
+		"SELECT DATE(order_datetime) AS day_key, status, is_return, "
+		"COUNT(*) AS order_count, "
+		"COALESCE(SUM(subtotal), 0) AS subtotal, "
+		"COALESCE(SUM(discount_amount), 0) AS discount_amount, "
+		"COALESCE(SUM(service_charge_amount), 0) AS service_charge_amount, "
+		"COALESCE(SUM(tax_amount), 0) AS tax_amount, "
+		"COALESCE(SUM(rounding_adjustment), 0) AS rounding_adjustment, "
+		"COALESCE(SUM(grand_total), 0) AS grand_total, "
+		"COALESCE(SUM(total_hpp), 0) AS total_hpp "
 		"FROM `tabPOS 2 Order` "
-		"WHERE outlet = %s AND order_datetime >= %s AND order_datetime <= %s",
+		"WHERE outlet = %s AND order_datetime >= %s AND order_datetime <= %s "
+		"GROUP BY DATE(order_datetime), status, is_return",
 		(clean_outlet, dt_start, dt_end),
 		as_dict=True,
 	)
 	expenses = frappe.db.sql(
-		"SELECT expense_date, category, amount FROM `tabPOS 2 Expense` "
-		"WHERE outlet = %s AND expense_date >= %s AND expense_date <= %s",
+		"SELECT expense_date, category, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount "
+		"FROM `tabPOS 2 Expense` "
+		"WHERE outlet = %s AND expense_date >= %s AND expense_date <= %s "
+		"GROUP BY expense_date, category",
 		(clean_outlet, parsed_from, parsed_to),
 		as_dict=True,
 	)
@@ -277,10 +288,11 @@ def build_pnl_report(
 	cat_totals: dict[str, dict] = defaultdict(lambda: {"count": 0, "amount": _ZERO})
 	total_expenses = _ZERO
 	for exp in expenses:
+		cnt = int(exp.count or 0)
 		amt = _to_decimal(exp.amount)
 		total_expenses += amt
 		bucket = cat_totals[exp.category]
-		bucket["count"] += 1
+		bucket["count"] += cnt
 		bucket["amount"] += amt
 		if exp.expense_date:
 			daily[getdate(exp.expense_date).isoformat()]["expenses"] += amt
@@ -331,7 +343,7 @@ def build_cashflow_summary(clean_outlet: str, parsed_from: date, parsed_to: date
 		"FROM `tabPOS 2 Order` "
 		"WHERE outlet = %s AND status = 'Paid' AND is_return = 0 "
 		"AND order_datetime >= %s AND order_datetime <= %s "
-		"GROUP BY payment_method_name, payment_category",
+		"GROUP BY COALESCE(payment_method_name, ''), COALESCE(payment_category, '')",
 		(clean_outlet, dt_start, dt_end),
 		as_dict=True,
 	)
@@ -342,7 +354,7 @@ def build_cashflow_summary(clean_outlet: str, parsed_from: date, parsed_to: date
 		"FROM `tabPOS 2 Order` "
 		"WHERE outlet = %s AND status = 'Returned' "
 		"AND order_datetime >= %s AND order_datetime <= %s "
-		"GROUP BY payment_method_name, payment_category",
+		"GROUP BY COALESCE(payment_method_name, ''), COALESCE(payment_category, '')",
 		(clean_outlet, dt_start, dt_end),
 		as_dict=True,
 	)
@@ -380,6 +392,7 @@ def build_cashflow_summary(clean_outlet: str, parsed_from: date, parsed_to: date
 
 
 def _create_expense_locked(clean_outlet: str, spec: dict):
+	_require_outlet_category(clean_outlet, spec["category"])
 	expense_no = next_document_number(
 		"POS 2 Expense", "expense_no", clean_outlet, "EXP", spec["expense_date"]
 	)
@@ -409,6 +422,7 @@ def _create_expense_locked(clean_outlet: str, spec: dict):
 
 def _update_expense_locked(clean_outlet: str, spec: dict):
 	row = _lock_scoped_expense(clean_outlet, spec["name"])
+	_require_outlet_category(clean_outlet, spec["category"], current_category=row.category)
 	old_proof_url = (row.proof_file or "").strip() or None
 	new_proof_url = spec["proof_file"] if spec["has_proof_key"] else old_proof_url
 	if spec["has_proof_key"] and new_proof_url:
@@ -428,7 +442,7 @@ def _update_expense_locked(clean_outlet: str, spec: dict):
 	if spec["has_proof_key"] and new_proof_url:
 		reattach_outlet_file(clean_outlet, new_proof_url, "POS 2 Expense", row.name, purpose="proof")
 	if spec["has_proof_key"] and old_proof_url and old_proof_url != new_proof_url:
-		_delete_expense_proof_files(row.name, old_proof_url)
+		_cleanup_expense_proof_files(row.name, old_proof_url, delete_unshared=True)
 	row.update(updates)
 	return row
 
@@ -507,15 +521,16 @@ def _empty_daily_bucket() -> dict:
 
 
 def _accumulate_pnl_order(row, totals: dict, daily: dict[str, dict]) -> None:
+	cnt = int(row.order_count or 0)
 	subtotal = _to_decimal(row.subtotal)
 	discount = _to_decimal(row.discount_amount)
 	grand_total = _to_decimal(row.grand_total)
 	hpp = _to_decimal(row.total_hpp)
-	day_key = getdate(row.order_datetime).isoformat() if row.order_datetime else None
+	day_key = getdate(row.day_key).isoformat() if row.day_key else None
 
 	if row.status == "Paid" and not cint(row.is_return):
 		after_discount = subtotal - discount
-		totals["order_count"] += 1
+		totals["order_count"] += cnt
 		totals["gross_sales"] += subtotal
 		totals["total_discounts"] += discount
 		totals["total_service_charge"] += _to_decimal(row.service_charge_amount)
@@ -526,18 +541,18 @@ def _accumulate_pnl_order(row, totals: dict, daily: dict[str, dict]) -> None:
 		totals["paid_hpp"] += hpp
 		if day_key:
 			bucket = daily[day_key]
-			bucket["order_count"] += 1
+			bucket["order_count"] += cnt
 			bucket["net_sales_excl_tax"] += after_discount
 			bucket["net_sales_incl_tax"] += grand_total
 			bucket["total_hpp"] += hpp
 	elif row.status == "Voided":
-		totals["void_count"] += 1
+		totals["void_count"] += cnt
 		totals["total_voids"] += grand_total
 	elif row.status == "Returned":
 		abs_after_discount = abs(subtotal - discount)
 		abs_grand_total = abs(grand_total)
 		abs_hpp = abs(hpp)
-		totals["return_count"] += 1
+		totals["return_count"] += cnt
 		totals["ret_after_discount"] += abs_after_discount
 		totals["ret_grand_total"] += abs_grand_total
 		totals["ret_hpp"] += abs_hpp
@@ -668,14 +683,14 @@ def _build_report_workbook(
 
 def _fill_summary_sheet(ws, clean_outlet: str, outlet_name: str, pnl: dict, cashflow: dict) -> None:
 	ws.title = "Ringkasan"
-	ws.append([escape_spreadsheet_cell("Metrik"), escape_spreadsheet_cell("Nilai")])
+	ws.append([_safe_xlsx_text("Metrik"), _safe_xlsx_text("Nilai")])
 	_style_header_row(ws, 1, 2)
 
 	rows = [
-		("Kode Outlet", escape_spreadsheet_cell(clean_outlet), None),
-		("Nama Outlet", escape_spreadsheet_cell(outlet_name), None),
-		("Tanggal Mulai", escape_spreadsheet_cell(pnl["date_from"]), None),
-		("Tanggal Berakhir", escape_spreadsheet_cell(pnl["date_to"]), None),
+		("Kode Outlet", _safe_xlsx_text(clean_outlet), None),
+		("Nama Outlet", _safe_xlsx_text(outlet_name), None),
+		("Tanggal Mulai", _safe_xlsx_text(pnl["date_from"]), None),
+		("Tanggal Berakhir", _safe_xlsx_text(pnl["date_to"]), None),
 		("Sertakan Pengeluaran", "Ya" if pnl["include_expenses"] else "Tidak", None),
 		("Jumlah Order Paid", pnl["order_count"], "#,##0"),
 		("Jumlah Void", pnl["void_count"], "#,##0"),
@@ -705,7 +720,7 @@ def _fill_summary_sheet(ws, clean_outlet: str, outlet_name: str, pnl: dict, cash
 		("Hutang Belum Lunas", cashflow["total_outstanding_payables"], "#,##0"),
 	]
 	for idx, (label, value, num_fmt) in enumerate(rows, start=2):
-		ws.append([escape_spreadsheet_cell(label), value])
+		ws.append([_safe_xlsx_text(label), value])
 		if num_fmt:
 			ws.cell(idx, 2).number_format = num_fmt
 	ws.freeze_panes = "A2"
@@ -753,16 +768,16 @@ def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None
 	user_names = _fetch_user_full_names([r.cashier for r in rows])
 	data_rows = [
 		[
-			escape_spreadsheet_cell(r.order_no or r.name),
-			escape_spreadsheet_cell(str(r.order_datetime) if r.order_datetime else ""),
-			escape_spreadsheet_cell(r.status),
+			_safe_xlsx_text(r.order_no or r.name),
+			_safe_xlsx_text(str(r.order_datetime) if r.order_datetime else ""),
+			_safe_xlsx_text(r.status),
 			"Ya" if cint(r.is_return) else "Tidak",
-			escape_spreadsheet_cell(r.return_against or ""),
-			escape_spreadsheet_cell(user_names.get(r.cashier, r.cashier) if r.cashier else ""),
-			escape_spreadsheet_cell(r.buyer_name or ""),
-			escape_spreadsheet_cell(customer_names.get(r.customer, "") if r.customer else ""),
-			escape_spreadsheet_cell(r.payment_method_name or ""),
-			escape_spreadsheet_cell(r.payment_category or ""),
+			_safe_xlsx_text(r.return_against or ""),
+			_safe_xlsx_text(user_names.get(r.cashier, r.cashier) if r.cashier else ""),
+			_safe_xlsx_text(r.buyer_name or ""),
+			_safe_xlsx_text(customer_names.get(r.customer, "") if r.customer else ""),
+			_safe_xlsx_text(r.payment_method_name or ""),
+			_safe_xlsx_text(r.payment_category or ""),
 			_money(_to_decimal(r.subtotal)),
 			_money(_to_decimal(r.discount_amount)),
 			_money(_to_decimal(r.service_charge_amount)),
@@ -771,9 +786,9 @@ def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None
 			_money(_to_decimal(r.grand_total)),
 			_money(_to_decimal(r.total_hpp)),
 			_money(_to_decimal(r.gross_profit)),
-			escape_spreadsheet_cell(r.order_note or ""),
-			escape_spreadsheet_cell(r.void_reason or ""),
-			escape_spreadsheet_cell(r.return_reason or ""),
+			_safe_xlsx_text(r.order_note or ""),
+			_safe_xlsx_text(r.void_reason or ""),
+			_safe_xlsx_text(r.return_reason or ""),
 		]
 		for r in rows
 	]
@@ -824,8 +839,8 @@ def _fill_items_sold_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) ->
 				r.item_name_snapshot or item_code,
 				[
 					"Paket" if is_pkg else "Produk",
-					escape_spreadsheet_cell(item_code),
-					escape_spreadsheet_cell(r.item_name_snapshot or item_code),
+					_safe_xlsx_text(item_code),
+					_safe_xlsx_text(r.item_name_snapshot or item_code),
 					float(_to_decimal(r.net_qty)),
 					_money(gross),
 					_money(disc),
@@ -878,11 +893,11 @@ def _fill_payables_sheet(ws, clean_outlet: str) -> None:
 	data_rows = [
 		[
 			doc_type,
-			escape_spreadsheet_cell(r.doc_no or ""),
-			escape_spreadsheet_cell(str(r.doc_date) if r.doc_date else ""),
-			escape_spreadsheet_cell(supplier_names.get(r.supplier, r.supplier)),
-			escape_spreadsheet_cell(r.status or ""),
-			escape_spreadsheet_cell(r.payment_status or ""),
+			_safe_xlsx_text(r.doc_no or ""),
+			_safe_xlsx_text(str(r.doc_date) if r.doc_date else ""),
+			_safe_xlsx_text(supplier_names.get(r.supplier, r.supplier)),
+			_safe_xlsx_text(r.status or ""),
+			_safe_xlsx_text(r.payment_status or ""),
 			_money(_to_decimal(r.grand_total)),
 			_money(_to_decimal(r.paid_amount)),
 			_money(_to_decimal(r.outstanding_amount)),
@@ -917,13 +932,13 @@ def _fill_expenses_sheet(ws, clean_outlet: str, parsed_from: date, parsed_to: da
 	user_names = _fetch_user_full_names([r.created_by for r in rows])
 	data_rows = [
 		[
-			escape_spreadsheet_cell(r.expense_no or ""),
-			escape_spreadsheet_cell(str(r.expense_date) if r.expense_date else ""),
-			escape_spreadsheet_cell(cat_names.get(r.category, r.category)),
-			escape_spreadsheet_cell(r.description or ""),
+			_safe_xlsx_text(r.expense_no or ""),
+			_safe_xlsx_text(str(r.expense_date) if r.expense_date else ""),
+			_safe_xlsx_text(cat_names.get(r.category, r.category)),
+			_safe_xlsx_text(r.description or ""),
 			_money(_to_decimal(r.amount)),
-			escape_spreadsheet_cell(r.payment_method_name or ""),
-			escape_spreadsheet_cell(user_names.get(r.created_by, r.created_by) if r.created_by else ""),
+			_safe_xlsx_text(r.payment_method_name or ""),
+			_safe_xlsx_text(user_names.get(r.created_by, r.created_by) if r.created_by else ""),
 		]
 		for r in rows
 	]
@@ -958,16 +973,16 @@ def _fill_stock_ledger_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) 
 	user_names = _fetch_user_full_names([r.created_by for r in rows])
 	data_rows = [
 		[
-			escape_spreadsheet_cell(str(r.posting_datetime) if r.posting_datetime else ""),
-			escape_spreadsheet_cell(product_names.get(r.product, r.product)),
-			escape_spreadsheet_cell(r.voucher_type or ""),
-			escape_spreadsheet_cell(r.voucher_no or ""),
+			_safe_xlsx_text(str(r.posting_datetime) if r.posting_datetime else ""),
+			_safe_xlsx_text(product_names.get(r.product, r.product)),
+			_safe_xlsx_text(r.voucher_type or ""),
+			_safe_xlsx_text(r.voucher_no or ""),
 			float(_to_decimal(r.qty_change)),
 			float(_to_decimal(r.balance_after)),
 			_money(_to_decimal(r.unit_cost)),
 			_money(_to_decimal(r.hpp_after)),
-			escape_spreadsheet_cell(r.notes or ""),
-			escape_spreadsheet_cell(user_names.get(r.created_by, r.created_by) if r.created_by else ""),
+			_safe_xlsx_text(r.notes or ""),
+			_safe_xlsx_text(user_names.get(r.created_by, r.created_by) if r.created_by else ""),
 		]
 		for r in rows
 	]
@@ -975,7 +990,7 @@ def _fill_stock_ledger_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) 
 
 
 def _write_table_sheet(ws, headers: list[str], data_rows: list[list], *, money_cols=()) -> None:
-	ws.append([escape_spreadsheet_cell(h) for h in headers])
+	ws.append([_safe_xlsx_text(h) for h in headers])
 	_style_header_row(ws, 1, len(headers))
 	for row_idx, values in enumerate(data_rows, start=2):
 		ws.append(values)
@@ -983,6 +998,15 @@ def _write_table_sheet(ws, headers: list[str], data_rows: list[list], *, money_c
 			ws.cell(row_idx, col_idx).number_format = "#,##0"
 	ws.freeze_panes = "A2"
 	_autosize_columns(ws)
+
+
+def _safe_xlsx_text(value):
+	if value is None:
+		return ""
+	# Strip XML-illegal control characters before formula escaping so "\x00=1+1" cannot slip through.
+	if isinstance(value, str):
+		value = _XML_ILLEGAL_CHARS_RE.sub("", value)
+	return escape_spreadsheet_cell(value)
 
 
 def _style_header_row(ws, row_idx: int, col_count: int) -> None:
@@ -1055,14 +1079,23 @@ def _lock_scoped_expense(clean_outlet: str, name: str):
 	return row
 
 
-def _require_outlet_category(clean_outlet: str, category: str) -> dict:
-	row = frappe.db.get_value("POS 2 Expense Category", category, ["name", "outlet"], as_dict=True)
+def _require_outlet_category(
+	clean_outlet: str, category: str, *, current_category: str | None = None
+) -> dict:
+	row = frappe.db.get_value(
+		"POS 2 Expense Category", category, ["name", "outlet", "is_active"], as_dict=True
+	)
 	if not row:
 		frappe.throw(f"Kategori pengeluaran '{category}' tidak ditemukan.", frappe.DoesNotExistError)
 	if row.outlet != clean_outlet:
 		frappe.throw(
 			f"Kategori pengeluaran '{row.name}' bukan milik outlet {clean_outlet}.",
 			frappe.PermissionError,
+		)
+	if not cint(row.is_active) and row.name != current_category:
+		frappe.throw(
+			f"Kategori pengeluaran '{row.name}' sudah tidak aktif.",
+			frappe.ValidationError,
 		)
 	return row
 
@@ -1079,7 +1112,9 @@ def _validate_optional_outlet_doc(outlet: str, doctype: str, name: str | None, l
 	return row.name
 
 
-def _delete_expense_proof_files(doc_name: str, file_url: str | None = None) -> None:
+def _cleanup_expense_proof_files(
+	doc_name: str, file_url: str | None = None, *, delete_unshared: bool
+) -> None:
 	if file_url:
 		rows = frappe.db.sql(
 			"SELECT name, file_url FROM `tabFile` "
@@ -1097,25 +1132,36 @@ def _delete_expense_proof_files(doc_name: str, file_url: str | None = None) -> N
 			as_dict=True,
 		)
 	for row in rows:
-		if _is_proof_url_referenced_elsewhere(row.file_url, doc_name):
+		ref = _find_other_proof_reference(row.file_url, doc_name)
+		if ref:
+			ref_dt, ref_dn = ref
+			frappe.db.set_value(
+				"File",
+				row.name,
+				{"attached_to_doctype": ref_dt, "attached_to_name": ref_dn},
+				update_modified=False,
+			)
 			continue
-		frappe.delete_doc("File", row.name, ignore_permissions=True, force=True)
+		if delete_unshared:
+			frappe.delete_doc("File", row.name, ignore_permissions=True, force=True)
 
 
-def _is_proof_url_referenced_elsewhere(file_url: str, expense_name: str) -> bool:
+def _find_other_proof_reference(file_url: str, expense_name: str) -> tuple[str, str] | None:
 	if not file_url:
-		return False
+		return None
 	other_expense = frappe.db.sql(
 		"SELECT name FROM `tabPOS 2 Expense` WHERE proof_file = %s AND name != %s LIMIT 1",
 		(file_url, expense_name),
 	)
 	if other_expense:
-		return True
+		return ("POS 2 Expense", other_expense[0][0])
 	other_payment = frappe.db.sql(
 		"SELECT name FROM `tabPOS 2 Purchase Payment` WHERE proof_file = %s LIMIT 1",
 		(file_url,),
 	)
-	return bool(other_payment)
+	if other_payment:
+		return ("POS 2 Purchase Payment", other_payment[0][0])
+	return None
 
 
 def _fetch_outlet_label_map(doctype: str, outlet: str, names: list[str | None], fieldname: str) -> dict[str, str]:
