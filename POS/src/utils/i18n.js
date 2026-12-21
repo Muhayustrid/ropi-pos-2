@@ -478,6 +478,7 @@ const MESSAGES = {
 	"outlets.activateMessage": "Outlet \"{name}\" akan diaktifkan kembali dan dapat diakses oleh pengguna terkait.",
 	"outlets.archivedSuccess": "Outlet \"{name}\" berhasil diarsipkan.",
 	"outlets.activatedSuccess": "Outlet \"{name}\" berhasil diaktifkan.",
+	"outlets.refreshPartialWarning": "{message} Namun, gagal memuat ulang data terbaru. Silakan muat ulang halaman.",
 	"outlets.duplicateTitle": "Duplikat Menu Antar Outlet",
 	"outlets.duplicateHint": "Menyalin satuan, kategori, produk (stok mulai 0), paket, metode pembayaran, dan kategori pengeluaran. Data yang sudah ada akan dilewati.",
 	"outlets.duplicateSourceLabel": "Outlet Sumber",

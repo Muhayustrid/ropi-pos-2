@@ -500,6 +500,13 @@ function canManageRow(row) {
 	if (!row) {
 		return false
 	}
+	const targetLower = String(row.user || "").trim().toLowerCase()
+	if (
+		!auth.user?.is_system_manager &&
+		(targetLower === "administrator" || Boolean(row.is_system_manager))
+	) {
+		return false
+	}
 	if (isGlobalAdmin.value) {
 		return true
 	}

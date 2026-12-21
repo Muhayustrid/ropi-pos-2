@@ -494,7 +494,16 @@ def list_users(outlet: str | None = None, include_inactive: int = 0) -> list:
 		return []
 
 	users_map = _fetch_user_summaries([row.user for row in rows])
-	return [_format_user_summary(row, users_map.get(row.user), outlets_map.get(row.name, [])) for row in rows]
+	sys_mgr_users = _fetch_system_manager_users([row.user for row in rows])
+	return [
+		_format_user_summary(
+			row,
+			users_map.get(row.user),
+			outlets_map.get(row.name, []),
+			is_system_manager=row.user in sys_mgr_users,
+		)
+		for row in rows
+	]
 
 
 @frappe.whitelist(methods=["POST"])
@@ -621,8 +630,14 @@ def update_user(
 			frappe.db.set_value("User", canonical_user, "enabled", 1, update_modified=False)
 
 	user_row = _fetch_user_summaries([canonical_user]).get(canonical_user)
+	sys_mgr_users = _fetch_system_manager_users([canonical_user])
 	current_outlets = [row.outlet for row in (ua_doc.outlets or []) if row.outlet]
-	return _format_user_summary(ua_doc, user_row, current_outlets)
+	return _format_user_summary(
+		ua_doc,
+		user_row,
+		current_outlets,
+		is_system_manager=canonical_user in sys_mgr_users,
+	)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1415,7 +1430,29 @@ def _fetch_user_summaries(user_names: list[str]) -> dict[str, dict]:
 	return {row.name: row for row in rows}
 
 
-def _format_user_summary(ua_row, user_row, outlets: list[str]) -> dict:
+def _fetch_system_manager_users(user_names: list[str]) -> set[str]:
+	if not user_names:
+		return set()
+	rows = frappe.get_all(
+		"Has Role",
+		filters={
+			"parent": ["in", user_names],
+			"parenttype": "User",
+			"role": "System Manager",
+		},
+		pluck="parent",
+		limit=0,
+	)
+	return set(rows)
+
+
+def _format_user_summary(
+	ua_row,
+	user_row,
+	outlets: list[str],
+	*,
+	is_system_manager: bool = False,
+) -> dict:
 	user_name = ua_row.get("user") if hasattr(ua_row, "get") else ua_row.user
 	return {
 		"user": user_name,
@@ -1427,6 +1464,7 @@ def _format_user_summary(ua_row, user_row, outlets: list[str]) -> dict:
 		"outlets": list(dict.fromkeys(outlets)),
 		"is_active": bool(cint(ua_row.is_active)),
 		"is_self": user_name == frappe.session.user,
+		"is_system_manager": bool(is_system_manager or str(user_name).lower() == "administrator"),
 	}
 
 

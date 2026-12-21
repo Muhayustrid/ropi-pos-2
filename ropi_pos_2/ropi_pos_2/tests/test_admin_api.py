@@ -872,6 +872,9 @@ class TestAdminApi(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		make_user_access(self.sys_mgr.name, ROLE_CASHIER, [self.outlet_a.name], is_active=1)
 		frappe.set_user(self.global_admin.name)
+		listed_by_global = {row["user"]: row for row in admin.list_users()}
+		self.assertTrue(listed_by_global[self.sys_mgr.name]["is_system_manager"])
+		self.assertFalse(listed_by_global[self.cashier_a.name]["is_system_manager"])
 		for protected_user in (
 			"Administrator",
 			"administrator",

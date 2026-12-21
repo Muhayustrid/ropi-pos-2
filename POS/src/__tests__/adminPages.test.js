@@ -383,7 +383,12 @@ describe("OutletsPage", () => {
 			include_suppliers: 1,
 			include_promos: 1,
 		})
-		expect(wrapper.text()).toContain("3")
+		const dupSummary = wrapper.find("[data-duplicate-summary]")
+		expect(dupSummary.exists()).toBe(true)
+		expect(dupSummary.text()).toContain("3")
+		expect(dupSummary.text()).toContain("5")
+		expect(dupSummary.text()).toContain("2")
+		expect(dupSummary.text()).toContain("1")
 
 		// Close duplicate dialog, open training modal only on TRN-1
 		await wrapper.find("[data-close-duplicate]").trigger("click")
@@ -414,7 +419,201 @@ describe("OutletsPage", () => {
 			confirm_outlet_code: "TRN-1",
 			reset_catalog: 1,
 		})
-		expect(loadContextSpy.mock.calls.length).toBeGreaterThanOrEqual(2)
+		expect(loadContextSpy).toHaveBeenCalledTimes(3)
+	})
+
+	test("blocks case-insensitive duplicate source and target outlets", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+			outlets: [
+				{ name: "OUT-1", outlet_name: "Outlet Satu", is_training: 0 },
+				{ name: "out-1", outlet_name: "Outlet Satu Lower", is_training: 0 },
+			],
+		})
+
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({
+					message: [
+						{ ...SAMPLE_OUTLETS[0], name: "OUT-1", outlet_code: "OUT-1" },
+						{ ...SAMPLE_OUTLETS[0], name: "out-1", outlet_code: "out-1", outlet_name: "Outlet Lower" },
+					],
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-open-duplicate]").trigger("click")
+		await wrapper.find("[data-duplicate-source]").setValue("OUT-1")
+		await wrapper.find("[data-duplicate-target]").setValue("out-1")
+		await wrapper.find("[data-duplicate-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.admin.duplicate_outlet_catalog")).toBe(false)
+		expect(wrapper.text()).toContain("Outlet sumber dan outlet tujuan tidak boleh sama.")
+	})
+
+	test("supports clear_hq_credentials and clears HQ secrets on close and submit", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: SAMPLE_OUTLETS })
+			}
+			if (method === "ropi_pos_2.api.admin.update_outlet") {
+				return jsonResponse({ message: { ...SAMPLE_OUTLETS[0], has_hq_api_key: false, has_hq_api_secret: false } })
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				return jsonResponse({
+					message: {
+						user: {
+							name: "Administrator",
+							full_name: "Admin",
+							role_level: "POS 2 Admin",
+							all_outlets: true,
+							is_global_admin: true,
+						},
+						outlets: SAMPLE_OUTLETS,
+						active_outlet: SAMPLE_OUTLETS[0],
+						branding: { app_name: "ROPI POS 2", app_logo: null },
+						csrf_token: "csrf-task7",
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Fill secrets then close dialog -> reopening shows blank fields.
+		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		await wrapper.find("[data-hq-api-key]").setValue("temp-key")
+		await wrapper.find("[data-hq-api-secret]").setValue("temp-secret")
+		await wrapper.find(".cashier-modal-close").trigger("click")
+
+		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		expect(wrapper.find("[data-hq-api-key]").element.value).toBe("")
+		expect(wrapper.find("[data-hq-api-secret]").element.value).toBe("")
+
+		await wrapper.find("[data-hq-clear-creds]").setValue(true)
+		await wrapper.find("[data-outlet-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const updateCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.update_outlet")
+		expect(updateCall.body.data.clear_hq_credentials).toBe(1)
+		expect(updateCall.body.data).not.toHaveProperty("hq_api_key")
+		expect(updateCall.body.data).not.toHaveProperty("hq_api_secret")
+
+		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		expect(wrapper.find("[data-hq-api-key]").element.value).toBe("")
+		expect(wrapper.find("[data-hq-api-secret]").element.value).toBe("")
+	})
+
+	test("Global Admin creates and archives outlet with uppercase code and refresh warning on loadContext failure", async () => {
+		const auth = seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		const loadContextSpy = vi.spyOn(auth, "loadContext")
+
+		const calls = []
+		let failContext = false
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: SAMPLE_OUTLETS })
+			}
+			if (method === "ropi_pos_2.api.admin.create_outlet") {
+				return jsonResponse({ message: { ...SAMPLE_OUTLETS[0], ...body.data, name: body.data.outlet_code } })
+			}
+			if (method === "ropi_pos_2.api.admin.archive_outlet") {
+				return jsonResponse({ message: { ...SAMPLE_OUTLETS[0], is_active: body.is_active } })
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				if (failContext) {
+					return jsonResponse({ message: "Context error" }, 500)
+				}
+				return jsonResponse({
+					message: {
+						user: {
+							name: "Administrator",
+							full_name: "Admin",
+							role_level: "POS 2 Admin",
+							all_outlets: true,
+							is_global_admin: true,
+						},
+						outlets: SAMPLE_OUTLETS,
+						active_outlet: SAMPLE_OUTLETS[0],
+						branding: { app_name: "ROPI POS 2", app_logo: null },
+						csrf_token: "csrf-task7",
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Create outlet
+		await wrapper.find("[data-create-outlet]").trigger("click")
+		await wrapper.find("[data-outlet-code]").setValue("out-bdg")
+		await wrapper.find("[data-outlet-name]").setValue("Outlet Bandung")
+		await wrapper.find("[data-outlet-is-training]").setValue(true)
+		await wrapper.find("[data-outlet-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const createCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.create_outlet")
+		expect(createCall.body.data.outlet_code).toBe("OUT-BDG")
+		expect(createCall.body.data.outlet_name).toBe("Outlet Bandung")
+		expect(createCall.body.data.is_training).toBe(1)
+		expect(createCall.body.data.is_active).toBe(1)
+		expect(createCall.body.data).not.toHaveProperty("logo")
+		expect(loadContextSpy).toHaveBeenCalledTimes(1)
+
+		// Archive outlet when loadContext fails post-mutation -> preserves success + warning notice
+		failContext = true
+		await wrapper.find('[data-archive-outlet="OUT-1"]').trigger("click")
+		await wrapper.find("[data-confirm]").trigger("click")
+		await flushPromises()
+
+		const archiveCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.archive_outlet")
+		expect(archiveCall.body).toEqual({ outlet: "OUT-1", is_active: 0 })
+		expect(loadContextSpy).toHaveBeenCalledTimes(2)
+		const noticeEl = wrapper.find(".page-notice")
+		expect(noticeEl.classes()).toContain("notice-inline-warning")
+		expect(noticeEl.text()).toContain("berhasil diarsipkan")
+		expect(noticeEl.text()).toContain("gagal memuat ulang data terbaru")
 	})
 })
 
@@ -559,6 +758,127 @@ describe("UsersPage", () => {
 			user: "kasir@example.com",
 			new_password: "rahasia123",
 		})
+		// Re-opening reset dialog confirms passwords were cleared.
+		await wrapper.find('[data-reset-user="kasir@example.com"]').trigger("click")
+		expect(wrapper.find("[data-reset-password-new]").element.value).toBe("")
+		expect(wrapper.find("[data-reset-password-confirm]").element.value).toBe("")
+	})
+
+	test("Global Admin guards Administrator and is_system_manager rows, supports all_outlets create/update, and clears passwords", async () => {
+		const auth = seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "global-admin@example.com",
+		})
+		auth.user.is_system_manager = false
+
+		const rowsWithSysMgr = [
+			...SAMPLE_USERS,
+			{
+				user: "Administrator",
+				full_name: "Administrator",
+				email: "admin@example.com",
+				enabled: true,
+				role_level: "POS 2 Admin",
+				all_outlets: true,
+				outlets: [],
+				is_active: true,
+				is_self: false,
+				is_system_manager: true,
+			},
+			{
+				user: "sysmgr@example.com",
+				full_name: "System Manager Non Admin",
+				email: "sysmgr@example.com",
+				enabled: true,
+				role_level: "POS 2 Cashier",
+				all_outlets: false,
+				outlets: ["OUT-1"],
+				is_active: true,
+				is_self: false,
+				is_system_manager: true,
+			},
+		]
+
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.admin.list_users") {
+				return jsonResponse({ message: rowsWithSysMgr })
+			}
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: SAMPLE_OUTLETS })
+			}
+			if (method === "ropi_pos_2.api.admin.create_user") {
+				return jsonResponse({ message: { user: body.email, full_name: body.full_name } })
+			}
+			if (method === "ropi_pos_2.api.admin.update_user") {
+				return jsonResponse({ message: { user: body.user, full_name: body.full_name } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(UsersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Non-System Manager Global Admin cannot edit/reset Administrator or System Manager rows.
+		expect(wrapper.find('[data-edit-user="Administrator"]').exists()).toBe(false)
+		expect(wrapper.find('[data-reset-user="Administrator"]').exists()).toBe(false)
+		expect(wrapper.find('[data-edit-user="sysmgr@example.com"]').exists()).toBe(false)
+		expect(wrapper.find('[data-reset-user="sysmgr@example.com"]').exists()).toBe(false)
+		expect(wrapper.find('[data-edit-user="kasir@example.com"]').exists()).toBe(true)
+
+		// Closing create dialog clears password; create Admin with all_outlets = 1.
+		await wrapper.find("[data-add-user]").trigger("click")
+		await wrapper.find("[data-user-password]").setValue("SecretPass123!")
+		await wrapper.find("[data-cancel-user]").trigger("click")
+
+		await wrapper.find("[data-add-user]").trigger("click")
+		expect(wrapper.find("[data-user-password]").element.value).toBe("")
+		expect(wrapper.find("[data-user-all-outlets]").exists()).toBe(false)
+
+		await wrapper.find("[data-user-role]").setValue("POS 2 Admin")
+		expect(wrapper.find("[data-user-all-outlets]").exists()).toBe(true)
+		await wrapper.find("[data-user-email]").setValue("baru@example.com")
+		await wrapper.find("[data-user-full-name]").setValue("Admin Baru")
+		await wrapper.find("[data-user-password]").setValue("StrongPass123!")
+		await wrapper.find("[data-user-all-outlets]").setValue(true)
+		await wrapper.find("[data-user-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const createCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.create_user")
+		expect(createCall.body).toEqual({
+			email: "baru@example.com",
+			full_name: "Admin Baru",
+			password: "StrongPass123!",
+			role_level: "POS 2 Admin",
+			all_outlets: 1,
+			outlets: [],
+		})
+
+		// Update existing user payload
+		await wrapper.find('[data-edit-user="kasir@example.com"]').trigger("click")
+		await wrapper.find("[data-user-full-name]").setValue("Kasir Diperbarui")
+		await wrapper.find("[data-user-role]").setValue("POS 2 Manager")
+		await wrapper.find("[data-user-is-active]").setValue(false)
+		await wrapper.find("[data-user-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const updateCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.update_user")
+		expect(updateCall.body).toEqual({
+			user: "kasir@example.com",
+			full_name: "Kasir Diperbarui",
+			role_level: "POS 2 Manager",
+			outlets: ["OUT-1"],
+			is_active: 0,
+			all_outlets: 0,
+		})
 	})
 })
 
@@ -678,5 +998,68 @@ describe("SettingsPage", () => {
 
 		await wrapper.find('[data-tab="apk"]').trigger("click")
 		expect(wrapper.text()).toMatch(/Fase 6/i)
+	})
+
+	test("handles corrupt localStorage, throwing setItem, invalid min_supported_apk_version_code, and isGlobalAdmin revocation", async () => {
+		window.localStorage.setItem("ropi_pos_2_device_settings", "{corrupt-json")
+		const auth = seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.get_site_settings") {
+				return jsonResponse({
+					message: {
+						app_name: "ROPI POS 2",
+						app_logo: "",
+						default_receipt_footer: "",
+						min_supported_apk_version_code: 1,
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(SettingsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Corrupt JSON falls back cleanly to defaults.
+		expect(wrapper.find("[data-device-adapter]").element.value).toBe("browser")
+		expect(wrapper.find("[data-device-paper]").element.value).toBe("58mm")
+		expect(wrapper.find("[data-device-auto-receipt]").element.checked).toBe(false)
+
+		// Throwing setItem shows error notice rather than crashing.
+		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("QuotaExceededError")
+		})
+		await wrapper.find("[data-device-form]").trigger("submit.prevent")
+		await flushPromises()
+		expect(wrapper.find(".page-notice").classes()).toContain("notice-inline-error")
+		expect(wrapper.text()).toMatch(/Gagal menyimpan pengaturan perangkat/i)
+		setItemSpy.mockRestore()
+
+		// Branding min APK version < 1 blocks save.
+		await wrapper.find('[data-tab="branding"]').trigger("click")
+		await wrapper.find("[data-branding-min-apk]").setValue("0")
+		await wrapper.find("[data-branding-form]").trigger("submit.prevent")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.admin.update_site_settings")).toBe(false)
+		expect(wrapper.text()).toMatch(/minimal 1/i)
+
+		// Revoking is_global_admin resets active tab to device and hides admin tabs.
+		auth.user.is_global_admin = false
+		await flushPromises()
+		expect(wrapper.find('[data-tab="branding"]').exists()).toBe(false)
+		expect(wrapper.find('[data-tab="apk"]').exists()).toBe(false)
+		expect(wrapper.find('[data-tab="device"]').attributes("aria-selected")).toBe("true")
 	})
 })

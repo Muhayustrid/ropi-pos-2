@@ -1136,7 +1136,7 @@ function resetFilters() {
 	loadOutlets()
 }
 
-async function loadOutlets() {
+async function loadOutlets({ suppressError = false } = {}) {
 	const seq = ++loadSeq
 	loading.value = true
 	try {
@@ -1144,19 +1144,55 @@ async function loadOutlets() {
 			include_inactive: includeInactive.value ? 1 : 0,
 		})
 		if (!isMounted || seq !== loadSeq) {
-			return
+			return true
 		}
 		outlets.value = Array.isArray(rows) ? rows : []
+		return true
 	} catch (error) {
 		if (!isMounted || seq !== loadSeq) {
-			return
+			return true
 		}
-		setNotice("error", error?.message || t("common.loadFailed"))
+		if (!suppressError) {
+			setNotice("error", error?.message || t("common.loadFailed"))
+		}
+		return false
 	} finally {
 		if (isMounted && seq === loadSeq) {
 			loading.value = false
 		}
 	}
+}
+
+async function refreshAfterMutation({
+	includeOutlets = false,
+	noticeTarget = "page",
+	baseMessage = "",
+	isDialogCurrent = null,
+} = {}) {
+	let refreshFailed = false
+	if (includeOutlets) {
+		const ok = await loadOutlets({ suppressError: true })
+		if (!ok) {
+			refreshFailed = true
+		}
+	}
+	try {
+		await auth.loadContext()
+	} catch {
+		refreshFailed = true
+	}
+	if (!refreshFailed || !isMounted) {
+		return
+	}
+	const warningMessage = t("outlets.refreshPartialWarning", {
+		message: baseMessage,
+	})
+	if (noticeTarget === "training" && trainingOutlet.value && (!isDialogCurrent || isDialogCurrent())) {
+		trainingNotice.type = "warning"
+		trainingNotice.message = warningMessage
+		return
+	}
+	setNotice("warning", warningMessage)
 }
 
 function openCreateDialog() {
@@ -1357,14 +1393,15 @@ async function submitOutletForm() {
 		saving.value = false
 		dialogSeq += 1
 		dialogOpen.value = false
-		setNotice(
-			"success",
-			creating
-				? t("outlets.created", { name: outletLabel })
-				: t("outlets.updated", { name: outletLabel }),
-		)
-		await loadOutlets()
-		await auth.loadContext()
+		const successMessage = creating
+			? t("outlets.created", { name: outletLabel })
+			: t("outlets.updated", { name: outletLabel })
+		setNotice("success", successMessage)
+		await refreshAfterMutation({
+			includeOutlets: true,
+			noticeTarget: "page",
+			baseMessage: successMessage,
+		})
 	} catch (error) {
 		if (!isCurrent()) {
 			return
@@ -1415,14 +1452,15 @@ async function confirmArchiveToggle() {
 		archiving.value = false
 		actionSeq += 1
 		pendingArchive.value = null
-		setNotice(
-			nextActive ? "success" : "warning",
-			nextActive
-				? t("outlets.activatedSuccess", { name: target.outlet_name })
-				: t("outlets.archivedSuccess", { name: target.outlet_name }),
-		)
-		await loadOutlets()
-		await auth.loadContext()
+		const statusMessage = nextActive
+			? t("outlets.activatedSuccess", { name: target.outlet_name })
+			: t("outlets.archivedSuccess", { name: target.outlet_name })
+		setNotice(nextActive ? "success" : "warning", statusMessage)
+		await refreshAfterMutation({
+			includeOutlets: true,
+			noticeTarget: "page",
+			baseMessage: statusMessage,
+		})
 	} catch (error) {
 		if (!isCurrent()) {
 			return
@@ -1467,11 +1505,9 @@ async function submitDuplicate() {
 	}
 	duplicateError.value = ""
 	duplicateResult.value = null
-	if (
-		!duplicateForm.source_outlet ||
-		!duplicateForm.target_outlet ||
-		duplicateForm.source_outlet === duplicateForm.target_outlet
-	) {
+	const sourceCode = String(duplicateForm.source_outlet || "").trim().toUpperCase()
+	const targetCode = String(duplicateForm.target_outlet || "").trim().toUpperCase()
+	if (!sourceCode || !targetCode || sourceCode === targetCode) {
 		duplicateError.value = t("outlets.duplicateSameOutletError")
 		return
 	}
@@ -1482,8 +1518,8 @@ async function submitDuplicate() {
 	duplicating.value = true
 	try {
 		const res = await callMethod("ropi_pos_2.api.admin.duplicate_outlet_catalog", {
-			source_outlet: duplicateForm.source_outlet,
-			target_outlet: duplicateForm.target_outlet,
+			source_outlet: String(duplicateForm.source_outlet || "").trim(),
+			target_outlet: String(duplicateForm.target_outlet || "").trim(),
 			include_suppliers: duplicateForm.include_suppliers ? 1 : 0,
 			include_promos: duplicateForm.include_promos ? 1 : 0,
 		})
@@ -1551,9 +1587,16 @@ async function runSeedTraining() {
 			return
 		}
 		seedResult.value = res || { created: {}, skipped: {} }
+		seeding.value = false
+		const seedMessage = t("outlets.seedSuccess")
 		trainingNotice.type = "success"
-		trainingNotice.message = t("outlets.seedSuccess")
-		await auth.loadContext()
+		trainingNotice.message = seedMessage
+		await refreshAfterMutation({
+			includeOutlets: false,
+			noticeTarget: "training",
+			baseMessage: seedMessage,
+			isDialogCurrent: isCurrent,
+		})
 	} catch (error) {
 		if (!isCurrent()) {
 			return
@@ -1616,9 +1659,16 @@ async function confirmResetTraining() {
 		resetDialogOpen.value = false
 		resetConfirmCode.value = ""
 		resetCatalog.value = false
+		resetting.value = false
+		const resetMessage = t("outlets.resetSuccess", { code: confirmCode })
 		trainingNotice.type = "success"
-		trainingNotice.message = t("outlets.resetSuccess", { code: confirmCode })
-		await auth.loadContext()
+		trainingNotice.message = resetMessage
+		await refreshAfterMutation({
+			includeOutlets: false,
+			noticeTarget: "training",
+			baseMessage: resetMessage,
+			isDialogCurrent: isCurrent,
+		})
 	} catch (error) {
 		if (!isCurrent()) {
 			return
