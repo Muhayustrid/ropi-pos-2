@@ -179,10 +179,11 @@ internal class WebBundleStore(
 
     fun effectiveContentHash(runningBasePath: String?, builtInHash: String?): String? {
         val base = runningBasePath.orEmpty()
+        val baseName = if (base.isNotEmpty()) File(base).name else ""
         val active = activeBundleId()
         val pending = pendingBundleId()
-        if (pending != null && base.endsWith(pending)) return pendingContentHash() ?: readDirHash(bundleDir(pending))
-        if (active != null && base.endsWith(active)) return activeContentHash() ?: readDirHash(bundleDir(active))
+        if (pending != null && baseName == pending) return pendingContentHash() ?: readDirHash(bundleDir(pending))
+        if (active != null && baseName == active) return activeContentHash() ?: readDirHash(bundleDir(active))
         return builtInHash
     }
 

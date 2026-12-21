@@ -20,7 +20,8 @@
 					type="button"
 					class="btn btn-primary action-btn"
 					data-upload-apk-release
-					:disabled="actionBusy"
+					:disabled="actionBusy || isNative"
+					:title="isNative ? t('settings.apkUploadWebOnly') : t('settings.apkUploadBtn')"
 					@click="openUploadDialog"
 				>
 					<span class="ms" aria-hidden="true">cloud_upload</span>
@@ -466,6 +467,9 @@ async function loadReleases() {
 }
 
 function openUploadDialog() {
+	if (isNative.value) {
+		return
+	}
 	Object.assign(uploadForm, createEmptyUploadForm())
 	uploadError.value = ""
 	if (fileInputRef.value) {
@@ -538,7 +542,7 @@ function validateUploadForm() {
 }
 
 async function submitUpload() {
-	if (actionBusy.value) {
+	if (actionBusy.value || isNative.value) {
 		return
 	}
 	uploadError.value = ""

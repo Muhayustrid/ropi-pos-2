@@ -337,6 +337,10 @@ class NativeHttpTransportTest {
         )
         assertEquals(
             TransportLane.CRITICAL,
+            selectTransportLane("/api/method/ropi_pos_2.api.auth.get_context", "GET", DIAGNOSTIC_PATH),
+        )
+        assertEquals(
+            TransportLane.CRITICAL,
             selectTransportLane("/api/method/ping", "GET", DIAGNOSTIC_PATH),
         )
         assertEquals(

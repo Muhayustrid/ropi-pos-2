@@ -5,7 +5,7 @@ import { createMemoryHistory, createRouter } from "vue-router"
 import App from "@/App.vue"
 import UpdateRequiredGate from "@/components/ui/UpdateRequiredGate.vue"
 import SettingsPage from "@/pages/SettingsPage.vue"
-import { callMethod, downloadMethodFile, uploadFile } from "@/api/client"
+import { callGetMethod, callMethod, downloadMethodFile, uploadFile } from "@/api/client"
 import { useAuthStore } from "@/stores/auth"
 import {
 	applyOtaUpdateNow,
@@ -233,6 +233,42 @@ describe("api/client.js native FrappeConnection transport", () => {
 		const res = await callMethod("ropi_pos_2.api.auth.get_branding")
 		expect(res).toEqual({ ok: true })
 		expect(fetchMock).toHaveBeenCalledTimes(1)
+	})
+
+	test("routes callGetMethod via GET without CSRF header on browser and native transport", async () => {
+		window.Capacitor = undefined
+		fetchMock.mockResolvedValue(jsonResponse({ message: { app_name: "ROPI GET" } }))
+
+		const webRes = await callGetMethod("ropi_pos_2.api.auth.get_context", { outlet: "OUT-JKT" })
+		expect(webRes).toEqual({ app_name: "ROPI GET" })
+		expect(fetchMock).toHaveBeenCalledWith(
+			"/api/method/ropi_pos_2.api.auth.get_context?outlet=OUT-JKT",
+			expect.objectContaining({
+				method: "GET",
+				credentials: "same-origin",
+				headers: { Accept: "application/json" },
+			}),
+		)
+
+		const request = vi.fn(async () => ({
+			status: 200,
+			contentType: "application/json",
+			encoding: "utf8",
+			body: JSON.stringify({ message: { app_name: "ROPI Native GET" } }),
+		}))
+		window.Capacitor = {
+			getPlatform: () => "android",
+			isNativePlatform: () => true,
+			Plugins: { FrappeConnection: { request } },
+		}
+
+		const nativeRes = await callGetMethod("ropi_pos_2.api.auth.get_branding")
+		expect(nativeRes).toEqual({ app_name: "ROPI Native GET" })
+		expect(request).toHaveBeenCalledWith({
+			path: "/api/method/ropi_pos_2.api.auth.get_branding",
+			method: "GET",
+			headers: { Accept: "application/json" },
+		})
 	})
 
 	test("routes callMethod, uploadFile, and downloadMethodFile through FrappeConnection", async () => {
@@ -562,20 +598,38 @@ describe("UpdateRequiredGate.vue and App.vue native integration", () => {
 		expect(window.__pos2Back).toBeUndefined()
 	})
 
-	test("auth.loadBranding preserves min_supported_apk_version_code and App keeps pos2Ready=loading on contextError", async () => {
+	test("auth.loadBranding and loadContext use GET and App keeps pos2Ready=loading on contextError", async () => {
 		const router = await makeTestRouter("/settings")
 		const auth = seedAdminAuth({ minSupportedApk: 5 })
 		expect(auth.settings.min_supported_apk_version_code).toBe(5)
 
-		fetchMock.mockImplementation(async (url) => {
-			if (parseMethodFromUrl(url) === "ropi_pos_2.api.auth.get_branding") {
+		fetchMock.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.auth.get_branding") {
+				expect(options?.method).toBe("GET")
 				return jsonResponse({ message: { app_name: "ROPI Baru", app_logo: null } })
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				expect(options?.method).toBe("GET")
+				expect(String(url)).toContain("outlet=OUT-JKT")
+				return jsonResponse({
+					message: {
+						user: { name: "Administrator", role_level: "POS 2 Admin" },
+						branding: { app_name: "ROPI Baru", app_logo: null },
+						settings: { min_supported_apk_version_code: 5 },
+						outlets: [{ name: "OUT-JKT", outlet_name: "Outlet Jakarta" }],
+						active_outlet: { name: "OUT-JKT", outlet_name: "Outlet Jakarta" },
+						csrf_token: "csrf-fresh",
+					},
+				})
 			}
 			throw new Error("Offline")
 		})
 		await auth.loadBranding()
 		expect(auth.settings.app_name).toBe("ROPI Baru")
 		expect(auth.settings.min_supported_apk_version_code).toBe(5)
+		await auth.loadContext("OUT-JKT")
+		expect(window.boot?.csrf_token).toBe("csrf-fresh")
 
 		window.Capacitor = {
 			getPlatform: () => "android",
@@ -985,7 +1039,7 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		expect(resetToBuiltIn).toHaveBeenCalledTimes(1)
 	})
 
-	test("disables Unduh APK on native Android WebView with web-only tooltip", async () => {
+	test("disables Unduh APK and Unggah APK on native Android WebView with web-only tooltips", async () => {
 		seedAdminAuth()
 		window.Capacitor = {
 			getPlatform: () => "android",
@@ -1034,5 +1088,9 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		const dlBtn = wrapper.find("[data-download-apk]")
 		expect(dlBtn.attributes("disabled")).toBeDefined()
 		expect(dlBtn.attributes("title")).toMatch(/browser web/i)
+
+		const uploadBtn = wrapper.find("[data-upload-apk-release]")
+		expect(uploadBtn.attributes("disabled")).toBeDefined()
+		expect(uploadBtn.attributes("title")).toMatch(/browser web/i)
 	})
 })

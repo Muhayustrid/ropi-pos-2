@@ -771,6 +771,7 @@ const MESSAGES = {
 	"settings.apkTitle": "Rilis APK Android",
 	"settings.apkHint": "Kelola unggahan, publikasi, unduhan, dan penghapusan draft APK aplikasi Android ROPI POS 2.",
 	"settings.apkUploadBtn": "Unggah APK",
+	"settings.apkUploadWebOnly": "Unggah berkas APK tersedia melalui browser web.",
 	"settings.apkUploadTitle": "Unggah Rilis APK Baru",
 	"settings.apkLoadFailed": "Gagal memuat daftar rilis APK.",
 	"settings.apkEmptyTitle": "Belum ada rilis APK",

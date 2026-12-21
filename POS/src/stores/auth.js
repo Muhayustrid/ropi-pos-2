@@ -1,6 +1,6 @@
 import { computed, ref } from "vue"
 import { defineStore } from "pinia"
-import { callMethod } from "@/api/client"
+import { callGetMethod, callMethod } from "@/api/client"
 
 const DEFAULT_BRANDING = Object.freeze({
 	app_name: "ROPI POS 2",
@@ -90,7 +90,7 @@ export const useAuthStore = defineStore("auth", () => {
 	}
 
 	async function loadBranding() {
-		const branding = await callMethod("ropi_pos_2.api.auth.get_branding")
+		const branding = await callGetMethod("ropi_pos_2.api.auth.get_branding")
 		settings.value = {
 			app_name: branding?.app_name || DEFAULT_BRANDING.app_name,
 			app_logo: branding?.app_logo ?? null,
@@ -109,7 +109,7 @@ export const useAuthStore = defineStore("auth", () => {
 		const hasOutlet = Boolean(cleanOutlet)
 		try {
 			const args = hasOutlet ? { outlet: cleanOutlet } : {}
-			const payload = await callMethod("ropi_pos_2.api.auth.get_context", args)
+			const payload = await callGetMethod("ropi_pos_2.api.auth.get_context", args)
 			if (seq !== contextSeq) {
 				return null
 			}

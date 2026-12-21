@@ -14,7 +14,7 @@ function jsonResponse(body, status = 200) {
 }
 
 function parseMethodFromUrl(url) {
-	return String(url).split("/api/method/")[1] || ""
+	return (String(url).split("/api/method/")[1] || "").split("?")[0]
 }
 
 function parseJsonBody(options) {

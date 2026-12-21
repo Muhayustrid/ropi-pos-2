@@ -52,7 +52,9 @@ internal class SessionStore(context: Context) {
     private fun seal(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSessionKey())
-        return cipher.iv + cipher.doFinal(plain)
+        val iv = cipher.iv
+        require(iv.size == IV_BYTES) { "IV enkripsi sesi tidak valid." }
+        return iv + cipher.doFinal(plain)
     }
 
     private fun open(sealed: ByteArray): ByteArray {
@@ -72,11 +74,12 @@ internal class SessionStore(context: Context) {
         const val CIPHER = "AES/GCM/NoPadding"
         const val IV_BYTES = 12
         const val TAG_BITS = 128
+        val keyLock = Any()
 
-        fun getOrCreateSessionKey(): SecretKey {
+        fun getOrCreateSessionKey(): SecretKey = synchronized(keyLock) {
             val store = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-            (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-            return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER).run {
+            (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return@synchronized it }
+            KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER).run {
                 init(
                     KeyGenParameterSpec.Builder(
                         KEY_ALIAS,
@@ -92,7 +95,7 @@ internal class SessionStore(context: Context) {
             }
         }
 
-        fun deleteSessionKey() {
+        fun deleteSessionKey() = synchronized(keyLock) {
             KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }.deleteEntry(KEY_ALIAS)
         }
     }

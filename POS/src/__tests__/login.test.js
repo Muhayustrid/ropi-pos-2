@@ -124,7 +124,8 @@ describe("LoginPage", () => {
 		const contextCall = fetch.mock.calls.find(([url]) =>
 			url.endsWith("ropi_pos_2.api.auth.get_context"),
 		)
-		expect(contextCall[1].headers["X-Frappe-CSRF-Token"]).toBe("fresh-csrf-456")
+		expect(contextCall[1].method).toBe("GET")
+		expect(contextCall[1].headers["X-Frappe-CSRF-Token"]).toBeUndefined()
 		expect(window.boot.csrf_token).toBe("ctx-csrf-789")
 
 		const auth = useAuthStore()

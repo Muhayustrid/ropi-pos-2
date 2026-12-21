@@ -191,4 +191,17 @@ class WebBundleUpdaterTest {
         assertNull(store.activeBundleId())
         assertFalse(dirA.exists())
     }
+
+    @Test
+    fun effectiveContentHashMatchesExactDirectoryNameOnly() {
+        val store = WebBundleStore(temp.newFolder("hash-check"), MemoryKv())
+        val bundleId = "1111111111111111"
+        val bundleHash = "c".repeat(64)
+        val builtInHash = "d".repeat(64)
+        store.stagePending(1L, bundleId, bundleHash)
+
+        assertEquals(bundleHash, store.effectiveContentHash("/data/user/0/id.ropi.pos2/files/ota_bundles/$bundleId", builtInHash))
+        assertEquals(builtInHash, store.effectiveContentHash("/tmp/prefix$bundleId", builtInHash))
+        assertEquals(builtInHash, store.effectiveContentHash("", builtInHash))
+    }
 }

@@ -32,8 +32,8 @@ internal fun canDispatchDiagnostic(expected: String?, current: String?, method: 
     !expected.isNullOrEmpty() && expected == current && method == "POST" && path == DIAGNOSTIC_PATH
 
 internal const val APP_HOST = "ropi-pos-2.app"
-// 34 MiB covers 32 MiB APK uploads plus multipart framing overhead.
-internal const val MAX_BYTES = 34 * 1024 * 1024
+// 10 MiB cap avoids WebView OOM spikes; APK/OTA binaries stream directly to disk via updateGet().
+internal const val MAX_BYTES = 10 * 1024 * 1024
 private val FILE_PATH =
     Regex("^/(?:private/)?files/(?:[A-Za-z0-9_.~()@:+,=-]|%[0-9A-Fa-f]{2})+(?:/(?:[A-Za-z0-9_.~()@:+,=-]|%[0-9A-Fa-f]{2})+)*$")
 

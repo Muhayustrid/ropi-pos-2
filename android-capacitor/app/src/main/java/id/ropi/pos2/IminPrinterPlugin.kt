@@ -107,28 +107,49 @@ class IminPrinterPlugin : Plugin() {
 
     companion object {
         private val executor = Executors.newSingleThreadExecutor()
+        private val bindLock = Any()
         private var connection: CountDownLatch? = null
         @Volatile private var connected = false
 
         private fun readyV2(context: Context): PrinterHelper {
             val printer = PrinterHelper.getInstance()
             if (!connected) {
-                val pending = connection ?: CountDownLatch(1).also { latch ->
-                    check(
-                        printer.initPrinterService(context, object : InitPrinterCallback {
-                            override fun onConnected() {
-                                connected = true
-                                latch.countDown()
-                            }
-                            override fun onDisconnected() {
-                                connected = false
-                            }
-                        }),
-                    ) { "Layanan printer iMin tidak tersedia." }
-                    connection = latch
+                val pending = synchronized(bindLock) {
+                    connection ?: CountDownLatch(1).also { latch ->
+                        val started = try {
+                            printer.initPrinterService(context, object : InitPrinterCallback {
+                                override fun onConnected() {
+                                    connected = true
+                                    latch.countDown()
+                                }
+                                override fun onDisconnected() {
+                                    connected = false
+                                    synchronized(bindLock) {
+                                        if (connection === latch) connection = null
+                                    }
+                                }
+                            })
+                        } catch (error: Exception) {
+                            connection = null
+                            throw error
+                        } catch (error: LinkageError) {
+                            connection = null
+                            throw error
+                        }
+                        if (!started) {
+                            connection = null
+                            error("Layanan printer iMin tidak tersedia.")
+                        }
+                        connection = latch
+                    }
                 }
                 pending.await(3, TimeUnit.SECONDS)
-                check(connected) { "Layanan printer iMin belum terhubung." }
+                if (!connected) {
+                    synchronized(bindLock) {
+                        if (connection === pending) connection = null
+                    }
+                    error("Layanan printer iMin belum terhubung.")
+                }
             }
             val code = printer.printerStatus
             check(code == 0) { "Printer iMin belum siap (kode $code). Periksa printer dan kertas." }

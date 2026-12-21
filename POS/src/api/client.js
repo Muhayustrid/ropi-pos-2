@@ -18,6 +18,43 @@ export async function callMethod(method, args = {}) {
 }
 
 /**
+ * Calls a Frappe whitelisted read-only method using HTTP GET and session cookies
+ * so cold restarts never fail on a missing/stale CSRF token.
+ */
+export async function callGetMethod(method, params = {}) {
+	const query = buildQueryString(params)
+	const url = query ? `/api/method/${method}?${query}` : `/api/method/${method}`
+	const nativePlugin = getNativeRequestPlugin()
+	if (nativePlugin) {
+		const res = await nativePlugin.request({
+			path: url,
+			method: "GET",
+			headers: { Accept: "application/json" },
+		})
+		const status = Number(res?.status) || 0
+		const text =
+			res?.encoding === "utf8"
+				? String(res?.body ?? "")
+				: UTF8_DECODER.decode(decodeNativeBytes(res))
+		const payload = parseJsonTextSafely(text)
+		if (status < 200 || status >= 300 || (payload?.exc_type && payload.message === undefined)) {
+			throw buildApiError(status, "", payload)
+		}
+		return payload && Object.hasOwn(payload, "message") ? payload.message : payload
+	}
+	const response = await fetch(url, {
+		method: "GET",
+		credentials: "same-origin",
+		headers: { Accept: "application/json" },
+	})
+	const payload = await parseJsonSafely(response)
+	if (!response.ok || (payload?.exc_type && payload.message === undefined)) {
+		throw buildApiError(response.status, response.statusText, payload)
+	}
+	return payload && Object.hasOwn(payload, "message") ? payload.message : payload
+}
+
+/**
  * Uploads a multipart file to a Frappe whitelisted method without setting Content-Type
  * manually so the browser generates the multipart boundary.
  */

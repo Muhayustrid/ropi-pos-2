@@ -42,10 +42,15 @@ internal fun pingOrigin(origin: String): Boolean = runCatching {
         connection.connectTimeout = 7000
         connection.readTimeout = 7000
         connection.instanceFollowRedirects = false
-        connection.responseCode == 200 && connection.inputStream.bufferedReader().use {
-            val bytes = CharArray(1024)
-            val length = it.read(bytes)
-            length > 0 && JSONObject(String(bytes, 0, length)).optString("message") == "pong"
+        connection.responseCode == 200 && connection.inputStream.bufferedReader().use { reader ->
+            val buf = CharArray(1024)
+            var total = 0
+            while (total < buf.size) {
+                val read = reader.read(buf, total, buf.size - total)
+                if (read < 0) break
+                total += read
+            }
+            total > 0 && JSONObject(String(buf, 0, total)).optString("message") == "pong"
         }
     } finally {
         connection.disconnect()
