@@ -240,6 +240,7 @@
 					:label="t('packages.imageLabel')"
 					:attached-to-doctype="form.name ? 'POS 2 Package' : ''"
 					:attached-to-name="form.name || ''"
+					@uploading="imageUploading = $event"
 				/>
 
 				<label class="checkbox-control">
@@ -269,8 +270,11 @@
 					<div v-else class="builder-rows">
 						<div v-for="(item, index) in form.items" :key="item.uid" class="builder-row item-row">
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.itemProduct") }}</label>
+								<label :for="`pkg-item-product-${item.uid}`" class="form-label">
+									{{ t("packages.itemProduct") }}
+								</label>
 								<select
+									:id="`pkg-item-product-${item.uid}`"
 									v-model="item.product"
 									class="form-input form-select field-control"
 									:data-item-product="index"
@@ -282,8 +286,11 @@
 								</select>
 							</div>
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.itemQty") }}</label>
+								<label :for="`pkg-item-qty-${item.uid}`" class="form-label">
+									{{ t("packages.itemQty") }}
+								</label>
 								<IndonesianNumberInput
+									:id="`pkg-item-qty-${item.uid}`"
 									v-model="item.qty"
 									:data-item-qty="index"
 								/>
@@ -322,8 +329,11 @@
 					<div v-else class="builder-rows">
 						<div v-for="(group, index) in form.groups" :key="group.uid" class="builder-row group-row">
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.groupTitle") }}</label>
+								<label :for="`pkg-group-title-${group.uid}`" class="form-label">
+									{{ t("packages.groupTitle") }}
+								</label>
 								<input
+									:id="`pkg-group-title-${group.uid}`"
 									v-model="group.group_title"
 									type="text"
 									class="form-input field-control"
@@ -332,8 +342,11 @@
 								/>
 							</div>
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.minSelect") }}</label>
+								<label :for="`pkg-group-min-${group.uid}`" class="form-label">
+									{{ t("packages.minSelect") }}
+								</label>
 								<input
+									:id="`pkg-group-min-${group.uid}`"
 									v-model="group.min_select"
 									type="number"
 									min="0"
@@ -343,8 +356,11 @@
 								/>
 							</div>
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.maxSelect") }}</label>
+								<label :for="`pkg-group-max-${group.uid}`" class="form-label">
+									{{ t("packages.maxSelect") }}
+								</label>
 								<input
+									:id="`pkg-group-max-${group.uid}`"
 									v-model="group.max_select"
 									type="number"
 									min="0"
@@ -354,8 +370,11 @@
 								/>
 							</div>
 							<div class="form-field">
-								<label class="form-label">{{ t("common.sortOrder") }}</label>
+								<label :for="`pkg-group-sort-${group.uid}`" class="form-label">
+									{{ t("common.sortOrder") }}
+								</label>
 								<input
+									:id="`pkg-group-sort-${group.uid}`"
 									v-model="group.sort_order"
 									type="number"
 									step="1"
@@ -401,8 +420,11 @@
 					<div v-else class="builder-rows">
 						<div v-for="(opt, index) in form.options" :key="opt.uid" class="builder-row option-row">
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.optionGroup") }}</label>
+								<label :for="`pkg-option-group-${opt.uid}`" class="form-label">
+									{{ t("packages.optionGroup") }}
+								</label>
 								<select
+									:id="`pkg-option-group-${opt.uid}`"
 									v-model="opt.group_title"
 									class="form-input form-select field-control"
 									:data-option-group="index"
@@ -418,8 +440,11 @@
 								</select>
 							</div>
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.optionProduct") }}</label>
+								<label :for="`pkg-option-product-${opt.uid}`" class="form-label">
+									{{ t("packages.optionProduct") }}
+								</label>
 								<select
+									:id="`pkg-option-product-${opt.uid}`"
 									v-model="opt.product"
 									class="form-input form-select field-control"
 									:data-option-product="index"
@@ -431,8 +456,11 @@
 								</select>
 							</div>
 							<div class="form-field">
-								<label class="form-label">{{ t("packages.optionExtraPrice") }}</label>
+								<label :for="`pkg-option-extra-${opt.uid}`" class="form-label">
+									{{ t("packages.optionExtraPrice") }}
+								</label>
 								<IndonesianNumberInput
+									:id="`pkg-option-extra-${opt.uid}`"
 									v-model="opt.extra_price"
 									:data-option-extra="index"
 								/>
@@ -463,7 +491,8 @@
 					type="submit"
 					form="package-form"
 					class="btn btn-primary action-btn"
-					:disabled="saving"
+					data-save-package
+					:disabled="saving || imageUploading"
 				>
 					{{ saving ? t("common.saving") : t("common.save") }}
 				</button>
@@ -478,7 +507,7 @@
 			:confirm-label="t('common.delete')"
 			:loading="deleting"
 			@confirm="confirmDelete"
-			@close="pendingDelete = null"
+			@close="cancelDelete"
 		/>
 	</section>
 </template>
@@ -513,6 +542,7 @@ const products = ref([])
 const includeInactive = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+const imageUploading = ref(false)
 const deleting = ref(false)
 const dialogOpen = ref(false)
 const formError = ref("")
@@ -521,6 +551,8 @@ const notice = reactive({ type: "info", message: "" })
 const form = reactive(emptyForm())
 
 let loadSeq = 0
+let dialogSeq = 0
+let deleteSeq = 0
 let rowUid = 0
 
 const columns = computed(() => [
@@ -643,6 +675,8 @@ function clearNotice() {
 async function loadAll() {
 	const outlet = activeOutlet.value
 	if (!outlet) {
+		loadSeq += 1
+		loading.value = false
 		packages.value = []
 		categories.value = []
 		products.value = []
@@ -686,6 +720,8 @@ async function loadAll() {
 async function loadPackages() {
 	const outlet = activeOutlet.value
 	if (!outlet) {
+		loadSeq += 1
+		loading.value = false
 		packages.value = []
 		return
 	}
@@ -746,12 +782,16 @@ function addOption() {
 }
 
 function openCreateDialog() {
+	dialogSeq += 1
+	imageUploading.value = false
 	formError.value = ""
 	Object.assign(form, emptyForm())
 	dialogOpen.value = true
 }
 
 function openEditDialog(row) {
+	dialogSeq += 1
+	imageUploading.value = false
 	formError.value = ""
 	Object.assign(form, {
 		name: row.name,
@@ -787,6 +827,8 @@ function openEditDialog(row) {
 
 function closeDialog() {
 	if (!saving.value) {
+		dialogSeq += 1
+		imageUploading.value = false
 		dialogOpen.value = false
 		formError.value = ""
 	}
@@ -896,6 +938,9 @@ function buildValidatedPayload() {
 }
 
 async function submitForm() {
+	if (saving.value || imageUploading.value) {
+		return
+	}
 	formError.value = ""
 	const outlet = activeOutlet.value
 	if (!outlet) {
@@ -908,37 +953,70 @@ async function submitForm() {
 		return
 	}
 
+	const reqOutlet = outlet
+	const reqDialogSeq = dialogSeq
+	const isCurrentSave = () =>
+		activeOutlet.value === reqOutlet && dialogSeq === reqDialogSeq
+
 	saving.value = true
 	try {
 		await callMethod("ropi_pos_2.api.catalog.save_package", {
-			outlet,
+			outlet: reqOutlet,
 			data: built.data,
 		})
+		if (!isCurrentSave()) {
+			return
+		}
+		saving.value = false
+		dialogSeq += 1
 		dialogOpen.value = false
 		setNotice("success", t("packages.saved", { name: built.packageName }))
 		await loadPackages()
 	} catch (error) {
+		if (!isCurrentSave()) {
+			return
+		}
 		formError.value = error?.message || t("common.saveFailed")
 	} finally {
-		saving.value = false
+		if (isCurrentSave()) {
+			saving.value = false
+		}
 	}
 }
 
 function requestDelete(row) {
+	deleteSeq += 1
 	pendingDelete.value = row
+}
+
+function cancelDelete() {
+	if (!deleting.value) {
+		deleteSeq += 1
+		pendingDelete.value = null
+	}
 }
 
 async function confirmDelete() {
 	if (!pendingDelete.value || !activeOutlet.value) {
 		return
 	}
+	const reqOutlet = activeOutlet.value
+	const reqDeleteSeq = deleteSeq
 	const target = pendingDelete.value
+	const isCurrentDelete = () =>
+		activeOutlet.value === reqOutlet && deleteSeq === reqDeleteSeq
+
 	deleting.value = true
 	try {
 		const result = await callMethod("ropi_pos_2.api.catalog.delete_package", {
-			outlet: activeOutlet.value,
+			outlet: reqOutlet,
 			name: target.name,
 		})
+		if (!isCurrentDelete()) {
+			return
+		}
+		deleting.value = false
+		deleteSeq += 1
 		pendingDelete.value = null
 		if (result?.action === "archived") {
 			setNotice("warning", t("common.archivedNotice", { name: target.package_name }))
@@ -947,16 +1025,28 @@ async function confirmDelete() {
 		}
 		await loadPackages()
 	} catch (error) {
+		if (!isCurrentDelete()) {
+			return
+		}
+		deleting.value = false
+		deleteSeq += 1
 		pendingDelete.value = null
 		setNotice("error", error?.message || t("common.deleteFailed"))
 	} finally {
-		deleting.value = false
+		if (isCurrentDelete()) {
+			deleting.value = false
+		}
 	}
 }
 
 watch(
 	activeOutlet,
 	() => {
+		dialogSeq += 1
+		deleteSeq += 1
+		saving.value = false
+		imageUploading.value = false
+		deleting.value = false
 		dialogOpen.value = false
 		pendingDelete.value = null
 		formError.value = ""

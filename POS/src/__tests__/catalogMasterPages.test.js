@@ -194,6 +194,41 @@ describe("ImageUploadField", () => {
 		await wrapper.find("[data-remove-image]").trigger("click")
 		expect(wrapper.emitted("update:modelValue").at(-1)).toEqual([""])
 	})
+
+	test("ignores late upload resolution after outlet change and emits uploading state", async () => {
+		let resolveUpload
+		fetch.mockReturnValueOnce(
+			new Promise((resolve) => {
+				resolveUpload = resolve
+			}),
+		)
+
+		const wrapper = mount(ImageUploadField, {
+			props: { outlet: "OUT-1", modelValue: "" },
+		})
+
+		const file = new File([new Uint8Array([1, 2, 3])], "roti.png", {
+			type: "image/png",
+		})
+		const input = wrapper.find('input[type="file"]')
+		Object.defineProperty(input.element, "files", {
+			value: [file],
+			configurable: true,
+		})
+		await input.trigger("change")
+		expect(wrapper.emitted("uploading")).toEqual([[true]])
+
+		await wrapper.setProps({ outlet: "OUT-2" })
+		expect(wrapper.emitted("uploading")).toEqual([[true], [false]])
+
+		resolveUpload(
+			jsonResponse({
+				message: { file_url: "/private/files/stale-out-1.png" },
+			}),
+		)
+		await flushPromises()
+		expect(wrapper.emitted("update:modelValue")).toBeUndefined()
+	})
 })
 
 describe("CatalogTaxonomyPage", () => {
@@ -453,6 +488,56 @@ describe("CatalogProductsPage", () => {
 		expect(wrapper.text()).not.toContain("Roti Coklat")
 		expect(wrapper.text()).toContain("Tidak dilacak")
 	})
+
+	test("ignores late Outlet A response after activeOutlet becomes empty", async () => {
+		const auth = seedOutlet("OUT-1", "Outlet Satu")
+		let resolveProducts
+		fetch.mockImplementation((url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_units") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return new Promise((resolve) => {
+					resolveProducts = resolve
+				})
+			}
+			return Promise.reject(new Error(`Unexpected method: ${method}`))
+		})
+
+		const wrapper = mount(CatalogProductsPage, {
+			global: {
+				plugins: [pinia],
+				stubs: { Teleport: true },
+			},
+		})
+		await flushPromises()
+
+		auth.activeOutlet = null
+		await flushPromises()
+
+		resolveProducts(
+			jsonResponse({
+				message: [
+					{
+						name: "PROD-STALE",
+						product_name: "Produk Basi",
+						price: 5000,
+						hpp: 2000,
+						track_stock: 0,
+						is_active: 1,
+					},
+				],
+			}),
+		)
+		await flushPromises()
+
+		expect(wrapper.text()).not.toContain("Produk Basi")
+		expect(wrapper.text()).toContain("Pilih outlet aktif")
+	})
 })
 
 describe("CatalogPackagesPage", () => {
@@ -543,6 +628,28 @@ describe("CatalogPackagesPage", () => {
 		extraPriceInput.element.value = "5000"
 		extraPriceInput.element.setSelectionRange(4, 4)
 		await extraPriceInput.trigger("input")
+
+		// Verify every dynamic builder control has a unique id paired with a matching label[for].
+		const dynamicSelectors = [
+			'[data-item-product="0"]',
+			'[data-item-qty="0"]',
+			'[data-group-title="0"]',
+			'[data-group-min="0"]',
+			'[data-group-max="0"]',
+			'[data-group-sort="0"]',
+			'[data-option-group="0"]',
+			'[data-option-product="0"]',
+			'[data-option-extra="0"]',
+		]
+		const seenIds = new Set()
+		for (const selector of dynamicSelectors) {
+			const el = wrapper.find(selector)
+			const id = el.attributes("id")
+			expect(id).toBeTruthy()
+			expect(seenIds.has(id)).toBe(false)
+			seenIds.add(id)
+			expect(wrapper.find(`label[for="${id}"]`).exists()).toBe(true)
+		}
 
 		await wrapper.find("[data-package-form]").trigger("submit.prevent")
 		await flushPromises()

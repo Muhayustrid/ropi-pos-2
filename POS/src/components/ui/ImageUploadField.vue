@@ -73,7 +73,7 @@
 </template>
 
 <script setup>
-import { computed, ref, useId } from "vue"
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue"
 import { uploadFile } from "@/api/client"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { t } from "@/utils/i18n"
@@ -93,15 +93,39 @@ const props = defineProps({
 	attachedToName: { type: String, default: "" },
 })
 
-const emit = defineEmits(["update:modelValue"])
+const emit = defineEmits(["update:modelValue", "uploading"])
 
 const inputId = useId()
 const fileInput = ref(null)
 const uploading = ref(false)
 const errorMessage = ref("")
 
+let uploadSeq = 0
+let isMounted = true
+
 const resolvedLabel = computed(() => props.label || t("upload.defaultLabel"))
 const isDisabled = computed(() => props.disabled || uploading.value)
+
+function invalidatePendingUpload() {
+	uploadSeq += 1
+	if (uploading.value) {
+		uploading.value = false
+		emit("uploading", false)
+	}
+}
+
+watch(
+	[() => props.outlet, () => props.attachedToDoctype, () => props.attachedToName],
+	() => {
+		invalidatePendingUpload()
+		errorMessage.value = ""
+	},
+)
+
+onBeforeUnmount(() => {
+	isMounted = false
+	invalidatePendingUpload()
+})
 
 function openPicker() {
 	if (!isDisabled.value) {
@@ -165,9 +189,24 @@ async function handleFileChange(event) {
 		return
 	}
 
+	const seq = ++uploadSeq
+	const snapshotOutlet = props.outlet
+	const snapshotDoctype = props.attachedToDoctype
+	const snapshotName = props.attachedToName
+	const isCurrent = () =>
+		isMounted &&
+		seq === uploadSeq &&
+		props.outlet === snapshotOutlet &&
+		props.attachedToDoctype === snapshotDoctype &&
+		props.attachedToName === snapshotName
+
 	uploading.value = true
+	emit("uploading", true)
 	try {
 		const result = await uploadFile(props.method, file, buildUploadFields())
+		if (!isCurrent()) {
+			return
+		}
 		const fileUrl = result?.file_url
 		if (!fileUrl) {
 			errorMessage.value = t("upload.noUrl")
@@ -175,10 +214,18 @@ async function handleFileChange(event) {
 		}
 		emit("update:modelValue", fileUrl)
 	} catch (error) {
+		if (!isCurrent()) {
+			return
+		}
 		errorMessage.value = error?.message || t("upload.failed")
 	} finally {
-		uploading.value = false
-		input.value = ""
+		if (seq === uploadSeq && uploading.value) {
+			uploading.value = false
+			emit("uploading", false)
+		}
+		if (input) {
+			input.value = ""
+		}
 	}
 }
 </script>

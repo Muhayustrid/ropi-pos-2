@@ -390,7 +390,7 @@
 			:confirm-label="t('common.delete')"
 			:loading="deleting"
 			@confirm="confirmDelete"
-			@close="pendingDelete = null"
+			@close="cancelDelete"
 		/>
 	</section>
 </template>
@@ -432,6 +432,8 @@ const categoryForm = reactive(emptyCategoryForm())
 const unitForm = reactive(emptyUnitForm())
 
 let loadSeq = 0
+let dialogSeq = 0
+let deleteSeq = 0
 
 const categoryColumns = computed(() => [
 	{ key: "preview", label: t("taxonomy.categoryPreview"), width: "72px" },
@@ -503,6 +505,8 @@ function clearNotice() {
 async function loadData() {
 	const outlet = activeOutlet.value
 	if (!outlet) {
+		loadSeq += 1
+		loading.value = false
 		categories.value = []
 		units.value = []
 		return
@@ -539,6 +543,7 @@ async function loadData() {
 }
 
 function openCreateDialog() {
+	dialogSeq += 1
 	formError.value = ""
 	if (activeTab.value === "categories") {
 		dialogType.value = "category"
@@ -551,6 +556,7 @@ function openCreateDialog() {
 }
 
 function openEditCategory(row) {
+	dialogSeq += 1
 	formError.value = ""
 	dialogType.value = "category"
 	Object.assign(categoryForm, {
@@ -565,6 +571,7 @@ function openEditCategory(row) {
 }
 
 function openEditUnit(row) {
+	dialogSeq += 1
 	formError.value = ""
 	dialogType.value = "unit"
 	Object.assign(unitForm, {
@@ -578,6 +585,7 @@ function openEditUnit(row) {
 
 function closeDialog() {
 	if (!saving.value) {
+		dialogSeq += 1
 		dialogOpen.value = false
 		formError.value = ""
 	}
@@ -644,20 +652,36 @@ async function submitForm() {
 }
 
 async function saveRecord(method, outlet, data, successMessage) {
+	const reqOutlet = outlet
+	const reqDialogSeq = dialogSeq
+	const isCurrentSave = () =>
+		activeOutlet.value === reqOutlet && dialogSeq === reqDialogSeq
+
 	saving.value = true
 	try {
-		await callMethod(method, { outlet, data })
+		await callMethod(method, { outlet: reqOutlet, data })
+		if (!isCurrentSave()) {
+			return
+		}
+		saving.value = false
+		dialogSeq += 1
 		dialogOpen.value = false
 		setNotice("success", successMessage)
 		await loadData()
 	} catch (error) {
+		if (!isCurrentSave()) {
+			return
+		}
 		formError.value = error?.message || t("common.saveFailed")
 	} finally {
-		saving.value = false
+		if (isCurrentSave()) {
+			saving.value = false
+		}
 	}
 }
 
 function requestDelete(type, row) {
+	deleteSeq += 1
 	pendingDelete.value = {
 		type,
 		name: row.name,
@@ -665,21 +689,38 @@ function requestDelete(type, row) {
 	}
 }
 
+function cancelDelete() {
+	if (!deleting.value) {
+		deleteSeq += 1
+		pendingDelete.value = null
+	}
+}
+
 async function confirmDelete() {
 	if (!pendingDelete.value || !activeOutlet.value) {
 		return
 	}
-	deleting.value = true
+	const reqOutlet = activeOutlet.value
+	const reqDeleteSeq = deleteSeq
 	const target = pendingDelete.value
+	const isCurrentDelete = () =>
+		activeOutlet.value === reqOutlet && deleteSeq === reqDeleteSeq
+
+	deleting.value = true
 	try {
 		const method =
 			target.type === "category"
 				? "ropi_pos_2.api.catalog.delete_category"
 				: "ropi_pos_2.api.catalog.delete_unit"
 		const result = await callMethod(method, {
-			outlet: activeOutlet.value,
+			outlet: reqOutlet,
 			name: target.name,
 		})
+		if (!isCurrentDelete()) {
+			return
+		}
+		deleting.value = false
+		deleteSeq += 1
 		pendingDelete.value = null
 		if (result?.action === "archived") {
 			setNotice("warning", t("common.archivedNotice", { name: target.label }))
@@ -688,16 +729,27 @@ async function confirmDelete() {
 		}
 		await loadData()
 	} catch (error) {
+		if (!isCurrentDelete()) {
+			return
+		}
+		deleting.value = false
+		deleteSeq += 1
 		pendingDelete.value = null
 		setNotice("error", error?.message || t("common.deleteFailed"))
 	} finally {
-		deleting.value = false
+		if (isCurrentDelete()) {
+			deleting.value = false
+		}
 	}
 }
 
 watch(
 	activeOutlet,
 	() => {
+		dialogSeq += 1
+		deleteSeq += 1
+		saving.value = false
+		deleting.value = false
 		dialogOpen.value = false
 		pendingDelete.value = null
 		formError.value = ""

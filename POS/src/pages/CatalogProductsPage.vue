@@ -336,6 +336,7 @@
 					:label="t('products.imageLabel')"
 					:attached-to-doctype="form.name ? 'POS 2 Product' : ''"
 					:attached-to-name="form.name || ''"
+					@uploading="imageUploading = $event"
 				/>
 
 				<div class="form-field">
@@ -386,7 +387,8 @@
 					type="submit"
 					form="product-form"
 					class="btn btn-primary action-btn"
-					:disabled="saving"
+					data-save-product
+					:disabled="saving || imageUploading"
 				>
 					{{ saving ? t("common.saving") : t("common.save") }}
 				</button>
@@ -401,7 +403,7 @@
 			:confirm-label="t('common.delete')"
 			:loading="deleting"
 			@confirm="confirmDelete"
-			@close="pendingDelete = null"
+			@close="cancelDelete"
 		/>
 	</section>
 </template>
@@ -435,6 +437,7 @@ const includeInactive = ref(false)
 const filterOpen = ref(false)
 const loading = ref(false)
 const saving = ref(false)
+const imageUploading = ref(false)
 const deleting = ref(false)
 const dialogOpen = ref(false)
 const formError = ref("")
@@ -444,6 +447,8 @@ const notice = reactive({ type: "info", message: "" })
 const form = reactive(emptyForm())
 
 let loadSeq = 0
+let dialogSeq = 0
+let deleteSeq = 0
 let searchTimer = null
 
 const columns = computed(() => [
@@ -623,6 +628,8 @@ function resetFilters() {
 async function loadAll() {
 	const outlet = activeOutlet.value
 	if (!outlet) {
+		loadSeq += 1
+		loading.value = false
 		products.value = []
 		categories.value = []
 		units.value = []
@@ -668,6 +675,8 @@ async function loadAll() {
 async function loadProducts() {
 	const outlet = activeOutlet.value
 	if (!outlet) {
+		loadSeq += 1
+		loading.value = false
 		products.value = []
 		return
 	}
@@ -697,6 +706,8 @@ async function loadProducts() {
 }
 
 function openCreateDialog() {
+	dialogSeq += 1
+	imageUploading.value = false
 	formError.value = ""
 	formCurrentStock.value = 0
 	Object.assign(form, emptyForm())
@@ -704,6 +715,8 @@ function openCreateDialog() {
 }
 
 function openEditDialog(row) {
+	dialogSeq += 1
+	imageUploading.value = false
 	formError.value = ""
 	formCurrentStock.value = toFiniteNumber(row.current_stock, 0)
 	Object.assign(form, {
@@ -727,12 +740,17 @@ function openEditDialog(row) {
 
 function closeDialog() {
 	if (!saving.value) {
+		dialogSeq += 1
+		imageUploading.value = false
 		dialogOpen.value = false
 		formError.value = ""
 	}
 }
 
 async function submitForm() {
+	if (saving.value || imageUploading.value) {
+		return
+	}
 	formError.value = ""
 	const outlet = activeOutlet.value
 	if (!outlet) {
@@ -778,34 +796,70 @@ async function submitForm() {
 		is_active: form.is_active ? 1 : 0,
 	}
 
+	const reqOutlet = outlet
+	const reqDialogSeq = dialogSeq
+	const isCurrentSave = () =>
+		activeOutlet.value === reqOutlet && dialogSeq === reqDialogSeq
+
 	saving.value = true
 	try {
-		await callMethod("ropi_pos_2.api.catalog.save_product", { outlet, data })
+		await callMethod("ropi_pos_2.api.catalog.save_product", {
+			outlet: reqOutlet,
+			data,
+		})
+		if (!isCurrentSave()) {
+			return
+		}
+		saving.value = false
+		dialogSeq += 1
 		dialogOpen.value = false
 		setNotice("success", t("products.saved", { name: productName }))
 		await loadProducts()
 	} catch (error) {
+		if (!isCurrentSave()) {
+			return
+		}
 		formError.value = error?.message || t("common.saveFailed")
 	} finally {
-		saving.value = false
+		if (isCurrentSave()) {
+			saving.value = false
+		}
 	}
 }
 
 function requestDelete(row) {
+	deleteSeq += 1
 	pendingDelete.value = row
+}
+
+function cancelDelete() {
+	if (!deleting.value) {
+		deleteSeq += 1
+		pendingDelete.value = null
+	}
 }
 
 async function confirmDelete() {
 	if (!pendingDelete.value || !activeOutlet.value) {
 		return
 	}
+	const reqOutlet = activeOutlet.value
+	const reqDeleteSeq = deleteSeq
 	const target = pendingDelete.value
+	const isCurrentDelete = () =>
+		activeOutlet.value === reqOutlet && deleteSeq === reqDeleteSeq
+
 	deleting.value = true
 	try {
 		const result = await callMethod("ropi_pos_2.api.catalog.delete_product", {
-			outlet: activeOutlet.value,
+			outlet: reqOutlet,
 			name: target.name,
 		})
+		if (!isCurrentDelete()) {
+			return
+		}
+		deleting.value = false
+		deleteSeq += 1
 		pendingDelete.value = null
 		if (result?.action === "archived") {
 			setNotice("warning", t("common.archivedNotice", { name: target.product_name }))
@@ -814,10 +868,17 @@ async function confirmDelete() {
 		}
 		await loadProducts()
 	} catch (error) {
+		if (!isCurrentDelete()) {
+			return
+		}
+		deleting.value = false
+		deleteSeq += 1
 		pendingDelete.value = null
 		setNotice("error", error?.message || t("common.deleteFailed"))
 	} finally {
-		deleting.value = false
+		if (isCurrentDelete()) {
+			deleting.value = false
+		}
 	}
 }
 
@@ -825,6 +886,11 @@ watch(
 	activeOutlet,
 	() => {
 		clearSearchTimer()
+		dialogSeq += 1
+		deleteSeq += 1
+		saving.value = false
+		imageUploading.value = false
+		deleting.value = false
 		dialogOpen.value = false
 		pendingDelete.value = null
 		filterOpen.value = false
