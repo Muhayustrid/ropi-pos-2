@@ -1,6 +1,7 @@
 import { toBase64 } from "./escpos"
 import {
 	formatCustomerReceipt,
+	formatDailyThermalSummary,
 	formatKitchenSlip,
 	formatShiftClosingReceipt,
 } from "./receiptFormatter"
@@ -136,6 +137,23 @@ export function printShiftClosing(shift, outlet, options = {}) {
 		paperWidth,
 		adapter: options.adapter || settings.adapter,
 		jobType: "shift_closing",
+	})
+}
+
+export function printDailyThermalSummary(summary, outlet, options = {}) {
+	const resolvedOutlet = outlet || {}
+	const settings = getDevicePrintSettings(resolvedOutlet)
+	const paperWidth = options.paperWidth || settings.paper_width
+	const formatted = formatDailyThermalSummary(summary, resolvedOutlet, {
+		...options,
+		paperWidth,
+	})
+	return printDocument(formatted, {
+		...options,
+		outlet: resolvedOutlet,
+		paperWidth,
+		adapter: options.adapter || settings.adapter,
+		jobType: "daily_thermal_summary",
 	})
 }
 

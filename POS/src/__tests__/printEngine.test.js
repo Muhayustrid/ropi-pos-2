@@ -8,6 +8,7 @@ import {
 import {
 	escapeHtml,
 	formatCustomerReceipt,
+	formatDailyThermalSummary,
 	formatKitchenSlip,
 	formatShiftClosingReceipt,
 } from "@/utils/print/receiptFormatter"
@@ -15,6 +16,7 @@ import {
 	DEVICE_SETTINGS_KEY,
 	getDevicePrintSettings,
 	printCustomerReceipt,
+	printDailyThermalSummary,
 	printDocument,
 	printKitchenSlip,
 	printShiftClosing,
@@ -459,6 +461,91 @@ describe("receiptFormatter.js", () => {
 			expect(html).toContain(escaped)
 		}
 	})
+
+	test("formatDailyThermalSummary renders 58mm/80mm, training watermark, top 10 slice, and escapes HTML", () => {
+		const xss = `<script>alert("x")</script> & 'y'`
+		const summary = {
+			outlet: "OUT-JKT",
+			outlet_name: `Roti Ropi ${xss}`,
+			outlet_address: "Jl. Tebet No. 1",
+			outlet_phone: "081234567890",
+			is_training: 1,
+			date: "2026-12-21",
+			printed_at: "2026-12-21 18:30:00",
+			order_count: 25,
+			void_count: 2,
+			return_count: 1,
+			gross_sales: 1000000,
+			total_discounts: 50000,
+			total_returns: 20000,
+			total_service_charge: 10000,
+			total_tax: 93000,
+			total_rounding: -300,
+			net_sales_excl_tax: 930000,
+			net_sales_incl_tax: 1032700,
+			total_hpp: 400000,
+			gross_profit: 530000,
+			total_expenses: 130000,
+			net_profit: 400000,
+			payment_methods: [
+				{
+					payment_method_name: `QRIS ${xss}`,
+					payment_category: "QRIS",
+					order_count: 15,
+					gross_amount: 600000,
+					return_amount: 0,
+					net_amount: 600000,
+				},
+			],
+			top_items: Array.from({ length: 12 }, (_, idx) => ({
+				item_name: idx === 0 ? `Item ${xss}` : `Item #${idx + 1}`,
+				qty: 12 - idx,
+				revenue: (12 - idx) * 10000,
+			})),
+			shifts: {
+				shift_count: 2,
+				open_count: 1,
+				closed_count: 1,
+				total_opening_cash: 200000,
+				total_closing_cash: 550000,
+				total_cash_difference: 5000,
+			},
+		}
+
+		const wide = formatDailyThermalSummary(summary, makeOutlet({ receipt_paper_width: "80mm" }))
+		expect(wide.escposBytes).toBeInstanceOf(Uint8Array)
+		expect(wide.html).toContain("@page { size: 80mm auto; margin: 2mm; }")
+		expect(wide.text).toContain("-".repeat(48))
+		expect(wide.text.split("*** STRUK TRAINING ***").length - 1).toBe(2)
+		expect(wide.text).toContain("REKAP HARIAN THERMAL")
+		expect(wide.text).toContain("2026-12-21")
+		expect(wide.text).toContain("Rp 1.000.000")
+		expect(wide.text).toContain("Rp 400.000")
+		expect(wide.text).toContain("+Rp 5.000")
+		expect(wide.text).toContain("Item #10")
+		expect(wide.text).not.toContain("Item #11")
+		expect(wide.text).not.toContain("Item #12")
+		expect(wide.html).not.toContain("<script>")
+		expect(wide.html).toContain(escapeHtml(xss))
+
+		const narrow = formatDailyThermalSummary(
+			{ ...summary, is_training: 0 },
+			makeOutlet({ receipt_paper_width: "58mm", is_training: 1 }),
+			{ paperWidth: "58mm" },
+		)
+		expect(narrow.html).toContain("@page { size: 58mm auto; margin: 2mm; }")
+		expect(narrow.text).toContain("-".repeat(32))
+		expect(narrow.text).not.toContain("STRUK TRAINING")
+
+		const emptyDay = formatDailyThermalSummary(
+			{ date: "2026-12-22", payment_methods: [], top_items: [], shifts: {} },
+			makeOutlet(),
+		)
+		expect(emptyDay.text).toContain("Belum ada transaksi pembayaran.")
+		expect(emptyDay.text).toContain("Belum ada item terjual.")
+		expect(emptyDay.text).toContain("Rp 0")
+		expect(emptyDay.text).not.toContain("STRUK TRAINING")
+	})
 })
 
 describe("printService.js", () => {
@@ -848,5 +935,26 @@ describe("printService.js", () => {
 			decodeBase64ToBytes(urls[3].slice("rawbt:base64,".length)),
 		)
 		expect(kitchenOverrideHidden).not.toContain("#7")
+
+		const nativePrint = vi.fn(async () => ({ printed: true }))
+		window.Capacitor = {
+			Plugins: {
+				RopiPrinter: {
+					print: nativePrint,
+				},
+			},
+		}
+		const dailyRes = await printDailyThermalSummary(
+			{ date: "2026-12-21", order_count: 3, net_profit: 50000, payment_methods: [], top_items: [], shifts: {} },
+			makeOutlet({ receipt_paper_width: "80mm" }),
+			{ adapter: "imin" },
+		)
+		expect(dailyRes.ok).toBe(true)
+		expect(nativePrint).toHaveBeenCalledTimes(1)
+		expect(nativePrint.mock.calls[0][0]).toMatchObject({
+			adapter: "imin",
+			jobType: "daily_thermal_summary",
+			paperWidth: "80mm",
+		})
 	})
 })

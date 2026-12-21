@@ -1,0 +1,672 @@
+import { flushPromises, mount } from "@vue/test-utils"
+import { createPinia, setActivePinia } from "pinia"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { downloadMethodFile } from "@/api/client"
+import FinanceExpensesPage from "@/pages/FinanceExpensesPage.vue"
+import TransactionsPage from "@/pages/TransactionsPage.vue"
+import { useAuthStore } from "@/stores/auth"
+
+vi.mock("@/utils/print/printService", async () => {
+	const actual = await vi.importActual("@/utils/print/printService")
+	return {
+		...actual,
+		printCustomerReceipt: vi.fn(async () => ({ ok: true, adapter: "browser" })),
+		printKitchenSlip: vi.fn(async () => ({ ok: true, adapter: "browser" })),
+	}
+})
+
+import { printCustomerReceipt, printKitchenSlip } from "@/utils/print/printService"
+
+function jsonResponse(body, status = 200) {
+	return {
+		ok: status >= 200 && status < 300,
+		status,
+		statusText: status === 200 ? "OK" : "Error",
+		headers: new Headers({ "Content-Type": "application/json" }),
+		json: async () => body,
+		blob: async () => new Blob([JSON.stringify(body)], { type: "application/json" }),
+	}
+}
+
+function blobResponse(content, { status = 200, contentDisposition = "", contentType = "text/csv" } = {}) {
+	return {
+		ok: status >= 200 && status < 300,
+		status,
+		statusText: status === 200 ? "OK" : "Error",
+		headers: new Headers(
+			contentDisposition ? { "Content-Disposition": contentDisposition } : {},
+		),
+		blob: async () => new Blob([content], { type: contentType }),
+		json: async () => ({ message: "Error" }),
+	}
+}
+
+function parseMethodFromUrl(url) {
+	const match = String(url).match(/\/api\/method\/([^?]+)/)
+	return match ? match[1] : ""
+}
+
+function parseJsonBody(options) {
+	if (!options?.body || options.body instanceof FormData) {
+		return null
+	}
+	return JSON.parse(options.body)
+}
+
+function deferred() {
+	let resolve
+	let reject
+	const promise = new Promise((res, rej) => {
+		resolve = res
+		reject = rej
+	})
+	return { promise, resolve, reject }
+}
+
+function seedUser(roleLevel = "POS 2 Manager", { allowCashierVoid = 0, activeShift = null } = {}) {
+	window.boot = { csrf_token: "test-csrf" }
+	const auth = useAuthStore()
+	auth.applyContext({
+		user: {
+			name: roleLevel === "POS 2 Cashier" ? "kasir@outlet.id" : "mgr@outlet.id",
+			full_name: roleLevel === "POS 2 Cashier" ? "Siti" : "Budi",
+			role_level: roleLevel,
+		},
+		outlets: [
+			{
+				name: "OUT-1",
+				outlet_name: "Outlet Satu",
+				allow_cashier_void: allowCashierVoid,
+			},
+			{
+				name: "OUT-2",
+				outlet_name: "Outlet Dua",
+				allow_cashier_void: allowCashierVoid,
+			},
+		],
+		active_outlet: {
+			name: "OUT-1",
+			outlet_name: "Outlet Satu",
+			allow_cashier_void: allowCashierVoid,
+		},
+		active_shift: activeShift,
+	})
+	return auth
+}
+
+function makeOrderRow(overrides = {}) {
+	return {
+		name: "ORD-1",
+		order_no: "ORD-OUT-1-0001",
+		outlet: "OUT-1",
+		shift: "SHIFT-1",
+		shift_status: "Open",
+		cashier: "kasir@outlet.id",
+		cashier_name: "Siti",
+		order_datetime: "2026-12-21 10:00:00",
+		status: "Paid",
+		is_return: 0,
+		has_returns: false,
+		customer_name: "Andi",
+		buyer_name: "Meja 2",
+		payment_method: "PM-CASH",
+		payment_method_name: "Tunai Kasir",
+		payment_category: "Tunai",
+		subtotal: 50000,
+		discount_amount: 0,
+		service_charge_amount: 0,
+		tax_amount: 0,
+		rounding_adjustment: 0,
+		grand_total: 50000,
+		total_hpp: 20000,
+		gross_profit: 30000,
+		...overrides,
+	}
+}
+
+function makeOrderDetail(overrides = {}) {
+	return {
+		...makeOrderRow(),
+		items: [
+			{
+				name: "OI-1",
+				item_name_snapshot: "Paket Sarapan",
+				qty: 2,
+				unit_price: 25000,
+				line_total: 50000,
+				item_note: "Hangatkan",
+				package_selections: [{ product_name: "Roti Keju", extra_price: 2000 }],
+				returned_qty: 0,
+				remaining_returnable_qty: 2,
+				unit_hpp_snapshot: 10000,
+				total_hpp: 20000,
+			},
+		],
+		returns: [],
+		can_void: true,
+		can_return: true,
+		...overrides,
+	}
+}
+
+describe("downloadMethodFile", () => {
+	const originalCreateObjectURL = URL.createObjectURL
+	const originalRevokeObjectURL = URL.revokeObjectURL
+
+	beforeEach(() => {
+		vi.stubGlobal("fetch", vi.fn())
+		URL.createObjectURL = vi.fn(() => "blob:mock-url")
+		URL.revokeObjectURL = vi.fn()
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+		URL.createObjectURL = originalCreateObjectURL
+		URL.revokeObjectURL = originalRevokeObjectURL
+	})
+
+	test("omits empty query params, sanitizes RFC 5987 filename, clicks anchor, and revokes blob URL", async () => {
+		vi.useFakeTimers()
+		let capturedDownload = ""
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+			capturedDownload = this.download
+		})
+
+		fetch.mockResolvedValueOnce(
+			blobResponse("a,b\n1,2\n", {
+				contentDisposition: `attachment; filename="fallback.csv"; filename*=UTF-8''..%2Fevil%2F%0D%0Alaporan%20roti.csv`,
+			}),
+		)
+
+		const res = await downloadMethodFile(
+			"ropi_pos_2.api.orders.export_orders_csv",
+			{ outlet: "OUT-1", status: "", search: null, date_from: undefined, date_to: "2026-12-21" },
+			"default.csv",
+		)
+
+		expect(fetch).toHaveBeenCalledWith(
+			"/api/method/ropi_pos_2.api.orders.export_orders_csv?outlet=OUT-1&date_to=2026-12-21",
+			{ method: "GET", credentials: "include" },
+		)
+		expect(capturedDownload).toBe("laporan roti.csv")
+		expect(res.filename).toBe("laporan roti.csv")
+		expect(URL.createObjectURL).toHaveBeenCalledTimes(1)
+		vi.runAllTimers()
+		expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:mock-url")
+	})
+
+	test("sanitizes quoted filename traversal and parses non-2xx Frappe error messages", async () => {
+		let capturedDownload = ""
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+			capturedDownload = this.download
+		})
+		fetch.mockResolvedValueOnce(
+			blobResponse("x", {
+				contentDisposition: `attachment; filename="..\\..\\secret.csv"`,
+			}),
+		)
+		const okRes = await downloadMethodFile("ropi_pos_2.api.test", {}, "safe.csv")
+		expect(capturedDownload).toBe("secret.csv")
+		expect(okRes.filename).toBe("secret.csv")
+
+		fetch.mockResolvedValueOnce(
+			jsonResponse(
+				{
+					_server_messages: JSON.stringify([
+						JSON.stringify({ message: "<b>Akses ditolak</b>" }),
+					]),
+				},
+				403,
+			),
+		)
+		await expect(
+			downloadMethodFile("ropi_pos_2.api.orders.export_orders_csv", { outlet: "OUT-1" }),
+		).rejects.toThrow("Akses ditolak")
+	})
+})
+
+describe("TransactionsPage", () => {
+	const originalCreateObjectURL = URL.createObjectURL
+	const originalRevokeObjectURL = URL.revokeObjectURL
+
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		vi.stubGlobal("fetch", vi.fn())
+		vi.clearAllMocks()
+		URL.createObjectURL = vi.fn(() => "blob:csv")
+		URL.revokeObjectURL = vi.fn()
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+		URL.createObjectURL = originalCreateObjectURL
+		URL.revokeObjectURL = originalRevokeObjectURL
+	})
+
+	test("masks HPP and locks refund method for Cashier, enforces void policy", async () => {
+		const calls = []
+		seedUser("POS 2 Cashier", { allowCashierVoid: 0 })
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({
+					message: [
+						{ name: "PM-CASH", method_name: "Tunai Kasir", is_active: 1 },
+						{ name: "PM-QRIS", method_name: "QRIS", is_active: 1 },
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				const row = makeOrderRow()
+				delete row.total_hpp
+				delete row.gross_profit
+				return jsonResponse({ message: [row] })
+			}
+			if (method === "ropi_pos_2.api.orders.get_order_detail") {
+				const detail = makeOrderDetail({ can_void: false, can_return: true })
+				delete detail.total_hpp
+				delete detail.gross_profit
+				detail.items.forEach((item) => {
+					delete item.unit_hpp_snapshot
+					delete item.total_hpp
+				})
+				return jsonResponse({ message: detail })
+			}
+			if (method === "ropi_pos_2.api.orders.create_return") {
+				return jsonResponse({ message: makeOrderDetail({ name: "RET-1", order_no: "RET-0001" }) })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.text()).not.toContain("HPP")
+		expect(wrapper.text()).not.toContain("Laba Kotor")
+		expect(wrapper.find('[data-order-void="ORD-1"]').exists()).toBe(false)
+
+		await wrapper.find('[data-order-detail="ORD-1"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-detail-hpp]").exists()).toBe(false)
+		expect(wrapper.find("[data-detail-void]").exists()).toBe(false)
+		expect(wrapper.text()).toContain("Roti Keju")
+
+		await wrapper.find("[data-detail-return]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-return-payment-select]").exists()).toBe(false)
+		expect(wrapper.find("[data-return-payment-readonly]").text()).toContain("Tunai Kasir")
+
+		await wrapper.find('[data-return-qty="OI-1"]').setValue("1")
+		await wrapper.find("[data-return-reason]").setValue("Barang rusak")
+		await wrapper.find("[data-return-form]").trigger("submit")
+		await flushPromises()
+
+		const retCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.create_return")
+		expect(retCall.body).toEqual({
+			outlet: "OUT-1",
+			order: "ORD-1",
+			items: [{ order_item: "OI-1", qty: 1 }],
+			return_reason: "Barang rusak",
+			restore_stock_on_return: 1,
+		})
+		expect(retCall.body.payment_method).toBeUndefined()
+	})
+
+	test("Manager views HPP, prints receipt/kitchen, overrides refund method on partial return, and exports CSV", async () => {
+		const calls = []
+		seedUser("POS 2 Manager", { activeShift: { name: "SHIFT-1", status: "Open" } })
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body, url: String(url) })
+
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({
+					message: [
+						{ name: "PM-CASH", method_name: "Tunai Kasir", is_active: 1 },
+						{ name: "PM-QRIS", method_name: "QRIS", is_active: 1 },
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				return jsonResponse({ message: [makeOrderRow()] })
+			}
+			if (method === "ropi_pos_2.api.orders.get_order_detail") {
+				return jsonResponse({ message: makeOrderDetail() })
+			}
+			if (method === "ropi_pos_2.api.orders.create_return") {
+				return jsonResponse({ message: makeOrderDetail({ name: "RET-2", order_no: "RET-0002" }) })
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				return jsonResponse({
+					message: {
+						user: { name: "mgr@outlet.id", full_name: "Budi", role_level: "POS 2 Manager" },
+						outlets: [{ name: "OUT-1", outlet_name: "Outlet Satu" }],
+						active_outlet: { name: "OUT-1", outlet_name: "Outlet Satu" },
+						active_shift: { name: "SHIFT-1", status: "Open" },
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.orders.export_orders_csv") {
+				return jsonResponse({ message: "Gagal ekspor CSV" }, 500)
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("Rp 20.000")
+		expect(wrapper.text()).toContain("Rp 30.000")
+
+		await wrapper.find('[data-order-detail="ORD-1"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-detail-hpp]").exists()).toBe(true)
+
+		await wrapper.find("[data-detail-print-receipt]").trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-detail-print-kitchen]").trigger("click")
+		await flushPromises()
+		expect(printCustomerReceipt).toHaveBeenCalledTimes(1)
+		expect(printKitchenSlip).toHaveBeenCalledTimes(1)
+
+		await wrapper.find("[data-detail-return]").trigger("click")
+		await flushPromises()
+		await wrapper.find('[data-return-qty="OI-1"]').setValue("0,5")
+		await wrapper.find("[data-return-payment-select]").setValue("PM-QRIS")
+		await wrapper.find("[data-return-restore-stock]").setValue(false)
+		await wrapper.find("[data-return-reason]").setValue("Salah pesanan")
+		await wrapper.find("[data-return-form]").trigger("submit")
+		await flushPromises()
+
+		const retCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.create_return")
+		expect(retCall.body).toEqual({
+			outlet: "OUT-1",
+			order: "ORD-1",
+			items: [{ order_item: "OI-1", qty: 0.5 }],
+			return_reason: "Salah pesanan",
+			restore_stock_on_return: 0,
+			payment_method: "PM-QRIS",
+		})
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.auth.get_context")).toBe(true)
+
+		await wrapper.find("[data-export-csv]").trigger("click")
+		await flushPromises()
+		expect(wrapper.text()).toContain("Gagal ekspor CSV")
+	})
+
+	test("discards stale order list responses when switching outlets", async () => {
+		const auth = seedUser("POS 2 Manager")
+		const out1Req = deferred()
+		const out2Req = deferred()
+
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				if (body.outlet === "OUT-1") return out1Req.promise
+				if (body.outlet === "OUT-2") return out2Req.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
+		await flushPromises()
+
+		out2Req.resolve(jsonResponse({ message: [makeOrderRow({ name: "ORD-2", order_no: "ORD-OUT-2-0009" })] }))
+		await flushPromises()
+		out1Req.resolve(jsonResponse({ message: [makeOrderRow({ name: "ORD-1", order_no: "ORD-OUT-1-OLD" })] }))
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("ORD-OUT-2-0009")
+		expect(wrapper.text()).not.toContain("ORD-OUT-1-OLD")
+	})
+})
+
+describe("FinanceExpensesPage operational expenses", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		vi.stubGlobal("fetch", vi.fn())
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.restoreAllMocks()
+		vi.unstubAllGlobals()
+	})
+
+	test("defaults to entries tab with roving keyboard nav, filters, proof upload, archived category edit, safeProofUrl, and delete", async () => {
+		const calls = []
+		seedUser("POS 2 Manager")
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body, formData: options?.body instanceof FormData ? options.body : null })
+
+			if (method === "ropi_pos_2.api.finance.list_expense_categories") {
+				return jsonResponse({
+					message: [
+						{ name: "CAT-ACTIVE", category_name: "Listrik", sort_order: 1, is_active: 1 },
+						{ name: "CAT-ARCH", category_name: "Lama", sort_order: 2, is_active: 0 },
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({
+					message: [{ name: "PM-1", method_name: "Tunai", is_active: 1, is_default: 1 }],
+				})
+			}
+			if (method === "ropi_pos_2.api.finance.list_expenses") {
+				return jsonResponse({
+					message: {
+						items: [
+							{
+								name: "EXP-1",
+								expense_no: "EXP-OUT-1-0001",
+								expense_date: "2026-12-20",
+								category: "CAT-ARCH",
+								category_name: "Lama",
+								description: "Sewa tenda",
+								amount: 150000,
+								payment_method_name: "Tunai",
+								proof_file: "/private/files/pos2-out-1-good.pdf",
+							},
+							{
+								name: "EXP-BAD",
+								expense_no: "EXP-OUT-1-0002",
+								expense_date: "2026-12-21",
+								category: "CAT-ACTIVE",
+								category_name: "Listrik",
+								description: "Token",
+								amount: 50000,
+								payment_method_name: "Tunai",
+								proof_file: "javascript:alert(1)",
+							},
+						],
+						summary: { count: 2, total_amount: 200000 },
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.catalog.upload_media") {
+				return jsonResponse({
+					message: {
+						file_url: "/private/files/pos2-out-1-proof.png",
+						file_name: "pos2-out-1-proof.png",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.finance.save_expense") {
+				return jsonResponse({ message: { name: "EXP-3", expense_no: "EXP-OUT-1-0003" } })
+			}
+			if (method === "ropi_pos_2.api.finance.delete_expense") {
+				return jsonResponse({ message: { deleted: true, name: body.name } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(FinanceExpensesPage, {
+			global: { stubs: { Teleport: true } },
+			attachTo: document.body,
+		})
+		await flushPromises()
+
+		const entriesTab = wrapper.find('[data-tab="entries"]')
+		const categoriesTab = wrapper.find('[data-tab="categories"]')
+		expect(entriesTab.attributes("aria-selected")).toBe("true")
+		expect(entriesTab.attributes("tabindex")).toBe("0")
+		expect(categoriesTab.attributes("tabindex")).toBe("-1")
+
+		// Roving keyboard navigation
+		await entriesTab.trigger("keydown", { key: "ArrowRight" })
+		expect(categoriesTab.attributes("aria-selected")).toBe("true")
+		expect(categoriesTab.attributes("tabindex")).toBe("0")
+		expect(entriesTab.attributes("tabindex")).toBe("-1")
+		await categoriesTab.trigger("keydown", { key: "Home" })
+		expect(entriesTab.attributes("aria-selected")).toBe("true")
+
+		// Summary & safeProofUrl
+		expect(wrapper.find("[data-expense-stat-count]").text()).toContain("2")
+		expect(wrapper.find("[data-expense-stat-total]").text()).toContain("Rp 200.000")
+		const proofLinks = wrapper.findAll("[data-expense-proof-link]")
+		expect(proofLinks).toHaveLength(1)
+		expect(proofLinks[0].attributes("href")).toBe("/private/files/pos2-out-1-good.pdf")
+		expect(proofLinks[0].attributes("target")).toBe("_blank")
+		expect(proofLinks[0].attributes("rel")).toBe("noopener noreferrer")
+
+		// Create with proof upload (disabled until category picked)
+		await wrapper.find("[data-add-expense]").trigger("click")
+		const proofInput = wrapper.find("[data-expense-proof-input]")
+		expect(proofInput.element.disabled).toBe(true)
+
+		await wrapper.find("[data-expense-category]").setValue("CAT-ACTIVE")
+		const enabledProofInput = wrapper.find("[data-expense-proof-input]")
+		expect(enabledProofInput.element.disabled).toBe(false)
+
+		const fakeFile = new File(["img"], "nota.png", { type: "image/png" })
+		Object.defineProperty(enabledProofInput.element, "files", { value: [fakeFile], configurable: true })
+		await enabledProofInput.trigger("change")
+		await flushPromises()
+
+		const uploadCall = calls.find((c) => c.method === "ropi_pos_2.api.catalog.upload_media")
+		expect(uploadCall.formData.get("purpose")).toBe("proof")
+		expect(uploadCall.formData.get("attached_to_doctype")).toBe("POS 2 Expense Category")
+		expect(uploadCall.formData.get("attached_to_name")).toBe("CAT-ACTIVE")
+
+		await wrapper.find("[data-expense-description]").setValue("Beli air galon")
+		await wrapper.find("[data-expense-amount]").setValue("25000")
+		await wrapper.find("[data-expense-form]").trigger("submit")
+		await flushPromises()
+
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.finance.save_expense")
+		expect(saveCall.body.data).toMatchObject({
+			category: "CAT-ACTIVE",
+			description: "Beli air galon",
+			amount: 25000,
+			payment_method_name: "Tunai",
+			proof_file: "/private/files/pos2-out-1-proof.png",
+		})
+
+		// Edit retains archived category synthetic <option>
+		await wrapper.find('[data-edit-expense="EXP-1"]').trigger("click")
+		const catSelect = wrapper.find("[data-expense-category]")
+		expect(catSelect.element.value).toBe("CAT-ARCH")
+		expect(catSelect.text()).toContain("Lama (Nonaktif)")
+		await wrapper.find("[data-expense-dialog] .cashier-modal-close").trigger("click")
+
+		// Delete confirmation
+		await wrapper.find('[data-delete-expense="EXP-1"]').trigger("click")
+		await wrapper.find("[data-confirm]").trigger("click")
+		await flushPromises()
+		const deleteCall = calls.find((c) => c.method === "ropi_pos_2.api.finance.delete_expense")
+		expect(deleteCall.body).toEqual({ outlet: "OUT-1", name: "EXP-1" })
+
+		wrapper.unmount()
+	})
+
+	test("discards stale expense responses when switching outlets", async () => {
+		const auth = seedUser("POS 2 Manager")
+		const out1Req = deferred()
+		const out2Req = deferred()
+
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.finance.list_expense_categories") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.finance.list_expenses") {
+				if (body.outlet === "OUT-1") return out1Req.promise
+				if (body.outlet === "OUT-2") return out2Req.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(FinanceExpensesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
+		await flushPromises()
+
+		out2Req.resolve(
+			jsonResponse({
+				message: {
+					items: [
+						{
+							name: "EXP-2",
+							expense_no: "EXP-OUT-2-NEW",
+							expense_date: "2026-12-21",
+							description: "Baru",
+							amount: 90000,
+						},
+					],
+					summary: { count: 1, total_amount: 90000 },
+				},
+			}),
+		)
+		await flushPromises()
+		out1Req.resolve(
+			jsonResponse({
+				message: {
+					items: [
+						{
+							name: "EXP-1",
+							expense_no: "EXP-OUT-1-OLD",
+							expense_date: "2026-12-20",
+							description: "Lama",
+							amount: 10000,
+						},
+					],
+					summary: { count: 1, total_amount: 10000 },
+				},
+			}),
+		)
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("EXP-OUT-2-NEW")
+		expect(wrapper.text()).not.toContain("EXP-OUT-1-OLD")
+	})
+})

@@ -613,13 +613,26 @@ describe("FinanceExpensesPage", () => {
 		vi.unstubAllGlobals()
 	})
 
-	test("handles expense category CRUD and shows Phase 5 notice on operational expenses tab", async () => {
+	test("handles operational expenses default tab and expense category CRUD", async () => {
 		const calls = []
 		fetch.mockImplementation(async (url, options) => {
 			const method = parseMethodFromUrl(url)
 			const body = parseJsonBody(options)
 			calls.push({ method, body })
 
+			if (method === "ropi_pos_2.api.finance.list_expenses") {
+				return jsonResponse({
+					message: {
+						items: [],
+						summary: { count: 0, total_amount: 0 },
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({
+					message: [{ name: "PM-1", method_name: "Tunai", is_active: 1, is_default: 1 }],
+				})
+			}
 			if (method === "ropi_pos_2.api.finance.list_expense_categories") {
 				return jsonResponse({
 					message: [
@@ -646,7 +659,15 @@ describe("FinanceExpensesPage", () => {
 		})
 		await flushPromises()
 
+		expect(wrapper.find('[data-tab="entries"]').attributes("aria-selected")).toBe("true")
+		expect(wrapper.find("[data-add-expense]").exists()).toBe(true)
+		expect(wrapper.find("[data-add-expense-category]").exists()).toBe(false)
+
+		await wrapper.find('[data-tab="categories"]').trigger("click")
+		await flushPromises()
+
 		expect(wrapper.text()).toContain("Listrik & Air")
+		expect(wrapper.find("[data-add-expense-category]").exists()).toBe(true)
 
 		await wrapper.find("[data-add-expense-category]").trigger("click")
 		await wrapper.find("[data-expense-category-name]").setValue("Gas LPG")
@@ -675,7 +696,7 @@ describe("FinanceExpensesPage", () => {
 		expect(deleteCall.body).toEqual({ outlet: "OUT-1", name: "EXP-CAT-1" })
 
 		await wrapper.find('[data-tab="entries"]').trigger("click")
-		expect(wrapper.text()).toMatch(/Fase 5/i)
+		expect(wrapper.find("[data-add-expense]").exists()).toBe(true)
 		expect(wrapper.find("[data-add-expense-category]").exists()).toBe(false)
 	})
 })

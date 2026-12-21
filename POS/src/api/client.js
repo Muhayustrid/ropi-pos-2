@@ -29,6 +29,115 @@ export async function uploadFile(method, file, fields = {}) {
 	})
 }
 
+/**
+ * Downloads a file from a Frappe whitelisted GET endpoint using session cookies.
+ * Throws a parsed Frappe Error on non-2xx responses instead of navigating away.
+ */
+export async function downloadMethodFile(
+	method,
+	params = {},
+	fallbackFilename = "download",
+) {
+	const query = buildQueryString(params)
+	const url = query ? `/api/method/${method}?${query}` : `/api/method/${method}`
+	const response = await fetch(url, {
+		method: "GET",
+		credentials: "include",
+	})
+	if (!response.ok) {
+		const payload = await parseJsonSafely(response)
+		throw buildApiError(response.status, response.statusText, payload)
+	}
+
+	const filename = extractDownloadFilename(
+		response.headers?.get?.("Content-Disposition") ||
+			response.headers?.get?.("content-disposition") ||
+			"",
+		fallbackFilename,
+	)
+	const blob = await response.blob()
+	if (typeof document !== "undefined" && document.body && typeof URL?.createObjectURL === "function") {
+		const objectUrl = URL.createObjectURL(blob)
+		const anchor = document.createElement("a")
+		anchor.href = objectUrl
+		anchor.download = filename
+		anchor.style.display = "none"
+		document.body.appendChild(anchor)
+		try {
+			anchor.click()
+		} finally {
+			anchor.remove()
+			setTimeout(() => {
+				URL.revokeObjectURL?.(objectUrl)
+			}, 0)
+		}
+	}
+	return { filename, size: blob.size }
+}
+
+function buildQueryString(params) {
+	const search = new URLSearchParams()
+	for (const [key, value] of Object.entries(params ?? {})) {
+		if (value === null || value === undefined || value === "") {
+			continue
+		}
+		search.append(key, String(value))
+	}
+	return search.toString()
+}
+
+function extractDownloadFilename(headerValue, fallbackFilename) {
+	const safeFallback = sanitizeFilename(fallbackFilename) || "download"
+	if (!headerValue) {
+		return safeFallback
+	}
+	const extendedMatch = headerValue.match(/filename\*\s*=\s*(?:utf-8''|UTF-8'')([^;]+)/i)
+	if (extendedMatch?.[1]) {
+		const rawExtended = extendedMatch[1].trim().replace(/^"(.*)"$/, "$1")
+		try {
+			const decoded = decodeURIComponent(rawExtended)
+			const clean = sanitizeFilename(decoded)
+			if (clean) {
+				return clean
+			}
+		} catch {
+			// Fall back to plain filename parameter if percent-encoding is malformed.
+		}
+	}
+	const quotedMatch = headerValue.match(/filename\s*=\s*"((?:\\.|[^"\\])*)"/i)
+	if (quotedMatch?.[1]) {
+		const unescaped = quotedMatch[1].replace(/\\(.)/g, "$1")
+		const clean = sanitizeFilename(unescaped)
+		if (clean) {
+			return clean
+		}
+	}
+	const plainMatch = headerValue.match(/filename\s*=\s*([^;\s]+)/i)
+	if (plainMatch?.[1]) {
+		const clean = sanitizeFilename(plainMatch[1])
+		if (clean) {
+			return clean
+		}
+	}
+	return safeFallback
+}
+
+function sanitizeFilename(rawName) {
+	const cleaned = String(rawName || "")
+		.replace(/[\x00-\x1f\x7f]/g, "")
+		.replace(/["<>:|?*]/g, "")
+		.replace(/\\/g, "/")
+		.split("/")
+		.pop()
+		?.trim()
+		.replace(/^\.+/, "")
+		.trim()
+	if (!cleaned || cleaned === "." || cleaned === "..") {
+		return ""
+	}
+	return cleaned
+}
+
 function buildHeaders(extra = {}) {
 	const headers = {
 		Accept: "application/json",

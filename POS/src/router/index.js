@@ -13,6 +13,7 @@ const ADMIN_ONLY = [ROLE_ADMIN]
 const LoginPage = () => import("@/pages/LoginPage.vue")
 const PlaceholderPage = () => import("@/pages/PlaceholderPage.vue")
 const CashierPage = () => import("@/pages/CashierPage.vue")
+const TransactionsPage = () => import("@/pages/TransactionsPage.vue")
 const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
 const CatalogTaxonomyPage = () => import("@/pages/CatalogTaxonomyPage.vue")
 const CatalogPackagesPage = () => import("@/pages/CatalogPackagesPage.vue")
@@ -47,7 +48,7 @@ export const appRoutes = [
 	{
 		path: "/transactions",
 		name: "Transactions",
-		component: PlaceholderPage,
+		component: TransactionsPage,
 		meta: { roles: ALL_ROLES, title: "Riwayat Transaksi", group: "TRANSAKSI" },
 	},
 	{

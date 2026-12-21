@@ -435,6 +435,165 @@ export function formatShiftClosingReceipt(shift, outlet, options = {}) {
 	}
 }
 
+export function formatDailyThermalSummary(summary, outlet, options = {}) {
+	const safeSummary = summary || {}
+	const safeOutlet = outlet || {}
+	const paperWidth = resolvePaperWidth(options, safeOutlet)
+	const cols = columnsForPaper(paperWidth)
+	const training = isFlagOn(safeSummary.is_training ?? safeOutlet.is_training)
+	const writer = createDualWriter(cols)
+	const htmlParts = []
+
+	if (training) {
+		writeTrainingBanner(writer, htmlParts, cols)
+	}
+
+	const outletName =
+		safeSummary.outlet_name ||
+		safeOutlet.outlet_name ||
+		safeOutlet.name ||
+		safeSummary.outlet ||
+		"ROPI POS 2"
+	const outletAddress = safeSummary.outlet_address || safeOutlet.address || ""
+	const outletPhone = safeSummary.outlet_phone || safeOutlet.phone || ""
+
+	writer.align("center").bold(true).wrappedLines(outletName)
+	htmlParts.push(`<div class="center bold title">${escapeHtml(outletName)}</div>`)
+
+	if (outletAddress) {
+		writer.bold(false).wrappedLines(outletAddress)
+		htmlParts.push(`<div class="center pre-wrap">${escapeHtml(outletAddress)}</div>`)
+	}
+	if (outletPhone) {
+		writer.bold(false).wrappedLines(outletPhone)
+		htmlParts.push(`<div class="center">${escapeHtml(outletPhone)}</div>`)
+	}
+
+	writer.bold(true).textLine("REKAP HARIAN THERMAL").bold(false).align("left")
+	htmlParts.push(`<div class="center bold section-title">REKAP HARIAN THERMAL</div>`)
+
+	writer.divider("-")
+	htmlParts.push(`<div class="divider"></div>`)
+
+	const reportDate = safeSummary.date || "-"
+	pushMetaRow(writer, htmlParts, "Tanggal", reportDate)
+	const printedAt = formatDateTime(safeSummary.printed_at) || safeSummary.printed_at || ""
+	if (printedAt) {
+		pushMetaRow(writer, htmlParts, "Dicetak", printedAt)
+	}
+	pushMetaRow(writer, htmlParts, "Transaksi", String(Number(safeSummary.order_count || 0)))
+	pushMetaRow(writer, htmlParts, "Void", String(Number(safeSummary.void_count || 0)))
+	pushMetaRow(writer, htmlParts, "Retur", String(Number(safeSummary.return_count || 0)))
+
+	writer.divider("-")
+	writer.bold(true).textLine("RINGKASAN LABA RUGI").bold(false)
+	htmlParts.push(`<div class="divider"></div>`)
+	htmlParts.push(`<div class="bold section-title">RINGKASAN LABA RUGI</div>`)
+
+	pushMoneyRow(writer, htmlParts, "Penjualan Kotor", formatRupiah(safeSummary.gross_sales))
+	pushMoneyRow(writer, htmlParts, "Diskon", formatRupiah(safeSummary.total_discounts))
+	pushMoneyRow(writer, htmlParts, "Retur", formatRupiah(safeSummary.total_returns))
+	pushMoneyRow(writer, htmlParts, "Service Charge", formatRupiah(safeSummary.total_service_charge))
+	pushMoneyRow(writer, htmlParts, "Pajak", formatRupiah(safeSummary.total_tax))
+	pushMoneyRow(writer, htmlParts, "Pembulatan", formatSignedRupiah(safeSummary.total_rounding))
+	pushMoneyRow(writer, htmlParts, "Omzet (excl)", formatRupiah(safeSummary.net_sales_excl_tax))
+	pushMoneyRow(writer, htmlParts, "Omzet (incl)", formatRupiah(safeSummary.net_sales_incl_tax))
+	pushMoneyRow(writer, htmlParts, "Total HPP", formatRupiah(safeSummary.total_hpp))
+	pushMoneyRow(writer, htmlParts, "Laba Kotor", formatRupiah(safeSummary.gross_profit))
+	pushMoneyRow(writer, htmlParts, "Pengeluaran", formatRupiah(safeSummary.total_expenses))
+	writer.bold(true).twoColumn("LABA BERSIH", formatRupiah(safeSummary.net_profit)).bold(false)
+	htmlParts.push(
+		`<div class="bold total-row">${htmlRow("LABA BERSIH", formatRupiah(safeSummary.net_profit))}</div>`,
+	)
+
+	writer.divider("-")
+	writer.bold(true).textLine("METODE PEMBAYARAN").bold(false)
+	htmlParts.push(`<div class="divider"></div>`)
+	htmlParts.push(`<div class="bold section-title">METODE PEMBAYARAN</div>`)
+
+	const methods = Array.isArray(safeSummary.payment_methods) ? safeSummary.payment_methods : []
+	if (methods.length === 0) {
+		writer.wrappedLines("Belum ada transaksi pembayaran.")
+		htmlParts.push(`<div class="sub">Belum ada transaksi pembayaran.</div>`)
+	} else {
+		for (const row of methods) {
+			const method = row?.payment_method_name || row?.payment_category || "-"
+			const category = row?.payment_category || ""
+			const label =
+				category && row?.payment_method_name && method !== category
+					? `${method} (${category})`
+					: method
+			const countText = `${Number(row?.order_count || 0)} trx`
+			const netText = formatRupiah(row?.net_amount)
+			writer.wrappedLines(label)
+			writer.twoColumn(countText, netText, "  ")
+			htmlParts.push(
+				`<div class="item-block">` +
+					`<div class="pre-wrap">${escapeHtml(label)}</div>` +
+					`<div class="sub">${htmlRow(countText, netText)}</div>` +
+					`</div>`,
+			)
+		}
+	}
+
+	writer.divider("-")
+	writer.bold(true).textLine("TOP 10 ITEM TERLARIS").bold(false)
+	htmlParts.push(`<div class="divider"></div>`)
+	htmlParts.push(`<div class="bold section-title">TOP 10 ITEM TERLARIS</div>`)
+
+	const topItems = Array.isArray(safeSummary.top_items)
+		? safeSummary.top_items.slice(0, 10)
+		: []
+	if (topItems.length === 0) {
+		writer.wrappedLines("Belum ada item terjual.")
+		htmlParts.push(`<div class="sub">Belum ada item terjual.</div>`)
+	} else {
+		for (const item of topItems) {
+			const itemName = item?.item_name || "-"
+			const qtyText = `${formatQty(item?.qty)}x`
+			const revenueText = formatRupiah(item?.revenue)
+			writer.wrappedLines(itemName)
+			writer.twoColumn(qtyText, revenueText, "  ")
+			htmlParts.push(
+				`<div class="item-block">` +
+					`<div class="pre-wrap">${escapeHtml(itemName)}</div>` +
+					`<div class="sub">${htmlRow(qtyText, revenueText)}</div>` +
+					`</div>`,
+			)
+		}
+	}
+
+	writer.divider("-")
+	writer.bold(true).textLine("RINGKASAN SHIFT").bold(false)
+	htmlParts.push(`<div class="divider"></div>`)
+	htmlParts.push(`<div class="bold section-title">RINGKASAN SHIFT</div>`)
+
+	const shifts = safeSummary.shifts || {}
+	pushMetaRow(writer, htmlParts, "Jumlah Shift", String(Number(shifts.shift_count || 0)))
+	pushMetaRow(writer, htmlParts, "Shift Terbuka", String(Number(shifts.open_count || 0)))
+	pushMetaRow(writer, htmlParts, "Shift Ditutup", String(Number(shifts.closed_count || 0)))
+	pushMoneyRow(writer, htmlParts, "Total Modal Awal", formatRupiah(shifts.total_opening_cash))
+	pushMoneyRow(writer, htmlParts, "Total Kas Akhir", formatRupiah(shifts.total_closing_cash))
+	const shiftDiffText = formatSignedRupiah(shifts.total_cash_difference)
+	writer.bold(true).twoColumn("Selisih Kas", shiftDiffText).bold(false)
+	htmlParts.push(`<div class="bold total-row">${htmlRow("Selisih Kas", shiftDiffText)}</div>`)
+
+	if (training) {
+		writeTrainingBanner(writer, htmlParts, cols)
+	}
+
+	const { text, escposBytes } = writer.finish()
+	return {
+		text,
+		escposBytes,
+		html: buildThermalHtml({
+			title: `Rekap Harian ${reportDate}`,
+			paperWidth,
+			bodyHtml: htmlParts.join("\n"),
+		}),
+	}
+}
+
 function createDualWriter(cols) {
 	const builder = new EscPosBuilder().init()
 	const textLines = []
