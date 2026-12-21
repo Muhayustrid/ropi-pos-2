@@ -1,6 +1,11 @@
+import { getCapacitorPlugin } from "@/utils/native/nativeApp"
+
 const CSRF_COOKIE = "csrf_token"
 const INVALID_CSRF_VALUES = new Set(["", "None", "{{ csrf_token }}"])
 const DOWNLOAD_REVOKE_DELAY_MS = 60000
+const BASE64_CHUNK_SIZE = 0x8000
+const UTF8_ENCODER = new TextEncoder()
+const UTF8_DECODER = new TextDecoder("utf-8")
 
 /**
  * Calls a Frappe whitelisted method using POST JSON, session cookies, and CSRF header.
@@ -17,6 +22,14 @@ export async function callMethod(method, args = {}) {
  * manually so the browser generates the multipart boundary.
  */
 export async function uploadFile(method, file, fields = {}) {
+	const nativePlugin = getNativeRequestPlugin()
+	if (nativePlugin) {
+		const { bodyBytes, contentType } = await encodeMultipartBody(file, fields)
+		return requestNativeMethod(nativePlugin, method, {
+			headers: buildHeaders({ "Content-Type": contentType }),
+			bodyBytes,
+		})
+	}
 	const formData = new FormData()
 	formData.append("file", file)
 	for (const [key, value] of Object.entries(fields ?? {})) {
@@ -41,6 +54,28 @@ export async function downloadMethodFile(
 ) {
 	const query = buildQueryString(params)
 	const url = query ? `/api/method/${method}?${query}` : `/api/method/${method}`
+	const nativePlugin = getNativeRequestPlugin()
+	if (nativePlugin) {
+		const res = await nativePlugin.request({
+			path: url,
+			method: "GET",
+			headers: buildHeaders({ Accept: "*/*" }),
+		})
+		const status = Number(res?.status) || 0
+		const contentType = String(res?.contentType || "application/octet-stream")
+		const bytes = decodeNativeBytes(res)
+		if (status < 200 || status >= 300) {
+			const payload = parseJsonBytesSafely(bytes)
+			throw buildApiError(status, "", payload)
+		}
+		const filename = extractDownloadFilename(
+			res?.contentDisposition || "",
+			fallbackFilename,
+		)
+		const blob = new Blob([bytes], { type: contentType })
+		triggerBlobDownload(blob, filename)
+		return { filename, size: blob.size }
+	}
 	const response = await fetch(url, {
 		method: "GET",
 		credentials: "same-origin",
@@ -57,6 +92,11 @@ export async function downloadMethodFile(
 		fallbackFilename,
 	)
 	const blob = await response.blob()
+	triggerBlobDownload(blob, filename)
+	return { filename, size: blob.size }
+}
+
+function triggerBlobDownload(blob, filename) {
 	if (typeof document !== "undefined" && document.body && typeof URL?.createObjectURL === "function") {
 		const objectUrl = URL.createObjectURL(blob)
 		const anchor = document.createElement("a")
@@ -73,7 +113,6 @@ export async function downloadMethodFile(
 			}, DOWNLOAD_REVOKE_DELAY_MS)
 		}
 	}
-	return { filename, size: blob.size }
 }
 
 function buildQueryString(params) {
@@ -153,6 +192,15 @@ function buildHeaders(extra = {}) {
 }
 
 async function requestMethod(method, init) {
+	const nativePlugin = getNativeRequestPlugin()
+	if (nativePlugin) {
+		const bodyBytes =
+			typeof init?.body === "string" ? UTF8_ENCODER.encode(init.body) : null
+		return requestNativeMethod(nativePlugin, method, {
+			headers: init?.headers || buildHeaders(),
+			bodyBytes,
+		})
+	}
 	const response = await fetch(`/api/method/${method}`, {
 		method: "POST",
 		credentials: "same-origin",
@@ -164,6 +212,140 @@ async function requestMethod(method, init) {
 		throw buildApiError(response.status, response.statusText, payload)
 	}
 	return payload && Object.hasOwn(payload, "message") ? payload.message : payload
+}
+
+function getNativeRequestPlugin() {
+	const plugin = getCapacitorPlugin("FrappeConnection")
+	return plugin && typeof plugin.request === "function" ? plugin : null
+}
+
+async function requestNativeMethod(plugin, method, { headers, bodyBytes }) {
+	const res = await plugin.request({
+		path: `/api/method/${method}`,
+		method: "POST",
+		headers,
+		...(bodyBytes && bodyBytes.length > 0
+			? { body: bytesToBase64(bodyBytes) }
+			: {}),
+	})
+	const status = Number(res?.status) || 0
+	const text =
+		res?.encoding === "utf8"
+			? String(res?.body ?? "")
+			: UTF8_DECODER.decode(decodeNativeBytes(res))
+	const payload = parseJsonTextSafely(text)
+	if (status < 200 || status >= 300 || (payload?.exc_type && payload.message === undefined)) {
+		throw buildApiError(status, "", payload)
+	}
+	return payload && Object.hasOwn(payload, "message") ? payload.message : payload
+}
+
+async function encodeMultipartBody(file, fields) {
+	const boundary = `----ropi-pos2-${randomBoundaryToken()}`
+	const chunks = []
+	for (const [key, value] of Object.entries(fields ?? {})) {
+		if (value === undefined || value === null) {
+			continue
+		}
+		chunks.push(
+			UTF8_ENCODER.encode(
+				`--${boundary}\r\nContent-Disposition: form-data; name="${escapeMultipartParam(key)}"\r\n\r\n${String(value)}\r\n`,
+			),
+		)
+	}
+	const fileName = escapeMultipartParam(file?.name || "upload.bin")
+	const rawType = String(file?.type || "application/octet-stream")
+		.replace(/[\r\n]/g, "")
+		.trim()
+	const fileType = rawType || "application/octet-stream"
+	const fileBytes = await readFileBytes(file)
+	chunks.push(
+		UTF8_ENCODER.encode(
+			`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: ${fileType}\r\n\r\n`,
+		),
+	)
+	chunks.push(fileBytes)
+	chunks.push(UTF8_ENCODER.encode(`\r\n--${boundary}--\r\n`))
+	return {
+		bodyBytes: concatUint8Arrays(chunks),
+		contentType: `multipart/form-data; boundary=${boundary}`,
+	}
+}
+
+async function readFileBytes(file) {
+	if (file && typeof file.arrayBuffer === "function") {
+		return new Uint8Array(await file.arrayBuffer())
+	}
+	return new Uint8Array(await new Response(file).arrayBuffer())
+}
+
+function concatUint8Arrays(chunks) {
+	let total = 0
+	for (const chunk of chunks) {
+		total += chunk.length
+	}
+	const out = new Uint8Array(total)
+	let offset = 0
+	for (const chunk of chunks) {
+		out.set(chunk, offset)
+		offset += chunk.length
+	}
+	return out
+}
+
+function escapeMultipartParam(value) {
+	return String(value || "").replace(/[\r\n"\\]/g, "_")
+}
+
+function randomBoundaryToken() {
+	if (typeof globalThis.crypto?.getRandomValues === "function") {
+		const bytes = new Uint8Array(12)
+		globalThis.crypto.getRandomValues(bytes)
+		return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+	}
+	return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`
+}
+
+function bytesToBase64(bytes) {
+	let binary = ""
+	for (let i = 0; i < bytes.length; i += BASE64_CHUNK_SIZE) {
+		binary += String.fromCharCode(...bytes.subarray(i, i + BASE64_CHUNK_SIZE))
+	}
+	return btoa(binary)
+}
+
+function decodeNativeBytes(res) {
+	if (res?.encoding === "utf8") {
+		return UTF8_ENCODER.encode(String(res?.body ?? ""))
+	}
+	const encoded = String(res?.body || "")
+	if (!encoded) {
+		return new Uint8Array(0)
+	}
+	const binary = atob(encoded)
+	const bytes = new Uint8Array(binary.length)
+	for (let i = 0; i < binary.length; i += 1) {
+		bytes[i] = binary.charCodeAt(i)
+	}
+	return bytes
+}
+
+function parseJsonTextSafely(text) {
+	if (!text) {
+		return null
+	}
+	try {
+		return JSON.parse(text)
+	} catch {
+		return null
+	}
+}
+
+function parseJsonBytesSafely(bytes) {
+	if (!bytes?.length) {
+		return null
+	}
+	return parseJsonTextSafely(UTF8_DECODER.decode(bytes))
 }
 
 function getCsrfToken() {

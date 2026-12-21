@@ -10,6 +10,7 @@ import "./styles/native-mobile.css"
 import "./styles/cashier-v2.css"
 import App from "./App.vue"
 import { createAppRouter } from "./router"
+import { isNativeAndroid } from "./utils/native/nativeApp"
 
 const app = createApp(App)
 const pinia = createPinia()
@@ -21,6 +22,7 @@ app.mount("#app")
 
 if (
 	import.meta.env.PROD &&
+	!isNativeAndroid() &&
 	typeof navigator !== "undefined" &&
 	"serviceWorker" in navigator
 ) {

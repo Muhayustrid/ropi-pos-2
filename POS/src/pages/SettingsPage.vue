@@ -19,14 +19,17 @@
 			>
 				<button
 					id="tab-settings-device"
+					ref="tabDeviceRef"
 					type="button"
 					role="tab"
 					data-tab="device"
 					class="tab-btn"
 					:class="{ active: activeTab === 'device' }"
 					:aria-selected="String(activeTab === 'device')"
+					:tabindex="activeTab === 'device' ? 0 : -1"
 					aria-controls="panel-settings-device"
 					@click="activeTab = 'device'"
+					@keydown="onTabKeydown"
 				>
 					<span class="ms" aria-hidden="true">print</span>
 					<span>{{ t("settings.tabDevice") }}</span>
@@ -34,14 +37,17 @@
 				<button
 					v-if="isGlobalAdmin"
 					id="tab-settings-branding"
+					ref="tabBrandingRef"
 					type="button"
 					role="tab"
 					data-tab="branding"
 					class="tab-btn"
 					:class="{ active: activeTab === 'branding' }"
 					:aria-selected="String(activeTab === 'branding')"
+					:tabindex="activeTab === 'branding' ? 0 : -1"
 					aria-controls="panel-settings-branding"
 					@click="activeTab = 'branding'"
+					@keydown="onTabKeydown"
 				>
 					<span class="ms" aria-hidden="true">settings</span>
 					<span>{{ t("settings.tabBranding") }}</span>
@@ -49,14 +55,17 @@
 				<button
 					v-if="isGlobalAdmin"
 					id="tab-settings-apk"
+					ref="tabApkRef"
 					type="button"
 					role="tab"
 					data-tab="apk"
 					class="tab-btn"
 					:class="{ active: activeTab === 'apk' }"
 					:aria-selected="String(activeTab === 'apk')"
+					:tabindex="activeTab === 'apk' ? 0 : -1"
 					aria-controls="panel-settings-apk"
 					@click="activeTab = 'apk'"
+					@keydown="onTabKeydown"
 				>
 					<span class="ms" aria-hidden="true">install_mobile</span>
 					<span>{{ t("settings.tabApk") }}</span>
@@ -116,6 +125,181 @@
 					</div>
 				</div>
 
+				<div v-if="deviceForm.adapter === 'android-bt'" class="adapter-extra" data-device-bt-section>
+					<div class="form-grid-2">
+						<div class="form-field">
+							<label for="device-bt-address" class="form-label">
+								{{ t("settings.deviceBtAddressLabel") }}
+							</label>
+							<input
+								id="device-bt-address"
+								v-model="deviceForm.bt_address"
+								type="text"
+								class="form-input field-control"
+								data-device-bt-address
+								:placeholder="t('settings.deviceBtAddressPlaceholder')"
+							/>
+						</div>
+						<div class="form-field">
+							<label for="device-bt-name" class="form-label">
+								{{ t("settings.deviceBtNameLabel") }}
+							</label>
+							<input
+								id="device-bt-name"
+								v-model="deviceForm.bt_name"
+								type="text"
+								class="form-input field-control"
+								data-device-bt-name
+								:placeholder="t('settings.deviceBtNamePlaceholder')"
+							/>
+						</div>
+					</div>
+					<div v-if="canScanBt" class="scan-row">
+						<button
+							type="button"
+							class="btn btn-secondary action-btn"
+							data-scan-bt-printers
+							:disabled="btScanning"
+							@click="scanBluetoothPrinters"
+						>
+							<span class="ms" aria-hidden="true">search</span>
+							<span>
+								{{
+									btScanning
+										? t("settings.deviceBtScanning")
+										: t("settings.deviceBtScan")
+								}}
+							</span>
+						</button>
+					</div>
+					<div v-if="btDevices.length" class="device-picker" data-bt-device-list>
+						<span class="form-label">
+							{{ t("settings.deviceBtSelectLabel") }}
+						</span>
+						<div class="device-chip-list">
+							<button
+								v-for="device in btDevices"
+								:key="device.address"
+								type="button"
+								class="btn btn-secondary device-chip"
+								:data-select-bt="device.address"
+								@click="selectBluetoothDevice(device)"
+							>
+								<span>{{ device.name || device.address }}</span>
+								<code class="chip-meta">{{ device.address }}</code>
+							</button>
+						</div>
+					</div>
+				</div>
+
+				<div v-if="deviceForm.adapter === 'android-usb'" class="adapter-extra" data-device-usb-section>
+					<div class="form-grid-3">
+						<div class="form-field">
+							<label for="device-usb-vendor" class="form-label">
+								{{ t("settings.deviceUsbVendorLabel") }}
+							</label>
+							<input
+								id="device-usb-vendor"
+								v-model="deviceForm.usb_vendor_id"
+								type="number"
+								min="0"
+								step="1"
+								class="form-input field-control tabular-nums"
+								data-device-usb-vendor-id
+							/>
+						</div>
+						<div class="form-field">
+							<label for="device-usb-product" class="form-label">
+								{{ t("settings.deviceUsbProductLabel") }}
+							</label>
+							<input
+								id="device-usb-product"
+								v-model="deviceForm.usb_product_id"
+								type="number"
+								min="0"
+								step="1"
+								class="form-input field-control tabular-nums"
+								data-device-usb-product-id
+							/>
+						</div>
+						<div class="form-field">
+							<label for="device-usb-device" class="form-label">
+								{{ t("settings.deviceUsbDeviceLabel") }}
+							</label>
+							<input
+								id="device-usb-device"
+								v-model="deviceForm.usb_device_id"
+								type="number"
+								min="0"
+								step="1"
+								class="form-input field-control tabular-nums"
+								data-device-usb-device-id
+							/>
+						</div>
+					</div>
+					<div class="form-field">
+						<label for="device-usb-name" class="form-label">
+							{{ t("settings.deviceUsbNameLabel") }}
+						</label>
+						<input
+							id="device-usb-name"
+							v-model="deviceForm.usb_name"
+							type="text"
+							class="form-input field-control"
+							data-device-usb-name
+							:placeholder="t('settings.deviceUsbNamePlaceholder')"
+						/>
+					</div>
+					<div v-if="canScanUsb || canRequestUsbPermission" class="scan-row">
+						<button
+							v-if="canScanUsb"
+							type="button"
+							class="btn btn-secondary action-btn"
+							data-scan-usb-printers
+							:disabled="usbScanning"
+							@click="scanUsbPrinters"
+						>
+							<span class="ms" aria-hidden="true">search</span>
+							<span>
+								{{
+									usbScanning
+										? t("settings.deviceUsbScanning")
+										: t("settings.deviceUsbScan")
+								}}
+							</span>
+						</button>
+						<button
+							v-if="canRequestUsbPermission"
+							type="button"
+							class="btn btn-secondary action-btn"
+							data-request-usb-permission
+							:disabled="usbPermissionBusy"
+							@click="requestUsbAccess"
+						>
+							<span class="ms" aria-hidden="true">key</span>
+							<span>{{ t("settings.deviceUsbRequestPermission") }}</span>
+						</button>
+					</div>
+					<div v-if="usbDevices.length" class="device-picker" data-usb-device-list>
+						<span class="form-label">
+							{{ t("settings.deviceUsbSelectLabel") }}
+						</span>
+						<div class="device-chip-list">
+							<button
+								v-for="device in usbDevices"
+								:key="`${device.deviceId}-${device.vendorId}-${device.productId}`"
+								type="button"
+								class="btn btn-secondary device-chip"
+								:data-select-usb="device.deviceId"
+								@click="selectUsbDevice(device)"
+							>
+								<span>{{ device.name || device.manufacturer || `USB ${device.deviceId}` }}</span>
+								<code class="chip-meta">{{ device.vendorId }}:{{ device.productId }}</code>
+							</button>
+						</div>
+					</div>
+				</div>
+
 				<div class="checkbox-stack">
 					<label for="device-auto-receipt" class="checkbox-control">
 						<input
@@ -157,6 +341,11 @@
 					</button>
 				</div>
 			</form>
+
+			<NativeUpdateCard
+				v-if="isNative"
+				@notice="({ type, message }) => setNotice(type, message)"
+			/>
 		</div>
 
 		<div
@@ -272,21 +461,12 @@
 			v-show="activeTab === 'apk'"
 			role="tabpanel"
 			aria-labelledby="tab-settings-apk"
-			class="panel-card apk-placeholder"
+			class="panel-card"
 		>
-			<NoticeBanner
-				type="info"
-				:inline="true"
-				:dismissible="false"
-				:message="t('settings.apkPhase6Banner')"
+			<ApkReleasesTab
+				:active="activeTab === 'apk'"
+				@notice="({ type, message }) => setNotice(type, message)"
 			/>
-			<div class="apk-empty">
-				<EmptyState
-					icon="install_mobile"
-					:title="t('settings.apkPhase6Title')"
-					:message="t('settings.apkPhase6Body')"
-				/>
-			</div>
 		</div>
 	</section>
 </template>
@@ -294,13 +474,15 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
-import EmptyState from "@/components/ui/EmptyState.vue"
+import ApkReleasesTab from "@/components/settings/ApkReleasesTab.vue"
+import NativeUpdateCard from "@/components/settings/NativeUpdateCard.vue"
 import ImageUploadField from "@/components/ui/ImageUploadField.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
 import { parseCleanInteger } from "@/utils/masterHelpers"
+import { getCapacitorPlugin, isNativeAndroid } from "@/utils/native/nativeApp"
 import { DEVICE_SETTINGS_KEY } from "@/utils/print/printService"
 
 const VALID_ADAPTERS = new Set([
@@ -312,13 +494,30 @@ const VALID_ADAPTERS = new Set([
 	"android-usb",
 ])
 const VALID_PAPERS = new Set(["58mm", "80mm"])
+const MAC_ADDRESS_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i
 
 const auth = useAuthStore()
 const isGlobalAdmin = computed(() => Boolean(auth.isGlobalAdmin))
+const isNative = ref(isNativeAndroid())
+const printerPlugin = computed(() => getCapacitorPlugin("Printer"))
+const canScanBt = computed(() => typeof printerPlugin.value?.listDevices === "function")
+const canScanUsb = computed(() => typeof printerPlugin.value?.listUsbDevices === "function")
+const canRequestUsbPermission = computed(
+	() => typeof printerPlugin.value?.requestUsbPermission === "function",
+)
 
 const activeTab = ref("device")
+const tabDeviceRef = ref(null)
+const tabBrandingRef = ref(null)
+const tabApkRef = ref(null)
 const notice = reactive({ type: "info", message: "" })
 const deviceForm = reactive(loadDeviceSettings())
+
+const btScanning = ref(false)
+const btDevices = ref([])
+const usbScanning = ref(false)
+const usbPermissionBusy = ref(false)
+const usbDevices = ref([])
 
 const siteLoading = ref(false)
 const siteLoaded = ref(false)
@@ -342,6 +541,12 @@ function defaultDeviceSettings() {
 		auto_print_receipt: false,
 		auto_print_kitchen_slip: false,
 		show_queue_on_slip: true,
+		bt_address: "",
+		bt_name: "",
+		usb_vendor_id: "",
+		usb_product_id: "",
+		usb_device_id: "",
+		usb_name: "",
 	}
 }
 
@@ -365,10 +570,45 @@ function loadDeviceSettings() {
 				parsed.show_queue_on_slip === undefined
 					? defaults.show_queue_on_slip
 					: Boolean(parsed.show_queue_on_slip),
+			bt_address: typeof parsed.bt_address === "string" ? parsed.bt_address.trim() : "",
+			bt_name: typeof parsed.bt_name === "string" ? parsed.bt_name.trim() : "",
+			usb_vendor_id: parsed.usb_vendor_id ?? "",
+			usb_product_id: parsed.usb_product_id ?? "",
+			usb_device_id: parsed.usb_device_id ?? "",
+			usb_name: typeof parsed.usb_name === "string" ? parsed.usb_name.trim() : "",
 		}
 	} catch {
 		return defaults
 	}
+}
+
+function onTabKeydown(event) {
+	const tabs = isGlobalAdmin.value ? ["device", "branding", "apk"] : ["device"]
+	const idx = tabs.indexOf(activeTab.value)
+	if (idx === -1 || tabs.length <= 1) {
+		return
+	}
+	let nextIdx = -1
+	if (event.key === "ArrowRight") {
+		nextIdx = (idx + 1) % tabs.length
+	} else if (event.key === "ArrowLeft") {
+		nextIdx = (idx - 1 + tabs.length) % tabs.length
+	} else if (event.key === "Home") {
+		nextIdx = 0
+	} else if (event.key === "End") {
+		nextIdx = tabs.length - 1
+	} else {
+		return
+	}
+	event.preventDefault()
+	const nextTab = tabs[nextIdx]
+	activeTab.value = nextTab
+	const refMap = {
+		device: tabDeviceRef,
+		branding: tabBrandingRef,
+		apk: tabApkRef,
+	}
+	refMap[nextTab]?.value?.focus?.()
 }
 
 function setNotice(type, message) {
@@ -380,19 +620,178 @@ function clearNotice() {
 	notice.message = ""
 }
 
+function parseOptionalUsbField(raw) {
+	if (raw === "" || raw === null || raw === undefined) {
+		return { ok: true, value: null }
+	}
+	const parsed = parseCleanInteger(raw, { defaultValue: null, min: 0 })
+	return parsed === null ? { ok: false, value: null } : { ok: true, value: parsed }
+}
+
 function saveDeviceSettings() {
+	const adapter = VALID_ADAPTERS.has(deviceForm.adapter) ? deviceForm.adapter : "browser"
 	const payload = {
-		adapter: VALID_ADAPTERS.has(deviceForm.adapter) ? deviceForm.adapter : "browser",
+		adapter,
 		paper_width: VALID_PAPERS.has(deviceForm.paper_width) ? deviceForm.paper_width : "58mm",
 		auto_print_receipt: Boolean(deviceForm.auto_print_receipt),
 		auto_print_kitchen_slip: Boolean(deviceForm.auto_print_kitchen_slip),
 		show_queue_on_slip: Boolean(deviceForm.show_queue_on_slip),
+	}
+	if (adapter === "android-bt") {
+		const btAddress = String(deviceForm.bt_address || "").trim()
+		if (btAddress && !MAC_ADDRESS_RE.test(btAddress)) {
+			setNotice("error", t("settings.deviceBtAddressInvalid"))
+			return
+		}
+		if (btAddress) payload.bt_address = btAddress
+		const btName = String(deviceForm.bt_name || "").trim()
+		if (btName) payload.bt_name = btName
+	}
+	if (adapter === "android-usb") {
+		const vendor = parseOptionalUsbField(deviceForm.usb_vendor_id)
+		const product = parseOptionalUsbField(deviceForm.usb_product_id)
+		const deviceId = parseOptionalUsbField(deviceForm.usb_device_id)
+		if (!vendor.ok || !product.ok || !deviceId.ok) {
+			setNotice("error", t("settings.deviceUsbIdInvalid"))
+			return
+		}
+		if (vendor.value !== null) payload.usb_vendor_id = vendor.value
+		if (product.value !== null) payload.usb_product_id = product.value
+		if (deviceId.value !== null) payload.usb_device_id = deviceId.value
+		const usbName = String(deviceForm.usb_name || "").trim()
+		if (usbName) payload.usb_name = usbName
 	}
 	try {
 		window.localStorage.setItem(DEVICE_SETTINGS_KEY, JSON.stringify(payload))
 		setNotice("success", t("settings.deviceSaved"))
 	} catch {
 		setNotice("error", t("settings.deviceSaveFailed"))
+	}
+}
+
+async function scanBluetoothPrinters() {
+	const plugin = printerPlugin.value
+	if (!plugin || typeof plugin.listDevices !== "function" || btScanning.value) {
+		return
+	}
+	btScanning.value = true
+	try {
+		if (typeof plugin.hasPermission === "function") {
+			let perm = await plugin.hasPermission()
+			if (!perm?.granted && typeof plugin.requestPermission === "function") {
+				perm = await plugin.requestPermission()
+			}
+			if (perm?.ok === false || perm?.granted === false) {
+				setNotice("error", perm?.error?.message || t("settings.deviceBtScanFailed"))
+				return
+			}
+		}
+		const res = await plugin.listDevices()
+		if (!isMounted) {
+			return
+		}
+		if (res?.ok === false) {
+			setNotice("error", res?.error?.message || t("settings.deviceBtScanFailed"))
+			return
+		}
+		btDevices.value = Array.isArray(res?.devices) ? res.devices : []
+		if (!btDevices.value.length) {
+			setNotice("info", t("settings.deviceBtEmpty"))
+		}
+	} catch (error) {
+		if (isMounted) {
+			setNotice("error", error?.message || t("settings.deviceBtScanFailed"))
+		}
+	} finally {
+		if (isMounted) {
+			btScanning.value = false
+		}
+	}
+}
+
+function selectBluetoothDevice(device) {
+	deviceForm.bt_address = String(device?.address || "").trim()
+	deviceForm.bt_name = String(device?.name || "").trim()
+}
+
+async function scanUsbPrinters() {
+	const plugin = printerPlugin.value
+	if (!plugin || typeof plugin.listUsbDevices !== "function" || usbScanning.value) {
+		return
+	}
+	usbScanning.value = true
+	try {
+		const res = await plugin.listUsbDevices()
+		if (!isMounted) {
+			return
+		}
+		if (res?.ok === false) {
+			setNotice("error", res?.error?.message || t("settings.deviceUsbScanFailed"))
+			return
+		}
+		usbDevices.value = Array.isArray(res?.devices) ? res.devices : []
+		if (!usbDevices.value.length) {
+			setNotice("info", t("settings.deviceUsbEmpty"))
+		}
+	} catch (error) {
+		if (isMounted) {
+			setNotice("error", error?.message || t("settings.deviceUsbScanFailed"))
+		}
+	} finally {
+		if (isMounted) {
+			usbScanning.value = false
+		}
+	}
+}
+
+function selectUsbDevice(device) {
+	deviceForm.usb_device_id = device?.deviceId ?? ""
+	deviceForm.usb_vendor_id = device?.vendorId ?? ""
+	deviceForm.usb_product_id = device?.productId ?? ""
+	deviceForm.usb_name = String(device?.name || device?.manufacturer || "").trim()
+}
+
+async function requestUsbAccess() {
+	const plugin = printerPlugin.value
+	if (!plugin || typeof plugin.requestUsbPermission !== "function" || usbPermissionBusy.value) {
+		return
+	}
+	const deviceId = parseOptionalUsbField(deviceForm.usb_device_id)
+	const vendorId = parseOptionalUsbField(deviceForm.usb_vendor_id)
+	const productId = parseOptionalUsbField(deviceForm.usb_product_id)
+	if (
+		!deviceId.ok ||
+		!vendorId.ok ||
+		!productId.ok ||
+		(deviceId.value === null && (vendorId.value === null || productId.value === null))
+	) {
+		setNotice("error", t("settings.deviceUsbPermissionRequired"))
+		return
+	}
+	const args = {}
+	if (deviceId.value !== null) args.deviceId = deviceId.value
+	if (vendorId.value !== null) args.vendorId = vendorId.value
+	if (productId.value !== null) args.productId = productId.value
+
+	usbPermissionBusy.value = true
+	try {
+		const res = await plugin.requestUsbPermission(args)
+		if (!isMounted) {
+			return
+		}
+		if (res?.ok === false) {
+			setNotice("error", res?.error?.message || t("settings.deviceUsbPermissionFailed"))
+			return
+		}
+		setNotice("success", t("settings.deviceUsbPermissionGranted"))
+	} catch (error) {
+		if (isMounted) {
+			setNotice("error", error?.message || t("settings.deviceUsbPermissionFailed"))
+		}
+	} finally {
+		if (isMounted) {
+			usbPermissionBusy.value = false
+		}
 	}
 }
 
@@ -515,7 +914,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .master-page {
 	width: 100%;
-	max-width: 960px;
+	max-width: 1120px;
 	margin: 0 auto;
 }
 .page-notice {
@@ -595,6 +994,46 @@ onBeforeUnmount(() => {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 14px;
 }
+.form-grid-3 {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 14px;
+}
+.adapter-extra {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 14px;
+	border-radius: 12px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-bg, #f7f9fc);
+}
+.scan-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.device-picker {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.device-chip-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.device-chip {
+	min-height: 40px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.chip-meta {
+	font-size: 11.5px;
+	color: var(--v2-muted, #64748b);
+}
 .form-field {
 	display: flex;
 	flex-direction: column;
@@ -642,22 +1081,16 @@ onBeforeUnmount(() => {
 	padding-top: 8px;
 	border-top: 1px solid var(--v2-border, #e8eef6);
 }
-.apk-placeholder {
-	display: flex;
-	flex-direction: column;
-	gap: 20px;
-}
-.apk-empty {
-	padding: 20px 0;
-}
 @media (max-width: 767px) {
 	.tab-btn,
 	.field-control,
 	.action-btn,
-	.checkbox-control {
+	.checkbox-control,
+	.device-chip {
 		min-height: 44px;
 	}
-	.form-grid-2 {
+	.form-grid-2,
+	.form-grid-3 {
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.form-actions .action-btn {

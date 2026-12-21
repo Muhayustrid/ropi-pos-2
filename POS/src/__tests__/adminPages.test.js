@@ -1047,6 +1047,9 @@ describe("SettingsPage", () => {
 					message: { app_name: "ROPI Bakery POS", app_logo: "/files/logo.png" },
 				})
 			}
+			if (method === "ropi_pos_2.api.updates.list_apk_releases") {
+				return jsonResponse({ message: [] })
+			}
 			throw new Error(`Unexpected call: ${method}`)
 		})
 
@@ -1079,7 +1082,8 @@ describe("SettingsPage", () => {
 		expect(auth.settings.app_name).toBe("ROPI Bakery POS")
 
 		await wrapper.find('[data-tab="apk"]').trigger("click")
-		expect(wrapper.text()).toMatch(/Fase 6/i)
+		await flushPromises()
+		expect(wrapper.find("[data-upload-apk-release]").exists()).toBe(true)
 	})
 
 	test("handles corrupt localStorage, throwing setItem, invalid min_supported_apk_version_code, and isGlobalAdmin revocation", async () => {

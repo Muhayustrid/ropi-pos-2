@@ -108,3 +108,17 @@ export function assignOptionalField(payload, key, currentValue, previousValue = 
 		payload[key] = null
 	}
 }
+
+export function formatByteSize(bytes) {
+	const size = Number(bytes)
+	if (!Number.isFinite(size) || size < 0) {
+		return "0 B"
+	}
+	if (size >= 1024 * 1024) {
+		return `${(size / (1024 * 1024)).toFixed(2)} MB`
+	}
+	if (size >= 1024) {
+		return `${(size / 1024).toFixed(1)} KB`
+	}
+	return `${Math.round(size)} B`
+}

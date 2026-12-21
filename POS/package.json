@@ -6,11 +6,14 @@
 	"scripts": {
 		"dev": "vite",
 		"build": "vite build",
+		"build:ota": "node scripts/build-ota-bundle.mjs",
 		"preview": "vite preview",
 		"test": "vitest",
 		"test:run": "vitest run"
 	},
 	"dependencies": {
+		"@capacitor/android": "8.6.2",
+		"@capacitor/core": "8.6.2",
 		"@fontsource-variable/plus-jakarta-sans": "^5.3.1",
 		"pinia": "^3.0.4",
 		"vue": "^3.5.13",

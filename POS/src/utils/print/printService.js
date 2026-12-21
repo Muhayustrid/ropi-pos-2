@@ -1,3 +1,4 @@
+import { getCapacitorPlugin } from "@/utils/native/nativeApp"
 import { toBase64 } from "./escpos"
 import {
 	formatCustomerReceipt,
@@ -48,7 +49,7 @@ export function getDevicePrintSettings(outlet) {
 	if (!parsed) {
 		return defaults
 	}
-	return {
+	const result = {
 		adapter: VALID_ADAPTERS.has(parsed.adapter) ? parsed.adapter : defaults.adapter,
 		paper_width: VALID_PAPERS.has(parsed.paper_width)
 			? parsed.paper_width
@@ -60,6 +61,20 @@ export function getDevicePrintSettings(outlet) {
 				? defaults.show_queue_on_slip
 				: Boolean(parsed.show_queue_on_slip),
 	}
+	// Preserve exact 5-key shape unless optional BT/USB device fields are configured.
+	const btAddress = normalizeOptionalString(parsed.bt_address)
+	const btName = normalizeOptionalString(parsed.bt_name)
+	const usbDeviceId = parseOptionalNonNegativeInt(parsed.usb_device_id)
+	const usbVendorId = parseOptionalNonNegativeInt(parsed.usb_vendor_id)
+	const usbProductId = parseOptionalNonNegativeInt(parsed.usb_product_id)
+	const usbName = normalizeOptionalString(parsed.usb_name)
+	if (btAddress) result.bt_address = btAddress
+	if (btName) result.bt_name = btName
+	if (usbDeviceId !== null) result.usb_device_id = usbDeviceId
+	if (usbVendorId !== null) result.usb_vendor_id = usbVendorId
+	if (usbProductId !== null) result.usb_product_id = usbProductId
+	if (usbName) result.usb_name = usbName
+	return result
 }
 
 export async function printDocument(formatted, options = {}) {
@@ -78,7 +93,13 @@ export async function printDocument(formatted, options = {}) {
 		return printViaRawbt(formatted, options)
 	}
 	if (NATIVE_ADAPTERS.has(adapter)) {
-		return printViaNativePlugin(formatted, { adapter, jobType, paperWidth })
+		return printViaNativePlugin(formatted, {
+			adapter,
+			jobType,
+			paperWidth,
+			settings,
+			options,
+		})
 	}
 	throw new Error(`Adapter cetak tidak dikenal: ${adapter}.`)
 }
@@ -354,18 +375,78 @@ function printViaRawbt(formatted, options = {}) {
 	return Promise.resolve({ ok: true, adapter: "rawbt", url })
 }
 
-async function printViaNativePlugin(formatted, { adapter, jobType, paperWidth }) {
-	const plugin = globalThis.window?.Capacitor?.Plugins?.RopiPrinter
-	if (!plugin) {
+async function printViaNativePlugin(
+	formatted,
+	{ adapter, jobType, paperWidth, settings = {}, options = {} },
+) {
+	const bytes = ensureBytes(formatted?.escposBytes)
+
+	if (adapter === "imin") {
+		const iminPlugin = getCapacitorPlugin("IminPrinter")
+		if (iminPlugin && typeof iminPlugin.submit === "function") {
+			const payload = ensureEscPosInit(bytes)
+			const width = paperWidth === "80mm" ? 80 : 58
+			const result = await iminPlugin.submit({
+				data: toBase64(payload),
+				width,
+			})
+			assertNativePrintOk(result, "Gagal mencetak pada printer iMin.")
+			return { ok: true, adapter, result }
+		}
+	}
+
+	if (adapter === "android-bt") {
+		const printerPlugin = getCapacitorPlugin("Printer")
+		if (printerPlugin && typeof printerPlugin.write === "function") {
+			const address = normalizeOptionalString(options.btAddress ?? settings.bt_address)
+			if (!address) {
+				throw new Error("Pilih atau isi alamat printer Bluetooth terlebih dahulu.")
+			}
+			await ensureBluetoothPermission(printerPlugin)
+			const result = await printerPlugin.write({
+				address,
+				data: toBase64(bytes),
+			})
+			assertNativePrintOk(result, "Gagal mencetak ke printer Bluetooth.")
+			return { ok: true, adapter, result }
+		}
+	}
+
+	if (adapter === "android-usb") {
+		const printerPlugin = getCapacitorPlugin("Printer")
+		if (printerPlugin && typeof printerPlugin.writeUsb === "function") {
+			const deviceId = parseOptionalNonNegativeInt(
+				options.usbDeviceId ?? settings.usb_device_id,
+			)
+			const vendorId = parseOptionalNonNegativeInt(
+				options.usbVendorId ?? settings.usb_vendor_id,
+			)
+			const productId = parseOptionalNonNegativeInt(
+				options.usbProductId ?? settings.usb_product_id,
+			)
+			if (deviceId === null && (vendorId === null || productId === null)) {
+				throw new Error("Pilih atau isi ID printer USB terlebih dahulu.")
+			}
+			const payload = { data: toBase64(bytes) }
+			if (deviceId !== null) payload.deviceId = deviceId
+			if (vendorId !== null) payload.vendorId = vendorId
+			if (productId !== null) payload.productId = productId
+			const result = await printerPlugin.writeUsb(payload)
+			assertNativePrintOk(result, "Gagal mencetak ke printer USB.")
+			return { ok: true, adapter, result }
+		}
+	}
+
+	const fallbackPlugin = getCapacitorPlugin("RopiPrinter")
+	if (!fallbackPlugin) {
 		throw new Error(
 			`Adapter cetak ${adapter} hanya tersedia pada aplikasi Android ROPI POS 2.`,
 		)
 	}
-	if (typeof plugin.print !== "function") {
+	if (typeof fallbackPlugin.print !== "function") {
 		throw new Error(`Plugin cetak Android tidak mendukung adapter ${adapter}.`)
 	}
-	const bytes = ensureBytes(formatted?.escposBytes)
-	const result = await plugin.print({
+	const result = await fallbackPlugin.print({
 		adapter,
 		jobType,
 		paperWidth,
@@ -374,4 +455,59 @@ async function printViaNativePlugin(formatted, { adapter, jobType, paperWidth })
 		html: formatted?.html || "",
 	})
 	return { ok: true, adapter, result }
+}
+
+function ensureEscPosInit(bytes) {
+	if (bytes.length >= 2 && bytes[0] === 0x1b && bytes[1] === 0x40) {
+		return bytes
+	}
+	const prefixed = new Uint8Array(bytes.length + 2)
+	prefixed[0] = 0x1b
+	prefixed[1] = 0x40
+	prefixed.set(bytes, 2)
+	return prefixed
+}
+
+async function ensureBluetoothPermission(printerPlugin) {
+	if (typeof printerPlugin.hasPermission !== "function") {
+		return
+	}
+	let permission = await printerPlugin.hasPermission()
+	if (permission?.ok === false) {
+		throw new Error(permission?.error?.message || "Izin Bluetooth tidak tersedia.")
+	}
+	if (!permission?.granted && typeof printerPlugin.requestPermission === "function") {
+		permission = await printerPlugin.requestPermission()
+		if (permission?.ok === false || !permission?.granted) {
+			throw new Error(permission?.error?.message || "Izin Bluetooth ditolak.")
+		}
+	}
+}
+
+function assertNativePrintOk(result, fallbackMessage) {
+	if (result?.ok === false) {
+		const error = new Error(result?.error?.message || fallbackMessage)
+		if (result?.outcome) {
+			error.outcome = result.outcome
+		}
+		if (result?.error?.postPrint !== undefined) {
+			error.postPrint = Boolean(result.error.postPrint)
+		}
+		throw error
+	}
+}
+
+function normalizeOptionalString(value) {
+	return typeof value === "string" ? value.trim() : ""
+}
+
+function parseOptionalNonNegativeInt(value) {
+	if (value === null || value === undefined || value === "" || typeof value === "boolean") {
+		return null
+	}
+	const num = Number(value)
+	if (!Number.isInteger(num) || num < 0) {
+		return null
+	}
+	return num
 }
