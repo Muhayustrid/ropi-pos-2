@@ -12,6 +12,14 @@ class POS2Promo(Document):
 		if self.scope not in VALID_SCOPES:
 			frappe.throw(f"Cakupan promo tidak valid: {self.scope}.", frappe.ValidationError)
 
+		if self.scope == "Order":
+			self.target_category = None
+			self.target_product = None
+		elif self.scope == "Category":
+			self.target_product = None
+		elif self.scope == "Product":
+			self.target_category = None
+
 		validate_same_outlet(
 			self.outlet, "POS 2 Category", self.target_category, "Target kategori promo"
 		)

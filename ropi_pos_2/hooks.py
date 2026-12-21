@@ -46,3 +46,8 @@ has_permission = {
 	"POS 2 Settings": "ropi_pos_2.security.has_permission",
 }
 before_request = ["ropi_pos_2.desk_guard.block_desk_for_pos2_users"]
+doc_events = {
+	"File": {
+		"before_insert": "ropi_pos_2.api.common.enforce_pos2_private_file",
+	},
+}

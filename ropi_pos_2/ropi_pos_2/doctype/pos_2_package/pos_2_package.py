@@ -6,6 +6,7 @@ from ropi_pos_2.validation import (
 	validate_date_range,
 	validate_non_negative,
 	validate_same_outlet,
+	validate_same_outlet_batch,
 )
 
 
@@ -20,13 +21,14 @@ class POS2Package(Document):
 		self._validate_options(group_titles)
 
 	def _validate_items(self):
-		for row in self.items or []:
-			validate_same_outlet(
-				self.outlet,
-				"POS 2 Product",
-				row.product,
-				"Produk komponen paket",
-			)
+		items = self.items or []
+		validate_same_outlet_batch(
+			self.outlet,
+			"POS 2 Product",
+			[row.product for row in items],
+			"Produk komponen paket",
+		)
+		for row in items:
 			if flt(row.qty) <= 0:
 				frappe.throw(
 					"Qty komponen paket harus lebih besar dari 0.",
@@ -61,7 +63,8 @@ class POS2Package(Document):
 		return titles
 
 	def _validate_options(self, group_titles: set[str]):
-		for row in self.options or []:
+		options = self.options or []
+		for row in options:
 			title = (row.group_title or "").strip()
 			row.group_title = title
 			if title not in group_titles:
@@ -69,10 +72,10 @@ class POS2Package(Document):
 					f"Grup '{title}' pada opsi paket tidak ditemukan.",
 					frappe.ValidationError,
 				)
-			validate_same_outlet(
-				self.outlet,
-				"POS 2 Product",
-				row.product,
-				"Produk opsi paket",
-			)
 			validate_non_negative(row.extra_price, "Harga tambahan opsi")
+		validate_same_outlet_batch(
+			self.outlet,
+			"POS 2 Product",
+			[row.product for row in options],
+			"Produk opsi paket",
+		)

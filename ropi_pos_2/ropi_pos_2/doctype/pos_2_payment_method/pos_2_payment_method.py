@@ -1,5 +1,6 @@
 import frappe
 from frappe.model.document import Document
+from frappe.utils import now
 
 from ropi_pos_2.validation import validate_unique_per_outlet
 
@@ -19,16 +20,17 @@ class POS2PaymentMethod(Document):
 				frappe.ValidationError,
 			)
 		validate_unique_per_outlet(self, "method_name", "Nama metode pembayaran")
+		if not self.is_active and self.is_default:
+			self.is_default = 0
 
 	def on_update(self):
 		if not self.is_default:
 			return
-		# Direct SQL avoids triggering on_update recursion on sibling methods.
-		frappe.db.sql(
-			"""
-			UPDATE `tabPOS 2 Payment Method`
-			SET is_default = 0
-			WHERE outlet = %s AND name != %s AND is_default = 1
-			""",
-			(self.outlet, self.name),
-		)
+		# Query builder avoids triggering on_update recursion on sibling methods.
+		pm = frappe.qb.DocType("POS 2 Payment Method")
+		(
+			frappe.qb.update(pm)
+			.set(pm.is_default, 0)
+			.set(pm.modified, now())
+			.where((pm.outlet == self.outlet) & (pm.name != self.name) & (pm.is_default == 1))
+		).run()
