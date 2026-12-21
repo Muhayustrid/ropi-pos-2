@@ -152,14 +152,15 @@ class TestAdminApi(IntegrationTestCase):
 
 		mgr_detail = admin.get_outlet(self.outlet_a.name)
 		self.assertFalse(HQ_KEYS & set(mgr_detail.keys()))
+		self.assertEqual(admin.get_outlet(self.outlet_a.name.lower())["name"], self.outlet_a.name)
 		with self.assertRaises(frappe.PermissionError):
 			admin.get_outlet(self.outlet_b.name)
 
-		# Manager can update operational fields and attach own logo.
+		# Manager can update operational fields and attach own logo (even with lowercase outlet code).
 		logo_a = self._upload_outlet_image(self.outlet_a.name, "logo-a.png")
 		logo_b = self._upload_outlet_image(self.outlet_b.name, "logo-b.png")
 		updated_mgr = admin.update_outlet(
-			self.outlet_a.name,
+			self.outlet_a.name.lower(),
 			json.dumps(
 				{
 					"outlet_name": "Outlet A Updated",
@@ -295,7 +296,7 @@ class TestAdminApi(IntegrationTestCase):
 		self.assertFalse(created["has_hq_api_key"])
 		self.assertFalse(created["has_hq_api_secret"])
 
-		archived = admin.archive_outlet("ADM-NEW", 0)
+		archived = admin.archive_outlet("adm-new", 0)
 		self.assertEqual(archived["is_active"], 0)
 		active_only = [r["name"] for r in admin.list_outlets(include_inactive=0)]
 		with_inactive = [r["name"] for r in admin.list_outlets(include_inactive=1)]
@@ -571,6 +572,49 @@ class TestAdminApi(IntegrationTestCase):
 		self.assertEqual(collide_res["copied"]["products"], 0)
 		self.assertEqual(collide_res["skipped"]["products"], 3)
 
+		# Mixed-case SKU and payment method collisions skip existing rows cleanly.
+		frappe.set_user("Administrator")
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_b.name,
+				"product_name": "Produk Lowercase SKU",
+				"sku": "abc-1",
+				"price": 10000,
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_a.name,
+				"product_name": "Produk Uppercase SKU",
+				"sku": "ABC-1",
+				"price": 10000,
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Payment Method",
+				"outlet": self.outlet_b.name,
+				"method_name": "gopay",
+				"payment_category": "E-Wallet",
+			}
+		).insert(ignore_permissions=True)
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Payment Method",
+				"outlet": self.outlet_a.name,
+				"method_name": "GOPAY",
+				"payment_category": "E-Wallet",
+			}
+		).insert(ignore_permissions=True)
+		frappe.set_user(self.scoped_admin_ab.name)
+		case_res = admin.duplicate_outlet_catalog(self.outlet_a.name, self.outlet_b.name)
+		self.assertEqual(case_res["copied"]["products"], 0)
+		self.assertEqual(case_res["skipped"]["products"], 4)
+		self.assertEqual(case_res["copied"]["payment_methods"], 0)
+		self.assertEqual(case_res["skipped"]["payment_methods"], 3)
+
 	def test_training_seed_and_reset_guards_and_cleanup(self):
 		from ropi_pos_2.api import admin
 
@@ -752,14 +796,14 @@ class TestAdminApi(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			admin.list_users(outlet=self.outlet_b.name)
 
-		# Manager creates Cashier only on own outlet; password scrubbed from form_dict.
+		# Manager creates Cashier with lowercase outlet code; password scrubbed from form_dict.
 		frappe.local.form_dict["password"] = "StrongPass123!"
 		created = admin.create_user(
 			"  Kasir.Baru@Example.com ",
 			"Kasir Baru",
 			"StrongPass123!",
 			ROLE_CASHIER,
-			json.dumps([self.outlet_a.name]),
+			json.dumps([self.outlet_a.name.lower()]),
 		)
 		self.assertNotIn("password", frappe.local.form_dict)
 		self.assertEqual(created["user"], "kasir.baru@example.com")
@@ -767,17 +811,18 @@ class TestAdminApi(IntegrationTestCase):
 		self.assertEqual(created["outlets"], [self.outlet_a.name])
 		self.assertEqual(frappe.db.get_value("User", created["user"], "user_type"), "Website User")
 
-		# Password scrubbed even when validation fails.
-		frappe.local.form_dict["password"] = "short"
-		with self.assertRaises(frappe.ValidationError):
-			admin.create_user(
-				"fail@example.com",
-				"Fail",
-				"short",
-				ROLE_CASHIER,
-				[self.outlet_a.name],
-			)
-		self.assertNotIn("password", frappe.local.form_dict)
+		# Password scrubbed even when validation fails (short or whitespace-only).
+		for bad_password in ("short", "        "):
+			frappe.local.form_dict["password"] = bad_password
+			with self.assertRaises(frappe.ValidationError):
+				admin.create_user(
+					"fail@example.com",
+					"Fail",
+					bad_password,
+					ROLE_CASHIER,
+					[self.outlet_a.name],
+				)
+			self.assertNotIn("password", frappe.local.form_dict)
 
 		# Manager blocked from creating Manager/Admin or assigning foreign outlet.
 		for role, outlets in (
@@ -840,6 +885,20 @@ class TestAdminApi(IntegrationTestCase):
 			self.assertTrue(react_pure["enabled"])
 			self.assertEqual(react_pure["full_name"], "Pure Reactivated")
 
+			# Password reset rejects whitespace-only passwords and scrubs form_dict.
+			frappe.local.form_dict["new_password"] = "        "
+			with self.assertRaises(frappe.ValidationError):
+				admin.reset_user_password(created["user"], "        ")
+			self.assertNotIn("new_password", frappe.local.form_dict)
+
+			# Invalid full_name must fail before mutating POS 2 User Access.
+			with self.assertRaises(frappe.ValidationError):
+				admin.update_user(created["user"], full_name="   ", is_active=0)
+			self.assertEqual(
+				cint(frappe.db.get_value("POS 2 User Access", created["user"], "is_active")),
+				1,
+			)
+
 			# Password reset clears sessions and scrubs new_password from form_dict.
 			cashier_sid = "test-cashier-sid-hash-001"
 			self._insert_session_row(created["user"], cashier_sid)
@@ -867,6 +926,14 @@ class TestAdminApi(IntegrationTestCase):
 				ROLE_CASHIER,
 				[self.outlet_a.name],
 			)
+
+		# Non-System Manager Global Admin cannot deactivate self.
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_user(self.global_admin.name, is_active=0)
+		self.assertEqual(
+			cint(frappe.db.get_value("POS 2 User Access", self.global_admin.name, "is_active")),
+			1,
+		)
 
 		# Non-System Manager Global Admin cannot update or reset Administrator or System Manager.
 		frappe.set_user("Administrator")
@@ -909,22 +976,33 @@ class TestAdminApi(IntegrationTestCase):
 			json.dumps(
 				{
 					"app_name": "ROPI Bakery POS",
+					"app_logo": "/files/logo.png",
 					"default_receipt_footer": "Terima kasih!",
 					"min_supported_apk_version_code": "5",
 				}
 			)
 		)
 		self.assertEqual(updated["app_name"], "ROPI Bakery POS")
+		self.assertEqual(updated["app_logo"], "/files/logo.png")
 		self.assertEqual(updated["default_receipt_footer"], "Terima kasih!")
 		self.assertEqual(updated["min_supported_apk_version_code"], 5)
 
+		for valid_logo in ("", "/assets/ropi_pos_2/logo.png", "https://cdn.example.com/logo.png"):
+			res = admin.update_site_settings({"app_logo": valid_logo})
+			self.assertEqual(res["app_logo"], valid_logo)
+
 		for bad_payload in (
 			{"app_name": "   "},
+			{"app_logo": "javascript:alert(1)"},
+			{"app_logo": "data:image/png;base64,abc"},
+			{"app_logo": "/private/files/secret.png"},
+			{"app_logo": "//evil.example/logo.png"},
+			{"min_supported_apk_version_code": 0},
 			{"min_supported_apk_version_code": -1},
 			{"min_supported_apk_version_code": "abc"},
 			{"min_supported_apk_version_code": True},
 		):
-			with self.assertRaises(frappe.ValidationError):
+			with self.assertRaises(frappe.ValidationError, msg=f"Should reject {bad_payload!r}"):
 				admin.update_site_settings(bad_payload)
 
 		# Upload public site logo via request.files["file"].

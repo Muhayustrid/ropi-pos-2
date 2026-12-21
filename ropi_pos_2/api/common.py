@@ -127,7 +127,13 @@ def validate_outlet_media_url(
 	outlet: str,
 	file_url: str | None,
 	field_label: str = "Gambar",
+	*,
+	purpose: str = "image",
 ) -> str | None:
+	allowed_extensions = _ALLOWED_EXTENSIONS_BY_PURPOSE.get(purpose)
+	if not allowed_extensions:
+		frappe.throw(f"Tujuan file tidak valid: {purpose}.", frappe.ValidationError)
+
 	outlet = require_str(outlet, "Outlet")
 	cleaned = optional_str(file_url, field_label)
 	if cleaned is None:
@@ -144,6 +150,13 @@ def validate_outlet_media_url(
 		frappe.throw(
 			f"{field_label} tidak valid atau bukan milik outlet {outlet}.",
 			frappe.PermissionError,
+		)
+	filename = cleaned.rsplit("/", 1)[-1]
+	ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+	if ext not in allowed_extensions:
+		frappe.throw(
+			f"Format file '.{ext or '-'}' tidak diizinkan untuk {field_label}.",
+			frappe.ValidationError,
 		)
 	return cleaned
 

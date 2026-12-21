@@ -727,9 +727,9 @@ def _apply_package_fields(doc, outlet: str, payload: dict) -> None:
 			[
 				{
 					"group_title": require_str(r.get("group_title"), "Judul grup"),
-					"min_select": cint(r.get("min_select")),
+					"min_select": _parse_optional_int(r.get("min_select"), "Min pilihan", default=0),
 					"max_select": _parse_optional_int(r.get("max_select"), "Max pilihan", default=1),
-					"sort_order": cint(r.get("sort_order")),
+					"sort_order": _parse_optional_int(r.get("sort_order"), "Urutan grup", default=0),
 				}
 				for r in rows
 			],

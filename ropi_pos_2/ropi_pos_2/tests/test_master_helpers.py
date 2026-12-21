@@ -393,6 +393,34 @@ class TestMasterHelpers(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			validate_outlet_media_url(self.outlet_b.name, saved_a["file_url"])
 
+		# PDFs are rejected for image fields but accepted when purpose="proof".
+		saved_pdf = save_private_outlet_file(self.outlet_a.name, "proof.pdf", PDF_BYTES, purpose="proof")
+		self._track(saved_pdf["file_url"])
+		with self.assertRaises(frappe.ValidationError):
+			validate_outlet_media_url(self.outlet_a.name, saved_pdf["file_url"])
+		self.assertEqual(
+			validate_outlet_media_url(self.outlet_a.name, saved_pdf["file_url"], purpose="proof"),
+			saved_pdf["file_url"],
+		)
+		with self.assertRaises(frappe.ValidationError):
+			validate_outlet_media_url(self.outlet_a.name, saved_a["file_url"], purpose="unknown")
+
+		txt_doc = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "note-media-check.txt",
+				"is_private": 1,
+				"attached_to_doctype": "POS 2 Outlet",
+				"attached_to_name": self.outlet_a.name,
+				"content": b"plain-text",
+			}
+		).insert(ignore_permissions=True)
+		self._track(txt_doc.file_url)
+		with self.assertRaises(frappe.ValidationError):
+			validate_outlet_media_url(self.outlet_a.name, txt_doc.file_url)
+		with self.assertRaises(frappe.ValidationError):
+			validate_outlet_media_url(self.outlet_a.name, txt_doc.file_url, purpose="proof")
+
 	def test_clone_private_file_for_outlet_creates_independent_file(self):
 		from ropi_pos_2.api.common import clone_private_file_for_outlet, save_private_outlet_file
 

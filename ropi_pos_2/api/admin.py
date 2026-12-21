@@ -130,6 +130,7 @@ SITE_SETTINGS_FIELDS = (
 )
 MIN_PASSWORD_LEN = 8
 VALID_ROUNDING_STEPS = ("0", "100", "500", "1000")
+_ALLOWED_SITE_LOGO_PREFIXES = ("/files/", "/assets/", "https://", "http://")
 _EXCLUDED_COEXISTENCE_ROLES = frozenset({"All", "Guest", *ALL_ROLES})
 
 _TRAINING_UNITS = (
@@ -214,7 +215,7 @@ def list_outlets(include_inactive: int = 0) -> list:
 
 @frappe.whitelist(methods=["GET", "POST"])
 def get_outlet(outlet: str) -> dict:
-	clean_outlet = require_str(outlet, "Outlet")
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
 	access = require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
 	doc = _get_existing_outlet(clean_outlet)
 	return _serialize_outlet_doc(doc, include_hq=(access["role_level"] == ROLE_ADMIN))
@@ -236,7 +237,7 @@ def create_outlet(data: dict | str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def update_outlet(outlet: str, data: dict | str) -> dict:
-	clean_outlet = require_str(outlet, "Outlet")
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
 	access = require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
 	payload = parse_dict_arg(data, "Data outlet")
 
@@ -245,7 +246,7 @@ def update_outlet(outlet: str, data: dict | str) -> dict:
 	_assert_outlet_update_keys(payload, is_admin=is_admin, is_global=is_global)
 
 	doc = _get_existing_outlet(clean_outlet)
-	_apply_outlet_operational_fields(doc, clean_outlet, payload)
+	_apply_outlet_operational_fields(doc, doc.name, payload)
 	remove_secret = _apply_outlet_hq_fields(doc, payload) if is_admin else False
 	if is_global:
 		_apply_outlet_global_fields(doc, payload)
@@ -255,14 +256,14 @@ def update_outlet(outlet: str, data: dict | str) -> dict:
 		# Frappe keeps the previous __Auth row when a Password field is saved as blank.
 		remove_encrypted_password("POS 2 Outlet", doc.name, "hq_api_secret")
 	if doc.logo:
-		reattach_outlet_file(clean_outlet, doc.logo, "POS 2 Outlet", doc.name)
+		reattach_outlet_file(doc.name, doc.logo, "POS 2 Outlet", doc.name)
 	return _serialize_outlet_doc(doc, include_hq=is_admin)
 
 
 @frappe.whitelist(methods=["POST"])
 def archive_outlet(outlet: str, is_active: int = 0) -> dict:
 	require_global_admin()
-	clean_outlet = require_str(outlet, "Outlet")
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
 	active_flag = _parse_flag(is_active, "Status aktif")
 	doc = _get_existing_outlet(clean_outlet)
 	doc.is_active = active_flag
@@ -604,16 +605,22 @@ def update_user(
 		ua_doc.set("outlets", [{"outlet": code} for code in clean_outlets])
 	if not ua_doc.all_outlets and not ua_doc.outlets:
 		frappe.throw("Minimal satu outlet wajib dipilih.", frappe.ValidationError)
+	clean_full_name = require_str(full_name, "Nama lengkap") if full_name is not None else None
 	active_flag = None
 	if is_active is not None:
 		active_flag = _parse_flag(is_active, "Status aktif")
+		if (
+			not access["is_system_manager"]
+			and canonical_user.lower() == frappe.session.user.lower()
+			and active_flag == 0
+		):
+			frappe.throw("Anda tidak dapat menonaktifkan akun Anda sendiri.", frappe.PermissionError)
 		ua_doc.is_active = active_flag
 
 	validate_user_access_actor(ua_doc)
 	ua_doc.save()
 
-	if full_name is not None:
-		clean_full_name = require_str(full_name, "Nama lengkap")
+	if clean_full_name is not None:
 		user_doc = frappe.get_doc("User", canonical_user)
 		user_doc.first_name = clean_full_name
 		user_doc.middle_name = ""
@@ -676,7 +683,13 @@ def update_site_settings(data: dict | str) -> dict:
 	if "app_name" in payload:
 		settings.app_name = require_str(payload["app_name"], "Nama aplikasi")
 	if "app_logo" in payload:
-		settings.app_logo = optional_str(payload["app_logo"], "Logo aplikasi") or ""
+		logo_url = optional_str(payload["app_logo"], "Logo aplikasi") or ""
+		if logo_url and not logo_url.startswith(_ALLOWED_SITE_LOGO_PREFIXES):
+			frappe.throw(
+				"URL logo aplikasi harus diawali /files/, /assets/, https://, atau http://.",
+				frappe.ValidationError,
+			)
+		settings.app_logo = logo_url
 	if "default_receipt_footer" in payload:
 		settings.default_receipt_footer = (
 			optional_str(payload["default_receipt_footer"], "Footer struk default") or ""
@@ -687,8 +700,8 @@ def update_site_settings(data: dict | str) -> dict:
 			"Versi minimum APK",
 			default=1,
 		)
-		if version_code < 0:
-			frappe.throw("Versi minimum APK tidak boleh negatif.", frappe.ValidationError)
+		if version_code < 1:
+			frappe.throw("Versi minimum APK harus minimal 1.", frappe.ValidationError)
 		settings.min_supported_apk_version_code = version_code
 	settings.save()
 	return _serialize_site_settings(settings)
@@ -867,7 +880,7 @@ def _copy_simple_masters(
 	skipped: dict[str, int],
 ) -> dict[str, str]:
 	existing = {
-		row[key_field]: row["name"]
+		_norm_key(row[key_field]): row["name"]
 		for row in frappe.get_all(doctype, filters={"outlet": dst}, fields=["name", key_field], limit=0)
 	}
 	src_rows = frappe.get_all(
@@ -882,16 +895,17 @@ def _copy_simple_masters(
 	skipped[stat_key] = 0
 	for row in src_rows:
 		key_val = row[key_field]
-		if key_val in existing:
-			mapping[row["name"]] = existing[key_val]
+		key_lookup = _norm_key(key_val)
+		if key_lookup in existing:
+			mapping[_norm_key(row["name"])] = existing[key_lookup]
 			skipped[stat_key] += 1
 			continue
 		payload = {"doctype": doctype, "outlet": dst, key_field: key_val}
 		for fieldname in extra_fields:
 			payload[fieldname] = row[fieldname]
 		new_doc = frappe.get_doc(payload).insert()
-		existing[key_val] = new_doc.name
-		mapping[row["name"]] = new_doc.name
+		existing[key_lookup] = new_doc.name
+		mapping[_norm_key(row["name"])] = new_doc.name
 		copied[stat_key] += 1
 	return mapping
 
@@ -908,8 +922,8 @@ def _copy_products(
 	dst_rows = frappe.get_all(
 		"POS 2 Product", filters={"outlet": dst}, fields=["name", "product_name", "sku"], limit=0
 	)
-	by_name = {row.product_name: row.name for row in dst_rows}
-	by_sku = {row.sku.strip(): row.name for row in dst_rows if (row.sku or "").strip()}
+	by_name = {_norm_key(row.product_name): row.name for row in dst_rows}
+	by_sku = {_norm_key(row.sku): row.name for row in dst_rows if (row.sku or "").strip()}
 	src_rows = frappe.get_all(
 		"POS 2 Product",
 		filters={"outlet": src},
@@ -936,13 +950,15 @@ def _copy_products(
 	copied["products"] = 0
 	skipped["products"] = 0
 	for row in src_rows:
+		name_key = _norm_key(row.product_name)
 		clean_sku = (row.sku or "").strip() or None
-		if row.product_name in by_name:
-			mapping[row.name] = by_name[row.product_name]
+		sku_key = _norm_key(clean_sku) if clean_sku else ""
+		if name_key in by_name:
+			mapping[_norm_key(row.name)] = by_name[name_key]
 			skipped["products"] += 1
 			continue
-		if clean_sku and clean_sku in by_sku:
-			mapping[row.name] = by_sku[clean_sku]
+		if sku_key and sku_key in by_sku:
+			mapping[_norm_key(row.name)] = by_sku[sku_key]
 			skipped["products"] += 1
 			continue
 		new_doc = frappe.get_doc(
@@ -952,8 +968,8 @@ def _copy_products(
 				"product_name": row.product_name,
 				"sku": clean_sku,
 				"barcode": row.barcode,
-				"category": category_map.get(row.category) if row.category else None,
-				"unit": unit_map.get(row.unit) if row.unit else None,
+				"category": category_map.get(_norm_key(row.category)) if row.category else None,
+				"unit": unit_map.get(_norm_key(row.unit)) if row.unit else None,
 				"price": row.price,
 				"hpp": row.hpp,
 				"track_stock": row.track_stock,
@@ -969,10 +985,10 @@ def _copy_products(
 			_clone_and_attach_image(
 				row.image, src, dst, "POS 2 Product", new_doc.name, cloned_paths
 			)
-		by_name[row.product_name] = new_doc.name
-		if clean_sku:
-			by_sku[clean_sku] = new_doc.name
-		mapping[row.name] = new_doc.name
+		by_name[name_key] = new_doc.name
+		if sku_key:
+			by_sku[sku_key] = new_doc.name
+		mapping[_norm_key(row.name)] = new_doc.name
 		copied["products"] += 1
 	return mapping
 
@@ -986,7 +1002,10 @@ def _copy_packages(
 	skipped: dict[str, int],
 	cloned_paths: list[Path],
 ) -> None:
-	dst_names = set(frappe.get_all("POS 2 Package", filters={"outlet": dst}, pluck="package_name", limit=0))
+	dst_names = {
+		_norm_key(name)
+		for name in frappe.get_all("POS 2 Package", filters={"outlet": dst}, pluck="package_name", limit=0)
+	}
 	src_rows = frappe.get_all(
 		"POS 2 Package",
 		filters={"outlet": src},
@@ -1015,14 +1034,15 @@ def _copy_packages(
 		for key, doctype, fields in _PACKAGE_CHILD_SPECS
 	}
 	for row in src_rows:
-		if row.package_name in dst_names:
+		pkg_key = _norm_key(row.package_name)
+		if pkg_key in dst_names:
 			skipped["packages"] += 1
 			continue
 		items = children["items"].get(row.name, [])
 		groups = children["groups"].get(row.name, [])
 		options = children["options"].get(row.name, [])
-		if any(r["product"] not in prod_map for r in items) or any(
-			r["product"] not in prod_map for r in options
+		if any(_norm_key(r["product"]) not in prod_map for r in items) or any(
+			_norm_key(r["product"]) not in prod_map for r in options
 		):
 			skipped["packages"] += 1
 			continue
@@ -1031,14 +1051,14 @@ def _copy_packages(
 				"doctype": "POS 2 Package",
 				"outlet": dst,
 				"package_name": row.package_name,
-				"category": category_map.get(row.category) if row.category else None,
+				"category": category_map.get(_norm_key(row.category)) if row.category else None,
 				"base_price": row.base_price,
 				"image": None,
 				"description": row.description,
 				"valid_from": row.valid_from,
 				"valid_upto": row.valid_upto,
 				"is_active": row.is_active,
-				"items": [{"product": prod_map[r["product"]], "qty": r["qty"]} for r in items],
+				"items": [{"product": prod_map[_norm_key(r["product"])], "qty": r["qty"]} for r in items],
 				"groups": [
 					{
 						"group_title": r["group_title"],
@@ -1051,7 +1071,7 @@ def _copy_packages(
 				"options": [
 					{
 						"group_title": r["group_title"],
-						"product": prod_map[r["product"]],
+						"product": prod_map[_norm_key(r["product"])],
 						"extra_price": r["extra_price"],
 					}
 					for r in options
@@ -1062,14 +1082,17 @@ def _copy_packages(
 			_clone_and_attach_image(
 				row.image, src, dst, "POS 2 Package", new_doc.name, cloned_paths
 			)
-		dst_names.add(row.package_name)
+		dst_names.add(pkg_key)
 		copied["packages"] += 1
 
 
 def _copy_payment_methods(src: str, dst: str, copied: dict[str, int], skipped: dict[str, int]) -> None:
-	dst_names = set(
-		frappe.get_all("POS 2 Payment Method", filters={"outlet": dst}, pluck="method_name", limit=0)
-	)
+	dst_names = {
+		_norm_key(name)
+		for name in frappe.get_all(
+			"POS 2 Payment Method", filters={"outlet": dst}, pluck="method_name", limit=0
+		)
+	}
 	has_default = bool(
 		frappe.db.exists("POS 2 Payment Method", {"outlet": dst, "is_active": 1, "is_default": 1})
 	)
@@ -1083,7 +1106,8 @@ def _copy_payment_methods(src: str, dst: str, copied: dict[str, int], skipped: d
 	copied["payment_methods"] = 0
 	skipped["payment_methods"] = 0
 	for row in src_rows:
-		if row.method_name in dst_names:
+		method_key = _norm_key(row.method_name)
+		if method_key in dst_names:
 			skipped["payment_methods"] += 1
 			continue
 		is_default = 1 if (row.is_default and row.is_active and not has_default) else 0
@@ -1101,7 +1125,7 @@ def _copy_payment_methods(src: str, dst: str, copied: dict[str, int], skipped: d
 		).insert()
 		if is_default:
 			has_default = True
-		dst_names.add(row.method_name)
+		dst_names.add(method_key)
 		copied["payment_methods"] += 1
 
 
@@ -1113,7 +1137,10 @@ def _copy_promos(
 	copied: dict[str, int],
 	skipped: dict[str, int],
 ) -> None:
-	dst_names = set(frappe.get_all("POS 2 Promo", filters={"outlet": dst}, pluck="promo_name", limit=0))
+	dst_names = {
+		_norm_key(name)
+		for name in frappe.get_all("POS 2 Promo", filters={"outlet": dst}, pluck="promo_name", limit=0)
+	}
 	src_rows = frappe.get_all(
 		"POS 2 Promo",
 		filters={"outlet": src},
@@ -1137,18 +1164,19 @@ def _copy_promos(
 	copied["promos"] = 0
 	skipped["promos"] = 0
 	for row in src_rows:
-		if row.promo_name in dst_names:
+		promo_key = _norm_key(row.promo_name)
+		if promo_key in dst_names:
 			skipped["promos"] += 1
 			continue
 		target_category = None
 		target_product = None
 		if row.scope == "Category":
-			target_category = category_map.get(row.target_category)
+			target_category = category_map.get(_norm_key(row.target_category))
 			if not target_category:
 				skipped["promos"] += 1
 				continue
 		elif row.scope == "Product":
-			target_product = prod_map.get(row.target_product)
+			target_product = prod_map.get(_norm_key(row.target_product))
 			if not target_product:
 				skipped["promos"] += 1
 				continue
@@ -1170,7 +1198,7 @@ def _copy_promos(
 				"is_active": row.is_active,
 			}
 		).insert()
-		dst_names.add(row.promo_name)
+		dst_names.add(promo_key)
 		copied["promos"] += 1
 
 
@@ -1468,10 +1496,14 @@ def _format_user_summary(
 	}
 
 
+def _norm_key(value: str | None) -> str:
+	return (value or "").strip().casefold()
+
+
 def _validate_password(password) -> None:
-	if not isinstance(password, str) or len(password) < MIN_PASSWORD_LEN:
+	if not isinstance(password, str) or not password.strip() or len(password) < MIN_PASSWORD_LEN:
 		frappe.throw(
-			f"Kata sandi minimal {MIN_PASSWORD_LEN} karakter.",
+			f"Kata sandi minimal {MIN_PASSWORD_LEN} karakter dan tidak boleh hanya spasi.",
 			frappe.ValidationError,
 		)
 
@@ -1498,7 +1530,7 @@ def _parse_and_validate_outlets(raw_outlets) -> list[str]:
 	if raw_outlets is None:
 		return []
 	items = parse_list_arg(raw_outlets, "Daftar outlet")
-	unique = list(dict.fromkeys(require_str(item, "Outlet") for item in items))
+	unique = list(dict.fromkeys(normalize_code(require_str(item, "Outlet")) for item in items))
 	if unique:
 		existing = set(
 			frappe.get_all("POS 2 Outlet", filters={"name": ["in", unique]}, pluck="name", limit=0)

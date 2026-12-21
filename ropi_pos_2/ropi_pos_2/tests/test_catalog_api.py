@@ -538,14 +538,32 @@ class TestCatalogApi(IntegrationTestCase):
 		self.assertEqual(pkg["items"][0]["qty"], 1)
 		self.assertEqual(pkg["options"][0]["extra_price"], 0)
 
-		for bad_max in (True, "abc", "2x", 1.5):
-			with self.assertRaises(frappe.ValidationError, msg=f"max_select={bad_max!r}"):
+		for bad_int in (True, "abc", "2x", 1.5):
+			with self.assertRaises(frappe.ValidationError, msg=f"max_select={bad_int!r}"):
 				catalog.save_package(
 					self.outlet_a.name,
 					{
 						"package_name": "Paket Bad Max",
 						"base_price": 10000,
-						"groups": [{"group_title": "G", "max_select": bad_max}],
+						"groups": [{"group_title": "G", "max_select": bad_int}],
+					},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"min_select={bad_int!r}"):
+				catalog.save_package(
+					self.outlet_a.name,
+					{
+						"package_name": "Paket Bad Min",
+						"base_price": 10000,
+						"groups": [{"group_title": "G", "min_select": bad_int}],
+					},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"sort_order={bad_int!r}"):
+				catalog.save_package(
+					self.outlet_a.name,
+					{
+						"package_name": "Paket Bad Sort",
+						"base_price": 10000,
+						"groups": [{"group_title": "G", "sort_order": bad_int}],
 					},
 				)
 
