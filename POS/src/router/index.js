@@ -11,7 +11,6 @@ const MANAGER_ADMIN = [ROLE_MANAGER, ROLE_ADMIN]
 const ADMIN_ONLY = [ROLE_ADMIN]
 
 const LoginPage = () => import("@/pages/LoginPage.vue")
-const PlaceholderPage = () => import("@/pages/PlaceholderPage.vue")
 const CashierPage = () => import("@/pages/CashierPage.vue")
 const TransactionsPage = () => import("@/pages/TransactionsPage.vue")
 const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
@@ -28,7 +27,10 @@ const PurchasingPayablesPage = () => import("@/pages/PurchasingPayablesPage.vue"
 const PurchasingSuppliersPage = () => import("@/pages/PurchasingSuppliersPage.vue")
 const FinanceExpensesPage = () => import("@/pages/FinanceExpensesPage.vue")
 const OutletsPage = () => import("@/pages/OutletsPage.vue")
+const ReportsSalesPage = () => import("@/pages/ReportsSalesPage.vue")
+const ReportsStockPage = () => import("@/pages/ReportsStockPage.vue")
 const ReportsShiftsPage = () => import("@/pages/ReportsShiftsPage.vue")
+const ReportsOutletsPage = () => import("@/pages/ReportsOutletsPage.vue")
 const UsersPage = () => import("@/pages/UsersPage.vue")
 const SettingsPage = () => import("@/pages/SettingsPage.vue")
 
@@ -130,7 +132,7 @@ export const appRoutes = [
 	{
 		path: "/reports/sales",
 		name: "ReportsSales",
-		component: PlaceholderPage,
+		component: ReportsSalesPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Penjualan & Laba Rugi",
@@ -140,7 +142,7 @@ export const appRoutes = [
 	{
 		path: "/reports/stock",
 		name: "ReportsStock",
-		component: PlaceholderPage,
+		component: ReportsStockPage,
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Laporan Stok",
@@ -160,7 +162,7 @@ export const appRoutes = [
 	{
 		path: "/reports/outlets",
 		name: "ReportsOutlets",
-		component: PlaceholderPage,
+		component: ReportsOutletsPage,
 		meta: {
 			roles: ADMIN_ONLY,
 			title: "Lintas Outlet",
