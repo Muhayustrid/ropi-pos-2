@@ -507,6 +507,88 @@ class TestCatalogApi(IntegrationTestCase):
 			{"action": "deleted", "name": pkg2["name"]},
 		)
 
+	def test_package_max_select_default_and_strict_numeric_validation(self):
+		from ropi_pos_2.api import catalog
+
+		frappe.set_user(self.manager_a.name)
+		prod = self._make_product(self.outlet_a.name, "Roti Numerik", price=12000, hpp=5000)
+
+		pkg = catalog.save_package(
+			self.outlet_a.name,
+			{
+				"package_name": "Paket Default Max",
+				"base_price": "25000.5",
+				"items": [{"product": prod.name}],
+				"groups": [
+					{"group_title": "Omitted", "min_select": 0},
+					{"group_title": "NullMax", "min_select": 0, "max_select": None},
+					{"group_title": "BlankMax", "min_select": 0, "max_select": "  "},
+					{"group_title": "Unlimited", "min_select": 0, "max_select": 0},
+					{"group_title": "UnlimitedStr", "min_select": 0, "max_select": "0"},
+				],
+				"options": [{"group_title": "Omitted", "product": prod.name}],
+			},
+		)
+		max_by_title = {row["group_title"]: row["max_select"] for row in pkg["groups"]}
+		self.assertEqual(max_by_title["Omitted"], 1)
+		self.assertEqual(max_by_title["NullMax"], 1)
+		self.assertEqual(max_by_title["BlankMax"], 1)
+		self.assertEqual(max_by_title["Unlimited"], 0)
+		self.assertEqual(max_by_title["UnlimitedStr"], 0)
+		self.assertEqual(pkg["items"][0]["qty"], 1)
+		self.assertEqual(pkg["options"][0]["extra_price"], 0)
+
+		for bad_max in (True, "abc", "2x", 1.5):
+			with self.assertRaises(frappe.ValidationError, msg=f"max_select={bad_max!r}"):
+				catalog.save_package(
+					self.outlet_a.name,
+					{
+						"package_name": "Paket Bad Max",
+						"base_price": 10000,
+						"groups": [{"group_title": "G", "max_select": bad_max}],
+					},
+				)
+
+		bad_numbers = ("abc", "15000x", "", None, True, float("nan"), float("inf"), {"a": 1}, [1])
+		for bad in bad_numbers:
+			with self.assertRaises(frappe.ValidationError, msg=f"price={bad!r}"):
+				catalog.save_product(
+					self.outlet_a.name,
+					{"name": prod.name, "price": bad},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"hpp={bad!r}"):
+				catalog.save_product(
+					self.outlet_a.name,
+					{"name": prod.name, "hpp": bad},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"base_price={bad!r}"):
+				catalog.save_package(
+					self.outlet_a.name,
+					{"package_name": "Paket Bad Base", "base_price": bad},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"extra_price={bad!r}"):
+				catalog.save_package(
+					self.outlet_a.name,
+					{
+						"package_name": "Paket Bad Extra",
+						"base_price": 10000,
+						"groups": [{"group_title": "G"}],
+						"options": [{"group_title": "G", "product": prod.name, "extra_price": bad}],
+					},
+				)
+			with self.assertRaises(frappe.ValidationError, msg=f"qty={bad!r}"):
+				catalog.save_package(
+					self.outlet_a.name,
+					{
+						"package_name": "Paket Bad Qty",
+						"base_price": 10000,
+						"items": [{"product": prod.name, "qty": bad}],
+					},
+				)
+
+		# Confirm invalid hpp updates left stored hpp untouched.
+		self.assertEqual(frappe.db.get_value("POS 2 Product", prod.name, "hpp"), 5000)
+
 	def test_upload_media_and_cross_outlet_image_hijack_and_reattach(self):
 		from ropi_pos_2.api import catalog
 		from ropi_pos_2.api.common import MAX_UPLOAD_BYTES

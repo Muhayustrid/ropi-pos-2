@@ -1,3 +1,6 @@
+import math
+import re
+
 import frappe
 from frappe.query_builder import Order
 from frappe.utils import cint, flt, now_datetime
@@ -330,9 +333,9 @@ def _apply_product_fields(doc, outlet: str, payload: dict) -> None:
 		(("barcode", "Barcode"), ("hq_item_code", "Kode item HQ"), ("description", "Deskripsi")),
 	)
 	if "price" in payload:
-		doc.price = flt(payload["price"])
+		doc.price = _parse_float(payload["price"], "Harga jual")
 	if "hpp" in payload:
-		doc.hpp = flt(payload["hpp"])
+		doc.hpp = _parse_float(payload["hpp"], "HPP")
 	if "track_stock" in payload:
 		doc.track_stock = 1 if cint(payload["track_stock"]) else 0
 	if "image" in payload:
@@ -367,14 +370,23 @@ def _apply_package_fields(doc, outlet: str, payload: dict) -> None:
 	)
 	_apply_optional_text(doc, payload, (("description", "Deskripsi"),))
 	if "base_price" in payload:
-		doc.base_price = flt(payload["base_price"])
+		doc.base_price = _parse_float(payload["base_price"], "Harga dasar paket")
 	if "image" in payload:
 		doc.image = validate_outlet_media_url(outlet, payload["image"], "Gambar")
 	_apply_common_flags(doc, payload)
 
 	if "items" in payload:
 		rows = _require_dict_rows(payload["items"], "Komponen paket")
-		doc.set("items", [{"product": require_str(r.get("product"), "Produk komponen"), "qty": flt(r.get("qty"))} for r in rows])
+		doc.set(
+			"items",
+			[
+				{
+					"product": require_str(r.get("product"), "Produk komponen"),
+					**({"qty": _parse_float(r["qty"], "Qty komponen paket")} if "qty" in r else {}),
+				}
+				for r in rows
+			],
+		)
 	if "groups" in payload:
 		rows = _require_dict_rows(payload["groups"], "Grup pilihan")
 		doc.set(
@@ -383,7 +395,7 @@ def _apply_package_fields(doc, outlet: str, payload: dict) -> None:
 				{
 					"group_title": require_str(r.get("group_title"), "Judul grup"),
 					"min_select": cint(r.get("min_select")),
-					"max_select": cint(r.get("max_select")),
+					"max_select": _parse_optional_int(r.get("max_select"), "Max pilihan", default=1),
 					"sort_order": cint(r.get("sort_order")),
 				}
 				for r in rows
@@ -397,7 +409,9 @@ def _apply_package_fields(doc, outlet: str, payload: dict) -> None:
 				{
 					"group_title": require_str(r.get("group_title"), "Judul grup opsi"),
 					"product": require_str(r.get("product"), "Produk opsi"),
-					"extra_price": flt(r.get("extra_price")),
+					"extra_price": _parse_float(r["extra_price"], "Harga tambahan opsi")
+					if "extra_price" in r
+					else 0.0,
 				}
 				for r in rows
 			],
@@ -441,3 +455,38 @@ def _serialize_package_doc(doc) -> dict:
 
 def _escape_like(value: str) -> str:
 	return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+_FINITE_FLOAT_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_INT_RE = re.compile(r"[+-]?\d+")
+
+
+def _parse_float(value, field_label: str) -> float:
+	if isinstance(value, bool):
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	if isinstance(value, (int, float)):
+		parsed = float(value)
+	elif isinstance(value, str):
+		cleaned = value.strip()
+		if not _FINITE_FLOAT_RE.fullmatch(cleaned):
+			frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+		parsed = float(cleaned)
+	else:
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	if not math.isfinite(parsed):
+		frappe.throw(f"{field_label} harus berupa angka yang valid.", frappe.ValidationError)
+	return parsed
+
+
+def _parse_optional_int(value, field_label: str, *, default: int) -> int:
+	if value is None or (isinstance(value, str) and not value.strip()):
+		return default
+	if isinstance(value, bool):
+		frappe.throw(f"{field_label} harus berupa bilangan bulat yang valid.", frappe.ValidationError)
+	if isinstance(value, int):
+		return value
+	if isinstance(value, str):
+		cleaned = value.strip()
+		if _INT_RE.fullmatch(cleaned):
+			return int(cleaned)
+	frappe.throw(f"{field_label} harus berupa bilangan bulat yang valid.", frappe.ValidationError)
