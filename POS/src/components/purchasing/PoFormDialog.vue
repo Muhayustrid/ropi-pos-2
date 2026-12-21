@@ -279,10 +279,11 @@ const fallbackSupplier = computed(() => {
 		return null
 	}
 	const known = suppliersById.value[name]
-	return {
-		name,
-		label: `${known?.supplier_name || props.initialPo?.supplier_name || name} ${t("common.inactiveSuffix")}`,
-	}
+	const baseLabel = known?.supplier_name || props.initialPo?.supplier_name || name
+	const label = props.suppliersLoadError
+		? baseLabel
+		: `${baseLabel} ${t("common.inactiveSuffix")}`
+	return { name, label }
 })
 
 const selectedSupplier = computed(() =>

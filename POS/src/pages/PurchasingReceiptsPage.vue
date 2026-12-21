@@ -384,8 +384,22 @@ async function loadMeta() {
 		callMethod("ropi_pos_2.api.catalog.list_products", { outlet, include_inactive: 0 }),
 	])
 	if (seq !== metaSeq || activeOutlet.value !== outlet) return
-	suppliers.value = supRes.status === "fulfilled" && Array.isArray(supRes.value) ? supRes.value : []
-	products.value = prodRes.status === "fulfilled" && Array.isArray(prodRes.value) ? prodRes.value : []
+	const errors = []
+	if (supRes.status === "fulfilled") {
+		suppliers.value = Array.isArray(supRes.value) ? supRes.value : []
+	} else {
+		suppliers.value = []
+		errors.push(supRes.reason?.message || t("purchasing.suppliersLoadFailed"))
+	}
+	if (prodRes.status === "fulfilled") {
+		products.value = Array.isArray(prodRes.value) ? prodRes.value : []
+	} else {
+		products.value = []
+		errors.push(prodRes.reason?.message || t("purchasing.productsLoadFailed"))
+	}
+	if (errors.length) {
+		setNotice("error", errors.join(" "))
+	}
 }
 
 async function loadOpenPos() {

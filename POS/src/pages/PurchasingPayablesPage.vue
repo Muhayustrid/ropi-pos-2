@@ -468,6 +468,8 @@ function formatPaymentTarget(row) {
 }
 
 function selectTab(tab) {
+	payablesFilterOpen.value = false
+	paymentsFilterOpen.value = false
 	activeTab.value = tab
 	if (tab === "payments" && !paymentsLoaded) {
 		loadPayments()
@@ -530,11 +532,23 @@ async function loadMeta() {
 		callMethod("ropi_pos_2.api.catalog.list_payment_methods", { outlet, include_inactive: 0 }),
 	])
 	if (seq !== metaSeq || activeOutlet.value !== outlet) return
-	suppliers.value = supRes.status === "fulfilled" && Array.isArray(supRes.value) ? supRes.value : []
-	paymentMethods.value = methodRes.status === "fulfilled" && Array.isArray(methodRes.value) ? methodRes.value : []
+	if (supRes.status === "fulfilled") {
+		suppliers.value = Array.isArray(supRes.value) ? supRes.value : []
+	} else {
+		suppliers.value = []
+		setNotice("error", supRes.reason?.message || t("purchasing.suppliersLoadFailed"))
+	}
+	if (methodRes.status === "fulfilled") {
+		paymentMethods.value = Array.isArray(methodRes.value) ? methodRes.value : []
+	} else {
+		paymentMethods.value = []
+		if (supRes.status === "fulfilled") {
+			setNotice("warning", methodRes.reason?.message || t("purchasing.methodsLoadFailed"))
+		}
+	}
 }
 
-async function loadPayables() {
+async function loadPayables({ preserveNotice = false } = {}) {
 	const outlet = activeOutlet.value
 	if (!outlet) {
 		payablesSeq += 1
@@ -543,11 +557,12 @@ async function loadPayables() {
 		payablesLoading.value = false
 		return
 	}
+	const effectiveIncludePaid = includePaid.value || payablesPaymentStatus.value === "Lunas"
 	const seq = ++payablesSeq
 	payablesLoading.value = true
-	if (notice.type === "error") clearNotice()
+	if (!preserveNotice && notice.type === "error") clearNotice()
 	try {
-		const args = { outlet, include_paid: includePaid.value ? 1 : 0 }
+		const args = { outlet, include_paid: effectiveIncludePaid ? 1 : 0 }
 		if (payablesSupplier.value) args.supplier = payablesSupplier.value
 		if (payablesPaymentStatus.value) args.payment_status = payablesPaymentStatus.value
 		const result = await callMethod("ropi_pos_2.api.purchasing.list_payables", args)
@@ -556,13 +571,15 @@ async function loadPayables() {
 		summary.value = { ...emptySummary(), ...(result?.summary || {}) }
 	} catch (error) {
 		if (seq !== payablesSeq || activeOutlet.value !== outlet) return
-		setNotice("error", error?.message || t("purchasing.payablesLoadFailed"))
+		if (!preserveNotice) {
+			setNotice("error", error?.message || t("purchasing.payablesLoadFailed"))
+		}
 	} finally {
 		if (seq === payablesSeq) payablesLoading.value = false
 	}
 }
 
-async function loadPayments() {
+async function loadPayments({ preserveNotice = false } = {}) {
 	const outlet = activeOutlet.value
 	if (!outlet) {
 		paymentsSeq += 1
@@ -574,12 +591,14 @@ async function loadPayments() {
 	if (rangeError) {
 		paymentsSeq += 1
 		paymentsLoading.value = false
-		setNotice("error", rangeError)
+		if (!preserveNotice) {
+			setNotice("error", rangeError)
+		}
 		return
 	}
 	const seq = ++paymentsSeq
 	paymentsLoading.value = true
-	if (notice.type === "error") clearNotice()
+	if (!preserveNotice && notice.type === "error") clearNotice()
 	try {
 		const args = { outlet }
 		if (paymentsSupplier.value) args.supplier = paymentsSupplier.value
@@ -591,7 +610,9 @@ async function loadPayments() {
 		paymentsLoaded = true
 	} catch (error) {
 		if (seq !== paymentsSeq || activeOutlet.value !== outlet) return
-		setNotice("error", error?.message || t("purchasing.paymentsLoadFailed"))
+		if (!preserveNotice) {
+			setNotice("error", error?.message || t("purchasing.paymentsLoadFailed"))
+		}
 	} finally {
 		if (seq === paymentsSeq) paymentsLoading.value = false
 	}
@@ -679,7 +700,10 @@ async function handleCreatePayment(data) {
 		if (seq !== submitSeq || reqDialogSeq !== dialogSeq || activeOutlet.value !== outlet) return
 		closePaymentDialog({ force: true })
 		setNotice("success", t("purchasing.paymentCreated", { no: result?.payment_no || result?.name || "" }))
-		await Promise.all([loadPayables(), loadPayments()])
+		await Promise.all([
+			loadPayables({ preserveNotice: true }),
+			loadPayments({ preserveNotice: true }),
+		])
 	} catch (error) {
 		if (seq !== submitSeq || reqDialogSeq !== dialogSeq || activeOutlet.value !== outlet) return
 		formError.value = error?.message || t("purchasing.paymentSaveFailed")
@@ -707,6 +731,12 @@ function resetOutletState() {
 	closePaymentDialog({ force: true })
 	clearNotice()
 }
+
+watch(payablesPaymentStatus, (status) => {
+	if (status === "Lunas" && !includePaid.value) {
+		includePaid.value = true
+	}
+})
 
 watch(
 	activeOutlet,

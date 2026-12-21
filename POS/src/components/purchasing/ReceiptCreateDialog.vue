@@ -30,12 +30,14 @@
 
 				<div class="mode-tabs" role="tablist" :aria-label="t('purchasing.receiptModeLabel')">
 					<button
+						:id="`${uid}-mode-tab-po`"
 						type="button"
 						role="tab"
 						data-receipt-mode="po"
 						class="tab-btn"
 						:class="{ active: mode === 'po' }"
 						:aria-selected="String(mode === 'po')"
+						:aria-controls="`${uid}-mode-panel-po`"
 						:tabindex="mode === 'po' ? 0 : -1"
 						@click="switchMode('po')"
 						@keydown="onModeKeydown"
@@ -44,12 +46,14 @@
 						<span>{{ t("purchasing.receiptModePo") }}</span>
 					</button>
 					<button
+						:id="`${uid}-mode-tab-standalone`"
 						type="button"
 						role="tab"
 						data-receipt-mode="standalone"
 						class="tab-btn"
 						:class="{ active: mode === 'standalone' }"
 						:aria-selected="String(mode === 'standalone')"
+						:aria-controls="`${uid}-mode-panel-standalone`"
 						:tabindex="mode === 'standalone' ? 0 : -1"
 						@click="switchMode('standalone')"
 						@keydown="onModeKeydown"
@@ -123,7 +127,13 @@
 					/>
 				</div>
 
-				<div v-if="mode === 'po'" class="items-section">
+				<div
+					v-if="mode === 'po'"
+					:id="`${uid}-mode-panel-po`"
+					role="tabpanel"
+					:aria-labelledby="`${uid}-mode-tab-po`"
+					class="items-section"
+				>
 					<h3 class="section-heading">{{ t("purchasing.itemsHeading") }}</h3>
 					<NoticeBanner
 						v-if="openPosLoadError"
@@ -188,7 +198,13 @@
 					</div>
 				</div>
 
-				<div v-else class="items-section">
+				<div
+					v-else
+					:id="`${uid}-mode-panel-standalone`"
+					role="tabpanel"
+					:aria-labelledby="`${uid}-mode-tab-standalone`"
+					class="items-section"
+				>
 					<div class="items-head">
 						<h3 class="section-heading">{{ t("purchasing.itemsHeading") }}</h3>
 						<button
@@ -487,6 +503,7 @@ function buildStandalonePayload() {
 }
 
 function handleSubmit() {
+	if (mode.value === "po" && props.poDetailLoading) return
 	localError.value = ""
 	if (!isIsoDate(receiptDate.value)) {
 		localError.value = t("purchasing.receiptDateRequired")
@@ -540,6 +557,10 @@ function handleSubmit() {
 .tab-btn.active {
 	background: var(--primary-light, #eaf2fb);
 	color: var(--primary, #0070cc);
+}
+.tab-btn:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 1px;
 }
 .form-grid-2 {
 	display: grid;

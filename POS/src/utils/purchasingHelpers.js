@@ -85,14 +85,9 @@ export function payableDoctypeLabel(doctype) {
 }
 
 export function canSyncPoToHq(po) {
-	if (!po) {
-		return false
-	}
-	const isHqReady =
-		Number(po.is_hq_order) === 1 &&
-		(po.status === "Ordered" || po.status === "Completed") &&
-		po.hq_sync_status !== "Synced"
-	return isHqReady || po.hq_sync_status === "Failed"
+	if (!po || Number(po.is_hq_order) !== 1) return false
+	if (po.status !== "Ordered" && po.status !== "Completed") return false
+	return po.hq_sync_status !== "Synced"
 }
 
 export function isHqRetry(po) {
@@ -104,10 +99,15 @@ export function safeProofUrl(url) {
 		return ""
 	}
 	const trimmed = url.trim()
-	if (!trimmed.startsWith("/private/files/")) {
+	const prefix = "/private/files/"
+	if (!trimmed.startsWith(prefix)) {
 		return ""
 	}
-	if (/[\x00-\x1f\\]/.test(trimmed)) {
+	if (/[\s\x00-\x1f\x7f\\?#]/.test(trimmed) || /%2e|%2f|%5c/i.test(trimmed)) {
+		return ""
+	}
+	const filename = trimmed.slice(prefix.length)
+	if (!filename || filename === "." || filename === ".." || filename.includes("/")) {
 		return ""
 	}
 	return trimmed

@@ -5,6 +5,7 @@ import PurchasingOrdersPage from "@/pages/PurchasingOrdersPage.vue"
 import PurchasingReceiptsPage from "@/pages/PurchasingReceiptsPage.vue"
 import PurchasingPayablesPage from "@/pages/PurchasingPayablesPage.vue"
 import { useAuthStore } from "@/stores/auth"
+import { canSyncPoToHq, safeProofUrl } from "@/utils/purchasingHelpers"
 
 function jsonResponse(body, status = 200) {
 	return new Response(JSON.stringify(body), {
@@ -524,6 +525,83 @@ describe("PurchasingOrdersPage", () => {
 		await flushPromises()
 		expect(wrapper.text()).toContain("OUT-2-PO-20261221-0001")
 	})
+
+	test("blocks concurrent submitDraftPo and clears formLoadingName when create interrupts edit", async () => {
+		const submitA = deferred()
+		const editDetail = deferred()
+		const submitCalls = []
+		const secondDraft = {
+			...SAMPLE_PO_DRAFT,
+			name: "PO-DOC-2",
+			po_no: "OUT-1-PO-20261221-0003",
+		}
+
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return Promise.resolve(jsonResponse({ message: [SAMPLE_PO_DRAFT, secondDraft] }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return Promise.resolve(jsonResponse({ message: SAMPLE_SUPPLIERS }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(jsonResponse({ message: SAMPLE_PRODUCTS }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.submit_purchase_order") {
+				submitCalls.push(body)
+				return submitA.promise
+			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				return editDetail.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-po-submit="PO-DOC-1"]').trigger("click")
+		await wrapper.vm.$nextTick()
+		expect(wrapper.find('[data-po-submit="PO-DOC-2"]').attributes("disabled")).toBeDefined()
+		await wrapper.find('[data-po-submit="PO-DOC-2"]').trigger("click")
+		expect(submitCalls).toHaveLength(1)
+		expect(submitCalls[0]).toEqual({ outlet: "OUT-1", name: "PO-DOC-1" })
+
+		submitA.resolve(jsonResponse({ message: { ...SAMPLE_PO_DRAFT, status: "Ordered" } }))
+		await flushPromises()
+
+		// Interrupt pending openEditDialog with openCreateDialog
+		await wrapper.find('[data-po-edit="PO-DOC-2"]').trigger("click")
+		await wrapper.find("[data-create-po]").trigger("click")
+		expect(wrapper.find("[data-po-form]").exists()).toBe(true)
+
+		editDetail.resolve(
+			jsonResponse({
+				message: {
+					...secondDraft,
+					items: [],
+					receipts: [],
+					payments: [],
+				},
+			}),
+		)
+		await flushPromises()
+		// Still shows Create PO (not overwritten by stale edit fetch), and PO-DOC-2 edit isn't stuck disabled
+		expect(wrapper.text()).toContain("Buat PO")
+		expect(wrapper.find('[data-po-edit="PO-DOC-2"]').attributes("disabled")).toBeUndefined()
+	})
+
+	test("canSyncPoToHq strictly scopes to Ordered/Completed HQ POs", () => {
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Draft", hq_sync_status: "Failed" })).toBe(false)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Cancelled", hq_sync_status: "Failed" })).toBe(false)
+		expect(canSyncPoToHq({ is_hq_order: 0, status: "Ordered", hq_sync_status: "Failed" })).toBe(false)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Ordered", hq_sync_status: "Synced" })).toBe(false)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Ordered", hq_sync_status: "Failed" })).toBe(true)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Completed", hq_sync_status: "Pending" })).toBe(true)
+	})
 })
 
 describe("PurchasingReceiptsPage", () => {
@@ -752,6 +830,73 @@ describe("PurchasingReceiptsPage", () => {
 		await wrapper.vm.$nextTick()
 		expect(wrapper.find("[data-receipt-form]").exists()).toBe(false)
 		expect(wrapper.text()).not.toContain("OUT-1-PR-20261221-0001")
+	})
+
+	test("rapid PO switching drops stale get_purchase_order response and surfaces loadMeta error", async () => {
+		const poFirst = deferred()
+		const poSecond = deferred()
+		const secondPo = {
+			...SAMPLE_PO_HQ,
+			name: "PO-DOC-2",
+			po_no: "OUT-1-PO-20261221-0009",
+		}
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_receipts") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return Promise.reject(new Error("Supplier gagal dimuat"))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(jsonResponse({ message: SAMPLE_PRODUCTS }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return Promise.resolve(jsonResponse({ message: [SAMPLE_PO_HQ, secondPo] }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				return body.name === "PO-DOC-HQ" ? poFirst.promise : poSecond.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingReceiptsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		expect(wrapper.text()).toContain("Supplier gagal dimuat")
+
+		await wrapper.find("[data-create-receipt]").trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-receipt-po]").setValue("PO-DOC-HQ")
+		await wrapper.find("[data-receipt-po]").setValue("PO-DOC-2")
+
+		poSecond.resolve(
+			jsonResponse({
+				message: {
+					...secondPo,
+					items: [
+						{
+							name: "POI-NEW",
+							product: "PROD-2",
+							item_name_snapshot: "Coklat Batang",
+							qty: 2,
+							received_qty: 0,
+							unit_cost: 25000,
+						},
+					],
+				},
+			}),
+		)
+		await flushPromises()
+		expect(wrapper.text()).toContain("Coklat Batang")
+
+		// Late response for PO-DOC-HQ must be ignored
+		poFirst.resolve(jsonResponse({ message: SAMPLE_PO_HQ_DETAIL }))
+		await flushPromises()
+		expect(wrapper.text()).toContain("Coklat Batang")
+		expect(wrapper.text()).not.toContain("Tepung Terigu")
 	})
 })
 
@@ -1061,5 +1206,180 @@ describe("PurchasingPayablesPage", () => {
 			payment_method_name: "Tunai",
 		})
 		expect(payCall.body.data.purchase_order).toBeUndefined()
+	})
+
+	test("safeProofUrl rejects traversal, whitespace, DEL, query/hash, encoded separators, and nested paths", () => {
+		expect(safeProofUrl("/private/files/pos2-out-1-proof123.pdf")).toBe("/private/files/pos2-out-1-proof123.pdf")
+		const badUrls = [
+			"/private/files/",
+			"/private/files/.",
+			"/private/files/..",
+			"/private/files/../secret.pdf",
+			"/private/files/a b.pdf",
+			"/private/files/bad\x7fname.pdf",
+			"/private/files/proof.pdf?x=1",
+			"/private/files/proof.pdf#frag",
+			"/private/files/..%2f..%2fx",
+			"/private/files/sub%5cfile.pdf",
+			"/private/files/sub/a.pdf",
+			"javascript:alert(1)",
+			"http://evil.example/proof.png",
+		]
+		for (const url of badUrls) {
+			expect(safeProofUrl(url), url).toBe("")
+		}
+	})
+
+	test("payment_status=Lunas auto-enables includePaid and selectTab closes open filter popovers", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.purchasing.list_payables") {
+				return jsonResponse({ message: SAMPLE_PAYABLES })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_payments") {
+				return jsonResponse({ message: SAMPLE_PAYMENTS })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [] })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingPayablesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
+		await wrapper.find("[data-filter-payables-status]").setValue("Lunas")
+		await wrapper.vm.$nextTick()
+		expect(wrapper.find("[data-filter-include-paid]").element.checked).toBe(true)
+		await wrapper.find("[data-pn-filter-apply]").trigger("click")
+		await flushPromises()
+
+		expect(calls.filter((c) => c.method === "ropi_pos_2.api.purchasing.list_payables").at(-1).body).toMatchObject({
+			outlet: "OUT-1",
+			payment_status: "Lunas",
+			include_paid: 1,
+		})
+
+		// Re-open payables popover and switch tab -> popover must close
+		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
+		expect(wrapper.find(".pn-filter-panel").exists()).toBe(true)
+		await wrapper.find('[data-tab="payments"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find(".pn-filter-panel").exists()).toBe(false)
+	})
+
+	test("drops in-flight upload_media on outlet switch, resets payables state, and surfaces methodsLoadFailed", async () => {
+		const auth = useAuthStore()
+		const pendingUpload = deferred()
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.purchasing.list_payables") {
+				return Promise.resolve(
+					jsonResponse({
+						message:
+							body.outlet === "OUT-1"
+								? SAMPLE_PAYABLES
+								: {
+										items: [],
+										summary: { total_billed: 0, total_paid: 0, total_outstanding: 0, unpaid_count: 0 },
+									},
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_payments") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return Promise.resolve(jsonResponse({ message: SAMPLE_SUPPLIERS }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return Promise.reject(new Error("Metode pembayaran offline"))
+			}
+			if (method === "ropi_pos_2.api.catalog.upload_media") {
+				return pendingUpload.promise
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingPayablesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		expect(wrapper.text()).toContain("Metode pembayaran offline")
+
+		await wrapper.find('[data-pay-doc="POS 2 Purchase Order:PO-DOC-HQ"]').trigger("click")
+		const proofInput = wrapper.find("[data-proof-input]")
+		const file = new File(["%PDF-1.4"], "slow.pdf", { type: "application/pdf" })
+		Object.defineProperty(proofInput.element, "files", { value: [file], configurable: true })
+		await proofInput.trigger("change")
+		await wrapper.vm.$nextTick()
+
+		// Switch outlet while upload is still in flight
+		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
+		await wrapper.vm.$nextTick()
+		expect(wrapper.find("[data-payment-form]").exists()).toBe(false)
+		expect(wrapper.text()).not.toContain("OUT-1-PO-20261221-0002")
+		expect(wrapper.find("[data-stat-outstanding]").text()).toContain("Rp 0")
+
+		pendingUpload.resolve(
+			jsonResponse({
+				message: { file_url: "/private/files/pos2-out-1-stale.pdf", file_name: "slow.pdf" },
+			}),
+		)
+		await flushPromises()
+		expect(wrapper.find("[data-payment-form]").exists()).toBe(false)
+		expect(wrapper.html()).not.toContain("pos2-out-1-stale.pdf")
+	})
+
+	test("preserves success notice after payment when payments tab has invalid date range", async () => {
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.purchasing.list_payables") {
+				return jsonResponse({ message: SAMPLE_PAYABLES })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_payments") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.create_purchase_payment") {
+				return jsonResponse({ message: { name: "PAY-OK", payment_no: "OUT-1-PAY-20261221-0777" } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingPayablesPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Set an invalid payments date range
+		await wrapper.find('[data-tab="payments"]').trigger("click")
+		await wrapper.findAll("[data-pn-filter-toggle]")[1].trigger("click")
+		await wrapper.find("[data-filter-payments-date-from]").setValue("2026-12-31")
+		await wrapper.find("[data-filter-payments-date-to]").setValue("2026-12-01")
+		await wrapper.find("[data-tab='payables']").trigger("click")
+
+		await wrapper.find('[data-pay-doc="POS 2 Purchase Receipt:PR-SOLO-1"]').trigger("click")
+		await wrapper.find("[data-pay-full]").trigger("click")
+		await wrapper.find("[data-payment-form]").trigger("submit")
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("OUT-1-PAY-20261221-0777")
+		expect(wrapper.text()).not.toContain("Tanggal berakhir tidak boleh lebih awal")
 	})
 })

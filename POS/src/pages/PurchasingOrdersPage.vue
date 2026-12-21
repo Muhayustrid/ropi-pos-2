@@ -285,7 +285,7 @@
 			:po="detailData"
 			:loading="detailLoading"
 			:error="detailError"
-			:hq-busy="hqBusyName === detailTarget.name"
+			:hq-busy="Boolean(hqBusyName)"
 			:hq-action-error="hqActionError"
 			@close="closeDetailDialog"
 			@sync-hq="runSyncToHq"
@@ -396,7 +396,7 @@ const activeFilterCount = computed(() => {
 })
 
 function isRowBusy(name) {
-	return actionBusyName.value === name || hqBusyName.value === name || formLoadingName.value === name
+	return Boolean(actionBusyName.value) || hqBusyName.value === name || formLoadingName.value === name
 }
 
 function setNotice(type, message) {
@@ -508,6 +508,7 @@ function mergePoUpdate(updatedPo) {
 function openCreateDialog() {
 	formLoadSeq += 1
 	submitSeq += 1
+	formLoadingName.value = ""
 	editingPo.value = null
 	formError.value = ""
 	submitting.value = false
@@ -542,6 +543,7 @@ function closeFormDialog({ force = false } = {}) {
 	if (!force && submitting.value) return
 	formLoadSeq += 1
 	submitSeq += 1
+	formLoadingName.value = ""
 	submitting.value = false
 	formError.value = ""
 	editingPo.value = null
@@ -610,7 +612,7 @@ function closeDetailDialog() {
 
 async function submitDraftPo(row) {
 	const outlet = activeOutlet.value
-	if (!outlet || !row?.name || isRowBusy(row.name)) return
+	if (!outlet || !row?.name || actionBusyName.value || isRowBusy(row.name)) return
 	const seq = ++actionSeq
 	actionBusyName.value = row.name
 	try {
