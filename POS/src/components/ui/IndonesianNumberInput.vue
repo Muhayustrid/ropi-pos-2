@@ -64,7 +64,15 @@ function handleInput(event) {
 
 	display.value = formatted
 	input.value = formatted
-	restoreCaret(input, formatted, charsBeforeCaret)
+	const insertedZeroOffset =
+		integerPart === "" && fractionPart !== undefined && charsBeforeCaret > 0
+			? 1
+			: integerPart === "-" &&
+					fractionPart !== undefined &&
+					charsBeforeCaret > 1
+				? 1
+				: 0
+	restoreCaret(input, formatted, charsBeforeCaret + insertedZeroOffset)
 
 	lastEmitted = numericValue
 	emit("update:modelValue", numericValue)

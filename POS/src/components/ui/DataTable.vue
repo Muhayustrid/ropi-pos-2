@@ -99,8 +99,8 @@
 						:tabindex="clickable ? 0 : undefined"
 						:role="clickable ? 'button' : undefined"
 						@click="clickable && $emit('row-click', row, $event)"
-						@keydown.enter.prevent="clickable && $emit('row-click', row, $event)"
-						@keydown.space.prevent="clickable && $emit('row-click', row, $event)"
+						@keydown.enter="onRowKeydown(row, $event)"
+						@keydown.space="onRowKeydown(row, $event)"
 					>
 						<td v-if="showIndex" class="col-index">{{ index + 1 }}</td>
 						<td
@@ -164,6 +164,25 @@ function isSortable(column) {
 
 function isSorted(column) {
 	return isSortable(column) && props.sort?.key === column.key
+}
+
+const INTERACTIVE_SELECTOR =
+	"button, a, input, select, textarea, [contenteditable]"
+
+function onRowKeydown(row, event) {
+	if (!props.clickable) {
+		return
+	}
+	const target = event?.target
+	if (
+		target &&
+		target !== event.currentTarget &&
+		target.closest?.(INTERACTIVE_SELECTOR)
+	) {
+		return
+	}
+	event.preventDefault()
+	emit("row-click", row, event)
 }
 
 function getAriaSort(column) {

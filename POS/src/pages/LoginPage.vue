@@ -217,6 +217,10 @@ async function handleSubmit() {
 			password.value,
 			requestedRedirect || undefined,
 		)
+		if (!response?.context?.user) {
+			notice.value = t("login.contextFailed")
+			return
+		}
 		persistRememberedUsername(cleanUsername)
 		password.value = ""
 		const target =
@@ -382,6 +386,9 @@ onMounted(async () => {
 	.login-password-toggle {
 		width: 44px;
 		height: 44px;
+	}
+	.login-remember {
+		min-height: 44px;
 	}
 }
 @media (min-width: 768px) and (max-width: 1023px) {

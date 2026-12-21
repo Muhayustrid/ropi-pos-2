@@ -1,7 +1,7 @@
 # PROJECT_STATE — ropi_pos_2
 
 ## Status
-- **Phase 1 (Foundation) complete on branch `feat/phase1-foundation`, pending final review and browser visual verification.**
+- **Phase 1 (Foundation) complete on branch `feat/phase1-foundation`; Final Review Fix Wave applied and verified.**
 - Task 1 complete: standalone Frappe v16 app scaffold (`ropi_pos_2`) with zero ERPNext/HRMS dependency, SPA route `/ropi-pos-2`, and role/settings install hooks.
 - Task 2 complete: isolated Frappe-only Docker lab (`ropi-pos-2-lab`, site `ropi-pos-2.localhost` on port `8006`).
 - Task 3 complete: `ropi_pos_2/validation.py` plus 13 master DocTypes and 4 child tables (`POS 2 Settings` through `POS 2 Coupon`) migrated with DB unique constraints and role/outlet hardening.
@@ -12,17 +12,16 @@
 - Task 8 complete: `AppShell.vue` with 5 role-filtered navigation groups (`TRANSAKSI`, `STOK & BELANJA`, `KEUANGAN & LAPORAN`, `KATALOG`, `ADMIN`), outlet switcher, `MODE TRAINING` badge, shift status pill, user menu + logout, responsive mobile drawer, 10 clean reusable UI components in `POS/src/components/ui/` (zero `frappe-ui` / `pos_next` coupling), shared `useFormSheetLayout` composable, polished `PlaceholderPage.vue`, and Vitest coverage (23/23 passing alongside 43/43 Frappe integration tests and 3/3 structure tests).
 
 ## Next Steps
-- Complete final Phase 1 review and browser visual verification on `http://ropi-pos-2.localhost:8006/ropi-pos-2`.
+- Complete final browser visual sign-off on `http://ropi-pos-2.localhost:8006/ropi-pos-2`.
 - Start Phase 2: master data management APIs/UI, outlet & HQ settings, menu duplication, and training mode workflows.
 
 ## Known Issues
-- `POS/vite.config.js:20` still has a stale comment mentioning `scope "/"` (runtime header and `POS/src/main.js` correctly use `/ropi-pos-2`).
-- `ropi_pos_2/api/auth.py` currently includes `is_training` only in `OUTLET_MANAGEMENT_FIELDS` (Manager/Admin); Cashiers will not see the `MODE TRAINING` badge in `AppShell.vue` until `is_training` is exposed in `OUTLET_OPERATIONAL_FIELDS` (if desired).
 - Private media upload guards (including APK 32 MB / private enforcement) and API-layer locking for concurrent shift opens land in Phase 2 / Phase 6.
 - Four UI SFCs (`AppShell.vue`, `CashierDialog.vue`, `DataTable.vue`, `NoticeBanner.vue`) exceed 300 lines due to scoped responsive CSS; template/script sections remain compact.
 - Frappe test run logs one upstream `V17FrappeDeprecationWarning` (`limit_page_length` in `frappe/model/qb_query.py:163`).
 
 ## Changelog
+- **2026-12-21:** Final Review Fix Wave (backend + SPA/docs): exposed read-only `is_training` to Cashiers (`auth.py`), enforced global admin on `POS 2 Settings` (`hooks.has_permission` + `validate()`) and `POS 2 Outlet` `is_training`/`is_active` mutations with DB-backed `on_trash()`, added `validate_user_access_actor()` to `POS2UserAccess.on_trash()`, added SQL `NULL` guard on `uao_out.outlet NOT IN`, marked `POS 2 Product.current_stock` `read_only: 1`, added `isinstance(..., str)` guards in `validation.py`, coerced/validated `POS 2 APK Release.min_ota_compatible` via `cint()`, set `Cache-Control: no-store` on `/ropi-pos-2`, skipped startup Guest `get_context()` 403, added `contextError` retry screen in `App.vue` and null-context login alert in `LoginPage.vue`, fixed `AppShell.vue` fallback icon (`dashboard`), closed mobile drawer `visibility: hidden` + `inert`, and `app.css:1506` comment, fixed mobile `.login-remember` min-height (`44px`), hardened `DataTable`, `CashierDialog`, `NoticeBanner`, `FilterBar`, and `IndonesianNumberInput` caret offset, updated `vite.config.js` JSDoc and `listEnd` guard, rebuilt SPA, and updated `README.md`. Verified 31/31 Vitest, 3/3 structure, 47/47 Frappe integration tests, Vite build, and live HTTP checks (`SPA 200 no-store`, `SW 200 /ropi-pos-2 no-cache`, assets `200`).
 - **2026-12-21:** Task 8: added `AppShell.vue` (5 role-filtered nav groups derived from `appRoutes`, outlet switcher with error rollback, `MODE TRAINING` badge, shift pill, user menu/logout, responsive drawer), 10 clean UI components in `POS/src/components/ui/` (`PageHeader`, `StatCard`, `DataTable`, `FilterBar`, `NoticeBanner`, `EmptyState`, `StatusBadge`, `ConfirmDialog`, `CashierDialog`, `IndonesianNumberInput`), `useFormSheetLayout.js`, polished `PlaceholderPage.vue`, `App.vue` layout switching, Indonesian i18n keys, and Vitest tests (`appShell.test.js`, `indonesianNumberInput.test.js`). Verified 23/23 Vitest, 3/3 structure, 43/43 Frappe integration tests, Vite build, and live HTTP checks (`SPA 200`, assets `200`, SW `200` with `Service-Worker-Allowed: /ropi-pos-2` and `Cache-Control: no-cache`).
 - **2026-12-21:** Task 7 (`2e33382`, `6c4fb95`): scaffolded Vue 3 SPA, `cashier-v2` styles, 23 routes, `LoginPage.vue`, and fixed Task 7 review findings.
 - **2026-12-21:** Task 6 (`5b1ca44`, `438de21`): added auth/context API, `/ropi-pos-2` SPA web routes, `pwd` scrubbing, Desk redirect stripping, and WSGI auth round-trip test.

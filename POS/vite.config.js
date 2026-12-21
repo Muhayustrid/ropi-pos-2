@@ -17,7 +17,7 @@ const BOOT_SCRIPT_BLOCK = `  <script>
 /**
  * Rewrites relative precache URLs (and workbox runtime imports if not inlined)
  * in the built sw.js to absolute /assets/ropi_pos_2/pos/ paths because Frappe
- * serves the service worker from /ropi-pos-2-sw.js with scope "/".
+ * serves the service worker from /ropi-pos-2-sw.js with scope "/ropi-pos-2".
  */
 function ropiPos2SwPathFixPlugin() {
 	const swFile = path.join(OUT_DIR, "sw.js")
@@ -43,6 +43,11 @@ function ropiPos2SwPathFixPlugin() {
 					)
 				}
 				const listEnd = source.indexOf("])", listStart)
+				if (listEnd === -1) {
+					throw new Error(
+						"Unable to locate precache manifest array in sw.js",
+					)
+				}
 				const manifest = source.slice(listStart, listEnd + 1)
 				const fixedManifest = manifest.replace(
 					/(url:")([^"/][^"]*)(")/g,

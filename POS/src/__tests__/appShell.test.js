@@ -145,7 +145,7 @@ describe("AppShell", () => {
 		expect(admin.wrapper.text()).toContain("KATALOG")
 	})
 
-	test("shows MODE TRAINING badge when active outlet has is_training=1", async () => {
+	test("shows MODE TRAINING badge and suffix for Cashier and Manager when is_training=1", async () => {
 		const live = await mountShell("POS 2 Manager", {
 			active_outlet: { name: "OUT-1", outlet_name: "Outlet Utama", is_training: 0 },
 		})
@@ -157,6 +157,22 @@ describe("AppShell", () => {
 		const badge = training.wrapper.find("[data-training-badge]")
 		expect(badge.exists()).toBe(true)
 		expect(badge.text()).toContain("MODE TRAINING")
+
+		const cashierLive = await mountShell("POS 2 Cashier", {
+			active_outlet: { name: "OUT-1", outlet_name: "Outlet Utama", is_training: 0 },
+		})
+		expect(cashierLive.wrapper.find("[data-training-badge]").exists()).toBe(false)
+
+		const cashierTraining = await mountShell("POS 2 Cashier", {
+			active_outlet: { name: "OUT-2", outlet_name: "Outlet Training", is_training: 1 },
+		})
+		const cashierBadge = cashierTraining.wrapper.find("[data-training-badge]")
+		expect(cashierBadge.exists()).toBe(true)
+		expect(cashierBadge.text()).toContain("MODE TRAINING")
+		const options = cashierTraining.wrapper
+			.findAll("[data-outlet-switcher] option")
+			.map((option) => option.text())
+		expect(options).toContain("Outlet Training (Training)")
 	})
 
 	test("switching outlet calls authStore.switchOutlet and surfaces errors gracefully", async () => {
@@ -259,5 +275,33 @@ describe("AppShell", () => {
 		await flushPromises()
 		expect(authed.find("#sidebar").exists()).toBe(false)
 		expect(authed.find("#app-header").exists()).toBe(false)
+	})
+
+	test("App renders Indonesian error state with retry button on cold-boot context failure", async () => {
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		fetch.mockRejectedValueOnce(new Error("Koneksi terputus."))
+
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/transactions")
+		await router.isReady()
+
+		const wrapper = mount(App, {
+			global: { plugins: [pinia, router] },
+		})
+		await flushPromises()
+
+		const auth = useAuthStore()
+		expect(auth.contextError).toBe("Koneksi terputus.")
+		expect(wrapper.find("[data-context-error]").text()).toContain("Koneksi terputus.")
+		expect(wrapper.find("[data-context-retry]").text()).toContain("Coba Lagi")
+
+		fetch.mockResolvedValueOnce(jsonResponse({ message: makeContext("POS 2 Cashier") }))
+		await wrapper.find("[data-context-retry]").trigger("click")
+		await flushPromises()
+
+		expect(auth.contextError).toBeNull()
+		expect(wrapper.find("[data-context-error]").exists()).toBe(false)
+		expect(wrapper.find("#sidebar").exists()).toBe(true)
 	})
 })

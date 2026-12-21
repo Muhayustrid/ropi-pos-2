@@ -11,6 +11,7 @@
 			id="sidebar"
 			class="shell-sidebar"
 			:class="{ open: drawerOpen }"
+			:inert="isMobileDrawerClosed || undefined"
 			:aria-label="t('shell.mainNav')"
 		>
 			<div class="shell-brand">
@@ -232,6 +233,11 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
+const drawerMedia = globalThis.matchMedia?.("(max-width: 1023px)")
+const isMobileViewport = ref(Boolean(drawerMedia?.matches))
+const isMobileDrawerClosed = computed(
+	() => isMobileViewport.value && !drawerOpen.value,
+)
 const drawerOpen = ref(false)
 const userMenuOpen = ref(false)
 const switchingOutlet = ref(false)
@@ -291,7 +297,7 @@ const visibleNavGroups = computed(() =>
 			.map((entry) => ({
 				path: entry.path,
 				title: entry.meta.title,
-				icon: ROUTE_ICONS[entry.name] || "circle",
+				icon: ROUTE_ICONS[entry.name] || "dashboard",
 			}))
 		return { key: groupKey, label: groupKey, items }
 	}).filter((group) => group.items.length > 0),
@@ -383,12 +389,18 @@ function onKeydown(event) {
 	}
 }
 
+function onDrawerViewportChange(event) {
+	isMobileViewport.value = event.matches
+}
+
 onMounted(() => {
+	drawerMedia?.addEventListener?.("change", onDrawerViewportChange)
 	document.addEventListener("pointerdown", onPointerDown)
 	document.addEventListener("keydown", onKeydown)
 })
 
 onBeforeUnmount(() => {
+	drawerMedia?.removeEventListener?.("change", onDrawerViewportChange)
 	document.removeEventListener("pointerdown", onPointerDown)
 	document.removeEventListener("keydown", onKeydown)
 })
@@ -400,7 +412,7 @@ onBeforeUnmount(() => {
 	background: var(--v2-bg, #f7f9fc);
 	color: var(--v2-ink, #0f172a);
 }
-/* Keep mobile drawer above header (app.css sets #app-header to z-index 90 on <=1023px). */
+/* Keep mobile drawer above header (app.css:1506 sets #app-header to z-index 90 on <=1023px). */
 .shell-overlay {
 	position: fixed;
 	inset: 0;
@@ -667,9 +679,11 @@ onBeforeUnmount(() => {
 		height: 100dvh;
 		z-index: 100;
 		transform: translateX(-100%);
+		visibility: hidden;
 	}
 	#sidebar.shell-sidebar.open {
 		transform: translateX(0);
+		visibility: visible;
 	}
 	.shell-main-wrapper {
 		margin-left: 0;

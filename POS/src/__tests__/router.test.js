@@ -63,6 +63,7 @@ describe("SPA router and role guards", () => {
 	})
 
 	afterEach(() => {
+		delete window.boot
 		vi.unstubAllGlobals()
 	})
 
@@ -216,6 +217,35 @@ describe("SPA router and role guards", () => {
 		expect(auth.user).toBeNull()
 		expect(auth.activeOutlet).toBeNull()
 		expect(window.boot.csrf_token).toBe("")
-		delete window.boot
+	})
+
+	test("skips startup get_context call when window.boot.user is Guest", async () => {
+		window.boot = { user: "Guest", csrf_token: "guest-csrf" }
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/reports/sales")
+		await router.isReady()
+
+		const auth = useAuthStore()
+		expect(fetch).not.toHaveBeenCalled()
+		expect(auth.initialized).toBe(true)
+		expect(auth.user).toBeNull()
+		expect(router.currentRoute.value.name).toBe("Login")
+		expect(router.currentRoute.value.query["redirect-to"]).toBe("/reports/sales")
+	})
+
+	test("stores contextError and allows navigation when cold-boot get_context fails", async () => {
+		window.boot = { user: "cashier@example.com", csrf_token: "csrf-123" }
+		fetch.mockRejectedValueOnce(new Error("Server tidak terjangkau."))
+
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/transactions")
+		await router.isReady()
+
+		const auth = useAuthStore()
+		expect(auth.contextError).toBe("Server tidak terjangkau.")
+		expect(router.currentRoute.value.path).toBe("/transactions")
+
+		auth.applyContext(makeContextResponse("POS 2 Cashier"))
+		expect(auth.contextError).toBeNull()
 	})
 })

@@ -183,4 +183,43 @@ describe("LoginPage", () => {
 			"Username atau kata sandi salah.",
 		)
 	})
+
+	test("shows Indonesian error alert when login returns without context user", async () => {
+		fetch.mockImplementation((url) => {
+			if (url.endsWith("ropi_pos_2.api.auth.get_branding")) {
+				return Promise.resolve(
+					jsonResponse({ message: { app_name: "ROPI POS 2", app_logo: null } }),
+				)
+			}
+			return Promise.reject(new Error(`Unexpected URL: ${url}`))
+		})
+
+		const auth = useAuthStore()
+		vi.spyOn(auth, "login").mockResolvedValueOnce({
+			user: "kasir@example.com",
+			redirect_to: "/ropi-pos-2/transactions",
+			context: null,
+		})
+
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/login")
+		await router.isReady()
+
+		const wrapper = mount(LoginPage, {
+			global: {
+				plugins: [pinia, router],
+			},
+		})
+		await flushPromises()
+
+		await wrapper.find("#login-username").setValue("kasir@example.com")
+		await wrapper.find("#login-password").setValue("rahasia123")
+		await wrapper.find("form").trigger("submit.prevent")
+		await flushPromises()
+
+		expect(router.currentRoute.value.path).toBe("/login")
+		expect(wrapper.find('[role="alert"]').text()).toContain(
+			"Gagal memuat profil akun. Silakan coba lagi.",
+		)
+	})
 })

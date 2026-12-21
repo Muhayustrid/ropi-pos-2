@@ -152,7 +152,6 @@ const props = defineProps({
 const emit = defineEmits([
 	"update:search",
 	"update:open",
-	"toggle",
 	"reset",
 	"apply",
 ])
@@ -174,7 +173,6 @@ const resolvedLabels = computed(() => ({
 }))
 
 function toggle() {
-	emit("toggle")
 	emit("update:open", !props.open)
 }
 

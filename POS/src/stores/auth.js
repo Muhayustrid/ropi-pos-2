@@ -32,6 +32,7 @@ export const useAuthStore = defineStore("auth", () => {
 	const activeOutlet = ref(null)
 	const settings = ref({ ...DEFAULT_BRANDING })
 	const activeShift = ref(null)
+	const contextError = ref(null)
 
 	const roleLevel = computed(() => user.value?.role_level ?? null)
 	const allOutlets = computed(() => Boolean(user.value?.all_outlets))
@@ -51,6 +52,7 @@ export const useAuthStore = defineStore("auth", () => {
 		if (typeof payload?.csrf_token === "string") {
 			syncCsrfToken(payload.csrf_token)
 		}
+		contextError.value = null
 		initialized.value = true
 	}
 
@@ -59,6 +61,7 @@ export const useAuthStore = defineStore("auth", () => {
 		outlets.value = []
 		activeOutlet.value = null
 		activeShift.value = null
+		contextError.value = null
 		syncCsrfToken("")
 		initialized.value = true
 	}
@@ -140,6 +143,7 @@ export const useAuthStore = defineStore("auth", () => {
 		activeOutlet,
 		settings,
 		activeShift,
+		contextError,
 		applyContext,
 		clearSession,
 		loadBranding,

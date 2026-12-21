@@ -72,7 +72,7 @@ import { t } from "@/utils/i18n"
 defineOptions({ inheritAttrs: false })
 
 const FOCUSABLE_SELECTOR =
-	'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
+	'button:not(:disabled), a[href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
 
 const props = defineProps({
 	title: { type: String, required: true },
@@ -135,7 +135,7 @@ function requestClose() {
 }
 
 function onDocumentKeydown(event) {
-	if (event.key !== "Escape" || !isTopDialog()) {
+	if (event.key !== "Escape" || !isTopDialog() || event.defaultPrevented) {
 		return
 	}
 	if (panel.value?.contains(event.target)) {

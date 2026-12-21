@@ -46,11 +46,23 @@ describe("IndonesianNumberInput", () => {
 
 		await typeValue(wrapper, "-,5")
 		expect(input.element.value).toBe("-0,5")
+		expect(input.element.selectionStart).toBe(4)
 		expect(wrapper.emitted("update:modelValue").at(-1)).toEqual([-0.5])
+
+		await typeValue(wrapper, ",5")
+		expect(input.element.value).toBe("0,5")
+		expect(input.element.selectionStart).toBe(3)
+		expect(wrapper.emitted("update:modelValue").at(-1)).toEqual([0.5])
+
+		input.element.value = ",5"
+		input.element.setSelectionRange(0, 0)
+		await input.trigger("input")
+		expect(input.element.value).toBe("0,5")
+		expect(input.element.selectionStart).toBe(0)
 
 		const countBeforeInvalid = wrapper.emitted("update:modelValue").length
 		await typeValue(wrapper, "12abc")
-		expect(input.element.value).toBe("-0,5")
+		expect(input.element.value).toBe("0,5")
 		expect(wrapper.emitted("update:modelValue").length).toBe(countBeforeInvalid)
 
 		// Simulated paste of Indonesian-formatted amount.

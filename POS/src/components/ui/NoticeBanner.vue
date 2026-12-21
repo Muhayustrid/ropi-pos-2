@@ -28,6 +28,7 @@
 		<div
 			:class="isProminent ? 'toast-backdrop' : 'notice-toast-container'"
 			@click.self="isProminent && $emit('close')"
+			@keydown="onNoticeKeydown"
 		>
 			<div
 				class="toast"
@@ -171,6 +172,10 @@ function onNoticeKeydown(event) {
 	}
 }
 
+function onDocumentKeydown(event) {
+	onNoticeKeydown(event)
+}
+
 function startTimer() {
 	if (!props.inline && effectiveDuration.value > 0) {
 		timer = setTimeout(() => emit("close"), effectiveDuration.value)
@@ -189,6 +194,7 @@ onMounted(() => {
 		return
 	}
 	media?.addEventListener?.("change", onViewportChange)
+	document.addEventListener("keydown", onDocumentKeydown, true)
 	if (isProminent.value) {
 		previousFocus = document.activeElement
 		nextTick(() => ackButton.value?.focus())
@@ -210,6 +216,7 @@ watch(isProminent, (prominentNow) => {
 
 onBeforeUnmount(() => {
 	media?.removeEventListener?.("change", onViewportChange)
+	document.removeEventListener("keydown", onDocumentKeydown, true)
 	clearTimeout(timer)
 	releaseFocus()
 })

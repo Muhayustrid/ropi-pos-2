@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router"
 import { useAuthStore } from "@/stores/auth"
+import { t } from "@/utils/i18n"
 
 export const ROLE_CASHIER = "POS 2 Cashier"
 export const ROLE_MANAGER = "POS 2 Manager"
@@ -241,7 +242,11 @@ export function createAppRouter(history = createWebHistory("/ropi-pos-2")) {
 
 		if (to.name === "Login") {
 			if (!auth.initialized && isBootAuthenticated()) {
-				await auth.loadContext()
+				try {
+					await auth.loadContext()
+				} catch (error) {
+					auth.contextError = error?.message || t("context.loadFailed")
+				}
 			}
 			if (auth.user) {
 				return sanitizeRedirect(to.query["redirect-to"]) || "/"
@@ -250,7 +255,20 @@ export function createAppRouter(history = createWebHistory("/ropi-pos-2")) {
 		}
 
 		if (!auth.initialized) {
-			await auth.loadContext()
+			if (isBootGuest()) {
+				auth.clearSession()
+			} else {
+				try {
+					await auth.loadContext()
+				} catch (error) {
+					auth.contextError = error?.message || t("context.loadFailed")
+					return true
+				}
+			}
+		}
+
+		if (auth.contextError && !auth.user) {
+			return true
 		}
 
 		if (!auth.user) {
@@ -331,4 +349,8 @@ function hasControlChars(value) {
 function isBootAuthenticated() {
 	const bootUser = typeof window !== "undefined" ? window.boot?.user : null
 	return Boolean(bootUser && bootUser !== "Guest")
+}
+
+function isBootGuest() {
+	return typeof window !== "undefined" && window.boot?.user === "Guest"
 }
