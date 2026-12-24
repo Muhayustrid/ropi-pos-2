@@ -135,6 +135,9 @@ class TestHQPurchaseOrderLifecycle(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		first_so = frappe.get_doc("Sales Order", first_so_name)
 		self.assertEqual(first_so.docstatus, 1)
+		self.assertEqual(first_so.owner, manager.name)
+		self.assertEqual(first_so.modified_by, manager.name)
+		self.assertEqual(first_so.items[0].owner, manager.name)
 		self.assertEqual(first_so.customer, cust.name)
 		self.assertEqual(first_so.set_warehouse, "Gudang Jakarta - JURI")
 		self.assertEqual(first_so.items[0].warehouse, "Gudang Jakarta - JURI")
@@ -163,8 +166,11 @@ class TestHQPurchaseOrderLifecycle(IntegrationTestCase):
 
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value("Sales Order", first_so_name, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Sales Order", first_so_name, "modified_by"), manager.name)
 		second_so = frappe.get_doc("Sales Order", second_so_name)
 		self.assertEqual(second_so.docstatus, 1)
+		self.assertEqual(second_so.owner, manager.name)
+		self.assertEqual(second_so.modified_by, manager.name)
 		self.assertEqual(second_so.amended_from, first_so_name)
 		self.assertEqual(second_so.set_warehouse, "Gudang Barang Jadi - JURI")
 		self.assertEqual(second_so.items[0].warehouse, "Gudang Barang Jadi - JURI")
@@ -208,6 +214,7 @@ class TestHQPurchaseOrderLifecycle(IntegrationTestCase):
 
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value("Sales Order", second_so_name, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Sales Order", second_so_name, "modified_by"), manager.name)
 
 	def test_samesite_hq_po_locks_price_and_syncs_sales_uom_and_price_list_to_erpnext_so(self):
 		if not (frappe.db.exists("Price List", "Harga Outlet") and frappe.db.exists("Item", "PJ260014")):
@@ -454,3 +461,243 @@ class TestHQPurchaseOrderLifecycle(IntegrationTestCase):
 					"items": [{"product": prod.name, "qty": 6, "unit_cost": 11000}],
 				},
 			)
+
+	def test_remote_rest_authoritative_hq_price_lock_and_fail_closed(self):
+		outlet, manager = self._setup_outlet_with_manager(
+			"HQRM-LOCK",
+			"Outlet Remote Lock",
+			hq_bridge_mode="Remote REST API",
+			hq_base_url="https://hq.juri.example",
+			hq_api_key="rm-key",
+			hq_api_secret="rm-sec",
+			hq_customer_name="Remote FRC Lock",
+			hq_price_list="Harga Outlet",
+			hq_auto_submit_so=0,
+		)
+		prod = make_product(outlet.name, "Roti Lock", hq_item_code="HQ-LOCK")
+		sup_hq = purchasing.save_supplier(
+			outlet.name,
+			{"supplier_name": "HQ Lock Sup", "is_hq_supplier": 1, "is_active": 1},
+		)
+		frappe.set_user(manager.name)
+
+		# Draft PO locks tampered unit_cost=1 to remote HQ rate 33200.
+		with patch(
+			"ropi_pos_2.hq_bridge.fetch_hq_items_by_codes",
+			return_value={"hq-lock": {"hq_item_code": "HQ-LOCK", "hq_rate": 33200.0}},
+		):
+			draft = purchasing.save_purchase_order(
+				outlet.name,
+				{
+					"supplier": sup_hq["name"],
+					"order_date": today(),
+					"submit": 0,
+					"items": [{"product": prod.name, "qty": 2, "unit_cost": 1}],
+				},
+			)
+		self.assertEqual(float(draft["items"][0]["unit_cost"]), 33200.0)
+		self.assertEqual(float(draft["grand_total"]), 66400.0)
+
+		# Submit fails closed when remote HQ price lookup raises HQBridgeError.
+		from ropi_pos_2.hq_bridge import HQBridgeError
+
+		with patch(
+			"ropi_pos_2.hq_bridge.fetch_hq_items_by_codes",
+			side_effect=HQBridgeError("Server HQ down"),
+		):
+			with self.assertRaises(frappe.ValidationError):
+				purchasing.save_purchase_order(
+					outlet.name,
+					{
+						"supplier": sup_hq["name"],
+						"order_date": today(),
+						"submit": 1,
+						"items": [{"product": prod.name, "qty": 2, "unit_cost": 1}],
+					},
+				)
+
+	def test_receive_hq_so_webhook_secret_validation_and_pull(self):
+		outlet, _manager = self._setup_outlet_with_manager(
+			"HQWH-HOOK",
+			"Outlet Webhook",
+			hq_bridge_mode="Remote REST API",
+			hq_base_url="https://hq.juri.example",
+			hq_api_key="rm-key",
+			hq_api_secret="rm-sec",
+			hq_customer_name="Remote Hook Cust",
+			hq_auto_submit_so=0,
+		)
+		updated_outlet = admin.update_outlet(outlet.name, {"hq_webhook_secret": "wh-secret-999"})
+		self.assertTrue(updated_outlet["has_hq_webhook_secret"])
+		self.assertNotIn("hq_webhook_secret", updated_outlet)
+
+		prod = make_product(outlet.name, "Roti Hook", hq_item_code="HQ-HOOK")
+		sup_hq = purchasing.save_supplier(
+			outlet.name,
+			{"supplier_name": "HQ Hook Sup", "is_hq_supplier": 1, "is_active": 1},
+		)
+		po = frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Order",
+				"po_no": f"{outlet.name}-PO-20261224-0001",
+				"outlet": outlet.name,
+				"supplier": sup_hq["name"],
+				"order_date": today(),
+				"status": "Ordered",
+				"receipt_status": "Belum",
+				"payment_status": "Belum Dibayar",
+				"grand_total": 10000,
+				"outstanding_amount": 10000,
+				"is_hq_order": 1,
+				"hq_sync_status": "Synced",
+				"hq_sales_order": "SO-HOOK-001",
+				"items": [
+					{
+						"product": prod.name,
+						"item_name_snapshot": prod.product_name,
+						"hq_item_code": "HQ-HOOK",
+						"qty": 1,
+						"unit_cost": 10000,
+						"line_total": 10000,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user("Guest")
+		with patch("frappe.get_request_header", return_value="wrong-secret"):
+			with self.assertRaises(frappe.PermissionError):
+				purchasing.receive_hq_so_webhook(outlet.name, "SO-HOOK-001")
+
+		with (
+			patch("frappe.get_request_header", return_value="wh-secret-999"),
+			patch(
+				"ropi_pos_2.api.purchasing.pull_purchase_order_hq_status",
+				return_value={
+					"hq_so_status": "To Deliver",
+					"hq_delivery_status": "Belum Dikirim",
+					"hq_invoice_status": "Sudah Ditagih",
+					"hq_last_synced_at": frappe.utils.now_datetime(),
+				},
+			),
+		):
+			res = purchasing.receive_hq_so_webhook(outlet.name, "SO-HOOK-001")
+		self.assertTrue(res["synced"])
+		self.assertEqual(res["updated"], 1)
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("POS 2 Purchase Order", po.name, "hq_invoice_status"), "Sudah Ditagih")
+
+	def test_sync_open_hq_purchase_orders_and_samesite_doc_hook(self):
+		from ropi_pos_2 import hq_sync_jobs
+
+		outlet, _manager = self._setup_outlet_with_manager(
+			"HQJOB-SS",
+			"Outlet Job SameSite",
+			hq_bridge_mode="Same-Site",
+			hq_customer_name="Cust Job SS",
+			hq_auto_submit_so=0,
+		)
+		prod = make_product(outlet.name, "Roti Job", hq_item_code="HQ-JOB")
+		sup_hq = purchasing.save_supplier(
+			outlet.name,
+			{"supplier_name": "HQ Job Sup", "is_hq_supplier": 1, "is_active": 1},
+		)
+		po = frappe.get_doc(
+			{
+				"doctype": "POS 2 Purchase Order",
+				"po_no": f"{outlet.name}-PO-20261224-0001",
+				"outlet": outlet.name,
+				"supplier": sup_hq["name"],
+				"order_date": today(),
+				"status": "Ordered",
+				"receipt_status": "Belum",
+				"payment_status": "Belum Dibayar",
+				"grand_total": 10000,
+				"outstanding_amount": 10000,
+				"is_hq_order": 1,
+				"hq_sync_status": "Synced",
+				"hq_sales_order": "SO-JOB-001",
+				"items": [
+					{
+						"product": prod.name,
+						"item_name_snapshot": prod.product_name,
+						"hq_item_code": "HQ-JOB",
+						"qty": 1,
+						"unit_cost": 10000,
+						"line_total": 10000,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+
+		with patch(
+			"ropi_pos_2.hq_sync_jobs.pull_purchase_order_hq_status",
+			return_value={
+				"hq_so_status": "Completed",
+				"hq_delivery_status": "Terkirim Penuh",
+				"hq_invoice_status": "Sudah Ditagih",
+				"hq_last_synced_at": frappe.utils.now_datetime(),
+			},
+		):
+			summary = hq_sync_jobs.sync_open_hq_purchase_orders(limit=50)
+		self.assertGreaterEqual(summary["updated"], 1)
+		self.assertEqual(frappe.db.get_value("POS 2 Purchase Order", po.name, "hq_delivery_status"), "Terkirim Penuh")
+
+		# Same-Site doc_event hook extracts Sales Order from Delivery Note / Sales Invoice child items.
+		fake_si = frappe._dict(
+			doctype="Sales Invoice",
+			name="SINV-TEST-1",
+			items=[frappe._dict(sales_order="SO-JOB-001")],
+		)
+		with patch(
+			"ropi_pos_2.hq_sync_jobs.pull_purchase_order_hq_status",
+			return_value={
+				"hq_so_status": "To Deliver",
+				"hq_delivery_status": "Dikirim Sebagian (50%)",
+				"hq_invoice_status": "Sudah Ditagih",
+				"hq_last_synced_at": frappe.utils.now_datetime(),
+			},
+		):
+			hq_sync_jobs.on_erpnext_hq_doc_change(fake_si, "on_submit")
+		self.assertEqual(
+			frappe.db.get_value("POS 2 Purchase Order", po.name, "hq_delivery_status"),
+			"Dikirim Sebagian (50%)",
+		)
+
+	def test_admin_test_hq_connection(self):
+		outlet, manager = self._setup_outlet_with_manager(
+			"HQTEST-RM",
+			"Outlet Test Conn",
+			hq_bridge_mode="Remote REST API",
+			hq_base_url="https://hq.juri.example",
+			hq_api_key="test-key-xyz",
+			hq_api_secret="super-secret-xyz",
+			hq_customer_name="Remote Test Cust",
+			hq_price_list="Harga Outlet",
+		)
+
+		frappe.set_user(manager.name)
+		with self.assertRaises(frappe.PermissionError):
+			admin.test_hq_connection(outlet.name)
+
+		frappe.set_user("Administrator")
+		with (
+			patch("ropi_pos_2.hq_bridge.list_hq_warehouses", return_value=[{"name": "WH-1", "warehouse_name": "WH 1"}]),
+			patch("ropi_pos_2.hq_bridge.list_hq_catalog_items", return_value=[{"hq_item_code": "IT-1", "hq_rate": 1000}]),
+		):
+			ok_res = admin.test_hq_connection(outlet.name)
+		self.assertTrue(ok_res["ok"])
+		self.assertEqual(ok_res["warehouse_count"], 1)
+		self.assertEqual(ok_res["sample_item_count"], 1)
+		self.assertEqual(ok_res["price_list"], "Harga Outlet")
+
+		from ropi_pos_2.hq_bridge import HQBridgeError
+
+		with patch(
+			"ropi_pos_2.hq_bridge.list_hq_warehouses",
+			side_effect=HQBridgeError("Auth failed token test-key-xyz:super-secret-xyz"),
+		):
+			err_res = admin.test_hq_connection(outlet.name)
+		self.assertFalse(err_res["ok"])
+		self.assertNotIn("super-secret-xyz", err_res["error"])
+		self.assertNotIn("test-key-xyz", err_res["error"])

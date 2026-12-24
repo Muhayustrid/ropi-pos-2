@@ -1,7 +1,10 @@
 <template>
 	<CashierDialog
 		v-if="open"
-		form-sheet
+		:class="{ 'shift-mandatory-backdrop': isMandatoryOpen }"
+		:form-sheet="!isMandatoryOpen"
+		:inline="inline"
+		:dismissible="!isMandatoryOpen"
 		:size="mode === 'open' ? 'compact' : 'medium'"
 		:title="dialogTitle"
 		:busy="submitting || printing"
@@ -34,6 +37,14 @@
 			class="dialog-form"
 			@submit.prevent="submitOpen"
 		>
+			<NoticeBanner
+				v-if="isMandatoryOpen"
+				type="warning"
+				:inline="true"
+				:dismissible="false"
+				:message="t('cashier.shiftGateBody')"
+			/>
+
 			<NoticeBanner
 				v-if="errorMessage"
 				type="error"
@@ -192,6 +203,7 @@
 			</template>
 			<template v-else>
 				<button
+					v-if="!isMandatoryOpen"
 					type="button"
 					class="btn btn-secondary action-btn"
 					:disabled="submitting"
@@ -203,7 +215,10 @@
 					type="submit"
 					:form="formId"
 					class="btn action-btn"
-					:class="mode === 'force-close' ? 'btn-danger' : 'btn-primary'"
+					:class="[
+						mode === 'force-close' ? 'btn-danger' : 'btn-primary',
+						{ 'action-btn-full': isMandatoryOpen },
+					]"
 					data-shift-submit
 					:disabled="submitDisabled"
 				>
@@ -240,6 +255,8 @@ const props = defineProps({
 	},
 	outlet: { type: String, default: "" },
 	shift: { type: Object, default: null },
+	mandatory: { type: Boolean, default: false },
+	inline: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(["update:open", "completed"])
@@ -266,12 +283,16 @@ const printError = ref("")
 
 let loadSeq = 0
 
+const isMandatoryOpen = computed(
+	() => props.mandatory && props.mode === "open" && !closedShift.value,
+)
+
 const dialogTitle = computed(() => {
 	if (closedShift.value) {
 		return t("shifts.closedSuccessTitle")
 	}
 	if (props.mode === "open") {
-		return t("shifts.openTitle")
+		return props.mandatory ? t("cashier.shiftGateTitle") : t("shifts.openTitle")
 	}
 	return props.mode === "force-close"
 		? t("shifts.forceCloseTitle")
@@ -507,7 +528,7 @@ async function handlePrintClosing() {
 }
 
 function closeDialog() {
-	if (submitting.value || printing.value) {
+	if (isMandatoryOpen.value || submitting.value || printing.value) {
 		return
 	}
 	emit("update:open", false)
@@ -577,6 +598,23 @@ watch(
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+}
+.action-btn-full {
+	width: 100%;
+	justify-content: center;
+}
+.shift-mandatory-backdrop {
+	position: absolute !important;
+	inset: 0 !important;
+	z-index: 60 !important;
+	align-items: center !important;
+	justify-content: center !important;
+	padding: 16px !important;
+	background: rgba(15, 23, 42, 0.48) !important;
+	backdrop-filter: blur(4px) !important;
+}
+.shift-mandatory-backdrop :deep(.cashier-modal-window.compact) {
+	max-height: calc(100% - 8px) !important;
 }
 .loading-box {
 	padding: 24px;

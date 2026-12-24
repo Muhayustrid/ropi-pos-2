@@ -820,3 +820,161 @@ class TestSimpleModeDailyStock(IntegrationTestCase):
 				self.outlet.name,
 				{"mode": "add", "items": [{"product": minuman["name"], "qty": 5}]},
 			)
+
+
+class TestSimpleModePoReceiptProof(IntegrationTestCase):
+	def setUp(self):
+		self.orig_user = frappe.session.user
+		frappe.set_user("Administrator")
+
+		self.outlet = make_outlet("IMRCPT-A", "Simple PO Receipt Outlet", is_training=1)
+		self.gadmin = make_user("pos2-imrcpt-gadmin@example.com")
+		self.manager = make_user("pos2-imrcpt-mgr@example.com")
+		make_user_access(self.gadmin.name, ROLE_ADMIN, [], all_outlets=1)
+		make_user_access(self.manager.name, ROLE_MANAGER, [self.outlet.name])
+
+		self.unit_ctn = frappe.get_doc(
+			{"doctype": "POS 2 Unit", "outlet": self.outlet.name, "unit_name": "Ctn"}
+		).insert(ignore_permissions=True)
+		self.supplier = frappe.get_doc(
+			{
+				"doctype": "POS 2 Supplier",
+				"outlet": self.outlet.name,
+				"supplier_name": "Supplier Bukti Terima",
+				"is_active": 1,
+			}
+		).insert(ignore_permissions=True)
+		self.prod = make_product(
+			self.outlet.name,
+			"Tepung Bukti",
+			unit=self.unit_ctn.name,
+			track_stock=1,
+			hpp=50000,
+			show_in_pos=0,
+		)
+
+	def tearDown(self):
+		frappe.set_user(self.orig_user)
+		frappe.db.rollback()
+
+	def _upload_dummy_proof(self) -> str:
+		from ropi_pos_2.api.common import save_private_outlet_file
+
+		saved = save_private_outlet_file(
+			self.outlet.name,
+			"surat-jalan.png",
+			b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde",
+			purpose="proof",
+			attached_to_doctype="POS 2 Supplier",
+			attached_to_name=self.supplier.name,
+		)
+		return saved["file_url"]
+
+	def test_simple_mode_po_receipt_proof_partial_shortage_and_close(self):
+		frappe.set_user(self.manager.name)
+
+		# 1. Standalone receipt (no PO) stays blocked in Simple Mode.
+		with self.assertRaisesRegex(frappe.ValidationError, "Fitur Inventory tidak aktif"):
+			purchasing.create_purchase_receipt(
+				self.outlet.name,
+				{
+					"supplier": self.supplier.name,
+					"receipt_date": today(),
+					"items": [{"product": self.prod.name, "qty": 2, "unit_cost": 50000}],
+				},
+			)
+
+		# Create Ordered PO for qty 10.
+		po = purchasing.save_purchase_order(
+			self.outlet.name,
+			{
+				"supplier": self.supplier.name,
+				"order_date": today(),
+				"submit": 1,
+				"items": [{"product": self.prod.name, "qty": 10, "unit_cost": 50000}],
+			},
+		)
+		po_item_ref = po["items"][0]["name"]
+
+		# 2. Partial receipt (8 of 10) without notes must be rejected.
+		with self.assertRaisesRegex(frappe.ValidationError, "Catatan"):
+			purchasing.create_purchase_receipt(
+				self.outlet.name,
+				{
+					"purchase_order": po["name"],
+					"receipt_date": today(),
+					"items": [{"po_item_ref": po_item_ref, "qty": 8}],
+				},
+			)
+
+		# 3. Partial receipt with notes + proof photo succeeds with zero stock/HPP mutation.
+		proof_url = self._upload_dummy_proof()
+		rcpt = purchasing.create_purchase_receipt(
+			self.outlet.name,
+			{
+				"purchase_order": po["name"],
+				"receipt_date": today(),
+				"notes": "Kurang 2 karton, 1 rusak",
+				"proof_file": proof_url,
+				"items": [{"po_item_ref": po_item_ref, "qty": 8}],
+			},
+		)
+		self.assertEqual(cint(rcpt["skip_stock_update"]), 1)
+		self.assertEqual(rcpt["proof_file"], proof_url)
+		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", self.prod.name, "current_stock")), 0.0)
+		self.assertEqual(frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet.name}), 0)
+		self.assertEqual(frappe.db.count("POS 2 HPP History", {"outlet": self.outlet.name}), 0)
+
+		po_after_partial = purchasing.get_purchase_order(self.outlet.name, po["name"])
+		self.assertEqual(po_after_partial["status"], "Ordered")
+		self.assertEqual(po_after_partial["receipt_status"], "Sebagian")
+		self.assertEqual(len(po_after_partial["receipts"]), 1)
+		self.assertEqual(po_after_partial["receipts"][0]["proof_file"], proof_url)
+		self.assertEqual(po_after_partial["receipts"][0]["notes"], "Kurang 2 karton, 1 rusak")
+		self.assertEqual(cint(po_after_partial["receipts"][0]["skip_stock_update"]), 1)
+
+		# 4. Close PO with shortage records audit fields and transitions to Completed.
+		closed = purchasing.close_po_with_shortage(
+			self.outlet.name, po["name"], "2 karton dikompensasi nota kredit HQ"
+		)
+		self.assertEqual(closed["status"], "Completed")
+		self.assertEqual(cint(closed["shortage_closed"]), 1)
+		self.assertEqual(closed["shortage_close_reason"], "2 karton dikompensasi nota kredit HQ")
+		self.assertEqual(closed["shortage_closed_by"], self.manager.name)
+		self.assertTrue(closed["shortage_closed_at"])
+
+		# 5. Full PO receipt in Simple Mode requires no notes and auto-completes without mutating stock.
+		po2 = purchasing.save_purchase_order(
+			self.outlet.name,
+			{
+				"supplier": self.supplier.name,
+				"order_date": today(),
+				"submit": 1,
+				"items": [{"product": self.prod.name, "qty": 5, "unit_cost": 50000}],
+			},
+		)
+		rcpt2 = purchasing.create_purchase_receipt(
+			self.outlet.name,
+			{
+				"purchase_order": po2["name"],
+				"receipt_date": today(),
+				"items": [{"po_item_ref": po2["items"][0]["name"], "qty": 5}],
+			},
+		)
+		self.assertEqual(cint(rcpt2["skip_stock_update"]), 1)
+		po2_after = purchasing.get_purchase_order(self.outlet.name, po2["name"])
+		self.assertEqual(po2_after["status"], "Completed")
+		self.assertEqual(po2_after["receipt_status"], "Penuh")
+		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", self.prod.name, "current_stock")), 0.0)
+
+		# 6. Training reset removes the private receipt proof file cleanly.
+		file_name = frappe.db.get_value(
+			"File",
+			{"file_url": proof_url, "attached_to_doctype": "POS 2 Purchase Receipt", "attached_to_name": rcpt["name"]},
+			"name",
+		)
+		self.assertTrue(file_name)
+		frappe.set_user(self.gadmin.name)
+		reset_res = admin.reset_training_data(self.outlet.name, self.outlet.name, reset_catalog=0)
+		self.assertGreaterEqual(reset_res["files_deleted"], 1)
+		self.assertFalse(frappe.db.exists("File", file_name))

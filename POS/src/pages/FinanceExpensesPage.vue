@@ -331,34 +331,14 @@
 			@close="closeExpenseDialog"
 		/>
 
-		<FormPageSheet
+		<SlideOverDrawer
 			v-if="catDialogOpen"
-			max-width="720px"
+			data-expense-category-drawer
+			size="medium"
 			:title="catForm.name ? t('expenses.editCategory') : t('expenses.addCategory')"
 			:busy="catSaving"
 			@close="closeCategoryDialog"
 		>
-			<template #actions>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="catSaving"
-					@click="closeCategoryDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="expense-category-form"
-					class="btn btn-primary action-btn"
-					data-save-expense-category
-					:disabled="catSaving"
-				>
-					<span class="ms" aria-hidden="true">save</span>
-					<span>{{ catSaving ? t("common.saving") : t("common.save") }}</span>
-				</button>
-			</template>
-
 			<form
 				id="expense-category-form"
 				data-expense-category-form
@@ -392,7 +372,31 @@
 					</label>
 				</div>
 			</form>
-		</FormPageSheet>
+
+			<template #footer>
+				<div class="drawer-footer-row">
+					<button
+						type="button"
+						class="btn btn-secondary drawer-action-btn"
+						data-cancel-expense-category
+						:disabled="catSaving"
+						@click="closeCategoryDialog"
+					>
+						{{ t("common.cancel") }}
+					</button>
+					<button
+						type="submit"
+						form="expense-category-form"
+						class="btn btn-primary drawer-action-btn"
+						data-save-expense-category
+						:disabled="catSaving"
+					>
+						<span class="ms" aria-hidden="true">save</span>
+						<span>{{ catSaving ? t("common.saving") : t("common.save") }}</span>
+					</button>
+				</div>
+			</template>
+		</SlideOverDrawer>
 
 		<ConfirmDialog
 			v-if="pendingExpenseDelete"
@@ -426,9 +430,9 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
-import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
+import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
 import StatCard from "@/components/ui/StatCard.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
@@ -1129,6 +1133,25 @@ onBeforeUnmount(() => {
 	display: flex;
 	flex-direction: column;
 	gap: 16px;
+}
+.drawer-action-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
+	font-size: 14px;
+	font-weight: 600;
+	border-radius: 10px;
+}
+.drawer-action-btn .ms {
+	font-size: 18px;
+}
+.drawer-footer-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.drawer-footer-row > .drawer-action-btn {
+	flex: 1 1 0;
 }
 .form-field {
 	display: flex;

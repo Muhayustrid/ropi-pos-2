@@ -175,6 +175,7 @@ export const appRoutes = [
 			title: "Tagihan & Pembayaran",
 			group: "MANAJEMEN",
 			parent: "Belanja",
+			requiresInventory: true,
 		},
 	},
 	{

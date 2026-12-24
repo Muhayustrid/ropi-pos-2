@@ -243,15 +243,6 @@
 				<div class="items-section">
 					<div class="items-head">
 						<h3 class="section-heading">{{ t("purchasing.itemsHeading") }}</h3>
-						<button
-							type="button"
-							class="btn btn-secondary action-btn"
-							data-po-add-row
-							@click="addRow"
-						>
-							<span class="ms" aria-hidden="true">add</span>
-							<span>{{ t("purchasing.addRow") }}</span>
-						</button>
 					</div>
 
 					<p v-if="!form.items.length" class="empty-rows-hint" data-po-empty-items>
@@ -337,6 +328,18 @@
 								<span class="ms" aria-hidden="true">delete</span>
 							</button>
 						</div>
+					</div>
+
+					<div class="items-add-footer" data-po-add-row-footer>
+						<button
+							type="button"
+							class="btn btn-secondary action-btn"
+							data-po-add-row
+							@click="addRow"
+						>
+							<span class="ms" aria-hidden="true">add</span>
+							<span>{{ t("purchasing.addRow") }}</span>
+						</button>
 					</div>
 
 					<div class="total-bar">
@@ -893,6 +896,12 @@ function handleSave() {
 	font-size: 12.5px;
 	font-weight: 600;
 	color: #334155;
+}
+.items-add-footer {
+	display: flex;
+	justify-content: flex-start;
+	align-items: center;
+	padding-top: 2px;
 }
 .btn-order-confirm {
 	background: #16a34a;

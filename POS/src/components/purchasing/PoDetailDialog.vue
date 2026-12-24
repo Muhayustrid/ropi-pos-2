@@ -20,6 +20,28 @@
 					<span>{{ t("purchasing.editDraftAction") }}</span>
 				</button>
 				<button
+					v-if="!auth.isInventoryEnabled && po.status === 'Ordered' && hasRemainingItems"
+					type="button"
+					class="btn btn-primary action-btn"
+					data-detail-confirm-receipt
+					:disabled="actionBusy || hqBusy"
+					@click="emit('confirm-receipt', po)"
+				>
+					<span class="ms" aria-hidden="true">task_alt</span>
+					<span>{{ t("purchasing.confirmReceiptAction") }}</span>
+				</button>
+				<button
+					v-if="!auth.isInventoryEnabled && po.status === 'Ordered' && po.receipt_status === 'Sebagian'"
+					type="button"
+					class="btn btn-outline action-btn"
+					data-detail-close-shortage
+					:disabled="actionBusy || hqBusy"
+					@click="emit('close-shortage', po)"
+				>
+					<span class="ms" aria-hidden="true">rule</span>
+					<span>{{ t("purchasing.closeShortageAction") }}</span>
+				</button>
+				<button
 					v-if="canRevisePo(po)"
 					type="button"
 					class="btn btn-secondary action-btn"
@@ -111,7 +133,7 @@
 						/>
 					</span>
 				</div>
-				<div class="info-row">
+				<div v-if="auth.isInventoryEnabled" class="info-row">
 					<span class="info-label">{{ t("purchasing.colPaymentStatus") }}</span>
 					<span class="info-val">
 						<StatusBadge
@@ -134,11 +156,11 @@
 					<span class="info-label">{{ t("purchasing.colGrandTotal") }}</span>
 					<span class="info-val tabular-nums">{{ formatRupiah(po.grand_total) }}</span>
 				</div>
-				<div class="info-row">
+				<div v-if="auth.isInventoryEnabled" class="info-row">
 					<span class="info-label">{{ t("purchasing.colPaidAmount") }}</span>
 					<span class="info-val tabular-nums">{{ formatRupiah(po.paid_amount) }}</span>
 				</div>
-				<div class="info-row">
+				<div v-if="auth.isInventoryEnabled" class="info-row">
 					<span class="info-label">{{ t("purchasing.colOutstanding") }}</span>
 					<span class="info-val tabular-nums">{{ formatRupiah(po.outstanding_amount) }}</span>
 				</div>
@@ -147,6 +169,15 @@
 					<span class="info-val">{{ po.notes }}</span>
 				</div>
 			</div>
+
+			<NoticeBanner
+				v-if="Number(po.shortage_closed) === 1"
+				type="warning"
+				:inline="true"
+				:dismissible="false"
+				data-po-shortage-banner
+				:message="t('purchasing.shortageClosedBanner', { reason: po.shortage_close_reason || '-' })"
+			/>
 
 			<div
 				v-if="showHqPanel"
@@ -255,31 +286,57 @@
 				</div>
 			</div>
 
-			<div v-if="auth.isInventoryEnabled" class="section-box" data-po-detail-receipts>
-				<h3 class="section-heading">{{ t("purchasing.detailReceiptsHeading") }}</h3>
+			<div class="section-box" data-po-detail-receipts>
+				<h3 class="section-heading">
+					{{
+						auth.isInventoryEnabled
+							? t("purchasing.detailReceiptsHeading")
+							: t("purchasing.detailProofReceiptsHeading")
+					}}
+				</h3>
 				<p v-if="!(po.receipts || []).length" class="empty-inline">{{ t("purchasing.noReceiptsYet") }}</p>
 				<div v-else class="detail-list">
 					<div v-for="row in po.receipts" :key="row.name" class="detail-item-card">
 						<div class="detail-item-head">
 							<strong class="tabular-nums cell-primary">{{ row.receipt_no }}</strong>
-							<strong class="tabular-nums">{{ formatRupiah(row.grand_total) }}</strong>
+							<strong v-if="auth.isInventoryEnabled" class="tabular-nums">
+								{{ formatRupiah(row.grand_total) }}
+							</strong>
+							<span v-else class="tabular-nums detail-item-sub">
+								{{ formatPurchasingDate(row.receipt_date) }}
+							</span>
 						</div>
 						<div class="detail-item-meta tabular-nums">
-							<span>{{ formatPurchasingDate(row.receipt_date) }}</span>
+							<span v-if="auth.isInventoryEnabled">{{ formatPurchasingDate(row.receipt_date) }}</span>
+							<span v-if="row.created_by_name">{{ row.created_by_name }}</span>
 							<StatusBadge
+								v-if="auth.isInventoryEnabled"
 								:label="receiptDocStatusMeta(row.status).label"
 								:tone="receiptDocStatusMeta(row.status).tone"
 							/>
 							<StatusBadge
+								v-if="auth.isInventoryEnabled"
 								:label="paymentStatusMeta(row.payment_status).label"
 								:tone="paymentStatusMeta(row.payment_status).tone"
 							/>
+							<a
+								v-if="safeProofUrl(row.proof_file)"
+								:href="safeProofUrl(row.proof_file)"
+								target="_blank"
+								rel="noopener noreferrer"
+								class="proof-link"
+								data-receipt-proof-link
+							>
+								<span class="ms" aria-hidden="true">open_in_new</span>
+								<span>{{ t("purchasing.viewProof") }}</span>
+							</a>
 						</div>
+						<div v-if="row.notes" class="detail-item-sub">{{ row.notes }}</div>
 					</div>
 				</div>
 			</div>
 
-			<div class="section-box">
+			<div v-if="auth.isInventoryEnabled" class="section-box" data-po-detail-payments>
 				<h3 class="section-heading">{{ t("purchasing.detailPaymentsHeading") }}</h3>
 				<p v-if="!(po.payments || []).length" class="empty-inline">{{ t("purchasing.noPaymentsYet") }}</p>
 				<div v-else class="detail-list">
@@ -321,6 +378,7 @@ import {
 	poStatusMeta,
 	receiptDocStatusMeta,
 	receiptStatusMeta,
+	safeProofUrl,
 } from "@/utils/purchasingHelpers"
 
 const props = defineProps({
@@ -342,6 +400,8 @@ const emit = defineEmits([
 	"cancel-po",
 	"sync-hq",
 	"pull-hq",
+	"confirm-receipt",
+	"close-shortage",
 ])
 
 const auth = useAuthStore()
@@ -361,6 +421,7 @@ const itemRows = computed(() =>
 		remaining: Math.max(0, roundQty(toFiniteNumber(line.qty) - toFiniteNumber(line.received_qty))),
 	})),
 )
+const hasRemainingItems = computed(() => itemRows.value.some((line) => line.remaining > 0))
 </script>
 
 <style scoped>

@@ -42,7 +42,7 @@
 				<div class="cashier-modal-header">
 					<div :id="titleId" class="cashier-modal-title">{{ title }}</div>
 					<button
-						v-if="!footerClose"
+						v-if="!footerClose && dismissible"
 						type="button"
 						class="cashier-modal-close"
 						:aria-label="resolvedCloseLabel"
@@ -84,6 +84,7 @@ const props = defineProps({
 	},
 	formSheet: { type: Boolean, default: false },
 	inline: { type: Boolean, default: false },
+	dismissible: { type: Boolean, default: true },
 	busy: { type: Boolean, default: false },
 	closeLabel: { type: String, default: "" },
 	footerClose: { type: Boolean, default: false },
@@ -98,9 +99,15 @@ const titleId = useId()
 const bodyId = `${titleId}-body`
 const touchLayout = useFormSheetLayout()
 const isSheet = computed(
-	() => props.formSheet && touchLayout.value && props.size !== "drawer",
+	() =>
+		props.formSheet &&
+		props.dismissible &&
+		touchLayout.value &&
+		props.size !== "drawer",
 )
 const resolvedCloseLabel = computed(() => props.closeLabel || t("common.close"))
+// Scoped non-dismissible gates stay below global body modals and leave shell navigation reachable.
+const managesDialogStack = !(props.inline && !props.dismissible)
 
 const expanded = ref(false)
 const dragOffset = ref(0)
@@ -125,17 +132,18 @@ const dragStyle = computed(() => {
 })
 
 function isTopDialog() {
-	return dialogStack.at(-1) === stackToken
+	return managesDialogStack ? dialogStack.at(-1) === stackToken : dialogStack.length === 0
 }
 
 function requestClose() {
-	if (!props.busy && isTopDialog()) {
-		emit("close")
+	if (!props.dismissible || props.busy || !isTopDialog()) {
+		return
 	}
+	emit("close")
 }
 
 function onDocumentKeydown(event) {
-	if (event.key !== "Escape" || !isTopDialog() || event.defaultPrevented) {
+	if (!props.dismissible || event.key !== "Escape" || !isTopDialog() || event.defaultPrevented) {
 		return
 	}
 	if (panel.value?.contains(event.target)) {
@@ -150,11 +158,14 @@ function handleKeydown(event) {
 		return
 	}
 	if (event.key === "Escape") {
+		if (!props.dismissible) {
+			return
+		}
 		event.stopPropagation()
 		requestClose()
 		return
 	}
-	if (event.key !== "Tab" || !panel.value) {
+	if (!managesDialogStack || event.key !== "Tab" || !panel.value) {
 		return
 	}
 	const controls = [...panel.value.querySelectorAll(FOCUSABLE_SELECTOR)]
@@ -240,16 +251,22 @@ function toggleSheet(event) {
 
 onMounted(() => {
 	opener = document.activeElement
-	dialogStack.push(stackToken)
-	document.addEventListener("keydown", onDocumentKeydown)
-	panel.value?.focus()
+	if (managesDialogStack) {
+		dialogStack.push(stackToken)
+		document.addEventListener("keydown", onDocumentKeydown)
+		panel.value?.focus()
+	} else if (dialogStack.length === 0) {
+		panel.value?.focus()
+	}
 })
 
 onBeforeUnmount(() => {
-	document.removeEventListener("keydown", onDocumentKeydown)
-	const idx = dialogStack.indexOf(stackToken)
-	if (idx >= 0) {
-		dialogStack.splice(idx, 1)
+	if (managesDialogStack) {
+		document.removeEventListener("keydown", onDocumentKeydown)
+		const idx = dialogStack.indexOf(stackToken)
+		if (idx >= 0) {
+			dialogStack.splice(idx, 1)
+		}
 	}
 	if (opener?.isConnected && typeof opener.focus === "function") {
 		opener.focus()

@@ -269,9 +269,46 @@ class TestPurchasingApi(IntegrationTestCase):
 		with self.assertRaises(frappe.DoesNotExistError):
 			purchasing.get_purchase_receipt(self.outlet_a.name, "nonexistent-rcpt")
 
+	def test_short_po_number_format_and_tag_collision_safety(self):
+		short_date = today().replace("-", "")[2:]
+		self.assertEqual(purchasing.derive_outlet_short_tag("CUST-260161", "Aceh (FRC)"), "ACH")
+		self.assertEqual(purchasing.derive_outlet_short_tag("OUT-DLG", "Outlet Delanggu"), "DLG")
+		self.assertEqual(purchasing.derive_outlet_short_tag("TRN-01", "Outlet Training ROPI"), "TRN")
+		self.assertEqual(purchasing.derive_outlet_short_tag("CUST-260204", "Jambi (FRC)"), "JMB")
+
+		frappe.set_user("Administrator")
+		solo1 = make_outlet("CUST-990001", "Solo 1 (FRC)")
+		solo2 = make_outlet("CUST-990002", "Solo 2 (FRC)")
+		mgr = make_user("pos2-shortpo-mgr@example.com")
+		make_user_access(mgr.name, ROLE_MANAGER, [solo1.name, solo2.name])
+		sup1 = _make_supplier(solo1.name, "Sup Solo 1")
+		sup2 = _make_supplier(solo2.name, "Sup Solo 2")
+		prod1 = make_product(solo1.name, "Roti Solo 1")
+		prod2 = make_product(solo2.name, "Roti Solo 2")
+
+		frappe.set_user(mgr.name)
+		po1 = purchasing.save_purchase_order(
+			solo1.name,
+			{
+				"supplier": sup1.name,
+				"order_date": today(),
+				"items": [{"product": prod1.name, "qty": 1, "unit_cost": 10000}],
+			},
+		)
+		po2 = purchasing.save_purchase_order(
+			solo2.name,
+			{
+				"supplier": sup2.name,
+				"order_date": today(),
+				"items": [{"product": prod2.name, "qty": 1, "unit_cost": 10000}],
+			},
+		)
+		self.assertEqual(po1["po_no"], f"PO-SLO-{short_date}-01")
+		self.assertEqual(po2["po_no"], f"PO-SLO-{short_date}-02")
+
 	def test_purchase_order_lifecycle_draft_edit_submit_cancel(self):
 		frappe.set_user(self.manager_a.name)
-		date_token = today().replace("-", "")
+		short_date = today().replace("-", "")[2:]
 
 		draft = purchasing.save_purchase_order(
 			"  pura-a  ",
@@ -288,7 +325,7 @@ class TestPurchasingApi(IntegrationTestCase):
 				}
 			),
 		)
-		self.assertEqual(draft["po_no"], f"{self.outlet_a.name}-PO-{date_token}-0001")
+		self.assertEqual(draft["po_no"], f"PO-PRA-{short_date}-01")
 		self.assertEqual(draft["status"], "Draft")
 		self.assertEqual(draft["receipt_status"], "Belum")
 		self.assertEqual(draft["payment_status"], "Belum Dibayar")

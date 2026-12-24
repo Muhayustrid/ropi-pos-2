@@ -938,9 +938,10 @@ describe("FinanceExpensesPage operational expenses", () => {
 		await flushPromises()
 		expect(wrapper.text()).not.toContain("Urutan")
 		await wrapper.find("[data-add-expense-category]").trigger("click")
+		expect(wrapper.find("[data-expense-category-drawer]").exists()).toBe(true)
 		expect(wrapper.find("[data-expense-category-sort]").exists()).toBe(false)
 		expect(wrapper.text()).not.toContain("Urutan")
-		await wrapper.find(".form-page-sheet .btn-secondary").trigger("click")
+		await wrapper.find("[data-cancel-expense-category]").trigger("click")
 		await wrapper.find('[data-tab="entries"]').trigger("click")
 		await flushPromises()
 

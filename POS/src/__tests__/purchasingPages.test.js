@@ -228,7 +228,7 @@ describe("PurchasingOrdersPage", () => {
 		expect(wrapper.text()).toContain("OUT-1-PO-20261221-0001")
 		expect(wrapper.text()).toContain("OUT-1-PO-20261221-0002")
 		expect(wrapper.findAll("[data-po-hq-badge]")).toHaveLength(1)
-		expect(wrapper.text()).toContain("SAL-ORD-2026-0009")
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Sinkron HQ")
 
 		await wrapper.find("[data-filter-po-status]").setValue("Ordered")
 		await flushPromises()
@@ -1227,14 +1227,43 @@ describe("PurchasingOrdersPage", () => {
 		expect(wrapper.find("[data-hq-locked-hint]").exists()).toBe(true)
 	})
 
-	test("hides receipt status column and detail receipts section when active outlet has enable_inventory=0", async () => {
+	test("Simple Mode keeps PO list clean (hides payment/delivery/receipt columns), auto-pulls stale HQ PO, and supports confirm receipt proof & shortage close", async () => {
 		const auth = seedOutlet()
-		auth.activeOutlet = { ...auth.activeOutlet, enable_inventory: 0 }
+		auth.activeOutlet = { ...auth.activeOutlet, enable_inventory: 0, hq_bridge_mode: "Same-Site" }
 
-		fetch.mockImplementation(async (url) => {
+		const calls = []
+		let currentPo = {
+			...SAMPLE_PO_HQ_DETAIL,
+			hq_sync_status: "Synced",
+			hq_sync_error: "",
+			hq_so_status: "To Deliver and Bill",
+			hq_delivery_status: "Belum Dikirim",
+			hq_invoice_status: "Belum Ditagih",
+			hq_last_synced_at: "2020-01-01 00:00:00",
+			receipts: [
+				{
+					name: "PR-DOC-1",
+					receipt_no: "OUT-1-PR-20261221-0001",
+					receipt_date: "2026-12-21",
+					status: "Posted",
+					payment_status: "Belum Dibayar",
+					grand_total: 168000,
+					paid_amount: 0,
+					outstanding_amount: 168000,
+					proof_file: "/private/files/pos2-out-1-sj.png",
+					skip_stock_update: 1,
+					notes: "Kurang 6 karung",
+					created_by_name: "Manajer Uji",
+				},
+			],
+		}
+
+		fetch.mockImplementation(async (url, options) => {
 			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
 			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
-				return jsonResponse({ message: [SAMPLE_PO_HQ] })
+				return jsonResponse({ message: [currentPo] })
 			}
 			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
 				return jsonResponse({ message: SAMPLE_SUPPLIERS })
@@ -1243,7 +1272,33 @@ describe("PurchasingOrdersPage", () => {
 				return jsonResponse({ message: SAMPLE_PRODUCTS })
 			}
 			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
-				return jsonResponse({ message: SAMPLE_PO_HQ })
+				return jsonResponse({ message: currentPo })
+			}
+			if (method === "ropi_pos_2.api.purchasing.pull_hq_po_status") {
+				currentPo = {
+					...currentPo,
+					hq_delivery_status: "Terkirim Penuh",
+					hq_last_synced_at: "2099-01-01 00:00:00",
+				}
+				return jsonResponse({ message: { synced: true, po: currentPo } })
+			}
+			if (method === "ropi_pos_2.api.purchasing.create_purchase_receipt") {
+				return jsonResponse({
+					message: {
+						name: "PR-DOC-2",
+						receipt_no: "OUT-1-PR-20261224-0002",
+						skip_stock_update: 1,
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.close_po_with_shortage") {
+				currentPo = {
+					...currentPo,
+					status: "Completed",
+					shortage_closed: 1,
+					shortage_close_reason: body.reason,
+				}
+				return jsonResponse({ message: currentPo })
 			}
 			throw new Error(`Unexpected call: ${method}`)
 		})
@@ -1253,12 +1308,92 @@ describe("PurchasingOrdersPage", () => {
 		})
 		await flushPromises()
 
-		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Penerimaan")
+		// Shortage close modal must stay unmounted until explicitly opened.
+		expect(wrapper.find("[data-shortage-reason]").exists()).toBe(false)
+
+		// Simple Mode table hides Delivery, Receipt, Payment, and Outstanding columns.
+		const headers = wrapper.findAll("th").map((th) => th.text())
+		expect(headers).not.toContain("Penerimaan")
+		expect(headers).not.toContain("Pembayaran")
+		expect(headers).not.toContain("Sisa Tagihan")
+		expect(headers).not.toContain("Pengiriman HQ")
 
 		await wrapper.find('[data-po-row="PO-DOC-HQ"]').trigger("click")
 		await flushPromises()
 
-		expect(wrapper.find("[data-po-detail-receipts]").exists()).toBe(false)
+		// Auto-pull triggered for stale HQ PO (>30s old) on detail open.
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.purchasing.pull_hq_po_status")).toBe(true)
+		expect(wrapper.text()).toContain("Terkirim Penuh")
+
+		// Simple Mode detail hides Payments section, shows Proof Receipts & Confirm/Shortage actions.
+		expect(wrapper.find("[data-po-detail-payments]").exists()).toBe(false)
+		expect(wrapper.find("[data-po-detail-receipts]").exists()).toBe(true)
+		expect(wrapper.find("[data-detail-confirm-receipt]").exists()).toBe(true)
+		expect(wrapper.find("[data-detail-close-shortage]").exists()).toBe(true)
+
+		// Open Confirm Receipt sheet -> reducing qty below remaining requires notes.
+		await wrapper.find("[data-detail-confirm-receipt]").trigger("click")
+		await wrapper.vm.$nextTick()
+		expect(wrapper.find("[data-confirm-receipt-sheet]").exists()).toBe(true)
+		const qtyInput = wrapper.find('[data-confirm-qty="0"]')
+		await qtyInput.setValue("2")
+		await wrapper.find("[data-confirm-receipt-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.purchasing.create_purchase_receipt")).toBe(false)
+		expect(wrapper.text()).toContain("Catatan kendala wajib diisi")
+
+		// Provide shortage notes and submit -> calls create_purchase_receipt.
+		await wrapper.find("[data-confirm-notes]").setValue("Susulan 2, sisa 4 batal")
+		await wrapper.find("[data-confirm-receipt-form]").trigger("submit")
+		await flushPromises()
+		const rcptCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.create_purchase_receipt")
+		expect(rcptCall).toBeTruthy()
+		expect(rcptCall.body.data.purchase_order).toBe("PO-DOC-HQ")
+		expect(rcptCall.body.data.notes).toBe("Susulan 2, sisa 4 batal")
+
+		// Close PO with shortage -> calls close_po_with_shortage.
+		await wrapper.find("[data-detail-close-shortage]").trigger("click")
+		await wrapper.vm.$nextTick()
+		await wrapper.find("[data-shortage-reason]").setValue("Dikompensasi nota kredit HQ")
+		await wrapper.find("[data-confirm-close-shortage]").trigger("click")
+		await flushPromises()
+		const closeCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.close_po_with_shortage")
+		expect(closeCall).toBeTruthy()
+		expect(closeCall.body).toEqual({
+			outlet: "OUT-1",
+			name: "PO-DOC-HQ",
+			reason: "Dikompensasi nota kredit HQ",
+		})
+	})
+
+	test("Full Inventory Mode displays Pengiriman HQ (Delivery), Penerimaan (Receipts), and Pembayaran (Payment) columns", async () => {
+		seedOutlet()
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({
+					message: [{ ...SAMPLE_PO_HQ, hq_delivery_status: "Dikirim Sebagian (50%)" }],
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		const headers = wrapper.findAll("th").map((th) => th.text())
+		expect(headers).toContain("Pengiriman HQ")
+		expect(headers).toContain("Penerimaan")
+		expect(headers).toContain("Pembayaran")
+		expect(wrapper.text()).toContain("Dikirim Sebagian (50%)")
 	})
 })
 

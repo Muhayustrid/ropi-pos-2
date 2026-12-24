@@ -176,8 +176,13 @@
 			:suppliers="suppliers"
 			:products="products"
 			:submitting="submitting"
+			:uploading-proof="uploadingProof"
+			:proof-url="proofUrl"
+			:proof-file-name="proofFileName"
 			:form-error="formError"
 			@select-po="handleSelectPo"
+			@upload-proof="handleUploadProof"
+			@clear-proof="clearProof"
 			@clear-error="formError = ''"
 			@submit="handleCreateReceipt"
 			@close="closeCreateDialog"
@@ -238,6 +243,21 @@
 						<dt>{{ t("purchasing.colGrandTotal") }}</dt>
 						<dd class="tabular-nums cell-primary">{{ formatRupiah(detailData.grand_total) }}</dd>
 					</div>
+					<div v-if="safeProofUrl(detailData.proof_file)">
+						<dt>{{ t("purchasing.colProof") }}</dt>
+						<dd>
+							<a
+								:href="safeProofUrl(detailData.proof_file)"
+								target="_blank"
+								rel="noopener noreferrer"
+								class="proof-link"
+								data-receipt-detail-proof-link
+							>
+								<span class="ms" aria-hidden="true">open_in_new</span>
+								<span>{{ t("purchasing.viewProof") }}</span>
+							</a>
+						</dd>
+					</div>
 					<div v-if="detailData.notes" class="span-full">
 						<dt>{{ t("purchasing.colNotes") }}</dt>
 						<dd>{{ detailData.notes }}</dd>
@@ -273,7 +293,7 @@
 
 <script setup>
 import { computed, reactive, ref, useId, watch } from "vue"
-import { callMethod } from "@/api/client"
+import { callMethod, uploadFile } from "@/api/client"
 import ReceiptCreateDialog from "@/components/purchasing/ReceiptCreateDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
@@ -290,6 +310,7 @@ import {
 	formatPurchasingDate,
 	paymentStatusMeta,
 	receiptDocStatusMeta,
+	safeProofUrl,
 } from "@/utils/purchasingHelpers"
 
 const uid = useId()
@@ -311,6 +332,9 @@ const notice = reactive({ type: "info", message: "" })
 
 const createOpen = ref(false)
 const submitting = ref(false)
+const uploadingProof = ref(false)
+const proofUrl = ref("")
+const proofFileName = ref("")
 const formError = ref("")
 const selectedPoDetail = ref(null)
 const poDetailLoading = ref(false)
@@ -327,6 +351,7 @@ let openPosSeq = 0
 let poDetailSeq = 0
 let detailSeq = 0
 let submitSeq = 0
+let proofSeq = 0
 
 const columns = computed(() => [
 	{ key: "receipt_no", label: t("purchasing.colReceiptNo") },
@@ -479,15 +504,55 @@ function openCreateDialog() {
 }
 
 function closeCreateDialog({ force = false } = {}) {
-	if (!force && submitting.value) return
+	if (!force && (submitting.value || uploadingProof.value)) return
 	submitSeq += 1
 	poDetailSeq += 1
+	proofSeq += 1
 	submitting.value = false
+	uploadingProof.value = false
+	proofUrl.value = ""
+	proofFileName.value = ""
 	formError.value = ""
 	selectedPoDetail.value = null
 	poDetailError.value = ""
 	poDetailLoading.value = false
 	createOpen.value = false
+}
+
+function clearProof() {
+	proofSeq += 1
+	uploadingProof.value = false
+	proofUrl.value = ""
+	proofFileName.value = ""
+}
+
+async function handleUploadProof({ file, supplier }) {
+	const outlet = activeOutlet.value
+	if (!outlet || !supplier || submitting.value) return
+	const seq = ++proofSeq
+	uploadingProof.value = true
+	formError.value = ""
+	try {
+		const result = await uploadFile("ropi_pos_2.api.catalog.upload_media", file, {
+			outlet,
+			purpose: "proof",
+			attached_to_doctype: "POS 2 Supplier",
+			attached_to_name: supplier,
+		})
+		if (seq !== proofSeq || activeOutlet.value !== outlet) return
+		const safeUrl = safeProofUrl(result?.file_url)
+		if (!safeUrl) {
+			formError.value = t("purchasing.proofNoUrl")
+			return
+		}
+		proofUrl.value = safeUrl
+		proofFileName.value = result?.file_name || file.name || safeUrl
+	} catch (error) {
+		if (seq !== proofSeq || activeOutlet.value !== outlet) return
+		formError.value = error?.message || t("purchasing.proofUploadFailed")
+	} finally {
+		if (seq === proofSeq) uploadingProof.value = false
+	}
 }
 
 async function handleSelectPo(poName) {

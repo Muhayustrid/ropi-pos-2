@@ -64,9 +64,27 @@ doc_events = {
 		"on_update": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
 		"on_trash": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
 	},
+	"Sales Order": {
+		"on_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_cancel": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_update_after_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+	},
+	"Delivery Note": {
+		"on_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_cancel": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+	},
+	"Sales Invoice": {
+		"on_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_cancel": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+	},
 }
 scheduler_events = {
 	"daily": [
 		"ropi_pos_2.api.refund_codes.rotate_daily_refund_codes",
 	],
+	"cron": {
+		"*/5 * * * *": [
+			"ropi_pos_2.hq_sync_jobs.sync_open_hq_purchase_orders",
+		],
+	},
 }

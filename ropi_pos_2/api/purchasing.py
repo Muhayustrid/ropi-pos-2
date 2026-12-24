@@ -1,3 +1,4 @@
+import hmac
 import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -20,6 +21,7 @@ from ropi_pos_2.api.catalog import (
 )
 from ropi_pos_2.api.common import (
 	delete_or_archive,
+	is_inventory_enabled,
 	next_document_number,
 	optional_str,
 	parse_dict_arg,
@@ -78,6 +80,10 @@ PO_HEADER_FIELDS = (
 	"grand_total",
 	"paid_amount",
 	"outstanding_amount",
+	"shortage_closed",
+	"shortage_close_reason",
+	"shortage_closed_by",
+	"shortage_closed_at",
 	"notes",
 	"is_hq_order",
 	"hq_warehouse",
@@ -102,6 +108,8 @@ RECEIPT_HEADER_FIELDS = (
 	"grand_total",
 	"paid_amount",
 	"outstanding_amount",
+	"proof_file",
+	"skip_stock_update",
 	"notes",
 	"created_by",
 )
@@ -339,7 +347,10 @@ def save_purchase_order(outlet: str, data: dict | str) -> dict:
 	frappe.db.savepoint(savepoint)
 	try:
 		resolved_items, products_by_key = _resolve_po_item_products(
-			clean_outlet, is_hq_order=is_hq_order, items=spec["items"]
+			clean_outlet,
+			is_hq_order=is_hq_order,
+			items=spec["items"],
+			fail_closed_hq_prices=bool(spec["submit"]),
 		)
 		child_items, grand_total = _build_po_items(resolved_items, products_by_key)
 		if spec["name"]:
@@ -377,9 +388,7 @@ def save_purchase_order(outlet: str, data: dict | str) -> dict:
 			po_doc.update(updates)
 			po_doc["items"] = _replace_po_items(po_doc.name, child_items)
 		else:
-			po_no = next_document_number(
-				"POS 2 Purchase Order", "po_no", clean_outlet, "PO", spec["order_date"]
-			)
+			po_no = next_po_number(clean_outlet, spec["order_date"])
 			po_doc = frappe.get_doc(
 				{
 					"doctype": "POS 2 Purchase Order",
@@ -463,7 +472,10 @@ def revise_purchase_order(outlet: str, data: dict | str) -> dict:
 	frappe.db.savepoint(savepoint)
 	try:
 		resolved_items, products_by_key = _resolve_po_item_products(
-			clean_outlet, is_hq_order=is_hq_order, items=spec["items"]
+			clean_outlet,
+			is_hq_order=is_hq_order,
+			items=spec["items"],
+			fail_closed_hq_prices=True,
 		)
 		child_items, grand_total = _build_po_items(resolved_items, products_by_key)
 		updates = {
@@ -620,11 +632,45 @@ def get_purchase_receipt(outlet: str, name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
+def close_po_with_shortage(outlet: str, name: str, reason: str) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_reason = require_str(reason, "Alasan penutupan selisih")
+	po_doc = _lock_scoped_doc("POS 2 Purchase Order", clean_outlet, name, "Purchase Order")
+	if po_doc.status != "Ordered":
+		frappe.throw(
+			"Hanya Purchase Order berstatus Ordered yang dapat ditutup dengan selisih.",
+			frappe.ValidationError,
+		)
+	if po_doc.receipt_status != "Sebagian":
+		frappe.throw(
+			"Penutupan dengan selisih hanya berlaku untuk Purchase Order yang sudah diterima sebagian.",
+			frappe.ValidationError,
+		)
+	updates = {
+		"status": "Completed",
+		"shortage_closed": 1,
+		"shortage_close_reason": clean_reason,
+		"shortage_closed_by": frappe.session.user,
+		"shortage_closed_at": now_datetime(),
+	}
+	frappe.db.set_value("POS 2 Purchase Order", po_doc.name, updates)
+	po_doc.update(updates)
+	return _serialize_purchase_order(po_doc)
+
+
+@frappe.whitelist(methods=["POST"])
 def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
-	require_inventory_enabled(clean_outlet)
+	inventory_enabled = is_inventory_enabled(clean_outlet)
 	payload = parse_dict_arg(data, "Data penerimaan barang")
 	spec = _parse_receipt_payload(payload)
+	if not inventory_enabled and not spec["purchase_order"]:
+		require_inventory_enabled(clean_outlet)
+	proof_url = (
+		validate_outlet_media_url(clean_outlet, spec["proof_file"], "Bukti penerimaan", purpose="proof")
+		if spec["proof_file"]
+		else None
+	)
 
 	savepoint = "pos2_purchase_receipt"
 	frappe.db.savepoint(savepoint)
@@ -646,6 +692,11 @@ def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 			supplier_name = _resolve_receipt_supplier_from_po(clean_outlet, po_doc, spec["supplier"])
 			child_items, movements, grand_total = _build_po_receipt_items(clean_outlet, po_doc, spec["items"])
 			new_receipt_status = _compute_po_receipt_status(po_doc.get("items") or [])
+			if not inventory_enabled and new_receipt_status != "Penuh" and not spec["notes"]:
+				frappe.throw(
+					"Catatan kendala wajib diisi jika jumlah barang yang diterima kurang dari pesanan.",
+					frappe.ValidationError,
+				)
 			po_updates = {"receipt_status": new_receipt_status}
 			if new_receipt_status == "Penuh":
 				po_updates["status"] = "Completed"
@@ -674,28 +725,39 @@ def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 				"grand_total": float(grand_total),
 				"paid_amount": 0.0,
 				"outstanding_amount": float(grand_total),
+				"proof_file": proof_url,
+				"skip_stock_update": 0 if inventory_enabled else 1,
 				"notes": spec["notes"],
 				"created_by": frappe.session.user,
 				"items": child_items,
 			}
 		).insert()
-		posting_dt = (
-			now_datetime()
-			if spec["receipt_date"] == getdate(today())
-			else get_datetime(f"{spec['receipt_date'].isoformat()} 00:00:00")
-		)
-		apply_stock_movements(
-			clean_outlet,
-			movements,
-			voucher_type="POS 2 Purchase Receipt",
-			voucher_no=rcpt_doc.name,
-			posting_datetime=posting_dt,
-			allow_negative=False,
-			update_hpp=True,
-			hpp_source="Purchase Receipt",
-			notes=spec["notes"],
-			created_by=frappe.session.user,
-		)
+		if proof_url:
+			reattach_outlet_file(
+				clean_outlet,
+				proof_url,
+				"POS 2 Purchase Receipt",
+				rcpt_doc.name,
+				purpose="proof",
+			)
+		if inventory_enabled:
+			posting_dt = (
+				now_datetime()
+				if spec["receipt_date"] == getdate(today())
+				else get_datetime(f"{spec['receipt_date'].isoformat()} 00:00:00")
+			)
+			apply_stock_movements(
+				clean_outlet,
+				movements,
+				voucher_type="POS 2 Purchase Receipt",
+				voucher_no=rcpt_doc.name,
+				posting_datetime=posting_dt,
+				allow_negative=False,
+				update_hpp=True,
+				hpp_source="Purchase Receipt",
+				notes=spec["notes"],
+				created_by=frappe.session.user,
+			)
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
 		raise
@@ -1042,6 +1104,124 @@ def pull_hq_po_status(outlet: str, name: str) -> dict:
 	}
 
 
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def receive_hq_so_webhook(outlet: str, sales_order: str) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	clean_so = require_str(sales_order, "Sales Order HQ")
+	if not frappe.db.exists("POS 2 Outlet", clean_outlet):
+		frappe.throw("Secret webhook HQ tidak valid.", frappe.PermissionError)
+
+	outlet_doc = frappe.get_doc("POS 2 Outlet", clean_outlet)
+	expected_secret = (outlet_doc.get_password("hq_webhook_secret", raise_exception=False) or "").strip()
+	provided_secret = (frappe.get_request_header("X-POS2-Webhook-Secret") or "").strip()
+	if not expected_secret or not provided_secret or not hmac.compare_digest(provided_secret, expected_secret):
+		frappe.throw("Secret webhook HQ tidak valid.", frappe.PermissionError)
+
+	po_rows = frappe.get_all(
+		"POS 2 Purchase Order",
+		filters={
+			"outlet": clean_outlet,
+			"is_hq_order": 1,
+			"hq_sales_order": clean_so,
+			"status": "Ordered",
+		},
+		fields=["name", "outlet", "po_no", "hq_sales_order"],
+		limit=10,
+		ignore_permissions=True,
+	)
+	updated = 0
+	for po_row in po_rows:
+		try:
+			result = pull_purchase_order_hq_status(outlet_doc, po_row)
+		except HQBridgeError as exc:
+			secrets = _extract_outlet_hq_secrets(outlet_doc)
+			safe_error = scrub_hq_error(str(exc), secrets=secrets)
+			frappe.db.set_value("POS 2 Purchase Order", po_row.name, "hq_sync_error", safe_error)
+			return {"synced": False, "updated": updated, "sales_order": clean_so, "error": safe_error}
+		frappe.db.set_value(
+			"POS 2 Purchase Order",
+			po_row.name,
+			{
+				"hq_so_status": result["hq_so_status"],
+				"hq_delivery_status": result["hq_delivery_status"],
+				"hq_invoice_status": result["hq_invoice_status"],
+				"hq_last_synced_at": result["hq_last_synced_at"],
+				"hq_sync_error": "",
+			},
+		)
+		updated += 1
+	return {"synced": True, "updated": updated, "sales_order": clean_so}
+
+
+_PO_TAG_GENERIC_WORDS = frozenset(
+	{"CUST", "OUT", "OUTLET", "FRC", "POS", "ROPI", "ROTI", "STORE", "CABANG", "TOKO", "PT", "CV", "KOTA"}
+)
+_PO_TAG_VOWELS = frozenset("AEIOU")
+
+
+def derive_outlet_short_tag(outlet_code: str, outlet_name: str | None = None) -> str:
+	"""Derive a clean 3-letter uppercase outlet tag (e.g. Aceh (FRC) -> ACH, OUT-DLG -> DLG)."""
+	code_parts = [p for p in re.split(r"[^A-Za-z0-9]+", (outlet_code or "").upper()) if p]
+	for part in code_parts:
+		if len(part) == 3 and part.isalpha() and part not in _PO_TAG_GENERIC_WORDS:
+			return part
+
+	words = [
+		w
+		for w in re.findall(r"[A-Za-z]+", (outlet_name or "").upper())
+		if w not in _PO_TAG_GENERIC_WORDS
+	]
+	if len(words) >= 3:
+		return "".join(w[0] for w in words[:3])
+	if len(words) == 2:
+		w1, w2 = words
+		if len(w2) == 1:
+			c1 = next((ch for ch in w1[1:] if ch not in _PO_TAG_VOWELS), w1[1:2] or "X")
+			return f"{w1[0]}{c1}{w2[0]}"[:3]
+		c2 = next((ch for ch in w2[1:] if ch not in _PO_TAG_VOWELS), w2[1:2] or "X")
+		return f"{w1[0]}{w2[0]}{c2}"[:3]
+	if len(words) == 1:
+		word = words[0]
+		consonants = [ch for ch in word[1:] if ch not in _PO_TAG_VOWELS]
+		vowels = [ch for ch in word[1:] if ch in _PO_TAG_VOWELS]
+		tag = "".join([word[0], *consonants, *vowels])[:3]
+		return tag.ljust(3, "X")
+
+	fallback = re.sub(r"[^A-Za-z0-9]", "", (outlet_code or "").upper())[:3]
+	return (fallback or "OUT").ljust(3, "X")
+
+
+def next_po_number(outlet: str, order_date) -> str:
+	"""Generate compact globally-unique PO number: PO-<TAG>-<YYMMDD>-<NN>."""
+	clean_outlet = require_str(outlet, "Outlet")
+	locked = frappe.db.sql(
+		"SELECT name, outlet_name FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE",
+		(clean_outlet,),
+		as_dict=True,
+	)
+	if not locked:
+		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+	row = locked[0]
+	tag = derive_outlet_short_tag(row.name, row.outlet_name)
+	date_token = getdate(order_date).strftime("%y%m%d")
+	pattern_prefix = f"PO-{tag}-{date_token}-"
+	escaped_prefix = pattern_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+	# Scan globally across all outlets so two outlets sharing a 3-letter tag never collide on unique po_no.
+	rows = frappe.db.sql(
+		"SELECT `po_no` FROM `tabPOS 2 Purchase Order` "
+		"WHERE `po_no` LIKE %s ESCAPE '\\\\' FOR UPDATE",
+		(f"{escaped_prefix}%",),
+	)
+	max_seq = 0
+	for (po_no,) in rows:
+		if not po_no or not po_no.startswith(pattern_prefix):
+			continue
+		suffix = po_no[len(pattern_prefix):]
+		if suffix.isascii() and suffix.isdigit():
+			max_seq = max(max_seq, int(suffix))
+	return f"{pattern_prefix}{max_seq + 1:02d}"
+
+
 def _parse_po_payload(payload: dict) -> dict:
 	name = optional_str(payload.get("name"), "Purchase Order")
 	supplier = require_str(payload.get("supplier"), "Supplier")
@@ -1118,6 +1298,7 @@ def _parse_receipt_payload(payload: dict) -> dict:
 	purchase_order = optional_str(payload.get("purchase_order"), "Purchase Order")
 	supplier = optional_str(payload.get("supplier"), "Supplier")
 	receipt_date = _parse_required_date(payload.get("receipt_date"), "Tanggal penerimaan", default=today())
+	proof_file = optional_str(payload.get("proof_file"), "Bukti penerimaan")
 	notes = optional_str(payload.get("notes"), "Catatan") or ""
 	raw_items = parse_list_arg(payload.get("items"), "Daftar item penerimaan")
 	if not raw_items:
@@ -1149,6 +1330,7 @@ def _parse_receipt_payload(payload: dict) -> dict:
 		"purchase_order": purchase_order,
 		"supplier": supplier,
 		"receipt_date": receipt_date,
+		"proof_file": proof_file,
 		"notes": notes,
 		"items": items,
 	}
@@ -1528,6 +1710,10 @@ def _summarize_payables(items: list[dict]) -> dict:
 def _serialize_po_header(row, supplier_names: dict[str, str], user_names: dict[str, str]) -> dict:
 	data = {field: row.get(field) for field in PO_HEADER_FIELDS}
 	data["notes"] = data["notes"] or ""
+	data["shortage_closed"] = cint(data.get("shortage_closed"))
+	data["shortage_close_reason"] = data.get("shortage_close_reason") or ""
+	data["shortage_closed_by"] = data.get("shortage_closed_by") or None
+	data["shortage_closed_at"] = data.get("shortage_closed_at") or None
 	data["hq_warehouse"] = data.get("hq_warehouse") or ""
 	data["hq_sales_order"] = data["hq_sales_order"] or ""
 	data["hq_so_status"] = data["hq_so_status"] or ""
@@ -1570,12 +1756,30 @@ def _serialize_purchase_order(po_doc) -> dict:
 	receipts = frappe.get_all(
 		"POS 2 Purchase Receipt",
 		filters={"outlet": po_doc.outlet, "purchase_order": po_doc.name},
-		fields=["name", "receipt_no", "receipt_date", "status", "payment_status", "grand_total", "paid_amount", "outstanding_amount"],
+		fields=[
+			"name",
+			"receipt_no",
+			"receipt_date",
+			"status",
+			"payment_status",
+			"grand_total",
+			"paid_amount",
+			"outstanding_amount",
+			"proof_file",
+			"skip_stock_update",
+			"notes",
+			"created_by",
+		],
 		order_by="receipt_date desc, creation desc",
 	)
+	receipt_users = _fetch_user_full_names([r.created_by for r in receipts])
 	data["receipts"] = [
 		{
 			**row,
+			"proof_file": row.proof_file or None,
+			"skip_stock_update": cint(row.skip_stock_update),
+			"notes": row.notes or "",
+			"created_by_name": receipt_users.get(row.created_by, row.created_by) if row.created_by else None,
 			"grand_total": float(_round_idr(_to_decimal(row.grand_total, "Grand total penerimaan"))),
 			"paid_amount": float(_round_idr(_to_decimal(row.paid_amount, "Nominal dibayar"))),
 			"outstanding_amount": float(_round_idr(_to_decimal(row.outstanding_amount, "Sisa tagihan"))),
@@ -1605,6 +1809,8 @@ def _serialize_receipt_header(
 	user_names: dict[str, str],
 ) -> dict:
 	data = {field: row.get(field) for field in RECEIPT_HEADER_FIELDS}
+	data["proof_file"] = data.get("proof_file") or None
+	data["skip_stock_update"] = cint(data.get("skip_stock_update"))
 	data["notes"] = data["notes"] or ""
 	data["grand_total"] = float(_round_idr(_to_decimal(data["grand_total"], "Grand total penerimaan")))
 	data["paid_amount"] = float(_round_idr(_to_decimal(data["paid_amount"], "Nominal dibayar")))
@@ -1861,6 +2067,7 @@ def _resolve_po_item_products(
 	*,
 	is_hq_order: int,
 	items: list[dict],
+	fail_closed_hq_prices: bool = False,
 ) -> tuple[list[dict], dict[str, dict]]:
 	hq_only_rows = [row for row in items if not row.get("product") and row.get("hq_item_code")]
 	if hq_only_rows and not is_hq_order:
@@ -1886,7 +2093,12 @@ def _resolve_po_item_products(
 		resolved_items = list(items)
 
 	if is_hq_order:
-		resolved_items = _apply_authoritative_hq_prices(outlet, resolved_items, products_by_key)
+		resolved_items = _apply_authoritative_hq_prices(
+			outlet,
+			resolved_items,
+			products_by_key,
+			fail_closed=fail_closed_hq_prices,
+		)
 	return resolved_items, products_by_key
 
 
@@ -1894,10 +2106,15 @@ def _apply_authoritative_hq_prices(
 	outlet: str,
 	items: list[dict],
 	products_by_key: dict[str, dict],
+	*,
+	fail_closed: bool = False,
 ) -> list[dict]:
-	"""Lock Same-Site HQ PO unit costs to ERPNext Price List rates when a positive rate exists."""
+	"""Lock HQ PO unit costs to ERPNext Price List rates for Same-Site and configured Remote REST API outlets."""
 	outlet_doc = frappe.get_doc("POS 2 Outlet", outlet)
-	if (outlet_doc.hq_bridge_mode or "Off").strip() != "Same-Site":
+	mode = (outlet_doc.hq_bridge_mode or "Off").strip()
+	if mode not in ALLOWED_BRIDGE_MODES:
+		return items
+	if mode == "Remote REST API" and not (outlet_doc.hq_price_list or "").strip():
 		return items
 
 	codes: list[str] = []
@@ -1911,7 +2128,13 @@ def _apply_authoritative_hq_prices(
 
 	try:
 		hq_meta_by_code = hq_bridge.fetch_hq_items_by_codes(outlet_doc, codes)
-	except hq_bridge.HQBridgeError:
+	except HQBridgeError as exc:
+		if fail_closed:
+			secrets = _extract_outlet_hq_secrets(outlet_doc)
+			frappe.throw(
+				scrub_hq_error(f"Gagal memverifikasi harga resmi HQ: {exc}", secrets=secrets),
+				frappe.ValidationError,
+			)
 		return items
 
 	locked_items = []
@@ -2206,7 +2429,13 @@ def _persist_backfilled_hq_item_codes(items: list, codes_before: dict[str, str])
 def _extract_outlet_hq_secrets(outlet_doc) -> tuple[str, ...]:
 	api_key = (outlet_doc.hq_api_key or "").strip()
 	api_secret = (outlet_doc.get_password("hq_api_secret", raise_exception=False) or "").strip()
-	return (f"{api_key}:{api_secret}" if (api_key and api_secret) else "", api_key, api_secret)
+	webhook_secret = (outlet_doc.get_password("hq_webhook_secret", raise_exception=False) or "").strip()
+	return (
+		f"{api_key}:{api_secret}" if (api_key and api_secret) else "",
+		api_key,
+		api_secret,
+		webhook_secret,
+	)
 
 
 def _fetch_label_map(doctype: str, outlet: str, names: list[str | None], label_field: str) -> dict[str, str]:

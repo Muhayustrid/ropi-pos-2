@@ -42,6 +42,7 @@
   "hq_base_url",
   "hq_api_key",
   "hq_api_secret",
+  "hq_webhook_secret",
   "hq_customer_name",
   "hq_auto_submit_so",
   "hq_item_groups",
@@ -264,6 +265,12 @@
    "fieldname": "hq_api_secret",
    "fieldtype": "Password",
    "label": "HQ API Secret",
+   "permlevel": 2
+  },
+  {
+   "fieldname": "hq_webhook_secret",
+   "fieldtype": "Password",
+   "label": "HQ Webhook Secret",
    "permlevel": 2
   },
   {

@@ -8,32 +8,8 @@
 			/>
 		</div>
 
-		<div v-else class="cashier-layout">
+		<div v-else class="cashier-layout" :inert="shiftGateLocked || undefined">
 			<section class="cashier-catalog-col">
-				<div
-					v-if="shiftRequiredAndClosed && !catalogLoading"
-					class="cashier-shift-gate"
-					data-shift-gate
-					role="region"
-					:aria-label="t('cashier.shiftGateTitle')"
-				>
-					<div class="shift-gate-copy">
-						<span class="ms" aria-hidden="true">schedule</span>
-						<div>
-							<strong>{{ t("cashier.shiftGateTitle") }}</strong>
-							<p>{{ t("cashier.shiftGateBody") }}</p>
-						</div>
-					</div>
-					<button
-						type="button"
-						class="btn btn-primary shift-gate-btn"
-						data-shift-gate-open
-						@click="openShiftActionDialog"
-					>
-						{{ t("cashier.shiftGateOpen") }}
-					</button>
-				</div>
-
 				<div v-if="notice.message" class="cashier-notice-pad">
 					<NoticeBanner
 						:type="notice.type"
@@ -242,14 +218,6 @@
 								<span v-else class="ms catalog-card-placeholder" aria-hidden="true">
 									bakery_dining
 								</span>
-								<span
-									v-if="Number(product.track_stock) === 1"
-									class="catalog-stock-badge tabular-nums"
-									:class="stockBadgeClass(product)"
-									data-stock-badge
-								>
-									{{ stockBadgeText(product) }}
-								</span>
 							</div>
 							<div class="catalog-card-body">
 								<strong class="catalog-card-name" data-product-name>
@@ -261,6 +229,14 @@
 									</span>
 								</div>
 							</div>
+							<span
+								v-if="Number(product.track_stock) === 1"
+								class="catalog-stock-badge tabular-nums"
+								:class="stockBadgeClass(product)"
+								data-stock-badge
+							>
+								{{ stockBadgeText(product) }}
+							</span>
 						</button>
 
 						<button
@@ -282,9 +258,6 @@
 								<span v-else class="ms catalog-card-placeholder" aria-hidden="true">
 									shopping_bag
 								</span>
-								<span class="catalog-pkg-badge">
-									{{ t("cashier.packageBadge") }}
-								</span>
 							</div>
 							<div class="catalog-card-body">
 								<strong class="catalog-card-name">{{ pkg.package_name }}</strong>
@@ -294,6 +267,9 @@
 									</span>
 								</div>
 							</div>
+							<span class="catalog-pkg-badge">
+								{{ t("cashier.packageBadge") }}
+							</span>
 						</button>
 					</div>
 				</div>
@@ -332,6 +308,7 @@
 			/>
 
 			<button
+				v-if="!shiftGateLocked"
 				type="button"
 				class="mobile-cart-bar"
 				data-mobile-cart-bar
@@ -375,6 +352,17 @@
 			@update:open="handleRecoveryOpenChange"
 			@recovered="handleRecovered"
 			@cancelled="handleRecoveryCancelled"
+		/>
+
+		<ShiftActionDialogs
+			v-if="shiftGateLocked"
+			:open="true"
+			mode="open"
+			:outlet="activeOutlet"
+			:mandatory="true"
+			:inline="true"
+			data-shift-gate
+			@completed="handleMandatoryShiftOpened"
 		/>
 
 		<ShiftActionDialogs
@@ -458,6 +446,15 @@ const canManualDiscount = computed(() => {
 })
 const shiftRequiredAndClosed = computed(
 	() => Number(outletInfo.value?.require_shift) === 1 && !auth.activeShift,
+)
+const shiftGateLocked = computed(
+	() =>
+		Boolean(activeOutlet.value) &&
+		!catalogLoading.value &&
+		!catalogError.value &&
+		shiftRequiredAndClosed.value &&
+		!recoveryOpen.value &&
+		!shiftDialogOpen.value,
 )
 const allowNegativeStock = computed(
 	() => Number(outletInfo.value?.allow_negative_stock) === 1,
@@ -642,6 +639,9 @@ function resetCatalogState() {
 }
 
 function handleAddProduct(product) {
+	if (shiftRequiredAndClosed.value) {
+		return
+	}
 	if (isProductDisabled(product)) {
 		handleStockBlocked({
 			name: product.product_name,
@@ -654,6 +654,9 @@ function handleAddProduct(product) {
 }
 
 function handleSearchEnter() {
+	if (shiftRequiredAndClosed.value) {
+		return
+	}
 	const query = searchQuery.value.trim().toLowerCase()
 	if (!query) {
 		return
@@ -677,6 +680,9 @@ function handleSearchEnter() {
 }
 
 function openPackageBuilder(pkg) {
+	if (shiftRequiredAndClosed.value) {
+		return
+	}
 	stockNotice.value = ""
 	activePackage.value = pkg
 	packageDialogOpen.value = true
@@ -790,6 +796,12 @@ function openShiftActionDialog() {
 
 function handleShiftCompleted(shift) {
 	if (shiftDialogMode.value === "open" && shift && !auth.activeShift) {
+		auth.activeShift = shift
+	}
+}
+
+function handleMandatoryShiftOpened(shift) {
+	if (shift && !auth.activeShift) {
 		auth.activeShift = shift
 	}
 }
@@ -958,6 +970,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .cashier-page {
+	position: relative;
 	margin: -20px;
 	height: calc(100dvh - var(--header-height, 64px));
 	min-height: 0;
@@ -987,39 +1000,6 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	background: var(--v2-bg, #f7f9fc);
 	container-type: inline-size;
-}
-.cashier-shift-gate {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 10px 14px;
-	background: #fef3c7;
-	border-bottom: 1px solid #fcd34d;
-	color: #92400e;
-	flex-shrink: 0;
-}
-.shift-gate-copy {
-	display: flex;
-	align-items: flex-start;
-	gap: 10px;
-	min-width: 0;
-}
-.shift-gate-copy .ms {
-	font-size: 20px;
-	flex-shrink: 0;
-}
-.shift-gate-copy strong {
-	display: block;
-	font-size: 13px;
-}
-.shift-gate-copy p {
-	margin: 2px 0 0;
-	font-size: 12px;
-}
-.shift-gate-btn {
-	min-height: 36px;
-	flex-shrink: 0;
 }
 .cashier-notice-pad {
 	padding: 8px 14px 0;
@@ -1291,8 +1271,9 @@ onBeforeUnmount(() => {
 .catalog-stock-badge,
 .catalog-pkg-badge {
 	position: absolute;
-	top: 6px;
-	right: 6px;
+	top: 14px;
+	right: 14px;
+	z-index: 1;
 	padding: 2px 8px;
 	border-radius: 999px;
 	font-size: 10.5px;
@@ -1354,7 +1335,7 @@ onBeforeUnmount(() => {
 	flex-direction: row;
 	align-items: center;
 	gap: 10px;
-	padding: 8px 10px;
+	padding: 8px 12px;
 	border-radius: 12px;
 }
 .catalog-items.is-list .catalog-card-media {
@@ -1374,6 +1355,8 @@ onBeforeUnmount(() => {
 	position: static;
 	align-self: center;
 	margin-left: auto;
+	flex-shrink: 0;
+	white-space: nowrap;
 	backdrop-filter: none;
 	box-shadow: none;
 }
@@ -1395,11 +1378,6 @@ onBeforeUnmount(() => {
 	.cashier-layout {
 		flex-direction: column;
 	}
-	.cashier-shift-gate {
-		flex-direction: column;
-		align-items: stretch;
-	}
-	.shift-gate-btn,
 	.catalog-search-input,
 	.catalog-sort-btn,
 	.catalog-view-btn,

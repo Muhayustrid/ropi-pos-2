@@ -426,7 +426,7 @@ describe("CashierPage", () => {
 		expect(auth.activeShift?.name).toBe("SHIFT-OUT2")
 	})
 
-	test("enforces shift gate when require_shift is 1 and unlocks after opening shift", async () => {
+	test("enforces mandatory non-dismissible shift popup when require_shift is 1 and unlocks after opening shift", async () => {
 		const { wrapper, auth, cart } = await mountCashier({
 			handler: (url) => {
 				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
@@ -451,21 +451,37 @@ describe("CashierPage", () => {
 			},
 		})
 
+		const gate = wrapper.find("[data-shift-gate]")
+		expect(gate.exists()).toBe(true)
+		expect(gate.find("[data-shift-form]").exists()).toBe(true)
+		expect(gate.find(".cashier-modal-close").exists()).toBe(false)
+		expect(gate.text()).not.toContain("Batal")
+		expect(wrapper.find(".cashier-layout").attributes("inert")).toBeDefined()
+		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(false)
+
+		// Backdrop click and Escape must not dismiss the mandatory shift gate.
+		await gate.trigger("click")
+		await gate.trigger("keydown", { key: "Escape" })
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }))
+		await nextTick()
 		expect(wrapper.find("[data-shift-gate]").exists()).toBe(true)
+
+		// Adding products is blocked until shift is opened.
 		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
 		await nextTick()
-		expect(cart.items).toHaveLength(1)
-		expect(wrapper.find("[data-cashier-pay-btn]").attributes("disabled")).toBeDefined()
-
-		await wrapper.find("[data-shift-gate-open]").trigger("click")
-		await flushPromises()
-		expect(wrapper.find("[data-shift-form]").exists()).toBe(true)
+		expect(cart.items).toHaveLength(0)
 
 		await wrapper.find("[data-shift-submit]").trigger("click")
 		await flushPromises()
 
 		expect(auth.activeShift?.name).toBe("SHIFT-NEW")
 		expect(wrapper.find("[data-shift-gate]").exists()).toBe(false)
+		expect(wrapper.find(".cashier-layout").attributes("inert")).toBeUndefined()
+		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(true)
+
+		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
+		await nextTick()
+		expect(cart.items).toHaveLength(1)
 		expect(wrapper.find("[data-cashier-pay-btn]").attributes("disabled")).toBeUndefined()
 	})
 
@@ -551,13 +567,16 @@ describe("CashierPage", () => {
 		expect(searchInput.element.value).toBe("")
 		expect(wrapper.text()).toContain("Stok")
 
-		// Grid/List toggle aria-pressed
+		// Grid/List toggle aria-pressed and list stock badge sits on the right (outside media box)
 		const listBtn = wrapper.find("[data-view-list]")
 		const gridBtn = wrapper.find("[data-view-grid]")
 		expect(gridBtn.attributes("aria-pressed")).toBe("true")
 		await listBtn.trigger("click")
 		expect(listBtn.attributes("aria-pressed")).toBe("true")
 		expect(wrapper.find("[data-catalog-items]").classes()).toContain("is-list")
+		const listCard = wrapper.find('[data-product-card="PROD-COKLAT"]')
+		expect(listCard.find(".catalog-card-media [data-stock-badge]").exists()).toBe(false)
+		expect(listCard.element.lastElementChild?.matches("[data-stock-badge]")).toBe(true)
 
 		// Sort A-Z / Z-A toggle
 		const sortBtn = wrapper.find("[data-sort-toggle]")

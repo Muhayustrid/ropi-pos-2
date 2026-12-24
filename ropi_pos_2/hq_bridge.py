@@ -608,6 +608,7 @@ class _SameSiteAdapter:
 		if existing:
 			so_dict = _row_to_so_dict(existing[0])
 			if self.auto_submit and cint(so_dict.get("docstatus", 0)) == 0:
+				actor = _resolve_samesite_actor(po_doc)
 				savepoint = "pos2_samesite_so"
 				frappe.db.savepoint(savepoint)
 				try:
@@ -615,6 +616,7 @@ class _SameSiteAdapter:
 						so_doc = frappe.get_doc("Sales Order", so_dict["name"])
 						so_doc.flags.ignore_permissions = True
 						so_doc.submit()
+						_stamp_samesite_so_actor(so_doc.name, actor, set_owner=False)
 						so_dict = _row_to_so_dict(so_doc)
 				except Exception as exc:
 					frappe.db.rollback(save_point=savepoint)
@@ -625,6 +627,7 @@ class _SameSiteAdapter:
 					) from exc
 			return so_dict, True
 
+		actor = _resolve_samesite_actor(po_doc)
 		payload = {
 			"doctype": "Sales Order",
 			**_build_so_payload(po_doc, customer, items, selling_price_list=selling_price_list),
@@ -637,6 +640,7 @@ class _SameSiteAdapter:
 				if self.auto_submit:
 					so.flags.ignore_permissions = True
 					so.submit()
+				_stamp_samesite_so_actor(so.name, actor, set_owner=True)
 		except Exception as exc:
 			frappe.db.rollback(save_point=savepoint)
 			raise HQBridgeError(scrub_hq_error(_format_samesite_exception(exc))) from exc
@@ -666,6 +670,7 @@ class _SameSiteAdapter:
 	) -> dict:
 		_require_samesite_sales_order()
 		docstatus = cint(live_so.get("docstatus", 0))
+		actor = _resolve_samesite_actor(po_doc)
 		savepoint = "pos2_samesite_so_revise"
 		frappe.db.savepoint(savepoint)
 		try:
@@ -687,6 +692,7 @@ class _SameSiteAdapter:
 					so_doc.save(ignore_permissions=True)
 					if self.auto_submit:
 						so_doc.submit()
+					_stamp_samesite_so_actor(so_doc.name, actor, set_owner=False)
 					return _row_to_so_dict(so_doc)
 
 				if docstatus == 1:
@@ -697,6 +703,7 @@ class _SameSiteAdapter:
 						)
 					old_so.flags.ignore_permissions = True
 					old_so.cancel()
+					_stamp_samesite_so_actor(old_so.name, actor, set_owner=False)
 
 				amended_payload = {
 					"doctype": "Sales Order",
@@ -712,6 +719,7 @@ class _SameSiteAdapter:
 				if self.auto_submit:
 					new_so.flags.ignore_permissions = True
 					new_so.submit()
+				_stamp_samesite_so_actor(new_so.name, actor, set_owner=True)
 				return _row_to_so_dict(new_so)
 		except HQBridgeError:
 			frappe.db.rollback(save_point=savepoint)
@@ -725,6 +733,7 @@ class _SameSiteAdapter:
 		docstatus = cint(live_so.get("docstatus", 0))
 		if docstatus == 2:
 			return "Cancelled"
+		actor = _resolve_samesite_actor()
 		savepoint = "pos2_samesite_so_cancel"
 		frappe.db.savepoint(savepoint)
 		try:
@@ -739,6 +748,7 @@ class _SameSiteAdapter:
 					)
 				so_doc.flags.ignore_permissions = True
 				so_doc.cancel()
+				_stamp_samesite_so_actor(so_doc.name, actor, set_owner=False)
 				return "Cancelled"
 		except HQBridgeError:
 			frappe.db.rollback(save_point=savepoint)
@@ -1216,6 +1226,33 @@ def _normalize_catalog_item(
 		"conversion_factor": conversion_factor,
 		"hq_rate": float(hq_rate),
 	}
+
+
+def _resolve_samesite_actor(po_doc=None) -> str | None:
+	"""Return the real POS 2 user performing the Same-Site SO action for audit attribution."""
+	session_user = (getattr(getattr(frappe, "session", None), "user", None) or "").strip()
+	po_creator = (getattr(po_doc, "created_by", None) or "").strip() if po_doc is not None else ""
+	for candidate in (session_user, po_creator):
+		if candidate and candidate not in ("Guest", "Administrator") and frappe.db.exists("User", candidate):
+			return candidate
+	return None
+
+
+def _stamp_samesite_so_actor(so_name: str, actor: str | None, *, set_owner: bool) -> None:
+	"""Preserve the real FRC user as owner/modified_by after elevated Same-Site SO writes."""
+	if not so_name or not actor:
+		return
+	so_table = frappe.qb.DocType("Sales Order")
+	so_query = frappe.qb.update(so_table).set(so_table.modified_by, actor)
+	if set_owner:
+		so_query = so_query.set(so_table.owner, actor)
+	so_query.where(so_table.name == so_name).run()
+
+	item_table = frappe.qb.DocType("Sales Order Item")
+	item_query = frappe.qb.update(item_table).set(item_table.modified_by, actor)
+	if set_owner:
+		item_query = item_query.set(item_table.owner, actor)
+	item_query.where(item_table.parent == so_name).run()
 
 
 @contextmanager

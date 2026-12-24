@@ -73,7 +73,7 @@
 								</option>
 							</select>
 						</div>
-						<div class="form-field">
+						<div v-if="auth.isInventoryEnabled" class="form-field">
 							<label :for="`${uid}-pay-status`" class="form-label">
 								{{ t("purchasing.filterPaymentStatus") }}
 							</label>
@@ -163,6 +163,10 @@
 					<template #cell-status="{ row }">
 						<StatusBadge :label="poStatusMeta(row.status).label" :tone="poStatusMeta(row.status).tone" />
 					</template>
+					<template #cell-hq_delivery_status="{ row }">
+						<span v-if="row.hq_delivery_status">{{ row.hq_delivery_status }}</span>
+						<span v-else class="muted-dash">-</span>
+					</template>
 					<template #cell-receipt_status="{ row }">
 						<StatusBadge
 							:label="receiptStatusMeta(row.receipt_status).label"
@@ -174,18 +178,6 @@
 							:label="paymentStatusMeta(row.payment_status).label"
 							:tone="paymentStatusMeta(row.payment_status).tone"
 						/>
-					</template>
-					<template #cell-hq_sync="{ row }">
-						<div v-if="Number(row.is_hq_order) || row.hq_sales_order" class="hq-cell">
-							<StatusBadge
-								:label="hqSyncStatusMeta(row.hq_sync_status).label"
-								:tone="hqSyncStatusMeta(row.hq_sync_status).tone"
-							/>
-							<span v-if="row.hq_sales_order" class="hq-so-text tabular-nums">
-								{{ row.hq_sales_order }}
-							</span>
-						</div>
-						<span v-else class="muted-dash">-</span>
 					</template>
 					<template #cell-grand_total="{ row }">
 						<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
@@ -241,7 +233,80 @@
 			@cancel-po="requestCancel"
 			@sync-hq="runSyncToHq"
 			@pull-hq="runPullHqStatus"
+			@confirm-receipt="openConfirmReceiptDialog"
+			@close-shortage="openCloseShortageDialog"
 		/>
+
+		<PoConfirmReceiptDialog
+			v-if="confirmReceiptPo"
+			:po="confirmReceiptPo"
+			:submitting="confirmReceiptSubmitting"
+			:uploading-proof="confirmProofUploading"
+			:proof-url="confirmProofUrl"
+			:proof-file-name="confirmProofFileName"
+			:form-error="confirmReceiptError"
+			@upload-proof="handleConfirmProofUpload"
+			@clear-proof="clearConfirmProof"
+			@clear-error="confirmReceiptError = ''"
+			@submit="handleConfirmReceiptSubmit"
+			@close="closeConfirmReceiptDialog"
+		/>
+
+		<CashierDialog
+			v-if="shortageCloseTarget"
+			size="compact"
+			:busy="shortageClosing"
+			:title="t('purchasing.closeShortageTitle', { no: shortageCloseTarget.po_no || shortageCloseTarget.name })"
+			@close="closeShortageDialog"
+		>
+			<div class="dialog-stack">
+				<NoticeBanner
+					type="warning"
+					:inline="true"
+					:dismissible="false"
+					:message="t('purchasing.closeShortageHint')"
+				/>
+				<NoticeBanner
+					v-if="shortageCloseError"
+					type="error"
+					:inline="true"
+					:message="shortageCloseError"
+					@close="shortageCloseError = ''"
+				/>
+				<div class="form-field">
+					<label :for="`${uid}-shortage-reason`" class="form-label">
+						{{ t("purchasing.closeShortageReasonLabel") }} <span class="required">*</span>
+					</label>
+					<textarea
+						:id="`${uid}-shortage-reason`"
+						v-model="shortageCloseReason"
+						rows="3"
+						class="form-input form-textarea"
+						data-shortage-reason
+						:placeholder="t('purchasing.closeShortageReasonPlaceholder')"
+					/>
+				</div>
+			</div>
+			<template #footer>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="shortageClosing"
+					@click="closeShortageDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="button"
+					class="btn btn-primary action-btn"
+					data-confirm-close-shortage
+					:disabled="shortageClosing"
+					@click="confirmCloseShortage"
+				>
+					{{ shortageClosing ? t("purchasing.savingPo") : t("purchasing.closeShortageConfirm") }}
+				</button>
+			</template>
+		</CashierDialog>
 
 		<ConfirmDialog
 			v-if="pendingDelete"
@@ -269,9 +334,11 @@
 
 <script setup>
 import { computed, reactive, ref, useId, watch } from "vue"
-import { callMethod } from "@/api/client"
+import { callMethod, uploadFile } from "@/api/client"
+import PoConfirmReceiptDialog from "@/components/purchasing/PoConfirmReceiptDialog.vue"
 import PoDetailDialog from "@/components/purchasing/PoDetailDialog.vue"
 import PoFormDialog from "@/components/purchasing/PoFormDialog.vue"
+import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
@@ -285,10 +352,10 @@ import { validateDateRange } from "@/utils/inventoryHelpers"
 import { formatOptionLabel } from "@/utils/masterHelpers"
 import {
 	formatPurchasingDate,
-	hqSyncStatusMeta,
 	paymentStatusMeta,
 	poStatusMeta,
 	receiptStatusMeta,
+	safeProofUrl,
 } from "@/utils/purchasingHelpers"
 
 const uid = useId()
@@ -331,6 +398,18 @@ const cancelling = ref(false)
 const pendingDelete = ref(null)
 const deleting = ref(false)
 
+const confirmReceiptPo = ref(null)
+const confirmReceiptSubmitting = ref(false)
+const confirmReceiptError = ref("")
+const confirmProofUploading = ref(false)
+const confirmProofUrl = ref("")
+const confirmProofFileName = ref("")
+
+const shortageCloseTarget = ref(null)
+const shortageCloseReason = ref("")
+const shortageCloseError = ref("")
+const shortageClosing = ref(false)
+
 let listSeq = 0
 let metaSeq = 0
 let submitSeq = 0
@@ -339,6 +418,7 @@ let actionSeq = 0
 let hqSeq = 0
 let cancelSeq = 0
 let deleteSeq = 0
+let confirmProofSeq = 0
 
 const columns = computed(() => {
 	const cols = [
@@ -348,14 +428,16 @@ const columns = computed(() => {
 		{ key: "status", label: t("common.status") },
 	]
 	if (auth.isInventoryEnabled) {
-		cols.push({ key: "receipt_status", label: t("purchasing.colReceiptStatus") })
+		cols.push(
+			{ key: "hq_delivery_status", label: t("purchasing.colHqDelivery") },
+			{ key: "receipt_status", label: t("purchasing.colReceiptStatus") },
+			{ key: "payment_status", label: t("purchasing.colPaymentStatus") },
+		)
 	}
-	cols.push(
-		{ key: "payment_status", label: t("purchasing.colPaymentStatus") },
-		{ key: "hq_sync", label: t("purchasing.colHqSync") },
-		{ key: "grand_total", label: t("purchasing.colGrandTotal"), class: "text-right" },
-		{ key: "outstanding_amount", label: t("purchasing.colOutstanding"), class: "text-right" },
-	)
+	cols.push({ key: "grand_total", label: t("purchasing.colGrandTotal"), class: "text-right" })
+	if (auth.isInventoryEnabled) {
+		cols.push({ key: "outstanding_amount", label: t("purchasing.colOutstanding"), class: "text-right" })
+	}
 	return cols
 })
 
@@ -650,11 +732,173 @@ async function openDetailDialog(row) {
 		})
 		if (seq !== detailSeq || activeOutlet.value !== outlet) return
 		detailData.value = result
+		if (shouldAutoPullHqStatus(result)) {
+			void silentAutoPullHqStatus(outlet, result, seq)
+		}
 	} catch (error) {
 		if (seq !== detailSeq || activeOutlet.value !== outlet) return
 		detailError.value = error?.message || t("purchasing.poDetailLoadFailed")
 	} finally {
 		if (seq === detailSeq) detailLoading.value = false
+	}
+}
+
+function shouldAutoPullHqStatus(po) {
+	if (
+		!po ||
+		po.status !== "Ordered" ||
+		!Number(po.is_hq_order) ||
+		!po.hq_sales_order ||
+		po.hq_sync_status !== "Synced"
+	) {
+		return false
+	}
+	const rawTs = po.hq_last_synced_at
+	if (!rawTs) return true
+	const parsed = Date.parse(String(rawTs).replace(" ", "T"))
+	if (!Number.isFinite(parsed)) return true
+	return Date.now() - parsed > 30_000
+}
+
+async function silentAutoPullHqStatus(outlet, po, openSeq) {
+	try {
+		const res = await callMethod("ropi_pos_2.api.purchasing.pull_hq_po_status", {
+			outlet,
+			name: po.name,
+		})
+		if (openSeq !== detailSeq || activeOutlet.value !== outlet) return
+		if (res?.po) mergePoUpdate(res.po)
+	} catch {
+		// Silent background refresh; manual button remains available for explicit feedback.
+	}
+}
+
+function openConfirmReceiptDialog(po) {
+	if (!po?.name) return
+	confirmProofSeq += 1
+	confirmReceiptPo.value = po
+	confirmReceiptError.value = ""
+	confirmProofUploading.value = false
+	confirmProofUrl.value = ""
+	confirmProofFileName.value = ""
+	confirmReceiptSubmitting.value = false
+}
+
+function closeConfirmReceiptDialog({ force = false } = {}) {
+	if (!force && (confirmReceiptSubmitting.value || confirmProofUploading.value)) return
+	confirmProofSeq += 1
+	confirmReceiptPo.value = null
+	confirmReceiptError.value = ""
+	confirmProofUploading.value = false
+	confirmProofUrl.value = ""
+	confirmProofFileName.value = ""
+	confirmReceiptSubmitting.value = false
+}
+
+function clearConfirmProof() {
+	confirmProofSeq += 1
+	confirmProofUploading.value = false
+	confirmProofUrl.value = ""
+	confirmProofFileName.value = ""
+}
+
+async function handleConfirmProofUpload(file) {
+	const outlet = activeOutlet.value
+	const target = confirmReceiptPo.value
+	if (!outlet || !target?.supplier || confirmReceiptSubmitting.value) return
+	const seq = ++confirmProofSeq
+	confirmProofUploading.value = true
+	confirmReceiptError.value = ""
+	try {
+		const result = await uploadFile("ropi_pos_2.api.catalog.upload_media", file, {
+			outlet,
+			purpose: "proof",
+			attached_to_doctype: "POS 2 Supplier",
+			attached_to_name: target.supplier,
+		})
+		if (seq !== confirmProofSeq || activeOutlet.value !== outlet) return
+		const safeUrl = safeProofUrl(result?.file_url)
+		if (!safeUrl) {
+			confirmReceiptError.value = t("purchasing.proofNoUrl")
+			return
+		}
+		confirmProofUrl.value = safeUrl
+		confirmProofFileName.value = result?.file_name || file.name || safeUrl
+	} catch (error) {
+		if (seq !== confirmProofSeq || activeOutlet.value !== outlet) return
+		confirmReceiptError.value = error?.message || t("purchasing.proofUploadFailed")
+	} finally {
+		if (seq === confirmProofSeq) confirmProofUploading.value = false
+	}
+}
+
+async function handleConfirmReceiptSubmit(data) {
+	const outlet = activeOutlet.value
+	const target = confirmReceiptPo.value
+	if (!outlet || !target?.name || confirmReceiptSubmitting.value || confirmProofUploading.value) return
+	confirmReceiptSubmitting.value = true
+	confirmReceiptError.value = ""
+	try {
+		const rcpt = await callMethod("ropi_pos_2.api.purchasing.create_purchase_receipt", {
+			outlet,
+			data,
+		})
+		closeConfirmReceiptDialog({ force: true })
+		setNotice("success", t("purchasing.confirmReceiptSuccess", { no: rcpt?.receipt_no || rcpt?.name || "" }))
+		const refreshed = await callMethod("ropi_pos_2.api.purchasing.get_purchase_order", {
+			outlet,
+			name: target.name,
+		})
+		if (refreshed) mergePoUpdate(refreshed)
+		await loadOrders()
+	} catch (error) {
+		confirmReceiptError.value = error?.message || t("purchasing.receiptSaveFailed")
+	} finally {
+		confirmReceiptSubmitting.value = false
+	}
+}
+
+function openCloseShortageDialog(po) {
+	if (!po?.name) return
+	shortageCloseTarget.value = po
+	shortageCloseReason.value = ""
+	shortageCloseError.value = ""
+	shortageClosing.value = false
+}
+
+function closeShortageDialog({ force = false } = {}) {
+	if (!force && shortageClosing.value) return
+	shortageCloseTarget.value = null
+	shortageCloseReason.value = ""
+	shortageCloseError.value = ""
+	shortageClosing.value = false
+}
+
+async function confirmCloseShortage() {
+	const outlet = activeOutlet.value
+	const target = shortageCloseTarget.value
+	if (!outlet || !target?.name || shortageClosing.value) return
+	const reason = shortageCloseReason.value.trim()
+	if (!reason) {
+		shortageCloseError.value = t("purchasing.closeShortageReasonRequired")
+		return
+	}
+	shortageClosing.value = true
+	shortageCloseError.value = ""
+	try {
+		const updated = await callMethod("ropi_pos_2.api.purchasing.close_po_with_shortage", {
+			outlet,
+			name: target.name,
+			reason,
+		})
+		closeShortageDialog({ force: true })
+		mergePoUpdate(updated)
+		setNotice("success", t("purchasing.closeShortageSuccess", { no: updated?.po_no || target.po_no || target.name }))
+		await loadOrders()
+	} catch (error) {
+		shortageCloseError.value = error?.message || t("purchasing.poActionFailed")
+	} finally {
+		shortageClosing.value = false
 	}
 }
 

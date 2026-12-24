@@ -112,7 +112,9 @@ HQ_MUTABLE_KEYS = frozenset(
 		"hq_price_list",
 		"hq_api_key",
 		"hq_api_secret",
+		"hq_webhook_secret",
 		"clear_hq_credentials",
+		"clear_hq_webhook_secret",
 	}
 )
 FUTURE_TRANSACTION_DOCTYPES = (
@@ -124,7 +126,7 @@ FUTURE_TRANSACTION_DOCTYPES = (
 	"POS 2 HPP History",
 	"POS 2 Expense",
 )
-TRANSACTION_PROOF_DOCTYPES = ("POS 2 Purchase Payment", "POS 2 Expense")
+TRANSACTION_PROOF_DOCTYPES = ("POS 2 Purchase Receipt", "POS 2 Purchase Payment", "POS 2 Expense")
 CATALOG_MEDIA_DOCTYPES = (
 	"POS 2 Product",
 	"POS 2 Package",
@@ -228,10 +230,22 @@ def list_outlets(include_inactive: int = 0) -> list:
 		limit=0,
 	)
 	secret_names = (
-		_fetch_outlet_names_with_hq_secret([row.name for row in rows]) if include_hq and rows else set()
+		_fetch_outlet_names_with_hq_secret([row.name for row in rows], "hq_api_secret")
+		if include_hq and rows
+		else set()
+	)
+	webhook_secret_names = (
+		_fetch_outlet_names_with_hq_secret([row.name for row in rows], "hq_webhook_secret")
+		if include_hq and rows
+		else set()
 	)
 	return [
-		_serialize_outlet_row(row, include_hq=include_hq, has_hq_secret=row.name in secret_names)
+		_serialize_outlet_row(
+			row,
+			include_hq=include_hq,
+			has_hq_secret=row.name in secret_names,
+			has_hq_webhook_secret=row.name in webhook_secret_names,
+		)
 		for row in rows
 	]
 
@@ -270,7 +284,7 @@ def update_outlet(outlet: str, data: dict | str) -> dict:
 
 	doc = _get_existing_outlet(clean_outlet)
 	_apply_outlet_operational_fields(doc, doc.name, payload)
-	remove_secret = _apply_outlet_hq_fields(doc, payload) if is_admin else False
+	remove_secret, remove_webhook_secret = _apply_outlet_hq_fields(doc, payload) if is_admin else (False, False)
 	if is_global:
 		_apply_outlet_global_fields(doc, payload)
 
@@ -278,6 +292,8 @@ def update_outlet(outlet: str, data: dict | str) -> dict:
 	if remove_secret:
 		# Frappe keeps the previous __Auth row when a Password field is saved as blank.
 		remove_encrypted_password("POS 2 Outlet", doc.name, "hq_api_secret")
+	if remove_webhook_secret:
+		remove_encrypted_password("POS 2 Outlet", doc.name, "hq_webhook_secret")
 	if doc.logo:
 		reattach_outlet_file(doc.name, doc.logo, "POS 2 Outlet", doc.name)
 	return _serialize_outlet_doc(doc, include_hq=is_admin)
@@ -441,6 +457,53 @@ def list_hq_price_lists() -> dict:
 		"available": bool(items),
 		"items": items,
 		"default_price_list": hq_bridge.detect_default_hq_price_list() if items else "",
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def test_hq_connection(outlet: str) -> dict:
+	require_global_admin()
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	doc = _get_existing_outlet(clean_outlet)
+	mode = (doc.hq_bridge_mode or "Off").strip()
+	if mode not in hq_bridge.ALLOWED_BRIDGE_MODES:
+		return {
+			"ok": False,
+			"mode": mode,
+			"warehouse_count": 0,
+			"sample_item_count": 0,
+			"price_list": "",
+			"error": "HQ Bridge belum diaktifkan pada outlet ini.",
+		}
+	api_key = (doc.hq_api_key or "").strip()
+	api_secret = (doc.get_password("hq_api_secret", raise_exception=False) or "").strip()
+	webhook_secret = (doc.get_password("hq_webhook_secret", raise_exception=False) or "").strip()
+	secrets = (
+		f"{api_key}:{api_secret}" if (api_key and api_secret) else "",
+		api_key,
+		api_secret,
+		webhook_secret,
+	)
+	price_list = hq_bridge.resolve_hq_price_list(doc, mode=mode)
+	try:
+		warehouses = hq_bridge.list_hq_warehouses(doc)
+		items = hq_bridge.list_hq_catalog_items(doc, limit=5)
+	except (hq_bridge.HQBridgeError, frappe.ValidationError) as exc:
+		return {
+			"ok": False,
+			"mode": mode,
+			"warehouse_count": 0,
+			"sample_item_count": 0,
+			"price_list": price_list,
+			"error": hq_bridge.scrub_hq_error(str(exc), secrets=secrets),
+		}
+	return {
+		"ok": True,
+		"mode": mode,
+		"warehouse_count": len(warehouses),
+		"sample_item_count": len(items),
+		"price_list": price_list,
+		"error": "",
 	}
 
 
@@ -998,7 +1061,7 @@ def _apply_outlet_global_fields(doc, payload: dict) -> None:
 			doc.set(fieldname, _parse_flag(payload[fieldname], label))
 
 
-def _apply_outlet_hq_fields(doc, payload: dict) -> bool:
+def _apply_outlet_hq_fields(doc, payload: dict) -> tuple[bool, bool]:
 	if "hq_bridge_mode" in payload:
 		doc.hq_bridge_mode = require_str(payload["hq_bridge_mode"], "Mode HQ Bridge")
 	if "hq_base_url" in payload:
@@ -1021,6 +1084,14 @@ def _apply_outlet_hq_fields(doc, payload: dict) -> bool:
 		doc.hq_api_key = ""
 		doc.hq_api_secret = ""
 
+	clear_webhook = (
+		bool(_parse_flag(payload["clear_hq_webhook_secret"], "Hapus secret webhook HQ"))
+		if "clear_hq_webhook_secret" in payload
+		else False
+	)
+	if clear_webhook:
+		doc.hq_webhook_secret = ""
+
 	new_api_key = _optional_non_empty_secret(payload, "hq_api_key", "HQ API Key")
 	if new_api_key is not None:
 		doc.hq_api_key = new_api_key
@@ -1029,7 +1100,11 @@ def _apply_outlet_hq_fields(doc, payload: dict) -> bool:
 	if new_api_secret is not None:
 		doc.hq_api_secret = new_api_secret
 
-	return clear_creds and new_api_secret is None
+	new_webhook_secret = _optional_non_empty_secret(payload, "hq_webhook_secret", "HQ Webhook Secret")
+	if new_webhook_secret is not None:
+		doc.hq_webhook_secret = new_webhook_secret
+
+	return (clear_creds and new_api_secret is None), (clear_webhook and new_webhook_secret is None)
 
 
 def _optional_non_empty_secret(payload: dict, key: str, label: str) -> str | None:
@@ -1042,14 +1117,14 @@ def _optional_non_empty_secret(payload: dict, key: str, label: str) -> str | Non
 	return cleaned or None
 
 
-def _fetch_outlet_names_with_hq_secret(outlet_names: list[str]) -> set[str]:
+def _fetch_outlet_names_with_hq_secret(outlet_names: list[str], fieldname: str = "hq_api_secret") -> set[str]:
 	auth = frappe.qb.DocType("__Auth")
 	rows = (
 		frappe.qb.from_(auth)
 		.select(auth.name)
 		.where(
 			(auth.doctype == "POS 2 Outlet")
-			& (auth.fieldname == "hq_api_secret")
+			& (auth.fieldname == fieldname)
 			& (auth.name.isin(outlet_names))
 			& (auth.encrypted == 1)
 			& (auth.password.isnotnull())
@@ -1060,13 +1135,20 @@ def _fetch_outlet_names_with_hq_secret(outlet_names: list[str]) -> set[str]:
 	return set(rows)
 
 
-def _serialize_outlet_row(row, *, include_hq: bool, has_hq_secret: bool) -> dict:
+def _serialize_outlet_row(
+	row,
+	*,
+	include_hq: bool,
+	has_hq_secret: bool,
+	has_hq_webhook_secret: bool = False,
+) -> dict:
 	data = {field: row.get(field) for field in OUTLET_OPERATIONAL_READ_FIELDS}
 	if include_hq:
 		for field in OUTLET_HQ_READ_FIELDS:
 			data[field] = row.get(field)
 		data["has_hq_api_key"] = bool((row.get("hq_api_key") or "").strip())
 		data["has_hq_api_secret"] = bool(has_hq_secret)
+		data["has_hq_webhook_secret"] = bool(has_hq_webhook_secret)
 	return data
 
 
@@ -1076,7 +1158,17 @@ def _serialize_outlet_doc(doc, *, include_hq: bool) -> dict:
 		if include_hq and not doc.is_new()
 		else False
 	)
-	return _serialize_outlet_row(doc, include_hq=include_hq, has_hq_secret=has_secret)
+	has_webhook_secret = (
+		bool(doc.get_password("hq_webhook_secret", raise_exception=False))
+		if include_hq and not doc.is_new()
+		else False
+	)
+	return _serialize_outlet_row(
+		doc,
+		include_hq=include_hq,
+		has_hq_secret=has_secret,
+		has_hq_webhook_secret=has_webhook_secret,
+	)
 
 
 def _resolve_linked_outlet_map() -> dict:

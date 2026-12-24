@@ -24,13 +24,14 @@ MANAGER_ONLY_MEDIA_DOCTYPES = frozenset(
 	{
 		"POS 2 Supplier",
 		"POS 2 Expense Category",
+		"POS 2 Purchase Receipt",
 		"POS 2 Purchase Payment",
 		"POS 2 Expense",
 	}
 )
 ALLOWED_MEDIA_DOCTYPES = CATALOG_IMAGE_DOCTYPES | MANAGER_ONLY_MEDIA_DOCTYPES
 _PROOF_HOLDER_DOCTYPES = frozenset({"POS 2 Supplier", "POS 2 Expense Category"})
-_PROOF_TARGET_DOCTYPES = frozenset({"POS 2 Purchase Payment", "POS 2 Expense"})
+_PROOF_TARGET_DOCTYPES = frozenset({"POS 2 Purchase Receipt", "POS 2 Purchase Payment", "POS 2 Expense"})
 _NUMBERED_DOC_FIELDS = {
 	"POS 2 Order": "order_no",
 	"POS 2 Stock Entry": "entry_no",

@@ -761,6 +761,28 @@
 								/>
 							</div>
 						</div>
+						<div class="form-field">
+							<div class="label-with-badge">
+								<label for="outlet-hq-webhook-secret" class="form-label">
+									{{ t("outlets.hqWebhookSecretLabel") }}
+								</label>
+								<StatusBadge
+									v-if="isEditing"
+									:label="form.has_hq_webhook_secret ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
+									:tone="form.has_hq_webhook_secret ? 'success' : 'gray'"
+								/>
+							</div>
+							<input
+								id="outlet-hq-webhook-secret"
+								v-model="form.hq_webhook_secret"
+								type="password"
+								autocomplete="new-password"
+								class="form-input field-control"
+								data-hq-webhook-secret
+								:placeholder="form.has_hq_webhook_secret ? t('outlets.hqRotatePlaceholder') : ''"
+							/>
+							<span class="field-hint">{{ t("outlets.hqWebhookUrlHint") }}</span>
+						</div>
 						<div v-if="isEditing" class="form-field">
 							<label for="outlet-clear-hq" class="checkbox-control">
 								<input
@@ -772,8 +794,39 @@
 								<span>{{ t("outlets.clearHqCredentialsLabel") }}</span>
 							</label>
 							<span class="field-hint">{{ t("outlets.clearHqCredentialsHint") }}</span>
+							<label for="outlet-clear-hq-webhook" class="checkbox-control">
+								<input
+									id="outlet-clear-hq-webhook"
+									v-model="form.clear_hq_webhook_secret"
+									type="checkbox"
+									data-hq-clear-webhook
+								/>
+								<span>{{ t("outlets.clearHqWebhookSecretLabel") }}</span>
+							</label>
 						</div>
 					</template>
+					<div v-if="isEditing && isGlobalAdmin && form.hq_bridge_mode !== 'Off'" class="form-field">
+						<div class="hq-test-row">
+							<button
+								type="button"
+								class="btn btn-secondary action-btn"
+								data-test-hq-connection
+								:disabled="testingHq || saving"
+								@click="runTestHqConnection"
+							>
+								<span class="ms" aria-hidden="true">network_check</span>
+								<span>{{ testingHq ? t("outlets.testingHqConnection") : t("outlets.testHqConnectionAction") }}</span>
+							</button>
+						</div>
+						<NoticeBanner
+							v-if="hqTestResult.message"
+							:type="hqTestResult.type"
+							:inline="true"
+							:dismissible="false"
+							data-hq-test-result
+							:message="hqTestResult.message"
+						/>
+					</div>
 				</div>
 			</form>
 		</FormPageSheet>
@@ -1303,6 +1356,8 @@ const dialogOpen = ref(false)
 const duplicateOpen = ref(false)
 const resetDialogOpen = ref(false)
 const formError = ref("")
+const testingHq = ref(false)
+const hqTestResult = reactive({ type: "info", message: "" })
 const duplicateError = ref("")
 const resetError = ref("")
 const pendingArchive = ref(null)
@@ -1439,9 +1494,12 @@ function emptyForm() {
 		hq_price_list: "",
 		hq_api_key: "",
 		hq_api_secret: "",
+		hq_webhook_secret: "",
 		has_hq_api_key: false,
 		has_hq_api_secret: false,
+		has_hq_webhook_secret: false,
 		clear_hq_credentials: false,
+		clear_hq_webhook_secret: false,
 	}
 }
 
@@ -1737,6 +1795,8 @@ function openCreateDialog() {
 function openEditDialog(row) {
 	dialogSeq += 1
 	formError.value = ""
+	hqTestResult.message = ""
+	testingHq.value = false
 	logoUploading.value = false
 	editingOutlet.value = row
 	Object.assign(form, {
@@ -1775,12 +1835,54 @@ function openEditDialog(row) {
 		hq_price_list: row.hq_price_list || "",
 		hq_api_key: "",
 		hq_api_secret: "",
+		hq_webhook_secret: "",
 		has_hq_api_key: Boolean(row.has_hq_api_key),
 		has_hq_api_secret: Boolean(row.has_hq_api_secret),
+		has_hq_webhook_secret: Boolean(row.has_hq_webhook_secret),
 		clear_hq_credentials: false,
+		clear_hq_webhook_secret: false,
 	})
 	dialogOpen.value = true
 	void ensureHqPriceListsLoaded()
+}
+
+async function runTestHqConnection() {
+	if (!isGlobalAdmin.value || !form.editingName || testingHq.value) {
+		return
+	}
+	const reqSeq = dialogSeq
+	testingHq.value = true
+	hqTestResult.message = ""
+	try {
+		const res = await callMethod("ropi_pos_2.api.admin.test_hq_connection", {
+			outlet: form.editingName,
+		})
+		if (!isMounted || dialogSeq !== reqSeq) return
+		if (res?.ok) {
+			hqTestResult.type = "success"
+			hqTestResult.message = t("outlets.testHqConnectionSuccess", {
+				mode: res.mode || form.hq_bridge_mode,
+				warehouses: Number(res.warehouse_count ?? 0),
+				items: Number(res.sample_item_count ?? 0),
+				priceList: res.price_list || "-",
+			})
+		} else {
+			hqTestResult.type = "error"
+			hqTestResult.message = t("outlets.testHqConnectionFailed", {
+				error: res?.error || t("common.loadFailed"),
+			})
+		}
+	} catch (error) {
+		if (!isMounted || dialogSeq !== reqSeq) return
+		hqTestResult.type = "error"
+		hqTestResult.message = t("outlets.testHqConnectionFailed", {
+			error: error?.message || t("common.loadFailed"),
+		})
+	} finally {
+		if (isMounted && dialogSeq === reqSeq) {
+			testingHq.value = false
+		}
+	}
 }
 
 function closeDialog() {
@@ -1791,6 +1893,9 @@ function closeDialog() {
 		formError.value = ""
 		form.hq_api_key = ""
 		form.hq_api_secret = ""
+		form.hq_webhook_secret = ""
+		hqTestResult.message = ""
+		testingHq.value = false
 	}
 }
 
@@ -1889,6 +1994,9 @@ function buildOutletPayload(creating) {
 		if (!creating && form.clear_hq_credentials) {
 			data.clear_hq_credentials = 1
 		}
+		if (!creating && form.clear_hq_webhook_secret) {
+			data.clear_hq_webhook_secret = 1
+		}
 		const newKey = String(form.hq_api_key || "").trim()
 		if (newKey) {
 			data.hq_api_key = newKey
@@ -1896,6 +2004,10 @@ function buildOutletPayload(creating) {
 		const newSecret = String(form.hq_api_secret || "").trim()
 		if (newSecret) {
 			data.hq_api_secret = newSecret
+		}
+		const newWebhookSecret = String(form.hq_webhook_secret || "").trim()
+		if (newWebhookSecret) {
+			data.hq_webhook_secret = newWebhookSecret
 		}
 	}
 
@@ -1956,6 +2068,7 @@ async function submitOutletForm() {
 	} finally {
 		form.hq_api_key = ""
 		form.hq_api_secret = ""
+		form.hq_webhook_secret = ""
 		if (isCurrent()) {
 			saving.value = false
 		}

@@ -15,6 +15,8 @@
   "grand_total",
   "paid_amount",
   "outstanding_amount",
+  "proof_file",
+  "skip_stock_update",
   "notes",
   "created_by",
   "items"
@@ -92,6 +94,17 @@
    "fieldname": "outstanding_amount",
    "fieldtype": "Currency",
    "label": "Outstanding Amount"
+  },
+  {
+   "fieldname": "proof_file",
+   "fieldtype": "Data",
+   "label": "Proof File"
+  },
+  {
+   "default": "0",
+   "fieldname": "skip_stock_update",
+   "fieldtype": "Check",
+   "label": "Skip Stock Update"
   },
   {
    "fieldname": "notes",

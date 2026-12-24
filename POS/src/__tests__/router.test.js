@@ -100,6 +100,7 @@ describe("SPA router and role guards", () => {
 			"/inventory/ledger",
 			"/inventory/entries",
 			"/purchasing/receipts",
+			"/purchasing/payables",
 			"/reports/stock",
 		]) {
 			await router.push(blocked)

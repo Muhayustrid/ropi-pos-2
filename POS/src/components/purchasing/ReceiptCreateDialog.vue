@@ -148,6 +148,40 @@
 					/>
 				</div>
 
+				<div class="form-field">
+					<label :for="`${uid}-proof`" class="form-label">
+						{{ t("purchasing.receiptProofFileLabel") }}
+					</label>
+					<div class="proof-box">
+						<input
+							:id="`${uid}-proof`"
+							type="file"
+							class="proof-input"
+							data-receipt-proof-input
+							:accept="PROOF_ACCEPT"
+							:disabled="uploadingProof || submitting"
+							@change="handleProofPick"
+						/>
+						<p class="proof-hint">{{ t("purchasing.proofHint") }}</p>
+						<div v-if="uploadingProof" class="proof-status">
+							<span class="ms" aria-hidden="true">cloud_upload</span>
+							<span>{{ t("purchasing.proofUploading") }}</span>
+						</div>
+						<div v-else-if="proofUrl" class="proof-selected">
+							<span class="ms" aria-hidden="true">attach_file</span>
+							<span class="proof-name">{{ proofFileName || proofUrl }}</span>
+							<button
+								type="button"
+								class="btn btn-outline btn-sm"
+								data-receipt-clear-proof
+								@click="emit('clear-proof')"
+							>
+								{{ t("purchasing.proofClear") }}
+							</button>
+						</div>
+					</div>
+				</div>
+
 				<div
 					v-if="mode === 'po'"
 					:id="`${uid}-mode-panel-po`"
@@ -338,7 +372,7 @@ import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import SearchableSelect from "@/components/ui/SearchableSelect.vue"
 import { formatRupiah, t } from "@/utils/i18n"
 import { formatQuantity, parseStrictNumber, roundQty, toFiniteNumber } from "@/utils/inventoryHelpers"
-import { computeLineTotal, isIsoDate, todayIsoDate } from "@/utils/purchasingHelpers"
+import { PROOF_ACCEPT, computeLineTotal, isIsoDate, todayIsoDate, validateProofFile } from "@/utils/purchasingHelpers"
 
 const props = defineProps({
 	openPos: { type: Array, default: () => [] },
@@ -349,10 +383,13 @@ const props = defineProps({
 	suppliers: { type: Array, default: () => [] },
 	products: { type: Array, default: () => [] },
 	submitting: { type: Boolean, default: false },
+	uploadingProof: { type: Boolean, default: false },
+	proofUrl: { type: String, default: "" },
+	proofFileName: { type: String, default: "" },
 	formError: { type: String, default: "" },
 })
 
-const emit = defineEmits(["select-po", "submit", "close", "clear-error"])
+const emit = defineEmits(["select-po", "upload-proof", "clear-proof", "submit", "close", "clear-error"])
 
 const uid = useId()
 const maxToday = computed(() => todayIsoDate())
@@ -560,8 +597,32 @@ function buildStandalonePayload() {
 	}
 }
 
+function handleProofPick(event) {
+	localError.value = ""
+	emit("clear-error")
+	const file = event?.target?.files?.[0]
+	if (event?.target) event.target.value = ""
+	if (!file) return
+	const err = validateProofFile(file)
+	if (err) {
+		localError.value = err
+		return
+	}
+	const supplierId =
+		mode.value === "po"
+			? props.selectedPoDetail?.supplier ||
+				props.openPos.find((po) => po.name === selectedPoName.value)?.supplier ||
+				""
+			: standaloneSupplier.value
+	if (!supplierId) {
+		localError.value = mode.value === "po" ? t("purchasing.poRequired") : t("purchasing.supplierRequired")
+		return
+	}
+	emit("upload-proof", { file, supplier: supplierId })
+}
+
 function handleSubmit() {
-	if (mode.value === "po" && props.poDetailLoading) return
+	if (props.uploadingProof || (mode.value === "po" && props.poDetailLoading)) return
 	localError.value = ""
 	if (!isIsoDate(receiptDate.value)) {
 		localError.value = t("purchasing.receiptDateRequired")
@@ -575,6 +636,9 @@ function handleSubmit() {
 	if (built.error) {
 		localError.value = built.error
 		return
+	}
+	if (props.proofUrl) {
+		built.data.proof_file = props.proofUrl
 	}
 	emit("submit", built.data)
 }

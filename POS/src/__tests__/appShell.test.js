@@ -185,10 +185,11 @@ describe("AppShell", () => {
 		expect(simple.wrapper.find('[data-nav-parent="Manajemen Stok"]').exists()).toBe(false)
 		expect(simple.wrapper.find('nav a[href="/daily-stock"]').exists()).toBe(true)
 		expect(simple.wrapper.find('nav a[href="/purchasing/receipts"]').exists()).toBe(false)
+		expect(simple.wrapper.find('nav a[href="/purchasing/payables"]').exists()).toBe(false)
 		expect(simple.wrapper.find('nav a[href="/reports/stock"]').exists()).toBe(false)
 		expect(
 			simple.wrapper.findAll('[data-nav-submenu="Belanja"] a').map((a) => a.attributes("href")),
-		).toEqual(["/purchasing/orders", "/purchasing/payables", "/finance/expenses"])
+		).toEqual(["/purchasing/orders", "/finance/expenses"])
 
 		const cashierSimple = await mountShell(
 			"POS 2 Cashier",
