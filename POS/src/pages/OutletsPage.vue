@@ -34,130 +34,277 @@
 			@close="clearNotice"
 		/>
 
-		<FilterBar
-			v-model:search="searchQuery"
-			v-model:open="filterOpen"
-			:placeholder="t('outlets.searchPlaceholder')"
-			:filter-count="activeFilterCount"
-			@apply="applyFilters"
-			@reset="resetFilters"
-		>
-			<template #filters>
-				<div class="filter-fields">
-					<label for="outlets-filter-inactive" class="checkbox-control">
-						<input
-							id="outlets-filter-inactive"
-							v-model="includeInactive"
-							type="checkbox"
-							data-filter-inactive
-						/>
-						<span>{{ t("common.showInactive") }}</span>
-					</label>
-				</div>
-			</template>
-			<template #actions>
-				<button
-					type="button"
-					class="btn btn-secondary btn-icon control-btn"
-					:aria-label="t('common.refresh')"
-					:disabled="loading"
-					@click="loadOutlets"
-				>
-					<span class="ms" aria-hidden="true">refresh</span>
-				</button>
-			</template>
-		</FilterBar>
-
-		<div class="panel-card table-card">
-			<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-			<DataTable v-else :rows="filteredOutlets" :columns="columns" row-key="name">
-				<template #cell-outlet="{ row }">
-					<div class="outlet-cell">
-						<div class="outlet-title-row">
-							<strong class="cell-primary">{{ row.outlet_name }}</strong>
-							<StatusBadge
-								v-if="Number(row.is_training)"
-								:label="t('outlets.trainingBadge')"
-								tone="warning"
-							/>
-						</div>
-						<span class="cell-meta">{{ row.outlet_code || row.name }}</span>
-						<span v-if="row.address" class="cell-meta cell-address">{{ row.address }}</span>
-					</div>
-				</template>
-				<template #cell-phone="{ row }">
-					<span class="tabular-nums">{{ row.phone || "-" }}</span>
-				</template>
-				<template #cell-receipt_paper_width="{ row }">
-					<span class="tabular-nums">{{ row.receipt_paper_width || "58mm" }}</span>
-				</template>
-				<template #cell-hq_bridge_mode="{ row }">
-					<StatusBadge
-						:label="hqModeLabel(row.hq_bridge_mode)"
-						:tone="row.hq_bridge_mode && row.hq_bridge_mode !== 'Off' ? 'primary' : 'gray'"
-					/>
-				</template>
-				<template #cell-status="{ row }">
-					<StatusBadge
-						:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-						:tone="Number(row.is_active) ? 'success' : 'gray'"
-					/>
-				</template>
-				<template #cell-actions="{ row }">
-					<div class="row-actions">
-						<button
-							v-if="isGlobalAdmin && Number(row.is_training)"
-							type="button"
-							class="btn btn-secondary action-btn row-text-btn"
-							:data-training-outlet="row.outlet_code || row.name"
-							:aria-label="`${t('outlets.trainingAction')} ${row.outlet_name}`"
-							@click="openTrainingDialog(row)"
-						>
-							<span class="ms" aria-hidden="true">sync</span>
-							<span class="btn-text-desktop">{{ t("outlets.trainingAction") }}</span>
-						</button>
-						<button
-							type="button"
-							class="btn btn-secondary btn-icon row-action-btn"
-							:data-edit-outlet="row.outlet_code || row.name"
-							:aria-label="`${t('common.edit')} ${row.outlet_name}`"
-							@click="openEditDialog(row)"
-						>
-							<span class="ms" aria-hidden="true">edit</span>
-						</button>
-						<button
-							v-if="isGlobalAdmin"
-							type="button"
-							class="btn btn-outline btn-icon row-action-btn"
-							:class="{ 'danger-outline': Boolean(Number(row.is_active)) }"
-							:data-archive-outlet="row.outlet_code || row.name"
-							:aria-label="`${Number(row.is_active) ? t('outlets.archiveAction') : t('outlets.activateAction')} ${row.outlet_name}`"
-							@click="requestArchiveToggle(row)"
-						>
-							<span class="ms" aria-hidden="true">
-								{{ Number(row.is_active) ? "inventory_2" : "restore" }}
-							</span>
-						</button>
-					</div>
-				</template>
-				<template #empty>
-					<EmptyState
-						icon="storefront"
-						:title="t('outlets.emptyTitle')"
-						:message="t('outlets.emptyBody')"
-					/>
-				</template>
-			</DataTable>
+		<div v-if="isGlobalAdmin" class="outlet-tabs" role="tablist">
+			<button
+				type="button"
+				role="tab"
+				class="outlet-tab-btn"
+				:class="{ active: activeTab === 'registered' }"
+				:aria-selected="activeTab === 'registered'"
+				data-tab-outlets
+				@click="selectTab('registered')"
+			>
+				<span>{{ t("outlets.tabRegistered") }}</span>
+				<span class="tab-count tabular-nums">{{ outlets.length }}</span>
+			</button>
+			<button
+				type="button"
+				role="tab"
+				class="outlet-tab-btn"
+				:class="{ active: activeTab === 'frc' }"
+				:aria-selected="activeTab === 'frc'"
+				data-tab-frc
+				@click="selectTab('frc')"
+			>
+				<span>{{ t("outlets.tabFrc") }}</span>
+				<span v-if="frcLoaded && frcAvailable" class="tab-count tabular-nums">
+					{{ t("outlets.frcCountBadge", { active: frcSummary.active, total: frcSummary.total }) }}
+				</span>
+			</button>
 		</div>
 
-		<CashierDialog
+		<template v-if="activeTab === 'registered' || !isGlobalAdmin">
+			<FilterBar
+				v-model:search="searchQuery"
+				v-model:open="filterOpen"
+				:placeholder="t('outlets.searchPlaceholder')"
+				:filter-count="activeFilterCount"
+				@apply="applyFilters"
+				@reset="resetFilters"
+			>
+				<template #filters>
+					<div class="filter-fields">
+						<label for="outlets-filter-inactive" class="checkbox-control">
+							<input
+								id="outlets-filter-inactive"
+								v-model="includeInactive"
+								type="checkbox"
+								data-filter-inactive
+							/>
+							<span>{{ t("common.showInactive") }}</span>
+						</label>
+					</div>
+				</template>
+				<template #actions>
+					<button
+						type="button"
+						class="btn btn-secondary btn-icon control-btn"
+						:aria-label="t('common.refresh')"
+						:disabled="loading"
+						@click="loadOutlets"
+					>
+						<span class="ms" aria-hidden="true">refresh</span>
+					</button>
+				</template>
+			</FilterBar>
+
+			<div class="panel-card table-card">
+				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+				<DataTable
+					v-else
+					:rows="filteredOutlets"
+					:columns="columns"
+					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-outlet-row': row.outlet_code || row.name })"
+					@row-click="openEditDialog"
+				>
+					<template #cell-outlet="{ row }">
+						<div class="outlet-cell">
+							<div class="outlet-title-row">
+								<strong class="cell-primary">{{ row.outlet_name }}</strong>
+								<StatusBadge
+									v-if="Number(row.is_training)"
+									:label="t('outlets.trainingBadge')"
+									tone="warning"
+								/>
+							</div>
+							<span class="cell-meta">{{ row.outlet_code || row.name }}</span>
+							<span v-if="row.address" class="cell-meta cell-address">{{ row.address }}</span>
+						</div>
+					</template>
+					<template #cell-phone="{ row }">
+						<span class="tabular-nums">{{ row.phone || "-" }}</span>
+					</template>
+					<template #cell-receipt_paper_width="{ row }">
+						<span class="tabular-nums">{{ row.receipt_paper_width || "58mm" }}</span>
+					</template>
+					<template #cell-hq_bridge_mode="{ row }">
+						<StatusBadge
+							:label="hqModeLabel(row.hq_bridge_mode)"
+							:tone="row.hq_bridge_mode && row.hq_bridge_mode !== 'Off' ? 'primary' : 'gray'"
+						/>
+					</template>
+					<template #cell-status="{ row }">
+						<StatusBadge
+							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
+							:tone="Number(row.is_active) ? 'success' : 'gray'"
+						/>
+					</template>
+					<template #empty>
+						<EmptyState
+							icon="storefront"
+							:title="t('outlets.emptyTitle')"
+							:message="t('outlets.emptyBody')"
+						/>
+					</template>
+				</DataTable>
+			</div>
+		</template>
+
+		<template v-else>
+			<FilterBar
+				v-model:search="frcSearch"
+				v-model:open="frcFilterOpen"
+				:placeholder="t('outlets.frcSearchPlaceholder')"
+				:filter-count="frcActiveFilterCount"
+				@apply="applyFrcFilters"
+				@reset="resetFrcFilters"
+			>
+				<template #filters>
+					<div class="filter-fields">
+						<div class="form-field">
+							<label for="frc-status-filter" class="form-label">
+								{{ t("outlets.frcStatusLabel") }}
+							</label>
+							<select
+								id="frc-status-filter"
+								v-model="frcStatusFilter"
+								class="form-input form-select field-control"
+								data-frc-status-filter
+							>
+								<option value="all">{{ t("outlets.frcStatusAll") }}</option>
+								<option value="active">{{ t("outlets.frcStatusActive") }}</option>
+								<option value="inactive">{{ t("outlets.frcStatusInactive") }}</option>
+								<option value="unregistered">{{ t("outlets.frcStatusUnregistered") }}</option>
+							</select>
+						</div>
+					</div>
+				</template>
+				<template #actions>
+					<button
+						type="button"
+						class="btn btn-secondary btn-icon control-btn"
+						:aria-label="t('common.refresh')"
+						:disabled="frcLoading"
+						@click="loadFrcCustomers"
+					>
+						<span class="ms" aria-hidden="true">refresh</span>
+					</button>
+				</template>
+			</FilterBar>
+
+			<div class="panel-card table-card">
+				<div v-if="frcLoading && !frcLoaded" class="loading-box">{{ t("common.loading") }}</div>
+				<EmptyState
+					v-else-if="frcLoaded && !frcAvailable"
+					icon="storefront"
+					:title="t('outlets.frcUnavailableTitle')"
+					:message="t('outlets.frcUnavailableBody')"
+				/>
+				<DataTable
+					v-else
+					:rows="filteredFrcItems"
+					:columns="frcColumns"
+					row-key="customer_id"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-frc-row': row.customer_id })"
+					@row-click="openFrcDetail"
+				>
+					<template #cell-customer="{ row }">
+						<div class="outlet-cell">
+							<div class="outlet-title-row">
+								<strong class="cell-primary">{{ row.customer_name }}</strong>
+								<StatusBadge
+									v-if="Number(row.erpnext_disabled)"
+									:label="t('outlets.frcDisabledErpnext')"
+									tone="warning"
+								/>
+							</div>
+							<span class="cell-meta tabular-nums">
+								{{ row.customer_id }}{{ row.territory ? ` · ${row.territory}` : "" }}
+							</span>
+						</div>
+					</template>
+					<template #cell-pos_outlet="{ row }">
+						<div v-if="row.outlet" class="outlet-cell">
+							<span class="cell-primary tabular-nums">{{ row.outlet.outlet_code }}</span>
+							<span class="cell-meta">{{ hqModeLabel(row.outlet.hq_bridge_mode) }}</span>
+						</div>
+						<span v-else class="cell-meta">-</span>
+					</template>
+					<template #cell-pos_status="{ row }">
+						<StatusBadge
+							:label="frcStatusLabel(row.pos_status)"
+							:tone="frcStatusTone(row.pos_status)"
+						/>
+					</template>
+					<template #empty>
+						<EmptyState
+							icon="storefront"
+							:title="t('outlets.frcEmptyTitle')"
+							:message="t('outlets.frcEmptyBody')"
+						/>
+					</template>
+				</DataTable>
+			</div>
+		</template>
+
+		<FormPageSheet
 			v-if="dialogOpen"
-			form-sheet
-			size="large"
+			max-width="960px"
 			:title="isEditing ? t('outlets.edit') : t('outlets.add')"
 			:busy="saving || logoUploading"
 			@close="closeDialog"
 		>
+			<template #actions>
+				<button
+					v-if="isEditing && editingOutlet && isGlobalAdmin && Number(editingOutlet.is_training)"
+					type="button"
+					class="btn btn-secondary action-btn"
+					:data-training-outlet="editingOutlet.outlet_code || editingOutlet.name"
+					:disabled="saving || logoUploading"
+					@click="openTrainingFromEdit"
+				>
+					<span class="ms" aria-hidden="true">sync</span>
+					<span>{{ t("outlets.trainingAction") }}</span>
+				</button>
+				<button
+					v-if="isEditing && editingOutlet && isGlobalAdmin"
+					type="button"
+					class="btn btn-outline action-btn"
+					:class="{ 'danger-outline': Boolean(Number(editingOutlet.is_active)) }"
+					:data-archive-outlet="editingOutlet.outlet_code || editingOutlet.name"
+					:disabled="saving || logoUploading || archiving"
+					@click="requestArchiveToggle(editingOutlet)"
+				>
+					<span class="ms" aria-hidden="true">
+						{{ Number(editingOutlet.is_active) ? "inventory_2" : "restore" }}
+					</span>
+					<span>
+						{{ Number(editingOutlet.is_active) ? t("outlets.archiveAction") : t("outlets.activateAction") }}
+					</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="saving || logoUploading"
+					@click="closeDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="outlet-form"
+					class="btn btn-primary action-btn"
+					data-save-outlet
+					:disabled="saving || logoUploading"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
+				</button>
+			</template>
+
 			<form
 				id="outlet-form"
 				data-outlet-form
@@ -304,6 +451,19 @@
 							<input id="outlet-require-shift" v-model="form.require_shift" type="checkbox" />
 							<span>{{ t("outlets.requireShiftLabel") }}</span>
 						</label>
+						<label
+							v-if="isGlobalAdmin"
+							for="outlet-enable-inventory"
+							class="checkbox-control"
+						>
+							<input
+								id="outlet-enable-inventory"
+								v-model="form.enable_inventory"
+								type="checkbox"
+								data-outlet-enable-inventory
+							/>
+							<span>{{ t("outlets.enableInventoryLabel") }}</span>
+						</label>
 						<label for="outlet-negative-stock" class="checkbox-control">
 							<input id="outlet-negative-stock" v-model="form.allow_negative_stock" type="checkbox" />
 							<span>{{ t("outlets.allowNegativeStockLabel") }}</span>
@@ -322,6 +482,13 @@
 							<span>{{ t("outlets.allowCashierDiscountLabel") }}</span>
 						</label>
 					</div>
+					<p v-if="isGlobalAdmin" class="field-hint">
+						{{
+							form.enable_inventory
+								? t("outlets.enableInventoryOnHint")
+								: t("outlets.enableInventoryOffHint")
+						}}
+					</p>
 					<div class="form-grid-2">
 						<div class="form-field">
 							<label for="outlet-max-discount" class="form-label">
@@ -472,11 +639,12 @@
 								data-hq-mode
 							>
 								<option value="Off">{{ t("outlets.hqOff") }}</option>
-								<option value="Remote REST API">{{ t("outlets.hqRemote") }}</option>
 								<option value="Same-Site">{{ t("outlets.hqSameSite") }}</option>
+								<option value="Remote REST API">{{ t("outlets.hqRemote") }}</option>
 							</select>
+							<span class="field-hint">{{ hqModeHint(form.hq_bridge_mode) }}</span>
 						</div>
-						<div class="form-field">
+						<div v-if="form.hq_bridge_mode === 'Remote REST API'" class="form-field">
 							<label for="outlet-hq-base-url" class="form-label">
 								{{ t("outlets.hqBaseUrlLabel") }}
 							</label>
@@ -485,122 +653,276 @@
 								v-model="form.hq_base_url"
 								type="url"
 								class="form-input field-control"
+								data-hq-base-url
 								:placeholder="t('outlets.hqBaseUrlPlaceholder')"
 							/>
 						</div>
 					</div>
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label for="outlet-hq-customer" class="form-label">
-								{{ t("outlets.hqCustomerNameLabel") }}
-							</label>
-							<input
-								id="outlet-hq-customer"
-								v-model="form.hq_customer_name"
-								type="text"
-								class="form-input field-control"
-								:placeholder="t('outlets.hqCustomerNamePlaceholder')"
-							/>
-						</div>
-						<div class="form-field checkbox-field">
-							<label for="outlet-hq-auto-submit" class="checkbox-control">
+					<template v-if="form.hq_bridge_mode !== 'Off'">
+						<div class="form-grid-2">
+							<div class="form-field">
+								<label for="outlet-hq-customer" class="form-label">
+									{{ t("outlets.hqCustomerNameLabel") }}
+								</label>
 								<input
-									id="outlet-hq-auto-submit"
-									v-model="form.hq_auto_submit_so"
+									id="outlet-hq-customer"
+									v-model="form.hq_customer_name"
+									type="text"
+									class="form-input field-control"
+									:placeholder="t('outlets.hqCustomerNamePlaceholder')"
+								/>
+							</div>
+							<div class="form-field checkbox-field">
+								<label for="outlet-hq-auto-submit" class="checkbox-control">
+									<input
+										id="outlet-hq-auto-submit"
+										v-model="form.hq_auto_submit_so"
+										type="checkbox"
+									/>
+									<span>{{ t("outlets.hqAutoSubmitSoLabel") }}</span>
+								</label>
+							</div>
+						</div>
+						<div class="form-grid-2">
+							<div class="form-field">
+								<label for="outlet-hq-item-groups" class="form-label">
+									{{ t("outlets.hqItemGroupsLabel") }}
+								</label>
+								<input
+									id="outlet-hq-item-groups"
+									v-model="form.hq_item_groups"
+									type="text"
+									class="form-input field-control"
+									data-hq-item-groups
+									:placeholder="t('outlets.hqItemGroupsPlaceholder')"
+								/>
+							</div>
+							<div class="form-field">
+								<label for="outlet-hq-price-list" class="form-label">
+									{{ t("outlets.hqPriceListLabel") }}
+								</label>
+								<input
+									id="outlet-hq-price-list"
+									v-model="form.hq_price_list"
+									type="text"
+									list="outlet-hq-price-lists"
+									class="form-input field-control"
+									data-hq-price-list
+									:placeholder="t('outlets.hqPriceListPlaceholder')"
+								/>
+								<datalist v-if="hqPriceLists.length" id="outlet-hq-price-lists">
+									<option v-for="pl in hqPriceLists" :key="pl" :value="pl" />
+								</datalist>
+							</div>
+						</div>
+					</template>
+					<template v-if="form.hq_bridge_mode === 'Remote REST API'">
+						<div class="form-grid-2">
+							<div class="form-field">
+								<div class="label-with-badge">
+									<label for="outlet-hq-api-key" class="form-label">
+										{{ t("outlets.hqApiKeyLabel") }}
+									</label>
+									<StatusBadge
+										v-if="isEditing"
+										:label="form.has_hq_api_key ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
+										:tone="form.has_hq_api_key ? 'success' : 'gray'"
+									/>
+								</div>
+								<input
+									id="outlet-hq-api-key"
+									v-model="form.hq_api_key"
+									type="text"
+									autocomplete="new-password"
+									class="form-input field-control"
+									data-hq-api-key
+									:placeholder="form.has_hq_api_key ? t('outlets.hqRotatePlaceholder') : ''"
+								/>
+							</div>
+							<div class="form-field">
+								<div class="label-with-badge">
+									<label for="outlet-hq-api-secret" class="form-label">
+										{{ t("outlets.hqApiSecretLabel") }}
+									</label>
+									<StatusBadge
+										v-if="isEditing"
+										:label="form.has_hq_api_secret ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
+										:tone="form.has_hq_api_secret ? 'success' : 'gray'"
+									/>
+								</div>
+								<input
+									id="outlet-hq-api-secret"
+									v-model="form.hq_api_secret"
+									type="password"
+									autocomplete="new-password"
+									class="form-input field-control"
+									data-hq-api-secret
+									:placeholder="form.has_hq_api_secret ? t('outlets.hqRotatePlaceholder') : ''"
+								/>
+							</div>
+						</div>
+						<div v-if="isEditing" class="form-field">
+							<label for="outlet-clear-hq" class="checkbox-control">
+								<input
+									id="outlet-clear-hq"
+									v-model="form.clear_hq_credentials"
 									type="checkbox"
+									data-hq-clear-creds
 								/>
-								<span>{{ t("outlets.hqAutoSubmitSoLabel") }}</span>
+								<span>{{ t("outlets.clearHqCredentialsLabel") }}</span>
 							</label>
+							<span class="field-hint">{{ t("outlets.clearHqCredentialsHint") }}</span>
 						</div>
-					</div>
-					<div class="form-grid-2">
-						<div class="form-field">
-							<div class="label-with-badge">
-								<label for="outlet-hq-api-key" class="form-label">
-									{{ t("outlets.hqApiKeyLabel") }}
-								</label>
-								<StatusBadge
-									v-if="isEditing"
-									:label="form.has_hq_api_key ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
-									:tone="form.has_hq_api_key ? 'success' : 'gray'"
-								/>
-							</div>
-							<input
-								id="outlet-hq-api-key"
-								v-model="form.hq_api_key"
-								type="text"
-								autocomplete="new-password"
-								class="form-input field-control"
-								data-hq-api-key
-								:placeholder="form.has_hq_api_key ? t('outlets.hqRotatePlaceholder') : ''"
-							/>
-						</div>
-						<div class="form-field">
-							<div class="label-with-badge">
-								<label for="outlet-hq-api-secret" class="form-label">
-									{{ t("outlets.hqApiSecretLabel") }}
-								</label>
-								<StatusBadge
-									v-if="isEditing"
-									:label="form.has_hq_api_secret ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
-									:tone="form.has_hq_api_secret ? 'success' : 'gray'"
-								/>
-							</div>
-							<input
-								id="outlet-hq-api-secret"
-								v-model="form.hq_api_secret"
-								type="password"
-								autocomplete="new-password"
-								class="form-input field-control"
-								data-hq-api-secret
-								:placeholder="form.has_hq_api_secret ? t('outlets.hqRotatePlaceholder') : ''"
-							/>
-						</div>
-					</div>
-					<div v-if="isEditing" class="form-field">
-						<label for="outlet-clear-hq" class="checkbox-control">
-							<input
-								id="outlet-clear-hq"
-								v-model="form.clear_hq_credentials"
-								type="checkbox"
-								data-hq-clear-creds
-							/>
-							<span>{{ t("outlets.clearHqCredentialsLabel") }}</span>
-						</label>
-						<span class="field-hint">{{ t("outlets.clearHqCredentialsHint") }}</span>
-					</div>
+					</template>
 				</div>
 			</form>
+		</FormPageSheet>
 
-			<template #footer>
+		<FormPageSheet
+			v-if="selectedFrcCustomer && isGlobalAdmin"
+			data-frc-detail-sheet
+			max-width="760px"
+			:title="selectedFrcCustomer.customer_name"
+			:subtitle="t('outlets.frcDetailSubtitle')"
+			:busy="togglingCustomerId === selectedFrcCustomer.customer_id"
+			@close="closeFrcDetail"
+		>
+			<template #actions>
+				<button
+					v-if="selectedFrcCustomer.outlet"
+					type="button"
+					class="btn btn-secondary action-btn"
+					:data-frc-configure="selectedFrcCustomer.customer_id"
+					:disabled="togglingCustomerId === selectedFrcCustomer.customer_id"
+					@click="openFrcOutletConfig(selectedFrcCustomer)"
+				>
+					<span class="ms" aria-hidden="true">edit</span>
+					<span>{{ t("outlets.frcConfigureAction") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn action-btn"
+					:class="selectedFrcCustomer.pos_status === 'active' ? 'btn-outline danger-outline' : 'btn-primary'"
+					:data-frc-toggle="selectedFrcCustomer.customer_id"
+					:disabled="
+						togglingCustomerId === selectedFrcCustomer.customer_id ||
+						(selectedFrcCustomer.pos_status !== 'active' &&
+							Boolean(Number(selectedFrcCustomer.erpnext_disabled)))
+					"
+					@click="toggleFrcAccess(selectedFrcCustomer)"
+				>
+					<span>
+						{{
+							selectedFrcCustomer.pos_status === "active"
+								? t("outlets.frcDisableAction")
+								: t("outlets.frcEnableAction")
+						}}
+					</span>
+				</button>
 				<button
 					type="button"
 					class="btn btn-secondary action-btn"
-					:disabled="saving || logoUploading"
-					@click="closeDialog"
+					:disabled="togglingCustomerId === selectedFrcCustomer.customer_id"
+					@click="closeFrcDetail"
 				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="outlet-form"
-					class="btn btn-primary action-btn"
-					data-save-outlet
-					:disabled="saving || logoUploading"
-				>
-					{{ saving ? t("common.saving") : t("common.save") }}
+					{{ t("common.close") }}
 				</button>
 			</template>
-		</CashierDialog>
 
-		<CashierDialog
+			<div class="dialog-form">
+				<NoticeBanner
+					v-if="Number(selectedFrcCustomer.erpnext_disabled)"
+					type="warning"
+					:inline="true"
+					:dismissible="false"
+					:message="t('outlets.frcDisabledErpnext')"
+				/>
+				<div class="form-section">
+					<div class="detail-grid">
+						<div class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailCustomerId") }}</span>
+							<strong class="detail-value tabular-nums">{{ selectedFrcCustomer.customer_id }}</strong>
+						</div>
+						<div class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailCustomerGroup") }}</span>
+							<strong class="detail-value">{{ selectedFrcCustomer.customer_group || "-" }}</strong>
+						</div>
+						<div class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailTerritory") }}</span>
+							<strong class="detail-value">{{ selectedFrcCustomer.territory || "-" }}</strong>
+						</div>
+						<div class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailPhone") }}</span>
+							<strong class="detail-value tabular-nums">{{ selectedFrcCustomer.mobile_no || "-" }}</strong>
+						</div>
+						<div class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailErpStatus") }}</span>
+							<div>
+								<StatusBadge
+									:label="
+										Number(selectedFrcCustomer.erpnext_disabled)
+											? t('outlets.frcDisabledErpnext')
+											: t('outlets.frcDetailErpActive')
+									"
+									:tone="Number(selectedFrcCustomer.erpnext_disabled) ? 'warning' : 'success'"
+								/>
+							</div>
+						</div>
+						<div class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailPosStatus") }}</span>
+							<div>
+								<StatusBadge
+									:label="frcStatusLabel(selectedFrcCustomer.pos_status)"
+									:tone="frcStatusTone(selectedFrcCustomer.pos_status)"
+								/>
+							</div>
+						</div>
+						<div v-if="selectedFrcCustomer.outlet" class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailOutletCode") }}</span>
+							<strong class="detail-value tabular-nums">{{ selectedFrcCustomer.outlet.outlet_code }}</strong>
+						</div>
+						<div v-if="selectedFrcCustomer.outlet" class="detail-item">
+							<span class="detail-label">{{ t("outlets.frcDetailHqMode") }}</span>
+							<strong class="detail-value">
+								{{ hqModeLabel(selectedFrcCustomer.outlet.hq_bridge_mode) }}
+							</strong>
+						</div>
+					</div>
+					<p v-if="!selectedFrcCustomer.outlet" class="field-hint">
+						{{ t("outlets.frcDetailUnregisteredHint") }}
+					</p>
+				</div>
+			</div>
+		</FormPageSheet>
+
+		<FormPageSheet
 			v-if="duplicateOpen && isAdmin"
-			form-sheet
-			size="medium"
+			max-width="760px"
 			:title="t('outlets.duplicateTitle')"
 			:busy="duplicating"
 			@close="closeDuplicateDialog"
 		>
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					data-close-duplicate
+					:disabled="duplicating"
+					@click="closeDuplicateDialog"
+				>
+					{{ t("common.close") }}
+				</button>
+				<button
+					type="submit"
+					form="duplicate-catalog-form"
+					class="btn btn-primary action-btn"
+					data-submit-duplicate
+					:disabled="duplicating"
+				>
+					{{ duplicating ? t("outlets.duplicateRunning") : t("outlets.duplicateSubmit") }}
+				</button>
+			</template>
+
 			<form
 				id="duplicate-catalog-form"
 				data-duplicate-form
@@ -698,37 +1020,26 @@
 					</p>
 				</div>
 			</form>
+		</FormPageSheet>
 
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-close-duplicate
-					:disabled="duplicating"
-					@click="closeDuplicateDialog"
-				>
-					{{ t("common.close") }}
-				</button>
-				<button
-					type="submit"
-					form="duplicate-catalog-form"
-					class="btn btn-primary action-btn"
-					data-submit-duplicate
-					:disabled="duplicating"
-				>
-					{{ duplicating ? t("outlets.duplicateRunning") : t("outlets.duplicateSubmit") }}
-				</button>
-			</template>
-		</CashierDialog>
-
-		<CashierDialog
+		<FormPageSheet
 			v-if="trainingOutlet && isGlobalAdmin"
-			form-sheet
-			size="medium"
+			max-width="760px"
 			:title="t('outlets.trainingTitle', { name: trainingOutlet.outlet_name })"
 			:busy="trainingBusy"
 			@close="closeTrainingDialog"
 		>
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="trainingBusy"
+					@click="closeTrainingDialog"
+				>
+					{{ t("common.close") }}
+				</button>
+			</template>
+
 			<div class="dialog-form">
 				<NoticeBanner
 					type="info"
@@ -814,18 +1125,7 @@
 					</p>
 				</div>
 			</div>
-
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="trainingBusy"
-					@click="closeTrainingDialog"
-				>
-					{{ t("common.close") }}
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 
 		<CashierDialog
 			v-if="resetDialogOpen && trainingOutlet && isGlobalAdmin"
@@ -919,6 +1219,7 @@ import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
 import ImageUploadField from "@/components/ui/ImageUploadField.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
@@ -961,6 +1262,33 @@ const isGlobalAdmin = computed(() => Boolean(auth.isGlobalAdmin))
 const canDuplicate = computed(() => isAdmin.value && outlets.value.length >= 2)
 
 const outlets = ref([])
+const activeTab = ref("registered")
+const frcLoaded = ref(false)
+const hqPriceLists = ref([])
+let hqPriceListsLoaded = false
+
+async function ensureHqPriceListsLoaded() {
+	if (!isAdmin.value || hqPriceListsLoaded) return
+	hqPriceListsLoaded = true
+	try {
+		const res = await callMethod("ropi_pos_2.api.admin.list_hq_price_lists")
+		if (isMounted && Array.isArray(res?.items)) {
+			hqPriceLists.value = res.items
+		}
+	} catch {
+		// Non-blocking suggestion list; manual text input still works.
+	}
+}
+const frcAvailable = ref(true)
+const frcLoading = ref(false)
+const frcItems = ref([])
+const frcSummary = reactive({ total: 0, active: 0, inactive: 0, unregistered: 0 })
+const frcSearch = ref("")
+const frcStatusFilter = ref("all")
+const frcFilterOpen = ref(false)
+const togglingCustomerId = ref("")
+const selectedFrcCustomerId = ref("")
+const editingOutlet = ref(null)
 const searchQuery = ref("")
 const includeInactive = ref(false)
 const filterOpen = ref(false)
@@ -996,6 +1324,7 @@ const duplicateForm = reactive({
 
 let isMounted = true
 let loadSeq = 0
+let frcLoadSeq = 0
 let dialogSeq = 0
 let actionSeq = 0
 
@@ -1017,6 +1346,37 @@ const showDiscountFailClosedWarning = computed(
 		Number(form.max_cashier_discount_pct || 0) === 0,
 )
 const activeFilterCount = computed(() => (includeInactive.value ? 1 : 0))
+const frcActiveFilterCount = computed(() => (frcStatusFilter.value !== "all" ? 1 : 0))
+
+const filteredFrcItems = computed(() => {
+	const keyword = frcSearch.value.trim().toLowerCase()
+	if (!keyword) {
+		return frcItems.value
+	}
+	return frcItems.value.filter((row) =>
+		[
+			row.customer_name,
+			row.customer_id,
+			row.territory,
+			row.outlet?.outlet_code,
+			row.outlet?.outlet_name,
+		]
+			.filter(Boolean)
+			.some((val) => String(val).toLowerCase().includes(keyword)),
+	)
+})
+
+const selectedFrcCustomer = computed(() =>
+	selectedFrcCustomerId.value
+		? frcItems.value.find((row) => row.customer_id === selectedFrcCustomerId.value) || null
+		: null,
+)
+
+const frcColumns = computed(() => [
+	{ key: "customer", label: t("outlets.frcColCustomer") },
+	{ key: "pos_outlet", label: t("outlets.frcColOutlet"), width: "170px" },
+	{ key: "pos_status", label: t("outlets.frcColStatus"), width: "140px" },
+])
 
 const filteredOutlets = computed(() => {
 	const keyword = searchQuery.value.trim().toLowerCase()
@@ -1039,15 +1399,7 @@ const columns = computed(() => {
 	if (isAdmin.value) {
 		base.push({ key: "hq_bridge_mode", label: t("outlets.colHq"), width: "150px" })
 	}
-	base.push(
-		{ key: "status", label: t("common.status"), width: "110px" },
-		{
-			key: "actions",
-			label: t("common.actions"),
-			class: "text-right",
-			width: isGlobalAdmin.value ? "220px" : "90px",
-		},
-	)
+	base.push({ key: "status", label: t("common.status"), width: "110px" })
 	return base
 })
 
@@ -1063,6 +1415,7 @@ function emptyForm() {
 		receipt_footer: "",
 		receipt_paper_width: "58mm",
 		require_shift: true,
+		enable_inventory: false,
 		allow_negative_stock: false,
 		enable_queue_number: false,
 		enable_kitchen_slip: false,
@@ -1082,6 +1435,8 @@ function emptyForm() {
 		hq_base_url: "",
 		hq_customer_name: "",
 		hq_auto_submit_so: false,
+		hq_item_groups: "",
+		hq_price_list: "",
 		hq_api_key: "",
 		hq_api_secret: "",
 		has_hq_api_key: false,
@@ -1098,6 +1453,16 @@ function hqModeLabel(mode) {
 		return t("outlets.hqSameSite")
 	}
 	return t("outlets.hqOff")
+}
+
+function hqModeHint(mode) {
+	if (mode === "Remote REST API") {
+		return t("outlets.hqHintRemote")
+	}
+	if (mode === "Same-Site") {
+		return t("outlets.hqHintSameSite")
+	}
+	return t("outlets.hqHintOff")
 }
 
 function formatStatEntries(stats) {
@@ -1134,6 +1499,161 @@ function resetFilters() {
 	includeInactive.value = false
 	filterOpen.value = false
 	loadOutlets()
+}
+
+function selectTab(tab) {
+	activeTab.value = tab
+	if (tab === "frc" && isGlobalAdmin.value) {
+		loadFrcCustomers()
+	}
+}
+
+function frcStatusLabel(status) {
+	if (status === "active") return t("outlets.frcStatusBadgeActive")
+	if (status === "inactive") return t("outlets.frcStatusBadgeInactive")
+	return t("outlets.frcStatusBadgeUnregistered")
+}
+
+function frcStatusTone(status) {
+	if (status === "active") return "success"
+	if (status === "inactive") return "gray"
+	return "warning"
+}
+
+function applyFrcFilters() {
+	frcFilterOpen.value = false
+	loadFrcCustomers()
+}
+
+function resetFrcFilters() {
+	frcSearch.value = ""
+	frcStatusFilter.value = "all"
+	frcFilterOpen.value = false
+	loadFrcCustomers()
+}
+
+async function loadFrcCustomers({ suppressError = false } = {}) {
+	if (!isGlobalAdmin.value) {
+		return true
+	}
+	const seq = ++frcLoadSeq
+	frcLoading.value = true
+	try {
+		const res = await callMethod("ropi_pos_2.api.admin.list_frc_customers", {
+			status: frcStatusFilter.value,
+		})
+		if (!isMounted || seq !== frcLoadSeq) {
+			return true
+		}
+		frcAvailable.value = Boolean(res?.available)
+		frcItems.value = Array.isArray(res?.items) ? res.items : []
+		Object.assign(frcSummary, {
+			total: Number(res?.summary?.total ?? 0),
+			active: Number(res?.summary?.active ?? 0),
+			inactive: Number(res?.summary?.inactive ?? 0),
+			unregistered: Number(res?.summary?.unregistered ?? 0),
+		})
+		frcLoaded.value = true
+		return true
+	} catch (error) {
+		if (!isMounted || seq !== frcLoadSeq) {
+			return true
+		}
+		if (!suppressError) {
+			setNotice("error", error?.message || t("common.loadFailed"))
+		}
+		return false
+	} finally {
+		if (isMounted && seq === frcLoadSeq) {
+			frcLoading.value = false
+		}
+	}
+}
+
+async function toggleFrcAccess(row) {
+	if (!isGlobalAdmin.value || !row?.customer_id || togglingCustomerId.value) {
+		return
+	}
+	const nextEnabled = row.pos_status === "active" ? 0 : 1
+	const reqActionSeq = ++actionSeq
+	const isCurrent = () => isMounted && actionSeq === reqActionSeq
+
+	togglingCustomerId.value = row.customer_id
+	try {
+		const res = await callMethod("ropi_pos_2.api.admin.set_frc_outlet_access", {
+			customer: row.customer_id,
+			enabled: nextEnabled,
+		})
+		if (!isCurrent()) {
+			return
+		}
+		const action = res?.action || ""
+		const statusMessage =
+			action === "created"
+				? t("outlets.frcCreatedNotice", { name: row.customer_name })
+				: action === "activated"
+					? t("outlets.frcActivatedNotice", { name: row.customer_name })
+					: t("outlets.frcDeactivatedNotice", { name: row.customer_name })
+		setNotice(nextEnabled ? "success" : "warning", statusMessage)
+		await refreshAfterMutation({
+			includeOutlets: true,
+			noticeTarget: "page",
+			baseMessage: statusMessage,
+		})
+	} catch (error) {
+		if (!isCurrent()) {
+			return
+		}
+		setNotice("error", error?.message || t("common.saveFailed"))
+	} finally {
+		if (isCurrent()) {
+			togglingCustomerId.value = ""
+		}
+	}
+}
+
+function openFrcDetail(row) {
+	if (!row?.customer_id) {
+		return
+	}
+	selectedFrcCustomerId.value = row.customer_id
+}
+
+function closeFrcDetail() {
+	if (!togglingCustomerId.value) {
+		selectedFrcCustomerId.value = ""
+	}
+}
+
+async function openFrcOutletConfig(row) {
+	if (!row?.outlet?.name) {
+		return
+	}
+	try {
+		const fullOutlet = await callMethod("ropi_pos_2.api.admin.get_outlet", {
+			outlet: row.outlet.name,
+		})
+		if (isMounted && fullOutlet) {
+			selectedFrcCustomerId.value = ""
+			openEditDialog(fullOutlet)
+		}
+	} catch (error) {
+		if (isMounted) {
+			setNotice("error", error?.message || t("common.loadFailed"))
+		}
+	}
+}
+
+function handleVisibilityRefresh() {
+	if (
+		isMounted &&
+		isGlobalAdmin.value &&
+		activeTab.value === "frc" &&
+		typeof document !== "undefined" &&
+		document.visibilityState === "visible"
+	) {
+		loadFrcCustomers({ suppressError: true })
+	}
 }
 
 async function loadOutlets({ suppressError = false } = {}) {
@@ -1175,6 +1695,12 @@ async function refreshAfterMutation({
 		if (!ok) {
 			refreshFailed = true
 		}
+		if (isGlobalAdmin.value && activeTab.value === "frc") {
+			const frcOk = await loadFrcCustomers({ suppressError: true })
+			if (!frcOk) {
+				refreshFailed = true
+			}
+		}
 	}
 	try {
 		await auth.loadContext()
@@ -1202,14 +1728,17 @@ function openCreateDialog() {
 	dialogSeq += 1
 	formError.value = ""
 	logoUploading.value = false
+	editingOutlet.value = null
 	Object.assign(form, emptyForm())
 	dialogOpen.value = true
+	void ensureHqPriceListsLoaded()
 }
 
 function openEditDialog(row) {
 	dialogSeq += 1
 	formError.value = ""
 	logoUploading.value = false
+	editingOutlet.value = row
 	Object.assign(form, {
 		...emptyForm(),
 		editingName: row.name,
@@ -1222,6 +1751,7 @@ function openEditDialog(row) {
 		receipt_footer: row.receipt_footer || "",
 		receipt_paper_width: row.receipt_paper_width || "58mm",
 		require_shift: Boolean(Number(row.require_shift ?? 1)),
+		enable_inventory: Boolean(Number(row.enable_inventory ?? 0)),
 		allow_negative_stock: Boolean(Number(row.allow_negative_stock ?? 0)),
 		enable_queue_number: Boolean(Number(row.enable_queue_number ?? 0)),
 		enable_kitchen_slip: Boolean(Number(row.enable_kitchen_slip ?? 0)),
@@ -1241,6 +1771,8 @@ function openEditDialog(row) {
 		hq_base_url: row.hq_base_url || "",
 		hq_customer_name: row.hq_customer_name || "",
 		hq_auto_submit_so: Boolean(Number(row.hq_auto_submit_so ?? 0)),
+		hq_item_groups: row.hq_item_groups || "",
+		hq_price_list: row.hq_price_list || "",
 		hq_api_key: "",
 		hq_api_secret: "",
 		has_hq_api_key: Boolean(row.has_hq_api_key),
@@ -1248,16 +1780,27 @@ function openEditDialog(row) {
 		clear_hq_credentials: false,
 	})
 	dialogOpen.value = true
+	void ensureHqPriceListsLoaded()
 }
 
 function closeDialog() {
 	if (!saving.value && !logoUploading.value) {
 		dialogSeq += 1
 		dialogOpen.value = false
+		editingOutlet.value = null
 		formError.value = ""
 		form.hq_api_key = ""
 		form.hq_api_secret = ""
 	}
+}
+
+function openTrainingFromEdit() {
+	const target = editingOutlet.value
+	if (!target || saving.value || logoUploading.value) {
+		return
+	}
+	closeDialog()
+	openTrainingDialog(target)
 }
 
 function parsePercentField(raw, label) {
@@ -1333,6 +1876,7 @@ function buildOutletPayload(creating) {
 	if (isGlobalAdmin.value) {
 		data.is_active = form.is_active ? 1 : 0
 		data.is_training = form.is_training ? 1 : 0
+		data.enable_inventory = form.enable_inventory ? 1 : 0
 	}
 
 	if (isAdmin.value) {
@@ -1340,6 +1884,8 @@ function buildOutletPayload(creating) {
 		data.hq_base_url = String(form.hq_base_url || "").trim()
 		data.hq_customer_name = String(form.hq_customer_name || "").trim()
 		data.hq_auto_submit_so = form.hq_auto_submit_so ? 1 : 0
+		data.hq_item_groups = String(form.hq_item_groups || "").trim()
+		data.hq_price_list = String(form.hq_price_list || "").trim()
 		if (!creating && form.clear_hq_credentials) {
 			data.clear_hq_credentials = 1
 		}
@@ -1452,6 +1998,10 @@ async function confirmArchiveToggle() {
 		archiving.value = false
 		actionSeq += 1
 		pendingArchive.value = null
+		if (editingOutlet.value?.name === target.name) {
+			dialogOpen.value = false
+			editingOutlet.value = null
+		}
 		const statusMessage = nextActive
 			? t("outlets.activatedSuccess", { name: target.outlet_name })
 			: t("outlets.archivedSuccess", { name: target.outlet_name })
@@ -1683,13 +2233,20 @@ async function confirmResetTraining() {
 
 onMounted(() => {
 	loadOutlets()
+	if (typeof document !== "undefined") {
+		document.addEventListener("visibilitychange", handleVisibilityRefresh)
+	}
 })
 
 onBeforeUnmount(() => {
 	isMounted = false
 	loadSeq += 1
+	frcLoadSeq += 1
 	dialogSeq += 1
 	actionSeq += 1
+	if (typeof document !== "undefined") {
+		document.removeEventListener("visibilitychange", handleVisibilityRefresh)
+	}
 	form.hq_api_key = ""
 	form.hq_api_secret = ""
 })
@@ -1703,6 +2260,67 @@ onBeforeUnmount(() => {
 }
 .page-notice {
 	margin-bottom: 14px;
+}
+.outlet-tabs {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: 4px;
+	margin-bottom: 16px;
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 12px;
+}
+.outlet-tab-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 14px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--v2-text-muted, #64748b);
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background-color 0.15s ease, color 0.15s ease;
+}
+.outlet-tab-btn:hover {
+	color: var(--v2-text, #0f172a);
+	background: var(--v2-surface-alt, #f8fafc);
+}
+.outlet-tab-btn.active {
+	background: var(--v2-primary-soft, #eff6ff);
+	color: var(--v2-primary, #0070cc);
+}
+.tab-count {
+	font-size: 11px;
+	font-weight: 600;
+	padding: 2px 7px;
+	border-radius: 999px;
+	background: rgba(15, 23, 42, 0.06);
+	color: inherit;
+}
+.outlet-tab-btn.active .tab-count {
+	background: rgba(0, 112, 204, 0.14);
+}
+.detail-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 14px 20px;
+}
+.detail-item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.detail-label {
+	font-size: 12px;
+	color: var(--v2-text-muted, #64748b);
+}
+.detail-value {
+	font-size: 14px;
+	color: var(--v2-text, #0f172a);
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);

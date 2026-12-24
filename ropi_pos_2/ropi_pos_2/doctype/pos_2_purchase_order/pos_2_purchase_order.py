@@ -2,10 +2,10 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import getdate
 
+from ropi_pos_2.suppliers import validate_supplier_for_outlet
 from ropi_pos_2.validation import (
 	validate_non_negative,
 	validate_positive,
-	validate_same_outlet,
 	validate_same_outlet_batch,
 )
 
@@ -39,7 +39,10 @@ class POS2PurchaseOrder(Document):
 				frappe.ValidationError,
 			)
 
-		validate_same_outlet(self.outlet, "POS 2 Supplier", self.supplier, "Supplier")
+		allow_revoked = not self.is_new() and not self.has_value_changed("supplier")
+		validate_supplier_for_outlet(
+			self.outlet, self.supplier, "Supplier", allow_revoked_global=allow_revoked
+		)
 		rows = self.items or []
 		validate_same_outlet_batch(
 			self.outlet,

@@ -281,6 +281,7 @@ def build_pnl_report(
 
 	totals = _empty_pnl_totals()
 	daily: dict[str, dict] = defaultdict(_empty_daily_bucket)
+	monthly_exp_cats: dict[str, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: _ZERO))
 	for row in orders:
 		_accumulate_pnl_order(row, totals, daily)
 
@@ -294,7 +295,9 @@ def build_pnl_report(
 		bucket["count"] += cnt
 		bucket["amount"] += amt
 		if exp.expense_date:
-			daily[getdate(exp.expense_date).isoformat()]["expenses"] += amt
+			iso_day = getdate(exp.expense_date).isoformat()
+			daily[iso_day]["expenses"] += amt
+			monthly_exp_cats[iso_day[:7]][exp.category] += amt
 
 	net_sales_excl = totals["paid_after_discount"] - totals["ret_after_discount"]
 	net_sales_incl = totals["paid_grand_total"] - totals["ret_grand_total"]
@@ -330,6 +333,13 @@ def build_pnl_report(
 		"net_margin_pct": _margin_pct(net_profit, net_sales_excl),
 		"expense_breakdown": _build_expense_breakdown(clean_outlet, cat_totals),
 		"daily_series": _build_daily_series(parsed_from, parsed_to, daily, include_expenses=include_expenses),
+		"monthly_series": _build_monthly_series(
+			parsed_from,
+			parsed_to,
+			daily,
+			monthly_exp_cats,
+			include_expenses=include_expenses,
+		),
 	}
 
 
@@ -512,6 +522,9 @@ def _empty_pnl_totals() -> dict:
 def _empty_daily_bucket() -> dict:
 	return {
 		"order_count": 0,
+		"gross_sales": _ZERO,
+		"total_discounts": _ZERO,
+		"total_returns": _ZERO,
 		"net_sales_excl_tax": _ZERO,
 		"net_sales_incl_tax": _ZERO,
 		"total_hpp": _ZERO,
@@ -541,6 +554,8 @@ def _accumulate_pnl_order(row, totals: dict, daily: dict[str, dict]) -> None:
 		if day_key:
 			bucket = daily[day_key]
 			bucket["order_count"] += cnt
+			bucket["gross_sales"] += subtotal
+			bucket["total_discounts"] += discount
 			bucket["net_sales_excl_tax"] += after_discount
 			bucket["net_sales_incl_tax"] += grand_total
 			bucket["total_hpp"] += hpp
@@ -557,6 +572,7 @@ def _accumulate_pnl_order(row, totals: dict, daily: dict[str, dict]) -> None:
 		totals["ret_hpp"] += abs_hpp
 		if day_key:
 			bucket = daily[day_key]
+			bucket["total_returns"] += abs_after_discount
 			bucket["net_sales_excl_tax"] -= abs_after_discount
 			bucket["net_sales_incl_tax"] -= abs_grand_total
 			bucket["total_hpp"] -= abs_hpp
@@ -615,6 +631,84 @@ def _build_daily_series(
 				"gross_profit": _money(gross_profit),
 				"expenses": _money(expenses),
 				"net_profit": _money(gross_profit - applied),
+			}
+		)
+	return series
+
+
+def _iter_month_keys(parsed_from: date, parsed_to: date) -> list[str]:
+	keys = []
+	y, m = parsed_from.year, parsed_from.month
+	end_y, end_m = parsed_to.year, parsed_to.month
+	while (y, m) <= (end_y, end_m):
+		keys.append(f"{y:04d}-{m:02d}")
+		if m == 12:
+			y += 1
+			m = 1
+		else:
+			m += 1
+		if len(keys) >= 24:
+			break
+	return keys
+
+
+def _build_monthly_series(
+	parsed_from: date,
+	parsed_to: date,
+	daily: dict[str, dict],
+	monthly_exp_cats: dict[str, dict[str, Decimal]],
+	*,
+	include_expenses: bool,
+) -> list[dict]:
+	month_names = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+	by_month: dict[str, dict] = defaultdict(_empty_daily_bucket)
+	for day_key, bucket in daily.items():
+		mk = day_key[:7]
+		mb = by_month[mk]
+		mb["order_count"] += bucket["order_count"]
+		mb["gross_sales"] += bucket["gross_sales"]
+		mb["total_discounts"] += bucket["total_discounts"]
+		mb["total_returns"] += bucket["total_returns"]
+		mb["net_sales_excl_tax"] += bucket["net_sales_excl_tax"]
+		mb["net_sales_incl_tax"] += bucket["net_sales_incl_tax"]
+		mb["total_hpp"] += bucket["total_hpp"]
+		mb["expenses"] += bucket["expenses"]
+
+	keys = _iter_month_keys(parsed_from, parsed_to)
+	if not keys:
+		keys = sorted(by_month.keys())
+
+	series = []
+	for mk in keys:
+		mb = by_month.get(mk) or _empty_daily_bucket()
+		net_excl = mb["net_sales_excl_tax"]
+		hpp = mb["total_hpp"]
+		gross_profit = net_excl - hpp
+		expenses = mb["expenses"]
+		applied = expenses if include_expenses else _ZERO
+		year_str, mon_str = mk.split("-")
+		label = f"{month_names[int(mon_str) - 1]} {year_str}"
+		exp_cats = {
+			cat_id: _money(amt)
+			for cat_id, amt in (monthly_exp_cats.get(mk) or {}).items()
+			if amt
+		}
+		series.append(
+			{
+				"month": mk,
+				"label": label,
+				"order_count": mb["order_count"],
+				"gross_sales": _money(mb["gross_sales"]),
+				"total_discounts": _money(mb["total_discounts"]),
+				"total_returns": _money(mb["total_returns"]),
+				"net_sales_excl_tax": _money(net_excl),
+				"total_hpp": _money(hpp),
+				"gross_profit": _money(gross_profit),
+				"expenses": _money(expenses),
+				"applied_expenses": _money(applied),
+				"total_cost_and_expenses": _money(hpp + applied),
+				"net_profit": _money(gross_profit - applied),
+				"expense_by_category": exp_cats,
 			}
 		)
 	return series

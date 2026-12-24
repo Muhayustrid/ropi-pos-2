@@ -25,6 +25,16 @@ function parseJsonBody(options) {
 	return JSON.parse(options?.body || "{}")
 }
 
+async function pickCombobox(wrapper, selector, value) {
+	const input = wrapper.find(selector)
+	await input.trigger("focus")
+	const root = input.element.closest(".ss-root")
+	const opt = root.querySelector(`[data-combobox-option="${value}"]`)
+	if (!opt) throw new Error(`Combobox option not found: ${value}`)
+	opt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
+	await wrapper.vm.$nextTick()
+}
+
 function deferred() {
 	let resolve
 	let reject
@@ -44,12 +54,13 @@ function seedOutlet(outletName = "OUT-1", displayName = "Outlet Satu") {
 			role_level: "POS 2 Manager",
 		},
 		outlets: [
-			{ name: "OUT-1", outlet_name: "Outlet Satu" },
-			{ name: "OUT-2", outlet_name: "Outlet Dua" },
+			{ name: "OUT-1", outlet_name: "Outlet Satu", enable_inventory: 1 },
+			{ name: "OUT-2", outlet_name: "Outlet Dua", enable_inventory: 1 },
 		],
 		active_outlet: {
 			name: outletName,
 			outlet_name: displayName,
+			enable_inventory: 1,
 		},
 		csrf_token: "csrf-phase4-t5",
 	})
@@ -75,6 +86,7 @@ const SAMPLE_PRODUCTS = [
 	{
 		name: "PROD-1",
 		product_name: "Tepung Terigu",
+		unit_name: "Kg",
 		hpp: 12000,
 		hq_item_code: "HQ-TPG-01",
 		is_active: 1,
@@ -82,6 +94,7 @@ const SAMPLE_PRODUCTS = [
 	{
 		name: "PROD-2",
 		product_name: "Coklat Batang",
+		unit_name: "Pcs",
 		hpp: 25000,
 		hq_item_code: "",
 		is_active: 1,
@@ -244,7 +257,7 @@ describe("PurchasingOrdersPage", () => {
 		})
 	})
 
-	test("creates Draft PO, warns on missing HQ item code, validates expected_date, and edits Draft PO", async () => {
+	test("creates Draft and Ordered PO directly inside full-page sheet, validates inline, and edits Draft PO from detail drawer", async () => {
 		const calls = []
 		fetch.mockImplementation(async (url, options) => {
 			const method = parseMethodFromUrl(url)
@@ -281,7 +294,24 @@ describe("PurchasingOrdersPage", () => {
 				})
 			}
 			if (method === "ropi_pos_2.api.purchasing.save_purchase_order") {
-				return jsonResponse({ message: { ...SAMPLE_PO_DRAFT, name: "PO-NEW" } })
+				return jsonResponse({
+					message: {
+						...SAMPLE_PO_DRAFT,
+						name: body?.data?.name || "PO-NEW",
+						po_no: body?.data?.name ? SAMPLE_PO_DRAFT.po_no : "OUT-1-PO-20261221-0099",
+						status: "Draft",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.submit_purchase_order") {
+				return jsonResponse({
+					message: {
+						...SAMPLE_PO_DRAFT,
+						name: body?.name || "PO-NEW",
+						po_no: "OUT-1-PO-20261221-0099",
+						status: "Ordered",
+					},
+				})
 			}
 			throw new Error(`Unexpected call: ${method}`)
 		})
@@ -291,16 +321,35 @@ describe("PurchasingOrdersPage", () => {
 		})
 		await flushPromises()
 
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Aksi")
+
 		await wrapper.find("[data-create-po]").trigger("click")
+		expect(wrapper.find("[data-po-sheet]").exists()).toBe(true)
+		expect(wrapper.find("[data-po-save-draft]").exists()).toBe(true)
+		expect(wrapper.find("[data-po-order-now]").exists()).toBe(false)
+		// Deleting last row is allowed and shows empty hint.
+		await wrapper.find('[data-po-remove-row="0"]').trigger("click")
+		expect(wrapper.find("[data-po-empty-items]").exists()).toBe(true)
+		await wrapper.find("[data-po-add-row]").trigger("click")
+
 		await wrapper.find("[data-po-supplier]").setValue("SUP-HQ")
-		await wrapper.find('[data-po-row-product="0"]').setValue("PROD-2")
+		await pickCombobox(wrapper, '[data-po-row-product="0"]', "PROD-2")
+		expect(wrapper.find('[data-po-row-unit="0"]').text()).toBe("Pcs")
 		expect(wrapper.find("[data-hq-missing-code-warning]").exists()).toBe(true)
 		expect(wrapper.find("[data-hq-missing-code-warning]").text()).toContain("Coklat Batang")
 
+		// Reject future order_date
+		await wrapper.find("[data-po-order-date]").setValue("2099-12-31")
+		await wrapper.find('[data-po-row-qty="0"]').setValue("4")
+		await wrapper.find("[data-po-save-draft]").trigger("click")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")).toBe(false)
+		expect(wrapper.text()).toContain("tidak boleh melewati tanggal hari ini")
+
+		// Reject expected_date earlier than order_date
 		await wrapper.find("[data-po-order-date]").setValue("2026-12-21")
 		await wrapper.find("[data-po-expected-date]").setValue("2026-12-19")
-		await wrapper.find('[data-po-row-qty="0"]').setValue("4")
-		await wrapper.find("[data-po-form]").trigger("submit")
+		await wrapper.find("[data-po-save-draft]").trigger("click")
 		await flushPromises()
 
 		expect(calls.some((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")).toBe(false)
@@ -310,11 +359,12 @@ describe("PurchasingOrdersPage", () => {
 		await wrapper.find('[data-po-row-cost="0"]').setValue("26000")
 		expect(wrapper.find("[data-po-grand-total]").text()).toContain("Rp 104.000")
 
-		await wrapper.find("[data-po-form]").trigger("submit")
+		// Step 1: Click Simpan -> saves Draft, stays in sheet, button switches to Pesan
+		await wrapper.find("[data-po-save-draft]").trigger("click")
 		await flushPromises()
 
-		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")
-		expect(saveCall.body).toEqual({
+		const draftSaveCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")
+		expect(draftSaveCall.body).toEqual({
 			outlet: "OUT-1",
 			data: {
 				supplier: "SUP-HQ",
@@ -324,12 +374,38 @@ describe("PurchasingOrdersPage", () => {
 				items: [{ product: "PROD-2", qty: 4, unit_cost: 26000 }],
 			},
 		})
+		expect(wrapper.find("[data-po-sheet]").exists()).toBe(true)
+		expect(wrapper.find("[data-po-saved-banner]").exists()).toBe(true)
+		expect(wrapper.find("[data-po-order-now]").exists()).toBe(true)
+		expect(wrapper.find("[data-po-save-draft]").exists()).toBe(false)
 
-		// Edit Draft PO includes name
-		await wrapper.find('[data-po-edit="PO-DOC-1"]').trigger("click")
+		// Editing a field flips button back to Simpan until saved again
+		await wrapper.find('[data-po-row-qty="0"]').setValue("5")
+		expect(wrapper.find("[data-po-save-draft]").exists()).toBe(true)
+		expect(wrapper.find("[data-po-order-now]").exists()).toBe(false)
+
+		await wrapper.find("[data-po-save-draft]").trigger("click")
 		await flushPromises()
+		expect(wrapper.find("[data-po-order-now]").exists()).toBe(true)
+
+		// Step 2: Click Pesan -> submits saved Draft to Ordered and closes sheet
+		await wrapper.find("[data-po-order-now]").trigger("click")
+		await flushPromises()
+
+		const submitCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.submit_purchase_order")
+		expect(submitCall.body).toEqual({ outlet: "OUT-1", name: "PO-NEW" })
+		expect(wrapper.find("[data-po-sheet]").exists()).toBe(false)
+
+		// Click Draft row -> open detail drawer -> Edit Draft -> stays clean with Pesan ready
+		await wrapper.find('[data-po-row="PO-DOC-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-detail-edit-po]").trigger("click")
+		expect(wrapper.find("[data-po-sheet]").exists()).toBe(true)
+		expect(wrapper.find('[data-po-row-unit="0"]').text()).toBe("Kg")
+		expect(wrapper.find("[data-po-order-now]").exists()).toBe(true)
 		await wrapper.find('[data-po-row-qty="0"]').setValue("12")
-		await wrapper.find("[data-po-form]").trigger("submit")
+		expect(wrapper.find("[data-po-save-draft]").exists()).toBe(true)
+		await wrapper.find("[data-po-save-draft]").trigger("click")
 		await flushPromises()
 
 		const editSaveCall = calls
@@ -341,7 +417,7 @@ describe("PurchasingOrdersPage", () => {
 		])
 	})
 
-	test("submits Draft PO to Ordered and cancels PO via ConfirmDialog", async () => {
+	test("submits Draft PO to Ordered and cancels PO from detail drawer with ConfirmDialog", async () => {
 		const calls = []
 		fetch.mockImplementation(async (url, options) => {
 			const method = parseMethodFromUrl(url)
@@ -356,11 +432,14 @@ describe("PurchasingOrdersPage", () => {
 			if (method === "ropi_pos_2.api.catalog.list_products") {
 				return jsonResponse({ message: SAMPLE_PRODUCTS })
 			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				return jsonResponse({ message: { ...SAMPLE_PO_DRAFT, items: [], receipts: [], payments: [] } })
+			}
 			if (method === "ropi_pos_2.api.purchasing.submit_purchase_order") {
-				return jsonResponse({ message: { ...SAMPLE_PO_DRAFT, status: "Ordered" } })
+				return jsonResponse({ message: { ...SAMPLE_PO_DRAFT, status: "Ordered", items: [], receipts: [], payments: [] } })
 			}
 			if (method === "ropi_pos_2.api.purchasing.cancel_purchase_order") {
-				return jsonResponse({ message: { ...SAMPLE_PO_DRAFT, status: "Cancelled" } })
+				return jsonResponse({ message: { ...SAMPLE_PO_DRAFT, status: "Cancelled", items: [], receipts: [], payments: [] } })
 			}
 			throw new Error(`Unexpected call: ${method}`)
 		})
@@ -370,14 +449,22 @@ describe("PurchasingOrdersPage", () => {
 		})
 		await flushPromises()
 
-		await wrapper.find('[data-po-submit="PO-DOC-1"]').trigger("click")
+		await wrapper.find('[data-po-row="PO-DOC-1"]').trigger("click")
+		await flushPromises()
+		// Draft PO exposes Hapus (not Batalkan) until submitted to Ordered.
+		expect(wrapper.find("[data-detail-delete-po]").exists()).toBe(true)
+		expect(wrapper.find("[data-detail-cancel-po]").exists()).toBe(false)
+
+		await wrapper.find("[data-detail-submit-po]").trigger("click")
 		await flushPromises()
 		expect(calls.find((c) => c.method === "ropi_pos_2.api.purchasing.submit_purchase_order").body).toEqual({
 			outlet: "OUT-1",
 			name: "PO-DOC-1",
 		})
+		expect(wrapper.find("[data-detail-delete-po]").exists()).toBe(false)
+		expect(wrapper.find("[data-detail-cancel-po]").exists()).toBe(true)
 
-		await wrapper.find('[data-po-cancel="PO-DOC-1"]').trigger("click")
+		await wrapper.find("[data-detail-cancel-po]").trigger("click")
 		expect(wrapper.find("[data-confirm]").exists()).toBe(true)
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
@@ -387,7 +474,125 @@ describe("PurchasingOrdersPage", () => {
 		})
 	})
 
+	test("deletes Draft PO permanently from detail sheet with ConfirmDialog", async () => {
+		const calls = []
+		let deleted = false
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: deleted ? [] : [SAMPLE_PO_DRAFT] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				return jsonResponse({ message: { ...SAMPLE_PO_DRAFT, items: [], receipts: [], payments: [] } })
+			}
+			if (method === "ropi_pos_2.api.purchasing.delete_purchase_order") {
+				deleted = true
+				return jsonResponse({ message: { deleted: true, name: "PO-DOC-1", po_no: "PO-20261221-0001" } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-po-row="PO-DOC-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-detail-delete-po]").trigger("click")
+		expect(wrapper.find("[data-confirm]").exists()).toBe(true)
+		await wrapper.find("[data-confirm]").trigger("click")
+		await flushPromises()
+
+		expect(calls.find((c) => c.method === "ropi_pos_2.api.purchasing.delete_purchase_order").body).toEqual({
+			outlet: "OUT-1",
+			name: "PO-DOC-1",
+		})
+		expect(wrapper.find("[data-po-detail-dialog]").exists()).toBe(false)
+		expect(wrapper.find('[data-po-row="PO-DOC-1"]').exists()).toBe(false)
+	})
+
+	test("auto-selects single active HQ supplier on new PO and loads HQ catalog automatically", async () => {
+		const auth = seedOutlet("CUST-260161", "Aceh (FRC)")
+		auth.activeOutlet = {
+			...auth.activeOutlet,
+			hq_bridge_mode: "Same-Site",
+			hq_customer_name: "CUST-260161",
+		}
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({
+					message: [
+						{
+							name: "SUP-HQ-ONLY",
+							supplier_name: "PT. JUARA ROTI INDONESIA",
+							is_hq_supplier: 1,
+							is_global: 1,
+							is_active: 1,
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_hq_catalog_items") {
+				return jsonResponse({
+					message: {
+						items: [
+							{
+								hq_item_code: "PJ260012",
+								item_name: "Dough Ropi Butter",
+								stock_uom: "Pack",
+								hq_rate: 32000,
+								local_product: null,
+							},
+						],
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_hq_warehouses") {
+				return jsonResponse({
+					message: {
+						warehouses: [{ name: "Gudang Jakarta - JURI", label: "Gudang Jakarta" }],
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-po]").trigger("click")
+		await flushPromises()
+
+		expect(wrapper.find("[data-po-supplier]").element.value).toBe("SUP-HQ-ONLY")
+		expect(
+			calls.some((c) => c.method === "ropi_pos_2.api.catalog.list_hq_catalog_items"),
+		).toBe(true)
+	})
+
 	test("detail HQ panel handles sync_po_to_hq failure inline without losing PO and pulls HQ status", async () => {
+		const auth = useAuthStore()
+		auth.activeOutlet = { ...auth.activeOutlet, hq_bridge_mode: "Same-Site" }
 		const calls = []
 		fetch.mockImplementation(async (url, options) => {
 			const method = parseMethodFromUrl(url)
@@ -442,15 +647,12 @@ describe("PurchasingOrdersPage", () => {
 		})
 		await flushPromises()
 
-		// Retry button visible even when hq_sales_order already exists because hq_sync_status === "Failed"
-		expect(wrapper.find('[data-po-sync-hq="PO-DOC-HQ"]').exists()).toBe(true)
-		expect(wrapper.find('[data-po-sync-hq="PO-DOC-HQ"]').text()).toContain("Kirim Ulang ke HQ")
-
-		await wrapper.find('[data-po-detail="PO-DOC-HQ"]').trigger("click")
+		await wrapper.find('[data-po-row="PO-DOC-HQ"]').trigger("click")
 		await flushPromises()
 
 		expect(wrapper.find("[data-po-detail-dialog]").exists()).toBe(true)
 		expect(wrapper.find("[data-hq-panel]").exists()).toBe(true)
+		expect(wrapper.find("[data-detail-sync-hq]").text()).toContain("Kirim Ulang ke Pusat")
 		expect(wrapper.find("[data-hq-sync-error]").text()).toContain("Timeout saat submit Sales Order")
 
 		await wrapper.find("[data-detail-sync-hq]").trigger("click")
@@ -497,7 +699,7 @@ describe("PurchasingOrdersPage", () => {
 		await flushPromises()
 		expect(wrapper.text()).toContain("OUT-1-PO-20261221-0001")
 
-		await wrapper.find('[data-po-detail="PO-DOC-1"]').trigger("click")
+		await wrapper.find('[data-po-row="PO-DOC-1"]').trigger("click")
 		expect(wrapper.find("[data-po-detail-dialog]").exists()).toBe(true)
 
 		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
@@ -526,91 +728,29 @@ describe("PurchasingOrdersPage", () => {
 		expect(wrapper.text()).toContain("OUT-2-PO-20261221-0001")
 	})
 
-	test("blocks concurrent submitDraftPo and clears formLoadingName when create interrupts edit", async () => {
-		const submitA = deferred()
-		const editDetail = deferred()
-		const submitCalls = []
-		const secondDraft = {
-			...SAMPLE_PO_DRAFT,
-			name: "PO-DOC-2",
-			po_no: "OUT-1-PO-20261221-0003",
-		}
-
-		fetch.mockImplementation((url, options) => {
-			const method = parseMethodFromUrl(url)
-			const body = parseJsonBody(options)
-			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
-				return Promise.resolve(jsonResponse({ message: [SAMPLE_PO_DRAFT, secondDraft] }))
-			}
-			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
-				return Promise.resolve(jsonResponse({ message: SAMPLE_SUPPLIERS }))
-			}
-			if (method === "ropi_pos_2.api.catalog.list_products") {
-				return Promise.resolve(jsonResponse({ message: SAMPLE_PRODUCTS }))
-			}
-			if (method === "ropi_pos_2.api.purchasing.submit_purchase_order") {
-				submitCalls.push(body)
-				return submitA.promise
-			}
-			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
-				return editDetail.promise
-			}
-			throw new Error(`Unexpected call: ${method}`)
-		})
-
-		const wrapper = mount(PurchasingOrdersPage, {
-			global: { stubs: { Teleport: true } },
-		})
-		await flushPromises()
-
-		await wrapper.find('[data-po-submit="PO-DOC-1"]').trigger("click")
-		await wrapper.vm.$nextTick()
-		expect(wrapper.find('[data-po-submit="PO-DOC-2"]').attributes("disabled")).toBeDefined()
-		await wrapper.find('[data-po-submit="PO-DOC-2"]').trigger("click")
-		expect(submitCalls).toHaveLength(1)
-		expect(submitCalls[0]).toEqual({ outlet: "OUT-1", name: "PO-DOC-1" })
-
-		submitA.resolve(jsonResponse({ message: { ...SAMPLE_PO_DRAFT, status: "Ordered" } }))
-		await flushPromises()
-
-		// Interrupt pending openEditDialog with openCreateDialog
-		await wrapper.find('[data-po-edit="PO-DOC-2"]').trigger("click")
-		await wrapper.find("[data-create-po]").trigger("click")
-		expect(wrapper.find("[data-po-form]").exists()).toBe(true)
-
-		editDetail.resolve(
-			jsonResponse({
-				message: {
-					...secondDraft,
-					items: [],
-					receipts: [],
-					payments: [],
-				},
-			}),
-		)
-		await flushPromises()
-		// Still shows Create PO (not overwritten by stale edit fetch), and PO-DOC-2 edit isn't stuck disabled
-		expect(wrapper.text()).toContain("Buat PO")
-		expect(wrapper.find('[data-po-edit="PO-DOC-2"]').attributes("disabled")).toBeUndefined()
-	})
-
-	test("disables row actions on PO-2 while PO-1 HQ sync is in flight", async () => {
+	test("disables drawer actions while HQ sync is in flight", async () => {
+		const auth = useAuthStore()
+		auth.activeOutlet = { ...auth.activeOutlet, hq_bridge_mode: "Same-Site" }
 		const syncPo1 = deferred()
-		const poHq1 = { ...SAMPLE_PO_HQ, name: "PO-HQ-1", po_no: "OUT-1-PO-20261221-0010" }
-		const poHq2 = { ...SAMPLE_PO_HQ, name: "PO-HQ-2", po_no: "OUT-1-PO-20261221-0011" }
 		const syncCalls = []
 
+		const syncablePo = { ...SAMPLE_PO_HQ, receipt_status: "Belum" }
+		const syncableDetail = { ...SAMPLE_PO_HQ_DETAIL, receipt_status: "Belum" }
+
 		fetch.mockImplementation((url, options) => {
 			const method = parseMethodFromUrl(url)
 			const body = parseJsonBody(options)
 			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
-				return Promise.resolve(jsonResponse({ message: [poHq1, poHq2] }))
+				return Promise.resolve(jsonResponse({ message: [syncablePo] }))
 			}
 			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
 				return Promise.resolve(jsonResponse({ message: SAMPLE_SUPPLIERS }))
 			}
 			if (method === "ropi_pos_2.api.catalog.list_products") {
 				return Promise.resolve(jsonResponse({ message: SAMPLE_PRODUCTS }))
+			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				return Promise.resolve(jsonResponse({ message: syncableDetail }))
 			}
 			if (method === "ropi_pos_2.api.purchasing.sync_po_to_hq") {
 				syncCalls.push(body)
@@ -624,20 +764,21 @@ describe("PurchasingOrdersPage", () => {
 		})
 		await flushPromises()
 
-		await wrapper.find('[data-po-sync-hq="PO-HQ-1"]').trigger("click")
+		await wrapper.find('[data-po-row="PO-DOC-HQ"]').trigger("click")
+		await flushPromises()
+
+		await wrapper.find("[data-detail-sync-hq]").trigger("click")
 		await wrapper.vm.$nextTick()
 
-		expect(wrapper.find('[data-po-sync-hq="PO-HQ-2"]').attributes("disabled")).toBeDefined()
-		expect(wrapper.find('[data-po-pull-hq="PO-HQ-2"]').attributes("disabled")).toBeDefined()
-		expect(wrapper.find('[data-po-cancel="PO-HQ-2"]').attributes("disabled")).toBeDefined()
-		await wrapper.find('[data-po-sync-hq="PO-HQ-2"]').trigger("click")
+		expect(wrapper.find("[data-detail-sync-hq]").attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-detail-pull-hq]").attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-detail-cancel-po]").attributes("disabled")).toBeDefined()
 		expect(syncCalls).toHaveLength(1)
-		expect(syncCalls[0]).toEqual({ outlet: "OUT-1", name: "PO-HQ-1" })
 
 		syncPo1.resolve(
 			jsonResponse({
 				message: {
-					po: { ...poHq1, hq_sync_status: "Synced", hq_sync_error: "" },
+					po: { ...syncableDetail, hq_sync_status: "Synced", hq_sync_error: "" },
 					synced: true,
 					already_existed: false,
 				},
@@ -645,18 +786,479 @@ describe("PurchasingOrdersPage", () => {
 		)
 		await flushPromises()
 
-		expect(wrapper.find('[data-po-sync-hq="PO-HQ-2"]').attributes("disabled")).toBeUndefined()
-		expect(wrapper.find('[data-po-pull-hq="PO-HQ-2"]').attributes("disabled")).toBeUndefined()
-		expect(wrapper.find('[data-po-cancel="PO-HQ-2"]').attributes("disabled")).toBeUndefined()
+		expect(wrapper.find("[data-detail-pull-hq]").attributes("disabled")).toBeUndefined()
+		expect(wrapper.find("[data-detail-cancel-po]").attributes("disabled")).toBeUndefined()
 	})
 
-	test("canSyncPoToHq strictly scopes to Ordered/Completed HQ POs", () => {
+	test("canSyncPoToHq strictly scopes to Failed Ordered/Completed HQ POs when HQ bridge is active", () => {
 		expect(canSyncPoToHq({ is_hq_order: 1, status: "Draft", hq_sync_status: "Failed" })).toBe(false)
 		expect(canSyncPoToHq({ is_hq_order: 1, status: "Cancelled", hq_sync_status: "Failed" })).toBe(false)
 		expect(canSyncPoToHq({ is_hq_order: 0, status: "Ordered", hq_sync_status: "Failed" })).toBe(false)
 		expect(canSyncPoToHq({ is_hq_order: 1, status: "Ordered", hq_sync_status: "Synced" })).toBe(false)
-		expect(canSyncPoToHq({ is_hq_order: 1, status: "Ordered", hq_sync_status: "Failed" })).toBe(true)
-		expect(canSyncPoToHq({ is_hq_order: 1, status: "Completed", hq_sync_status: "Pending" })).toBe(true)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Ordered", hq_sync_status: "Pending" })).toBe(false)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Completed", hq_sync_status: "Pending" })).toBe(false)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Ordered", hq_sync_status: "Failed" }, false)).toBe(false)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Ordered", hq_sync_status: "Failed" }, true)).toBe(true)
+		expect(canSyncPoToHq({ is_hq_order: 1, status: "Completed", hq_sync_status: "Failed" }, true)).toBe(true)
+	})
+
+	test("hides HQ panel on Draft POs and non-HQ outlets, and hides retry button when not Failed", async () => {
+		const auth = useAuthStore()
+		auth.activeOutlet = { ...auth.activeOutlet, hq_bridge_mode: "Off" }
+
+		const pendingOrderedPo = {
+			...SAMPLE_PO_HQ,
+			name: "PO-OFF-ORD",
+			hq_sync_status: "Pending",
+			hq_sales_order: "",
+			hq_sync_error: "",
+		}
+		const draftHqPo = {
+			...SAMPLE_PO_HQ,
+			name: "PO-HQ-DRAFT",
+			status: "Draft",
+			hq_sync_status: "Pending",
+			hq_sales_order: "",
+			hq_sync_error: "",
+		}
+
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: [pendingOrderedPo, draftHqPo] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				const base = body.name === "PO-HQ-DRAFT" ? draftHqPo : pendingOrderedPo
+				return jsonResponse({ message: { ...SAMPLE_PO_HQ_DETAIL, ...base } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Non-HQ outlet (bridge Off) hides HQ panel entirely
+		await wrapper.find('[data-po-row="PO-OFF-ORD"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-hq-panel]").exists()).toBe(false)
+		await wrapper.find("[data-drawer-close]").trigger("click")
+
+		// Active HQ outlet still hides HQ panel on Draft PO
+		auth.activeOutlet = { ...auth.activeOutlet, hq_bridge_mode: "Same-Site" }
+		await flushPromises()
+		await wrapper.find('[data-po-row="PO-HQ-DRAFT"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-hq-panel]").exists()).toBe(false)
+	})
+
+	test("HQ supplier PO loads HQ catalog read-only, submits hq_item_code for unlinked item and product for linked item, and falls back when offline", async () => {
+		const auth = useAuthStore()
+		auth.activeOutlet = {
+			name: "OUT-1",
+			outlet_name: "Outlet Utama",
+			hq_bridge_mode: "Remote REST API",
+		}
+		const calls = []
+		let hqOffline = false
+
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_hq_catalog_items") {
+				if (hqOffline) {
+					return jsonResponse({
+						message: { bridge_enabled: true, items: [], error: "Timeout HQ" },
+					})
+				}
+				return jsonResponse({
+					message: {
+						bridge_enabled: true,
+						error: null,
+						items: [
+							{
+								hq_item_code: "HQ-TEPUNG",
+								item_name: "Tepung Terigu Pusat",
+								item_group: "Bahan Baku",
+								stock_uom: "kg",
+								hq_rate: 12500,
+								local_product: { name: "PROD-1", product_name: "Tepung Terigu" },
+							},
+							{
+								hq_item_code: "HQ-DOUGH-NEW",
+								item_name: "Adonan Frozen 1kg",
+								item_group: "Bahan Baku",
+								stock_uom: "Pack",
+								hq_rate: 45000,
+								local_product: null,
+							},
+						],
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.save_purchase_order") {
+				return jsonResponse({
+					message: {
+						...SAMPLE_PO_DRAFT,
+						name: "PO-HQ-NEW",
+						po_no: "OUT-1-PO-20261222-0099",
+						supplier: body.data.supplier,
+						is_hq_order: 1,
+						items: body.data.items,
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-po]").trigger("click")
+		await flushPromises()
+
+		// Selecting local supplier must NOT call list_hq_catalog_items.
+		await wrapper.find("[data-po-supplier]").setValue("SUP-LOKAL")
+		await flushPromises()
+		expect(calls.filter((c) => c.method === "ropi_pos_2.api.catalog.list_hq_catalog_items")).toHaveLength(0)
+
+		// Selecting HQ supplier loads HQ catalog read-only.
+		await wrapper.find("[data-po-supplier]").setValue("SUP-HQ")
+		await flushPromises()
+		expect(calls.filter((c) => c.method === "ropi_pos_2.api.catalog.list_hq_catalog_items")).toHaveLength(1)
+
+		// Pick unlinked HQ item on row 0 -> standalone ERPNext item_name, auto-fills unit_cost 45000, unit "Pack", and locks cost read-only.
+		await pickCombobox(wrapper, '[data-po-row-product="0"]', "hq:HQ-DOUGH-NEW")
+		await flushPromises()
+		expect(wrapper.find('[data-po-row-product="0"]').element.value).toBe("Adonan Frozen 1kg")
+		expect(wrapper.find('[data-po-row-unit="0"]').text()).toBe("Pack")
+		expect(wrapper.find('[data-po-row-cost="0"]').attributes("readonly")).toBeDefined()
+		expect(wrapper.find('[data-po-row-cost-locked="0"]').exists()).toBe(true)
+		expect(wrapper.find("[data-hq-missing-code-warning]").exists()).toBe(false)
+
+		const qty0 = wrapper.find('[data-po-row-qty="0"]')
+		qty0.element.value = "2"
+		await qty0.trigger("input")
+
+		// Add row 1 and pick linked HQ item -> resolves to existing local product PROD-1.
+		await wrapper.find("[data-po-add-row]").trigger("click")
+		await pickCombobox(wrapper, '[data-po-row-product="1"]', "hq:HQ-TEPUNG")
+		const qty1 = wrapper.find('[data-po-row-qty="1"]')
+		qty1.element.value = "3"
+		await qty1.trigger("input")
+
+		await wrapper.find("[data-po-save-draft]").trigger("click")
+		await flushPromises()
+
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")
+		expect(saveCall.body.data.items).toEqual([
+			{ hq_item_code: "HQ-DOUGH-NEW", qty: 2, unit_cost: 45000 },
+			{ product: "PROD-1", qty: 3, unit_cost: 12500 },
+		])
+
+		// Reopen with HQ offline -> shows warning banner and falls back to locally linked HQ products.
+		await wrapper.find("[data-po-cancel-sheet]").trigger("click")
+		hqOffline = true
+		await wrapper.find("[data-create-po]").trigger("click")
+		await wrapper.find("[data-po-supplier]").setValue("SUP-HQ")
+		await flushPromises()
+		expect(wrapper.find("[data-hq-catalog-error]").text()).toContain("Timeout HQ")
+		const fallbackInput = wrapper.find('[data-po-row-product="0"]')
+		await fallbackInput.trigger("focus")
+		const fallbackOptionValues = Array.from(
+			fallbackInput.element.closest(".ss-root").querySelectorAll("[data-combobox-option]"),
+		).map((el) => el.getAttribute("data-combobox-option"))
+		expect(fallbackOptionValues).toContain("PROD-1")
+	})
+
+	test("HQ PO loads Gudang Jakarta / Gudang Barang Jadi selector, requires selection, and shows auto-synced SO notice on Pesan", async () => {
+		const auth = useAuthStore()
+		auth.activeOutlet = {
+			name: "OUT-1",
+			outlet_name: "Outlet Satu",
+			hq_bridge_mode: "Same-Site",
+		}
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_hq_catalog_items") {
+				return jsonResponse({
+					message: {
+						available: true,
+						items: [
+							{
+								hq_item_code: "HQ-TPG-01",
+								item_name: "Tepung Terigu",
+								stock_uom: "Kg",
+								hq_rate: 12000,
+								local_product: { name: "PROD-1", product_name: "Tepung Terigu" },
+							},
+						],
+						error: "",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_hq_warehouses") {
+				return jsonResponse({
+					message: {
+						available: true,
+						warehouses: [
+							{ name: "Gudang Barang Jadi - JURI", warehouse_name: "Gudang Barang Jadi" },
+							{ name: "Gudang Jakarta - JURI", warehouse_name: "Gudang Jakarta" },
+						],
+						error: "",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.save_purchase_order") {
+				return jsonResponse({
+					message: {
+						...SAMPLE_PO_HQ,
+						name: "PO-WH-1",
+						po_no: "OUT-1-PO-20261222-0010",
+						status: "Draft",
+						hq_warehouse: body.data.hq_warehouse,
+						hq_sync_status: "Pending",
+						hq_sales_order: "",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.submit_purchase_order") {
+				return jsonResponse({
+					message: {
+						...SAMPLE_PO_HQ,
+						name: "PO-WH-1",
+						po_no: "OUT-1-PO-20261222-0010",
+						status: "Ordered",
+						hq_warehouse: "Gudang Jakarta - JURI",
+						hq_sync_status: "Synced",
+						hq_sales_order: "SORD-JURI-261222099",
+						hq_so_status: "To Deliver and Bill",
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-po]").trigger("click")
+		await wrapper.find("[data-po-supplier]").setValue("SUP-HQ")
+		await flushPromises()
+
+		const whSelect = wrapper.find("[data-po-hq-warehouse]")
+		expect(whSelect.exists()).toBe(true)
+		expect(whSelect.text()).toContain("Gudang Jakarta")
+		expect(whSelect.text()).toContain("Gudang Barang Jadi")
+
+		await pickCombobox(wrapper, '[data-po-row-product="0"]', "hq:HQ-TPG-01")
+		const qty0 = wrapper.find('[data-po-row-qty="0"]')
+		qty0.element.value = "4"
+		await qty0.trigger("input")
+
+		// Saving without picking HQ warehouse is blocked inline.
+		await wrapper.find("[data-po-save-draft]").trigger("click")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")).toBe(false)
+
+		await whSelect.setValue("Gudang Jakarta - JURI")
+		await wrapper.find("[data-po-save-draft]").trigger("click")
+		await flushPromises()
+
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")
+		expect(saveCall.body.data.hq_warehouse).toBe("Gudang Jakarta - JURI")
+
+		// Clicking Pesan submits & shows auto-synced SO notice.
+		await wrapper.find("[data-po-order-now]").trigger("click")
+		await flushPromises()
+		expect(wrapper.text()).toContain("SORD-JURI-261222099")
+	})
+
+	test("Ordered HQ PO allows Revisi PO when undelivered/unbilled and locks actions when delivered or billed", async () => {
+		const auth = useAuthStore()
+		auth.activeOutlet = {
+			name: "OUT-1",
+			outlet_name: "Outlet Satu",
+			hq_bridge_mode: "Same-Site",
+		}
+		const mutablePo = {
+			...SAMPLE_PO_HQ,
+			name: "PO-MUTABLE",
+			po_no: "OUT-1-PO-20261222-0011",
+			status: "Ordered",
+			receipt_status: "Belum",
+			paid_amount: 0,
+			hq_warehouse: "Gudang Jakarta - JURI",
+			hq_sync_status: "Synced",
+			hq_sales_order: "SORD-JURI-100",
+			hq_so_status: "To Deliver and Bill",
+			hq_delivery_status: "Belum Dikirim",
+			hq_invoice_status: "Belum Ditagih",
+			items: [
+				{
+					name: "POI-M1",
+					product: "PROD-1",
+					item_name_snapshot: "Tepung Terigu",
+					hq_item_code: "HQ-TPG-01",
+					qty: 5,
+					received_qty: 0,
+					unit_cost: 12000,
+					line_total: 60000,
+				},
+			],
+			receipts: [],
+			payments: [],
+		}
+		const lockedPo = {
+			...mutablePo,
+			name: "PO-LOCKED",
+			po_no: "OUT-1-PO-20261222-0012",
+			hq_sales_order: "SORD-JURI-101",
+			hq_delivery_status: "Terkirim Penuh",
+		}
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: [mutablePo, lockedPo] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_hq_catalog_items") {
+				return jsonResponse({ message: { available: true, items: [], error: "" } })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_hq_warehouses") {
+				return jsonResponse({
+					message: {
+						available: true,
+						warehouses: [
+							{ name: "Gudang Barang Jadi - JURI", warehouse_name: "Gudang Barang Jadi" },
+							{ name: "Gudang Jakarta - JURI", warehouse_name: "Gudang Jakarta" },
+						],
+						error: "",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				return jsonResponse({ message: body.name === "PO-LOCKED" ? lockedPo : mutablePo })
+			}
+			if (method === "ropi_pos_2.api.purchasing.revise_purchase_order") {
+				return jsonResponse({
+					message: {
+						...mutablePo,
+						hq_warehouse: body.data.hq_warehouse,
+						hq_sales_order: "SORD-JURI-100-1",
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Open mutable Ordered HQ PO -> shows Gudang HQ & Revisi PO button.
+		await wrapper.find('[data-po-row="PO-MUTABLE"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.text()).toContain("Gudang Jakarta - JURI")
+		expect(wrapper.find("[data-detail-revise-po]").exists()).toBe(true)
+		expect(wrapper.find("[data-detail-cancel-po]").exists()).toBe(true)
+
+		// Click Revisi PO -> supplier locked, switch warehouse to Gudang Barang Jadi, submit revision.
+		await wrapper.find("[data-detail-revise-po]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-po-supplier]").attributes("disabled")).toBeDefined()
+		await wrapper.find("[data-po-hq-warehouse]").setValue("Gudang Barang Jadi - JURI")
+		await wrapper.find("[data-po-save-revision]").trigger("click")
+		await flushPromises()
+
+		const reviseCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.revise_purchase_order")
+		expect(reviseCall).toBeTruthy()
+		expect(reviseCall.body.data.hq_warehouse).toBe("Gudang Barang Jadi - JURI")
+		expect(wrapper.text()).toContain("SORD-JURI-100-1")
+
+		// Open delivered HQ PO -> Revisi PO and Batalkan PO are hidden, locked hint shown.
+		await wrapper.find('[data-po-row="PO-LOCKED"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-detail-revise-po]").exists()).toBe(false)
+		expect(wrapper.find("[data-detail-cancel-po]").exists()).toBe(false)
+		expect(wrapper.find("[data-hq-locked-hint]").exists()).toBe(true)
+	})
+
+	test("hides receipt status column and detail receipts section when active outlet has enable_inventory=0", async () => {
+		const auth = seedOutlet()
+		auth.activeOutlet = { ...auth.activeOutlet, enable_inventory: 0 }
+
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: [SAMPLE_PO_HQ] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: SAMPLE_PRODUCTS })
+			}
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") {
+				return jsonResponse({ message: SAMPLE_PO_HQ })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Penerimaan")
+
+		await wrapper.find('[data-po-row="PO-DOC-HQ"]').trigger("click")
+		await flushPromises()
+
+		expect(wrapper.find("[data-po-detail-receipts]").exists()).toBe(false)
 	})
 })
 
@@ -775,12 +1377,22 @@ describe("PurchasingReceiptsPage", () => {
 
 		await wrapper.find("[data-create-receipt]").trigger("click")
 		await flushPromises()
+		expect(wrapper.find("[data-receipt-sheet]").exists()).toBe(true)
 		await wrapper.find("[data-receipt-po]").setValue("PO-DOC-HQ")
 		await flushPromises()
 
 		// Only POI-1 (remaining 6) appears; POI-2 (received 5 of 5) is excluded
 		expect(wrapper.findAll("[data-receipt-po-row]")).toHaveLength(1)
 		expect(wrapper.find('[data-receipt-po-qty="0"]').element.value).toBe("6")
+		expect(wrapper.find('[data-receipt-po-unit="0"]').text()).toBe("Kg")
+
+		// Reject future receipt_date
+		await wrapper.find("[data-receipt-date]").setValue("2099-12-31")
+		await wrapper.find("[data-receipt-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.purchasing.create_purchase_receipt")).toBe(false)
+		expect(wrapper.text()).toContain("tidak boleh melewati tanggal hari ini")
+		await wrapper.find("[data-receipt-date]").setValue("2026-12-21")
 
 		// Attempt over-receipt
 		await wrapper.find('[data-receipt-po-qty="0"]').setValue("9")
@@ -812,6 +1424,68 @@ describe("PurchasingReceiptsPage", () => {
 				],
 			},
 		})
+	})
+
+	test("displays purchase UOM and live stock conversion preview in receipt dialog", async () => {
+		const poConverted = {
+			...SAMPLE_PO_HQ,
+			name: "PO-CONV",
+			po_no: "OUT-1-PO-CONV",
+		}
+		const poConvertedDetail = {
+			...poConverted,
+			items: [
+				{
+					name: "POI-CONV-1",
+					product: "PROD-DOUGH",
+					item_name_snapshot: "Dough Ropi Coklat",
+					unit_name: "Pcs",
+					purchase_uom: "Pack",
+					conversion_factor: 12,
+					qty: 2,
+					received_qty: 0,
+					unit_cost: 36000,
+					line_total: 72000,
+				},
+			],
+		}
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_receipts") return jsonResponse({ message: [] })
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({
+					message: [
+						{
+							name: "PROD-DOUGH",
+							product_name: "Dough Ropi Coklat",
+							unit_name: "Pcs",
+							purchase_uom: "Pack",
+							purchase_conversion_factor: 12,
+							hpp: 3000,
+							track_stock: 1,
+							is_active: 1,
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") return jsonResponse({ message: [poConverted] })
+			if (method === "ropi_pos_2.api.purchasing.get_purchase_order") return jsonResponse({ message: poConvertedDetail })
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingReceiptsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-receipt]").trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-receipt-po]").setValue("PO-CONV")
+		await flushPromises()
+
+		expect(wrapper.find('[data-receipt-po-unit="0"]').text()).toBe("Pack")
+		expect(wrapper.find('[data-receipt-po-converted="0"]').text()).toContain("+24 Pcs")
 	})
 
 	test("creates standalone receipt without PO", async () => {
@@ -846,7 +1520,8 @@ describe("PurchasingReceiptsPage", () => {
 		await wrapper.find("[data-create-receipt]").trigger("click")
 		await wrapper.find('[data-receipt-mode="standalone"]').trigger("click")
 		await wrapper.find("[data-receipt-supplier]").setValue("SUP-LOCAL")
-		await wrapper.find('[data-receipt-row-product="0"]').setValue("PROD-1")
+		await pickCombobox(wrapper, '[data-receipt-row-product="0"]', "PROD-1")
+		expect(wrapper.find('[data-receipt-row-unit="0"]').text()).toBe("Kg")
 		await wrapper.find('[data-receipt-row-qty="0"]').setValue("5")
 		await wrapper.find('[data-receipt-row-cost="0"]').setValue("11500")
 		await wrapper.find("[data-receipt-date]").setValue("2026-12-22")
@@ -1164,7 +1839,17 @@ describe("PurchasingPayablesPage", () => {
 		await flushPromises()
 
 		await wrapper.find('[data-pay-doc="POS 2 Purchase Order:PO-DOC-HQ"]').trigger("click")
+		expect(wrapper.find("[data-payment-sheet]").exists()).toBe(true)
 		expect(wrapper.find("[data-payment-form]").exists()).toBe(true)
+
+		// Future payment_date blocked
+		await wrapper.find("[data-payment-date]").setValue("2099-12-31")
+		await wrapper.find("[data-payment-amount]").setValue("50000")
+		await wrapper.find("[data-payment-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.purchasing.create_purchase_payment")).toBe(false)
+		expect(wrapper.text()).toContain("tidak boleh melewati tanggal hari ini")
+		await wrapper.find("[data-payment-date]").setValue("2026-12-21")
 
 		// Overpayment blocked
 		await wrapper.find("[data-payment-amount]").setValue("250000")

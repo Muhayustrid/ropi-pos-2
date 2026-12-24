@@ -2,9 +2,9 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
-from ropi_pos_2.validation import validate_non_negative, validate_same_outlet_batch
+from ropi_pos_2.validation import validate_non_negative, validate_same_outlet, validate_same_outlet_batch
 
-VALID_STOCK_ENTRY_TYPES = ("Stock In", "Stock Out", "Adjustment")
+VALID_STOCK_ENTRY_TYPES = ("Stock In", "Stock Out", "Adjustment", "Production")
 VALID_STOCK_ENTRY_STATUSES = ("Posted", "Cancelled")
 
 
@@ -30,6 +30,9 @@ class POS2StockEntry(Document):
 			frappe.throw(f"Status transaksi stok tidak valid: {self.status}.", frappe.ValidationError)
 
 		validate_non_negative(self.total_amount, "Total nilai transaksi stok")
+		if self.output_product:
+			validate_same_outlet(self.outlet, "POS 2 Product", self.output_product, "Produk hasil produksi")
+		validate_non_negative(self.output_qty, "Jumlah hasil produksi")
 		rows = self.items or []
 		validate_same_outlet_batch(
 			self.outlet,

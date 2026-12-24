@@ -1,0 +1,150 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-22 10:50:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "outlet",
+  "refund_code",
+  "description",
+  "is_auto_generated",
+  "shift",
+  "rotation_date",
+  "max_uses",
+  "used_count",
+  "valid_from",
+  "valid_upto",
+  "is_active",
+  "last_used_at",
+  "last_used_by",
+  "last_used_order"
+ ],
+ "fields": [
+  {
+   "fieldname": "outlet",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Outlet",
+   "options": "POS 2 Outlet",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "refund_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Refund Code",
+   "reqd": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Data",
+   "label": "Description"
+  },
+  {
+   "default": "0",
+   "fieldname": "is_auto_generated",
+   "fieldtype": "Check",
+   "label": "Is Auto Generated"
+  },
+  {
+   "fieldname": "shift",
+   "fieldtype": "Link",
+   "label": "Shift",
+   "options": "POS 2 Shift"
+  },
+  {
+   "fieldname": "rotation_date",
+   "fieldtype": "Date",
+   "label": "Rotation Date"
+  },
+  {
+   "default": "0",
+   "fieldname": "max_uses",
+   "fieldtype": "Int",
+   "label": "Max Uses"
+  },
+  {
+   "default": "0",
+   "fieldname": "used_count",
+   "fieldtype": "Int",
+   "label": "Used Count",
+   "read_only": 1
+  },
+  {
+   "fieldname": "valid_from",
+   "fieldtype": "Datetime",
+   "label": "Valid From"
+  },
+  {
+   "fieldname": "valid_upto",
+   "fieldtype": "Datetime",
+   "label": "Valid Upto"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Active"
+  },
+  {
+   "fieldname": "last_used_at",
+   "fieldtype": "Datetime",
+   "label": "Last Used At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_used_by",
+   "fieldtype": "Link",
+   "label": "Last Used By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_used_order",
+   "fieldtype": "Link",
+   "label": "Last Used Order",
+   "options": "POS 2 Order",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-22 10:50:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Refund Code",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

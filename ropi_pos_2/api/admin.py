@@ -23,7 +23,15 @@ from ropi_pos_2.api.common import (
 	save_public_site_logo,
 	validate_outlet_media_url,
 )
+from ropi_pos_2.frc_sync import (
+	derive_frc_outlet_code,
+	fetch_frc_customers,
+	has_erpnext_customer_doctype,
+	is_frc_customer_name,
+)
+from ropi_pos_2 import hq_bridge
 from ropi_pos_2.install import ALL_ROLES, ROLE_ADMIN, ROLE_MANAGER
+from ropi_pos_2.suppliers import ensure_default_hq_supplier
 from ropi_pos_2.security import (
 	ROLE_RANK,
 	get_user_access,
@@ -48,6 +56,7 @@ OUTLET_OPERATIONAL_READ_FIELDS = (
 	"enable_queue_number",
 	"enable_kitchen_slip",
 	"require_shift",
+	"enable_inventory",
 	"allow_negative_stock",
 	"allow_cashier_void",
 	"allow_cashier_manual_discount",
@@ -65,6 +74,8 @@ OUTLET_HQ_READ_FIELDS = (
 	"hq_base_url",
 	"hq_customer_name",
 	"hq_auto_submit_so",
+	"hq_item_groups",
+	"hq_price_list",
 )
 OUTLET_TEXT_FIELDS = (
 	("address", "Alamat"),
@@ -78,6 +89,7 @@ OUTLET_FLAG_FIELDS = (
 	("enable_queue_number", "Nomor antrian"),
 	("enable_kitchen_slip", "Slip dapur"),
 	("require_shift", "Wajib shift"),
+	("enable_inventory", "Aktifkan Inventory"),
 	("allow_negative_stock", "Izinkan stok negatif"),
 	("allow_cashier_void", "Izinkan kasir void"),
 	("allow_cashier_manual_discount", "Izinkan diskon manual kasir"),
@@ -89,13 +101,15 @@ OUTLET_PCT_FIELDS = (
 	("tax_pct", "Pajak (%)"),
 	("service_charge_pct", "Service charge (%)"),
 )
-GLOBAL_ONLY_OUTLET_FIELDS = frozenset({"is_training", "is_active"})
+GLOBAL_ONLY_OUTLET_FIELDS = frozenset({"is_training", "is_active", "enable_inventory"})
 HQ_MUTABLE_KEYS = frozenset(
 	{
 		"hq_bridge_mode",
 		"hq_base_url",
 		"hq_customer_name",
 		"hq_auto_submit_so",
+		"hq_item_groups",
+		"hq_price_list",
 		"hq_api_key",
 		"hq_api_secret",
 		"clear_hq_credentials",
@@ -118,6 +132,7 @@ CATALOG_MEDIA_DOCTYPES = (
 	"POS 2 Expense Category",
 )
 CATALOG_RESET_DOCTYPES = (
+	"POS 2 Price List",
 	"POS 2 Promo",
 	"POS 2 Coupon",
 	"POS 2 Package",
@@ -137,6 +152,7 @@ SITE_SETTINGS_FIELDS = (
 )
 MIN_PASSWORD_LEN = 8
 VALID_ROUNDING_STEPS = ("0", "100", "500", "1000")
+VALID_FRC_STATUS_FILTERS = ("all", "active", "inactive", "unregistered")
 _ALLOWED_SITE_LOGO_PREFIXES = ("/files/", "/assets/", "https://", "http://")
 _EXCLUDED_COEXISTENCE_ROLES = frozenset({"All", "Guest", *ALL_ROLES})
 
@@ -189,7 +205,7 @@ _TRAINING_PAYMENTS = (
 
 @frappe.whitelist(methods=["GET", "POST"])
 def list_outlets(include_inactive: int = 0) -> list:
-	access = _require_min_role(ROLE_MANAGER)
+	access = _require_min_role(ROLE_ADMIN)
 	show_inactive = bool(_parse_flag(include_inactive, "Tampilkan nonaktif"))
 	filters: dict = {}
 	if not show_inactive:
@@ -223,7 +239,7 @@ def list_outlets(include_inactive: int = 0) -> list:
 @frappe.whitelist(methods=["GET", "POST"])
 def get_outlet(outlet: str) -> dict:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	access = require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	access = require_outlet_access(clean_outlet, min_role=ROLE_ADMIN)
 	doc = _get_existing_outlet(clean_outlet)
 	return _serialize_outlet_doc(doc, include_hq=(access["role_level"] == ROLE_ADMIN))
 
@@ -245,7 +261,7 @@ def create_outlet(data: dict | str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def update_outlet(outlet: str, data: dict | str) -> dict:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	access = require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	access = require_outlet_access(clean_outlet, min_role=ROLE_ADMIN)
 	payload = parse_dict_arg(data, "Data outlet")
 
 	is_global = bool(access["is_global_admin"])
@@ -276,6 +292,156 @@ def archive_outlet(outlet: str, is_active: int = 0) -> dict:
 	doc.is_active = active_flag
 	doc.save()
 	return _serialize_outlet_doc(doc, include_hq=True)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_frc_customers(search: str | None = None, status: str | None = None) -> dict:
+	require_global_admin()
+	clean_status = (optional_str(status, "Filter status FRC") or "all").lower()
+	if clean_status not in VALID_FRC_STATUS_FILTERS:
+		frappe.throw("Filter status FRC tidak valid.", frappe.ValidationError)
+
+	empty_summary = {"total": 0, "active": 0, "inactive": 0, "unregistered": 0}
+	if not has_erpnext_customer_doctype():
+		return {"available": False, "items": [], "summary": empty_summary}
+
+	clean_search = (optional_str(search, "Pencarian FRC") or "").lower()
+	customers = fetch_frc_customers()
+	linked_by_customer = _resolve_linked_outlet_map()
+
+	summary = dict(empty_summary)
+	items: list[dict] = []
+	for cust in customers:
+		linked = linked_by_customer.get(cust["name"])
+		if linked is None:
+			pos_status = "unregistered"
+		elif cint(linked.is_active) == 1:
+			pos_status = "active"
+		else:
+			pos_status = "inactive"
+
+		summary["total"] += 1
+		summary[pos_status] += 1
+
+		if clean_status != "all" and pos_status != clean_status:
+			continue
+		if clean_search and not _matches_frc_item_search(cust, linked, clean_search):
+			continue
+
+		items.append(
+			{
+				"customer_id": cust["name"],
+				"customer_name": cust["customer_name"],
+				"customer_group": cust["customer_group"],
+				"territory": cust["territory"],
+				"mobile_no": cust["mobile_no"],
+				"erpnext_disabled": cust["disabled"],
+				"pos_status": pos_status,
+				"outlet": (
+					{
+						"name": linked.name,
+						"outlet_code": linked.outlet_code or linked.name,
+						"outlet_name": linked.outlet_name or "",
+						"is_active": cint(linked.is_active),
+						"hq_bridge_mode": linked.hq_bridge_mode or "Off",
+					}
+					if linked is not None
+					else None
+				),
+			}
+		)
+
+	return {"available": True, "items": items, "summary": summary}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_frc_outlet_access(customer: str, enabled: int) -> dict:
+	require_global_admin()
+	if not has_erpnext_customer_doctype():
+		frappe.throw(
+			"Integrasi Customer ERPNext tidak tersedia di site ini.",
+			frappe.ValidationError,
+		)
+
+	clean_customer = require_str(customer, "Customer FRC")
+	want_enabled = bool(_parse_flag(enabled, "Status akses FRC"))
+
+	cust = frappe.db.get_value(
+		"Customer",
+		clean_customer,
+		["name", "customer_name", "mobile_no", "disabled"],
+		as_dict=True,
+	)
+	if not cust:
+		frappe.throw(f"Customer ERPNext '{clean_customer}' tidak ditemukan.", frappe.DoesNotExistError)
+	if not is_frc_customer_name(cust.customer_name):
+		frappe.throw(
+			"Hanya Customer ERPNext dengan label FRC yang dapat dikelola sebagai outlet FRC.",
+			frappe.ValidationError,
+		)
+
+	existing = _resolve_linked_outlet_map().get(cust.name)
+	if want_enabled:
+		if cint(cust.disabled) == 1:
+			frappe.throw(
+				"Customer FRC berstatus nonaktif di ERPNext dan tidak dapat diaktifkan.",
+				frappe.ValidationError,
+			)
+		if existing:
+			doc = _get_existing_outlet(existing.name)
+			doc.is_active = 1
+			if not (doc.outlet_name or "").strip():
+				doc.outlet_name = (cust.customer_name or "").strip()
+			if not (doc.hq_price_list or "").strip():
+				doc.hq_price_list = hq_bridge.detect_default_hq_price_list(cust.name)
+			doc.save()
+			return {
+				"action": "activated",
+				"customer_id": cust.name,
+				"outlet": _serialize_outlet_doc(doc, include_hq=True),
+			}
+
+		outlet_code = derive_frc_outlet_code(cust.name, cust.customer_name or cust.name)
+		doc = frappe.new_doc("POS 2 Outlet")
+		doc.outlet_code = outlet_code
+		doc.outlet_name = (cust.customer_name or cust.name).strip()
+		doc.phone = (cust.mobile_no or "").strip()
+		doc.is_active = 1
+		doc.is_training = 0
+		doc.hq_bridge_mode = "Same-Site"
+		doc.hq_auto_submit_so = 1
+		doc.hq_customer_name = cust.name
+		doc.hq_price_list = hq_bridge.detect_default_hq_price_list(cust.name)
+		doc.insert()
+		ensure_default_hq_supplier(auto_allow_outlet=doc.name)
+		return {
+			"action": "created",
+			"customer_id": cust.name,
+			"outlet": _serialize_outlet_doc(doc, include_hq=True),
+		}
+
+	if not existing:
+		return {"action": "noop", "customer_id": cust.name, "outlet": None}
+
+	doc = _get_existing_outlet(existing.name)
+	doc.is_active = 0
+	doc.save()
+	return {
+		"action": "deactivated",
+		"customer_id": cust.name,
+		"outlet": _serialize_outlet_doc(doc, include_hq=True),
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_hq_price_lists() -> dict:
+	_require_min_role(ROLE_ADMIN)
+	items = hq_bridge.list_samesite_price_lists()
+	return {
+		"available": bool(items),
+		"items": items,
+		"default_price_list": hq_bridge.detect_default_hq_price_list() if items else "",
+	}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -476,6 +642,14 @@ def reset_training_data(outlet: str, confirm_outlet_code: str, reset_catalog: in
 		)
 		if frappe.db.get_value("POS 2 Outlet", clean_outlet, "logo"):
 			frappe.db.set_value("POS 2 Outlet", clean_outlet, "logo", None, update_modified=False)
+		if frappe.db.get_value("POS 2 Outlet", clean_outlet, "active_price_list"):
+			frappe.db.set_value(
+				"POS 2 Outlet",
+				clean_outlet,
+				"active_price_list",
+				None,
+				update_modified=False,
+			)
 		for doctype in CATALOG_RESET_DOCTYPES:
 			deleted[doctype] = _delete_outlet_docs(doctype, clean_outlet)
 
@@ -499,12 +673,12 @@ def reset_training_data(outlet: str, confirm_outlet_code: str, reset_catalog: in
 
 @frappe.whitelist(methods=["GET", "POST"])
 def list_users(outlet: str | None = None, include_inactive: int = 0) -> list:
-	_require_min_role(ROLE_MANAGER)
+	_require_min_role(ROLE_ADMIN)
 	show_inactive = bool(_parse_flag(include_inactive, "Tampilkan nonaktif"))
 	clean_outlet = optional_str(outlet, "Outlet")
 	if clean_outlet:
 		clean_outlet = normalize_code(clean_outlet)
-		require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+		require_outlet_access(clean_outlet, min_role=ROLE_ADMIN)
 
 	filters: dict = {} if show_inactive else {"is_active": 1}
 	# get_list applies security._user_access_query_condition via permission_query_conditions.
@@ -549,7 +723,7 @@ def create_user(
 	all_outlets: int = 0,
 ) -> dict:
 	try:
-		access = _require_min_role(ROLE_MANAGER)
+		access = _require_min_role(ROLE_ADMIN)
 		clean_email = require_str(email, "Email").lower()
 		validate_email_address(clean_email, throw=True)
 		clean_full_name = require_str(full_name, "Nama lengkap")
@@ -614,7 +788,7 @@ def update_user(
 	all_outlets: int | None = None,
 	is_active: int | None = None,
 ) -> dict:
-	access = _require_min_role(ROLE_MANAGER)
+	access = _require_min_role(ROLE_ADMIN)
 	clean_user = require_str(user, "Pengguna")
 	precheck_user = frappe.db.get_value("User", clean_user, "name") or clean_user
 	_block_protected_target(access, precheck_user)
@@ -682,7 +856,7 @@ def update_user(
 @frappe.whitelist(methods=["POST"])
 def reset_user_password(user: str, new_password: str) -> dict:
 	try:
-		access = _require_min_role(ROLE_MANAGER)
+		access = _require_min_role(ROLE_ADMIN)
 		clean_user = require_str(user, "Pengguna")
 		precheck_user = frappe.db.get_value("User", clean_user, "name") or clean_user
 		_block_protected_target(access, precheck_user)
@@ -833,6 +1007,10 @@ def _apply_outlet_hq_fields(doc, payload: dict) -> bool:
 		doc.hq_customer_name = optional_str(payload["hq_customer_name"], "HQ Customer Name") or ""
 	if "hq_auto_submit_so" in payload:
 		doc.hq_auto_submit_so = _parse_flag(payload["hq_auto_submit_so"], "HQ Auto Submit SO")
+	if "hq_item_groups" in payload:
+		doc.hq_item_groups = optional_str(payload["hq_item_groups"], "Filter Item Group HQ") or ""
+	if "hq_price_list" in payload:
+		doc.hq_price_list = optional_str(payload["hq_price_list"], "Price List HQ") or ""
 
 	clear_creds = (
 		bool(_parse_flag(payload["clear_hq_credentials"], "Hapus kredensial HQ"))
@@ -899,6 +1077,33 @@ def _serialize_outlet_doc(doc, *, include_hq: bool) -> dict:
 		else False
 	)
 	return _serialize_outlet_row(doc, include_hq=include_hq, has_hq_secret=has_secret)
+
+
+def _resolve_linked_outlet_map() -> dict:
+	rows = frappe.get_all(
+		"POS 2 Outlet",
+		filters={"hq_customer_name": ["!=", ""]},
+		fields=["name", "outlet_code", "outlet_name", "is_active", "is_training", "hq_bridge_mode", "hq_customer_name"],
+		order_by="is_active desc, is_training asc, name asc",
+		limit=0,
+	)
+	mapping: dict = {}
+	for row in rows:
+		key = (row.hq_customer_name or "").strip()
+		if key and key not in mapping:
+			mapping[key] = row
+	return mapping
+
+
+def _matches_frc_item_search(cust: dict, linked, needle: str) -> bool:
+	parts = [
+		cust.get("name") or "",
+		cust.get("customer_name") or "",
+		cust.get("territory") or "",
+	]
+	if linked is not None:
+		parts.extend([linked.name or "", linked.outlet_code or "", linked.outlet_name or ""])
+	return needle in " ".join(parts).lower()
 
 
 def _copy_simple_masters(
@@ -969,6 +1174,7 @@ def _copy_products(
 			"price",
 			"hpp",
 			"track_stock",
+			"show_in_pos",
 			"hq_item_code",
 			"image",
 			"description",
@@ -1005,6 +1211,7 @@ def _copy_products(
 				"price": row.price,
 				"hpp": row.hpp,
 				"track_stock": row.track_stock,
+				"show_in_pos": cint(row.show_in_pos),
 				"current_stock": 0,
 				"hq_item_code": row.hq_item_code,
 				"image": None,

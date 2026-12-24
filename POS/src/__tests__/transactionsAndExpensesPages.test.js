@@ -64,7 +64,10 @@ function deferred() {
 	return { promise, resolve, reject }
 }
 
-function seedUser(roleLevel = "POS 2 Manager", { allowCashierVoid = 0, activeShift = null } = {}) {
+function seedUser(
+	roleLevel = "POS 2 Manager",
+	{ allowCashierVoid = 0, requireCashierRefundCode = 0, activeShift = null } = {},
+) {
 	window.boot = { csrf_token: "test-csrf" }
 	const auth = useAuthStore()
 	auth.applyContext({
@@ -78,17 +81,20 @@ function seedUser(roleLevel = "POS 2 Manager", { allowCashierVoid = 0, activeShi
 				name: "OUT-1",
 				outlet_name: "Outlet Satu",
 				allow_cashier_void: allowCashierVoid,
+				require_cashier_refund_code: requireCashierRefundCode,
 			},
 			{
 				name: "OUT-2",
 				outlet_name: "Outlet Dua",
 				allow_cashier_void: allowCashierVoid,
+				require_cashier_refund_code: requireCashierRefundCode,
 			},
 		],
 		active_outlet: {
 			name: "OUT-1",
 			outlet_name: "Outlet Satu",
 			allow_cashier_void: allowCashierVoid,
+			require_cashier_refund_code: requireCashierRefundCode,
 		},
 		active_shift: activeShift,
 	})
@@ -322,10 +328,14 @@ describe("TransactionsPage", () => {
 
 		expect(wrapper.text()).not.toContain("HPP")
 		expect(wrapper.text()).not.toContain("Laba Kotor")
+		// No inline action column buttons in the table; status only.
 		expect(wrapper.find('[data-order-void="ORD-1"]').exists()).toBe(false)
+		expect(wrapper.find('[data-order-return="ORD-1"]').exists()).toBe(false)
+		expect(wrapper.find('[data-order-detail="ORD-1"]').exists()).toBe(false)
 
-		await wrapper.find('[data-order-detail="ORD-1"]').trigger("click")
+		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
 		await flushPromises()
+		expect(wrapper.find("[data-order-detail-drawer]").exists()).toBe(true)
 		expect(wrapper.find("[data-detail-hpp]").exists()).toBe(false)
 		expect(wrapper.find("[data-detail-void]").exists()).toBe(false)
 		expect(wrapper.text()).toContain("Roti Keju")
@@ -400,8 +410,9 @@ describe("TransactionsPage", () => {
 		expect(wrapper.text()).toContain("Rp 20.000")
 		expect(wrapper.text()).toContain("Rp 30.000")
 
-		await wrapper.find('[data-order-detail="ORD-1"]').trigger("click")
+		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
 		await flushPromises()
+		expect(wrapper.find("[data-order-detail-drawer]").exists()).toBe(true)
 		expect(wrapper.find("[data-detail-hpp]").exists()).toBe(true)
 
 		await wrapper.find("[data-detail-print-receipt]").trigger("click")
@@ -598,13 +609,16 @@ describe("TransactionsPage", () => {
 		await flushPromises()
 
 		// Return order detail shows positive reversal discount (+Rp 5.000)
-		await wrapper.find('[data-order-detail="RET-10"]').trigger("click")
+		await wrapper.find('[data-order-row="RET-10"]').trigger("click")
 		await flushPromises()
-		expect(wrapper.find("[data-order-detail-dialog]").text()).toContain("+Rp 5.000")
-		await wrapper.find("[data-order-detail-dialog] .cashier-modal-close").trigger("click")
+		expect(wrapper.find("[data-order-detail-drawer]").text()).toContain("+Rp 5.000")
+		expect(wrapper.find("[data-order-detail-drawer]").classes()).toContain("slide-drawer-backdrop")
+		await wrapper.find("[data-order-detail-drawer] [data-drawer-close]").trigger("click")
 
-		// Return-all and exceeding remaining_returnable_qty guard
-		await wrapper.find('[data-order-return="ORD-1"]').trigger("click")
+		// Return-all and exceeding remaining_returnable_qty guard via detail drawer
+		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-detail-return]").trigger("click")
 		await flushPromises()
 		await wrapper.find("[data-return-all]").trigger("click")
 		expect(wrapper.find('[data-return-qty="OI-1"]').element.value).toBe("2")
@@ -616,8 +630,10 @@ describe("TransactionsPage", () => {
 		expect(wrapper.find("[data-order-return-dialog]").text()).toContain("melebihi sisa")
 		await wrapper.find("[data-order-return-dialog] .cashier-modal-close").trigger("click")
 
-		// Void blank-reason guard then valid submit
-		await wrapper.find('[data-order-void="ORD-1"]').trigger("click")
+		// Void blank-reason guard then valid submit via detail drawer
+		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-detail-void]").trigger("click")
 		await flushPromises()
 		await wrapper.find("[data-void-reason]").setValue("   ")
 		await wrapper.find("[data-void-form]").trigger("submit")
@@ -636,7 +652,9 @@ describe("TransactionsPage", () => {
 		})
 
 		// Mid-flight void + outlet switch clears busy lock cleanly
-		await wrapper.find('[data-order-void="ORD-1"]').trigger("click")
+		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-detail-void]").trigger("click")
 		await flushPromises()
 		await wrapper.find("[data-void-reason]").setValue("Pending void")
 		await wrapper.find("[data-void-form]").trigger("submit")
@@ -646,11 +664,185 @@ describe("TransactionsPage", () => {
 		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
 		await flushPromises()
 		expect(wrapper.find("[data-order-void-dialog]").exists()).toBe(false)
-		expect(wrapper.find('[data-order-void="ORD-2"]').element.disabled).toBe(false)
 
 		pendingVoid.resolve(jsonResponse({ message: makeOrderDetail({ status: "Voided" }) }))
 		await flushPromises()
 		expect(wrapper.text()).toContain("ORD-OUT-2-0002")
+	})
+
+	test("supports segmented period bar, status underline tabs keeping KPI totals, and custom range validation", async () => {
+		const calls = []
+		seedUser("POS 2 Manager")
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [{ name: "PM-CASH", method_name: "Cash", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				return jsonResponse({
+					message: [
+						makeOrderRow({
+							name: "ORD-1",
+							order_no: "PINV-001",
+							queue_number: 4,
+							shift_label: "Shift 1 05.00 - 13.00",
+							grand_total: 24000,
+							tender_amount: 50000,
+							status: "Paid",
+						}),
+						makeOrderRow({
+							name: "ORD-2",
+							order_no: "PINV-002",
+							queue_number: 2,
+							shift_label: "Shift 1 05.00 - 13.00",
+							grand_total: 10000,
+							tender_amount: 10000,
+							status: "Voided",
+						}),
+						makeOrderRow({
+							name: "RET-1",
+							order_no: "RET-001",
+							queue_number: 0,
+							shift_label: "Shift 2 13.00 - 21.00",
+							grand_total: -10000,
+							tender_amount: -10000,
+							status: "Returned",
+							is_return: 1,
+						}),
+					],
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.find('[data-period-preset="30d"]').classes()).toContain("is-active")
+		expect(wrapper.find("[data-stat-orders]").text()).toContain("3")
+		expect(wrapper.find("[data-stat-voids]").text()).toContain("1")
+		expect(wrapper.find("[data-stat-returns]").text()).toContain("1")
+		expect(wrapper.text()).toContain("Shift 1 05.00 - 13.00")
+		expect(wrapper.text()).toContain("004")
+
+		// Switching to Paid tab filters table rows while keeping period KPI totals intact.
+		await wrapper.find('[data-status-tab="Paid"]').trigger("click")
+		expect(wrapper.text()).toContain("PINV-001")
+		expect(wrapper.text()).not.toContain("PINV-002")
+		expect(wrapper.find("[data-stat-orders]").text()).toContain("3")
+
+		// ERPNext-style filter popover filters rows by grand_total >= 20000.
+		await wrapper.find('[data-status-tab="all"]').trigger("click")
+		await wrapper.find("[data-erp-filter-toggle]").trigger("click")
+		await wrapper.find("[data-erp-filter-field='0']").setValue("grand_total")
+		await wrapper.find("[data-erp-filter-op='0']").setValue(">=")
+		await wrapper.find("[data-erp-filter-val='0']").setValue("20000")
+		await wrapper.find("[data-erp-filter-apply]").trigger("click")
+		await flushPromises()
+		expect(wrapper.text()).toContain("PINV-001")
+		expect(wrapper.text()).not.toContain("PINV-002")
+		await wrapper.find("[data-erp-filter-toggle]").trigger("click")
+		await wrapper.find("[data-erp-filter-clear]").trigger("click")
+		await flushPromises()
+
+		// Switching to Today preset reloads with same-day date_from and date_to.
+		await wrapper.find('[data-period-preset="today"]').trigger("click")
+		await flushPromises()
+		const todayCall = calls.filter((c) => c.method === "ropi_pos_2.api.orders.list_orders").at(-1)
+		expect(todayCall.body.date_from).toBeTruthy()
+		expect(todayCall.body.date_from).toBe(todayCall.body.date_to)
+
+		// Custom range with dateFrom > dateTo shows error and does not call API.
+		const beforeCustomCount = calls.filter((c) => c.method === "ropi_pos_2.api.orders.list_orders").length
+		await wrapper.find('[data-period-preset="custom"]').trigger("click")
+		await wrapper.find("[data-custom-date-from]").setValue("2026-12-25")
+		await wrapper.find("[data-custom-date-to]").setValue("2026-12-20")
+		await wrapper.find("[data-custom-apply]").trigger("click")
+		await flushPromises()
+		expect(calls.filter((c) => c.method === "ropi_pos_2.api.orders.list_orders").length).toBe(beforeCustomCount)
+		expect(wrapper.text()).toContain("tanggal")
+	})
+
+	test("requires refund code from Cashier on Void and Return when outlet policy is enabled and shows code in detail", async () => {
+		const calls = []
+		seedUser("POS 2 Cashier", { allowCashierVoid: 1, requireCashierRefundCode: 1 })
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [{ name: "PM-CASH", method_name: "Cash", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				return jsonResponse({ message: [makeOrderRow()] })
+			}
+			if (method === "ropi_pos_2.api.orders.get_order_detail") {
+				return jsonResponse({
+					message: makeOrderDetail({ can_void: true, can_return: true, refund_code_used: "RF9988" }),
+				})
+			}
+			if (method === "ropi_pos_2.api.orders.void_order") {
+				return jsonResponse({ message: makeOrderDetail({ status: "Voided", refund_code_used: "RF1122" }) })
+			}
+			if (method === "ropi_pos_2.api.orders.create_return") {
+				return jsonResponse({
+					message: makeOrderDetail({ name: "RET-9", order_no: "RET-0009", refund_code_used: "RF3344" }),
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Detail drawer shows refund_code_used when present.
+		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-detail-refund-code]").text()).toContain("RF9988")
+
+		// Void requires refund code for Cashier.
+		await wrapper.find("[data-detail-void]").trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-void-reason]").setValue("Salah input")
+		await wrapper.find("[data-void-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.orders.void_order")).toBe(false)
+		expect(wrapper.find("[data-order-void-dialog]").text()).toContain("Kode refund")
+
+		await wrapper.find("[data-void-refund-code]").setValue("rf1122")
+		await wrapper.find("[data-void-form]").trigger("submit")
+		await flushPromises()
+		const voidCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.void_order")
+		expect(voidCall.body).toEqual({
+			outlet: "OUT-1",
+			order: "ORD-1",
+			void_reason: "Salah input",
+			refund_code: "RF1122",
+		})
+
+		// Return requires refund code for Cashier via detail drawer.
+		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
+		await flushPromises()
+		await wrapper.find("[data-detail-return]").trigger("click")
+		await flushPromises()
+		await wrapper.find('[data-return-qty="OI-1"]').setValue("1")
+		await wrapper.find("[data-return-reason]").setValue("Salah item")
+		await wrapper.find("[data-return-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.orders.create_return")).toBe(false)
+		await wrapper.find("[data-return-refund-code]").setValue("rf3344")
+		await wrapper.find("[data-return-form]").trigger("submit")
+		await flushPromises()
+		const retCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.create_return")
+		expect(retCall.body.refund_code).toBe("RF3344")
 	})
 })
 
@@ -741,6 +933,17 @@ describe("FinanceExpensesPage operational expenses", () => {
 		})
 		await flushPromises()
 
+		// Categories tab must not expose Urutan column or form input.
+		await wrapper.find('[data-tab="categories"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.text()).not.toContain("Urutan")
+		await wrapper.find("[data-add-expense-category]").trigger("click")
+		expect(wrapper.find("[data-expense-category-sort]").exists()).toBe(false)
+		expect(wrapper.text()).not.toContain("Urutan")
+		await wrapper.find(".form-page-sheet .btn-secondary").trigger("click")
+		await wrapper.find('[data-tab="entries"]').trigger("click")
+		await flushPromises()
+
 		const entriesTab = wrapper.find('[data-tab="entries"]')
 		const categoriesTab = wrapper.find('[data-tab="categories"]')
 		expect(entriesTab.attributes("aria-selected")).toBe("true")
@@ -802,7 +1005,7 @@ describe("FinanceExpensesPage operational expenses", () => {
 		const catSelect = wrapper.find("[data-expense-category]")
 		expect(catSelect.element.value).toBe("CAT-ARCH")
 		expect(catSelect.text()).toContain("Lama (Nonaktif)")
-		await wrapper.find("[data-expense-dialog] .cashier-modal-close").trigger("click")
+		await wrapper.find("[data-expense-dialog] [data-sheet-back]").trigger("click")
 
 		// Delete confirmation
 		await wrapper.find('[data-delete-expense="EXP-1"]').trigger("click")

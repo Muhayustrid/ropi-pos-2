@@ -20,6 +20,8 @@ HQ_KEYS = frozenset(
 		"hq_base_url",
 		"hq_customer_name",
 		"hq_auto_submit_so",
+		"hq_item_groups",
+		"hq_price_list",
 		"has_hq_api_key",
 		"has_hq_api_secret",
 		"hq_api_key",
@@ -112,6 +114,8 @@ class TestAdminApi(IntegrationTestCase):
 			admin.create_outlet: ({"POST"}, dict),
 			admin.update_outlet: ({"POST"}, dict),
 			admin.archive_outlet: ({"POST"}, dict),
+			admin.list_frc_customers: ({"GET", "POST", "QUERY"}, dict),
+			admin.set_frc_outlet_access: ({"POST"}, dict),
 			admin.duplicate_outlet_catalog: ({"POST"}, dict),
 			admin.seed_training_data: ({"POST"}, dict),
 			admin.reset_training_data: ({"POST"}, dict),
@@ -123,7 +127,7 @@ class TestAdminApi(IntegrationTestCase):
 			admin.update_site_settings: ({"POST"}, dict),
 			admin.upload_site_logo: ({"POST"}, dict),
 		}
-		self.assertEqual(len(expected), 15)
+		self.assertEqual(len(expected), 17)
 		for fn, (methods, return_type) in expected.items():
 			self.assertIn(fn, frappe.whitelisted)
 			self.assertNotIn(fn, frappe.guest_methods)
@@ -143,23 +147,26 @@ class TestAdminApi(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			admin.get_outlet(self.outlet_a.name)
 
-		# Manager sees only assigned outlets, no HQ keys at all.
+		# Manager cannot access any Admin outlet endpoints.
 		frappe.set_user(self.manager_a.name)
-		mgr_list = admin.list_outlets()
-		self.assertEqual([row["name"] for row in mgr_list], [self.outlet_a.name])
-		self.assertFalse(HQ_KEYS & set(mgr_list[0].keys()))
-		self.assertEqual(mgr_list[0]["is_training"], 0)
-
-		mgr_detail = admin.get_outlet(self.outlet_a.name)
-		self.assertFalse(HQ_KEYS & set(mgr_detail.keys()))
-		self.assertEqual(admin.get_outlet(self.outlet_a.name.lower())["name"], self.outlet_a.name)
 		with self.assertRaises(frappe.PermissionError):
-			admin.get_outlet(self.outlet_b.name)
+			admin.list_outlets()
+		with self.assertRaises(frappe.PermissionError):
+			admin.get_outlet(self.outlet_a.name)
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_outlet(self.outlet_a.name, {"outlet_name": "Blocked"})
+		with self.assertRaises(frappe.PermissionError):
+			admin.create_outlet({"outlet_code": "ADM-X", "outlet_name": "X"})
+		with self.assertRaises(frappe.PermissionError):
+			admin.archive_outlet(self.outlet_a.name, 0)
 
-		# Manager can update operational fields and attach own logo (even with lowercase outlet code).
+		# Scoped Admin sees assigned outlets with masked HQ booleans (never plaintext secrets),
+		# can update operational fields, and rejects malformed inputs/foreign logos.
+		frappe.set_user(self.scoped_admin_ab.name)
 		logo_a = self._upload_outlet_image(self.outlet_a.name, "logo-a.png")
 		logo_b = self._upload_outlet_image(self.outlet_b.name, "logo-b.png")
-		updated_mgr = admin.update_outlet(
+		self.assertEqual(admin.get_outlet(self.outlet_a.name.lower())["name"], self.outlet_a.name)
+		updated_sadmin = admin.update_outlet(
 			self.outlet_a.name.lower(),
 			json.dumps(
 				{
@@ -171,14 +178,12 @@ class TestAdminApi(IntegrationTestCase):
 				}
 			),
 		)
-		self.assertEqual(updated_mgr["outlet_name"], "Outlet A Updated")
-		self.assertEqual(updated_mgr["tax_pct"], 10.5)
-		self.assertEqual(updated_mgr["enable_tax"], 1)
-		self.assertEqual(updated_mgr["rounding_step"], "100")
-		self.assertEqual(updated_mgr["logo"], logo_a)
-		self.assertFalse(HQ_KEYS & set(updated_mgr.keys()))
+		self.assertEqual(updated_sadmin["outlet_name"], "Outlet A Updated")
+		self.assertEqual(updated_sadmin["tax_pct"], 10.5)
+		self.assertEqual(updated_sadmin["enable_tax"], 1)
+		self.assertEqual(updated_sadmin["rounding_step"], "100")
+		self.assertEqual(updated_sadmin["logo"], logo_a)
 
-		# Strict coercion rejects malformed percentages, flags, and rounding_step values.
 		with self.assertRaises(frappe.ValidationError):
 			admin.update_outlet(self.outlet_a.name, {"tax_pct": "10abc"})
 		with self.assertRaises(frappe.ValidationError):
@@ -189,29 +194,6 @@ class TestAdminApi(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			admin.update_outlet(self.outlet_a.name, {"logo": logo_b})
 
-		# Manager cannot touch HQ, is_training, is_active, or clear_hq_credentials.
-		for forbidden_payload in (
-			{"is_training": 1},
-			{"is_active": 0},
-			{"hq_bridge_mode": "Off"},
-			{"hq_base_url": "https://evil.example.com"},
-			{"hq_customer_name": "Evil"},
-			{"hq_auto_submit_so": 0},
-			{"hq_api_key": ""},
-			{"hq_api_secret": "new"},
-			{"clear_hq_credentials": 1},
-		):
-			with self.assertRaises(frappe.PermissionError):
-				admin.update_outlet(self.outlet_a.name, forbidden_payload)
-
-		# Manager cannot create or archive outlets.
-		with self.assertRaises(frappe.PermissionError):
-			admin.create_outlet({"outlet_code": "ADM-X", "outlet_name": "X"})
-		with self.assertRaises(frappe.PermissionError):
-			admin.archive_outlet(self.outlet_a.name, 0)
-
-		# Scoped Admin sees assigned outlets with masked HQ booleans (never plaintext secrets).
-		frappe.set_user(self.scoped_admin_ab.name)
 		sadmin_list = admin.list_outlets()
 		# Ordered by outlet_name asc: "Admin Outlet B" precedes "Outlet A Updated".
 		self.assertEqual([r["name"] for r in sadmin_list], [self.outlet_b.name, self.outlet_a.name])
@@ -227,11 +209,15 @@ class TestAdminApi(IntegrationTestCase):
 			self.outlet_a.name,
 			{
 				"hq_base_url": "https://hq-new.example.com",
+				"hq_item_groups": " Produk Jadi FRC, Bahan Baku FRC ",
+				"hq_price_list": " Standard Selling ",
 				"hq_api_key": "   ",
 				"hq_api_secret": "",
 			},
 		)
 		self.assertEqual(rotated["hq_base_url"], "https://hq-new.example.com")
+		self.assertEqual(rotated["hq_item_groups"], "Produk Jadi FRC, Bahan Baku FRC")
+		self.assertEqual(rotated["hq_price_list"], "Standard Selling")
 		self.assertTrue(rotated["has_hq_api_key"])
 		self.assertTrue(rotated["has_hq_api_secret"])
 		self.assertEqual(
@@ -358,6 +344,7 @@ class TestAdminApi(IntegrationTestCase):
 				"unit": unit_a.name,
 				"price": 18000,
 				"hpp": 8000,
+				"show_in_pos": 0,
 			}
 		).insert(ignore_permissions=True)
 		pkg_img = self._upload_outlet_image(self.outlet_a.name, "pkg-a.png")
@@ -502,6 +489,8 @@ class TestAdminApi(IntegrationTestCase):
 			"POS 2 Product",
 			{"outlet": self.outlet_b.name, "product_name": "Kopi Susu"},
 		)
+		self.assertEqual(cint(dst_prod1.show_in_pos), 1)
+		self.assertEqual(cint(dst_prod2.show_in_pos), 0)
 		dst_cat = frappe.get_doc(
 			"POS 2 Category",
 			{"outlet": self.outlet_b.name, "category_name": "Roti"},
@@ -783,21 +772,32 @@ class TestAdminApi(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			admin.create_user("x@example.com", "X", "password123", ROLE_CASHIER, [self.outlet_a.name])
 
-		# Manager list sees only self + cashiers strictly inside managed outlet A (not cashier_ab).
+		# Manager is also denied all Admin user endpoints.
 		frappe.set_user(self.manager_a.name)
+		with self.assertRaises(frappe.PermissionError):
+			admin.list_users()
+		with self.assertRaises(frappe.PermissionError):
+			admin.create_user("mgr-blocked@example.com", "X", "StrongPass123!", ROLE_CASHIER, [self.outlet_a.name])
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_user(self.cashier_a.name, full_name="Blocked")
+		with self.assertRaises(frappe.PermissionError):
+			admin.reset_user_password(self.cashier_a.name, "NewStrongPass123!")
+
+		# Scoped Admin sees users inside managed outlets A/B (not global_admin).
+		frappe.set_user(self.scoped_admin_ab.name)
 		visible = {row["user"] for row in admin.list_users()}
+		self.assertIn(self.scoped_admin_ab.name, visible)
 		self.assertIn(self.manager_a.name, visible)
 		self.assertIn(self.cashier_a.name, visible)
 		self.assertIn(self.dual_role_a.name, visible)
 		self.assertIn(self.pure_web_a.name, visible)
-		self.assertNotIn(self.cashier_ab.name, visible)
-		self.assertNotIn(self.scoped_admin_ab.name, visible)
+		self.assertIn(self.cashier_ab.name, visible)
 		self.assertNotIn(self.global_admin.name, visible)
 
 		with self.assertRaises(frappe.PermissionError):
-			admin.list_users(outlet=self.outlet_b.name)
+			admin.list_users(outlet=self.training_outlet.name)
 
-		# Manager creates Cashier with lowercase outlet code; password scrubbed from form_dict.
+		# Scoped Admin creates Cashier with lowercase outlet code; password scrubbed from form_dict.
 		frappe.local.form_dict["password"] = "StrongPass123!"
 		created = admin.create_user(
 			"  Kasir.Baru@Example.com ",
@@ -825,11 +825,10 @@ class TestAdminApi(IntegrationTestCase):
 				)
 			self.assertNotIn("password", frappe.local.form_dict)
 
-		# Manager blocked from creating Manager/Admin or assigning foreign outlet.
+		# Scoped Admin blocked from creating Admin or assigning unmanaged outlet.
 		for role, outlets in (
-			(ROLE_MANAGER, [self.outlet_a.name]),
 			(ROLE_ADMIN, [self.outlet_a.name]),
-			(ROLE_CASHIER, [self.outlet_b.name]),
+			(ROLE_CASHIER, [self.training_outlet.name]),
 		):
 			with self.assertRaises(frappe.PermissionError):
 				admin.create_user(
@@ -851,12 +850,12 @@ class TestAdminApi(IntegrationTestCase):
 			)
 		self.assertIn("Email sudah terdaftar", str(ctx.exception))
 
-		# Manager cannot edit/reset self, Administrator, System Manager, or cross-outlet Cashier.
+		# Scoped Admin cannot edit/reset self, Administrator, System Manager, or Global Admin.
 		for blocked_user in (
-			self.manager_a.name,
+			self.scoped_admin_ab.name,
 			"Administrator",
 			self.sys_mgr.name,
-			self.cashier_ab.name,
+			self.global_admin.name,
 		):
 			with self.assertRaises(frappe.PermissionError):
 				admin.update_user(blocked_user, full_name="Blocked")

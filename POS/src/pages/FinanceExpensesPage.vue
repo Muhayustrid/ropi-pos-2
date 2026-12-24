@@ -274,9 +274,6 @@
 					<template #cell-category_name="{ row }">
 						<strong class="cell-primary">{{ row.category_name }}</strong>
 					</template>
-					<template #cell-sort_order="{ row }">
-						<span class="tabular-nums">{{ row.sort_order ?? 0 }}</span>
-					</template>
 					<template #cell-status="{ row }">
 						<StatusBadge
 							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
@@ -334,14 +331,34 @@
 			@close="closeExpenseDialog"
 		/>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="catDialogOpen"
-			form-sheet
-			size="medium"
+			max-width="720px"
 			:title="catForm.name ? t('expenses.editCategory') : t('expenses.addCategory')"
 			:busy="catSaving"
 			@close="closeCategoryDialog"
 		>
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="catSaving"
+					@click="closeCategoryDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="expense-category-form"
+					class="btn btn-primary action-btn"
+					data-save-expense-category
+					:disabled="catSaving"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ catSaving ? t("common.saving") : t("common.save") }}</span>
+				</button>
+			</template>
+
 			<form
 				id="expense-category-form"
 				data-expense-category-form
@@ -368,46 +385,14 @@
 						:placeholder="t('expenses.namePlaceholder')"
 					/>
 				</div>
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="exp-cat-sort" class="form-label">{{ t("common.sortOrder") }}</label>
-						<input
-							id="exp-cat-sort"
-							v-model="catForm.sort_order"
-							type="number"
-							step="1"
-							class="form-input field-control tabular-nums"
-							data-expense-category-sort
-						/>
-					</div>
-					<div class="form-field checkbox-field">
-						<label class="checkbox-control">
-							<input v-model="catForm.is_active" type="checkbox" />
-							<span>{{ t("common.active") }}</span>
-						</label>
-					</div>
+				<div class="form-field checkbox-field">
+					<label class="checkbox-control">
+						<input v-model="catForm.is_active" type="checkbox" />
+						<span>{{ t("common.active") }}</span>
+					</label>
 				</div>
 			</form>
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="catSaving"
-					@click="closeCategoryDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="expense-category-form"
-					class="btn btn-primary action-btn"
-					data-save-expense-category
-					:disabled="catSaving"
-				>
-					{{ catSaving ? t("common.saving") : t("common.save") }}
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 
 		<ConfirmDialog
 			v-if="pendingExpenseDelete"
@@ -437,11 +422,11 @@
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue"
 import { callMethod, uploadFile } from "@/api/client"
 import ExpenseFormDialog from "@/components/finance/ExpenseFormDialog.vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import StatCard from "@/components/ui/StatCard.vue"
@@ -449,7 +434,7 @@ import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
 import { formatQuantity, validateDateRange } from "@/utils/inventoryHelpers"
-import { formatOptionLabel, parseCleanInteger } from "@/utils/masterHelpers"
+import { formatOptionLabel } from "@/utils/masterHelpers"
 import { formatPurchasingDate, safeProofUrl } from "@/utils/purchasingHelpers"
 
 const SEARCH_DEBOUNCE_MS = 300
@@ -529,13 +514,12 @@ const expenseColumns = computed(() => [
 
 const categoryColumns = computed(() => [
 	{ key: "category_name", label: t("expenses.colCategory") },
-	{ key: "sort_order", label: t("common.sortOrder"), class: "text-right", width: "100px" },
 	{ key: "status", label: t("common.status"), width: "120px" },
 	{ key: "actions", label: t("common.actions"), class: "text-right", width: "120px" },
 ])
 
 function emptyCategoryForm() {
-	return { name: "", category_name: "", sort_order: 0, is_active: true }
+	return { name: "", category_name: "", is_active: true }
 }
 
 function setNotice(type, message) {
@@ -852,7 +836,6 @@ function openEditCategory(row) {
 	Object.assign(catForm, {
 		name: row.name,
 		category_name: row.category_name || "",
-		sort_order: Number(row.sort_order ?? 0),
 		is_active: Boolean(Number(row.is_active ?? 1)),
 	})
 	catDialogOpen.value = true
@@ -879,11 +862,6 @@ async function submitCategoryForm() {
 		catFormError.value = t("expenses.nameRequired")
 		return
 	}
-	const sortOrder = parseCleanInteger(catForm.sort_order)
-	if (sortOrder === null) {
-		catFormError.value = t("common.invalidSortOrder")
-		return
-	}
 	const reqDialogSeq = catDialogSeq
 	const isCurrentSave = () => activeOutlet.value === outlet && catDialogSeq === reqDialogSeq
 	catSaving.value = true
@@ -893,7 +871,6 @@ async function submitCategoryForm() {
 			data: {
 				...(catForm.name ? { name: catForm.name } : {}),
 				category_name: categoryName,
-				sort_order: sortOrder,
 				is_active: catForm.is_active ? 1 : 0,
 			},
 		})

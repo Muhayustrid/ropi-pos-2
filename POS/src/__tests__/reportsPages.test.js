@@ -2,7 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils"
 import { createPinia, setActivePinia } from "pinia"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { createMemoryHistory } from "vue-router"
-import ReportsOutletsPage from "@/pages/ReportsOutletsPage.vue"
+import ReportsProfitLossPage from "@/pages/ReportsProfitLossPage.vue"
 import ReportsSalesPage from "@/pages/ReportsSalesPage.vue"
 import ReportsStockPage from "@/pages/ReportsStockPage.vue"
 import { appRoutes, createAppRouter } from "@/router"
@@ -154,6 +154,50 @@ function makeSalesReport(overrides = {}) {
 				net_profit: -15000,
 			},
 		],
+		hourly_series: Array.from({ length: 24 }, (_, hr) => ({
+			hour: hr,
+			label: `${String(hr).padStart(2, "0")}:00`,
+			order_count: hr === 14 ? 6 : hr === 13 ? 4 : 0,
+			net_sales_excl_tax: hr === 14 ? 260000 : hr === 13 ? 170000 : 0,
+			net_sales_incl_tax: hr === 14 ? 260000 : hr === 13 ? 170000 : 0,
+		})),
+		category_items: [
+			{
+				category: "CAT-1",
+				category_name: "Paket",
+				qty: 5,
+				revenue: 250000,
+				items: [
+					{
+						is_package: 1,
+						item_code: "PKG-1",
+						item_name: "Paket Sarapan",
+						qty: 5,
+						revenue: 250000,
+						components: [{ product: "PRD-1", product_name: "Roti Coklat", qty: 5 }],
+					},
+				],
+			},
+		],
+		item_sales: [
+			{
+				is_package: 1,
+				item_code: "PKG-1",
+				item_name: "Paket Sarapan",
+				qty: 5,
+				revenue: 250000,
+			},
+		],
+		refund_summary: {
+			invoice_count: 1,
+			total_amount: 10000,
+			items: [{ item_name: "Roti Keju", qty: 1, amount: 10000 }],
+		},
+		void_summary: {
+			invoice_count: 0,
+			total_amount: 0,
+			items: [],
+		},
 		...overrides,
 	}
 }
@@ -438,7 +482,7 @@ describe("ReportsSalesPage", () => {
 		delete window.boot
 	})
 
-	test("loads report, renders KPIs, pure-SVG chart without NaN, notes, and exports XLSX/CSV/thermal/A4", async () => {
+	test("loads sales report, renders 4 KPIs, Tren line chart, Jam Sibuk, payment donut + table, category/item/refund cards, and exports", async () => {
 		seedAuth("POS 2 Manager")
 		const thermalPayload = { outlet: "OUT-1", date: "2026-12-21", net_profit: 100000 }
 		callMethod.mockImplementation(async (method) => {
@@ -455,98 +499,71 @@ describe("ReportsSalesPage", () => {
 			expect.objectContaining({ outlet: "OUT-1", include_expenses: 1 }),
 		)
 		expect(wrapper.find("[data-stat-net-sales]").text()).toContain("Rp 430.000")
-		expect(wrapper.find("[data-stat-gross-profit]").text()).toContain("53,49%")
-		expect(wrapper.find("[data-stat-net-profit]").text()).toContain("Rp 150.000")
-		expect(wrapper.find("[data-stat-cashflow]").text()).toContain("Rp 279.500")
-		expect(wrapper.text()).toContain("sebelum diskon level order")
-		expect(wrapper.text()).toContain("Catatan rekonsiliasi")
-		expect(wrapper.text()).toContain("Paket Sarapan")
+		expect(wrapper.find("[data-stat-order-count]").text()).toContain("10")
+		expect(wrapper.find("[data-stat-avg-order]").text()).toContain("Rp 43.000")
+		expect(wrapper.find("[data-stat-returns]").text()).toContain("Rp 50.000")
 
-		const chart = wrapper.find("[data-daily-chart]")
-		expect(chart.exists()).toBe(true)
-		expect(chart.attributes("role")).toBe("img")
-		expect(chart.attributes("aria-label")).toContain("Rp 430.000")
-		expect(chart.html()).not.toContain("NaN")
+		expect(wrapper.find("[data-report-line-chart]").exists()).toBe(true)
+		expect(wrapper.find("[data-report-bar-chart]").exists()).toBe(true)
+		expect(wrapper.text()).toContain("Puncak 14:00 · 6 faktur")
+		expect(wrapper.find("[data-report-donut-chart]").exists()).toBe(true)
+		expect(wrapper.find("[data-payment-table]").text()).toContain("Tunai")
+		expect(wrapper.find("[data-category-sales-card]").text()).toContain("Paket Sarapan")
+		expect(wrapper.find("[data-category-sales-card]").text()).toContain("5× Roti Coklat")
+		expect(wrapper.find("[data-item-sales-card]").text()).toContain("Total Item")
+		expect(wrapper.find("[data-refund-card]").text()).toContain("Roti Keju")
+		expect(wrapper.find("[data-canceled-card]").text()).toContain("Tidak ada pembatalan pada periode ini.")
 
+		await wrapper.find("[data-export-menu-toggle]").trigger("click")
 		await wrapper.find("[data-export-xlsx]").trigger("click")
 		await flushPromises()
 		expect(downloadMethodFile).toHaveBeenCalledWith(
 			"ropi_pos_2.api.finance.export_report_xlsx",
 			expect.objectContaining({ outlet: "OUT-1", include_expenses: 1 }),
-			expect.stringMatching(/^laporan-out-1-.*\.xlsx$/),
+			expect.stringMatching(/^laporan-penjualan-OUT-1-.*\.xlsx$/),
 		)
 
+		await wrapper.find("[data-export-menu-toggle]").trigger("click")
 		await wrapper.find("[data-export-csv]").trigger("click")
 		await flushPromises()
 		expect(downloadMethodFile).toHaveBeenCalledWith(
 			"ropi_pos_2.api.reports.export_sales_csv",
 			expect.objectContaining({ outlet: "OUT-1", include_expenses: 1 }),
-			expect.stringMatching(/^laporan-penjualan-out-1-.*\.csv$/),
+			expect.stringMatching(/^laporan-penjualan-OUT-1-.*\.csv$/),
 		)
 
-		await wrapper.find("[data-thermal-date]").setValue("2026-12-20")
+		await wrapper.find("[data-export-menu-toggle]").trigger("click")
 		await wrapper.find("[data-print-thermal]").trigger("click")
 		await flushPromises()
-		expect(callMethod).toHaveBeenCalledWith("ropi_pos_2.api.reports.get_daily_thermal_summary", {
-			outlet: "OUT-1",
-			date: "2026-12-20",
-		})
+		expect(callMethod).toHaveBeenCalledWith(
+			"ropi_pos_2.api.reports.get_daily_thermal_summary",
+			expect.objectContaining({ outlet: "OUT-1" }),
+		)
 		expect(printDailyThermalSummary).toHaveBeenCalledWith(
 			thermalPayload,
 			expect.objectContaining({ name: "OUT-1" }),
 		)
 
+		await wrapper.find("[data-export-menu-toggle]").trigger("click")
 		await wrapper.find("[data-print-a4]").trigger("click")
 		expect(window.print).toHaveBeenCalledTimes(1)
 	})
 
-	test("toggles preset and include_expenses, validates custom dates, and supports roving tablist", async () => {
+	test("switches PeriodBar preset and toggles Tren Penjualan granularity", async () => {
 		seedAuth("POS 2 Manager")
-		callMethod.mockImplementation(async (_method, args) => {
-			if (args.include_expenses === 0) {
-				return makeSalesReport({
-					include_expenses: 0,
-					pnl: { ...makeSalesReport().pnl, applied_expenses: 0, net_profit: 230000 },
-				})
-			}
-			return makeSalesReport()
-		})
+		callMethod.mockResolvedValue(makeSalesReport())
 
 		const wrapper = mount(ReportsSalesPage)
 		await flushPromises()
 
-		await wrapper.find('[data-preset="today"]').trigger("click")
+		await wrapper.find('[data-period-preset="7d"]').trigger("click")
 		await flushPromises()
-		const todayCall = callMethod.mock.calls.at(-1)
-		expect(todayCall[1].date_from).toBe(todayCall[1].date_to)
+		const sevenDayCall = callMethod.mock.calls.at(-1)
+		expect(sevenDayCall[1].date_from).not.toBe(sevenDayCall[1].date_to)
+		expect(wrapper.find('[data-granularity="day"]').classes()).toContain("is-active")
 
-		await wrapper.find("[data-include-expenses]").setValue(false)
-		await flushPromises()
-		expect(callMethod.mock.calls.at(-1)[1].include_expenses).toBe(0)
-		expect(wrapper.find("[data-stat-expenses]").text()).toContain("Dikecualikan")
-
-		const pnlTab = wrapper.find('[data-tab="pnl"]')
-		const cfTab = wrapper.find('[data-tab="cashflow"]')
-		expect(pnlTab.attributes("aria-selected")).toBe("true")
-		expect(pnlTab.attributes("tabindex")).toBe("0")
-		expect(cfTab.attributes("tabindex")).toBe("-1")
-
-		await pnlTab.trigger("keydown", { key: "ArrowRight" })
-		expect(cfTab.attributes("aria-selected")).toBe("true")
-		expect(cfTab.attributes("tabindex")).toBe("0")
-		expect(wrapper.text()).toContain("independen dari rentang tanggal laporan")
-		expect(wrapper.text()).toContain("Rp 350.000")
-
-		await cfTab.trigger("keydown", { key: "Home" })
-		expect(pnlTab.attributes("aria-selected")).toBe("true")
-
-		const callsBeforeInvalid = callMethod.mock.calls.length
-		await wrapper.find("[data-date-from]").setValue("2026-12-25")
-		await wrapper.find("[data-date-to]").setValue("2026-12-01")
-		await wrapper.find("form.date-range-form").trigger("submit")
-		await flushPromises()
-		expect(callMethod.mock.calls.length).toBe(callsBeforeInvalid)
-		expect(wrapper.text()).toContain("lebih awal")
+		await wrapper.find('[data-granularity="week"]').trigger("click")
+		expect(wrapper.find('[data-granularity="week"]').classes()).toContain("is-active")
 	})
 
 	test("ignores stale sales report responses after outlet switch and resets busy state", async () => {
@@ -585,56 +602,22 @@ describe("ReportsSalesPage", () => {
 		expect(wrapper.find("[data-stat-net-sales]").text()).toContain("Rp 999.000")
 	})
 
-	test("renders empty chart state when daily series has zero movement", async () => {
+	test("renders empty busy-hour chart state when hourly series has zero movement", async () => {
 		seedAuth("POS 2 Manager")
 		callMethod.mockResolvedValueOnce(
 			makeSalesReport({
-				daily_series: [
-					{ date: "2026-12-20", order_count: 0, net_sales_excl_tax: 0, expenses: 0, net_profit: 0 },
-				],
+				hourly_series: Array.from({ length: 24 }, (_, hr) => ({
+					hour: hr,
+					label: `${String(hr).padStart(2, "0")}:00`,
+					order_count: 0,
+					net_sales_excl_tax: 0,
+				})),
 			}),
 		)
 		const wrapper = mount(ReportsSalesPage)
 		await flushPromises()
-		expect(wrapper.find("[data-daily-chart]").exists()).toBe(false)
-		expect(wrapper.text()).toContain("Belum ada pergerakan harian")
-	})
-
-	test("keeps UI synced to loaded report.include_expenses when toggle request fails, formats negative HPP reversal, and guards invalid thermalDate sync", async () => {
-		seedAuth("POS 2 Manager")
-		const initialThermal = "2026-12-21"
-		let calls = 0
-		callMethod.mockImplementation(async () => {
-			calls += 1
-			if (calls === 1) {
-				return makeSalesReport({
-					date_to: initialThermal,
-					include_expenses: 1,
-					pnl: { ...makeSalesReport().pnl, total_hpp: -25000, gross_profit: 455000 },
-				})
-			}
-			throw new Error("Koneksi terputus.")
-		})
-
-		const wrapper = mount(ReportsSalesPage)
-		await flushPromises()
-		expect(wrapper.text()).toContain("+Rp 25.000")
-		expect(wrapper.find("[data-stat-expenses]").text()).toContain("Mengurangi laba bersih")
-		expect(wrapper.find(".swatch-expenses").exists()).toBe(true)
-
-		await wrapper.find("[data-include-expenses]").setValue(false)
-		await flushPromises()
-		expect(wrapper.text()).toContain("Koneksi terputus.")
-		expect(wrapper.find("[data-stat-expenses]").text()).toContain("Mengurangi laba bersih")
-		expect(wrapper.find("[data-stat-expenses]").text()).not.toContain("Dikecualikan")
-		expect(wrapper.find(".swatch-expenses").exists()).toBe(true)
-
-		const prevThermal = wrapper.find("[data-thermal-date]").element.value
-		await wrapper.find("[data-date-from]").setValue("2026-12-30")
-		await wrapper.find("[data-date-to]").setValue("2026-12-10")
-		await wrapper.find("form.date-range-form").trigger("submit")
-		await flushPromises()
-		expect(wrapper.find("[data-thermal-date]").element.value).toBe(prevThermal)
+		expect(wrapper.find("[data-report-bar-chart]").exists()).toBe(false)
+		expect(wrapper.text()).toContain("Belum ada data jam sibuk")
 	})
 
 	test("does not invoke printDailyThermalSummary after unmount", async () => {
@@ -650,6 +633,7 @@ describe("ReportsSalesPage", () => {
 		const wrapper = mount(ReportsSalesPage)
 		await flushPromises()
 
+		await wrapper.find("[data-export-menu-toggle]").trigger("click")
 		await wrapper.find("[data-print-thermal]").trigger("click")
 		wrapper.unmount()
 		thermalReq.resolve({ outlet: "OUT-1", date: "2026-12-21" })
@@ -659,7 +643,59 @@ describe("ReportsSalesPage", () => {
 	})
 })
 
-describe("ReportsStockPage", () => {
+describe("ReportsProfitLossPage", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		callMethod.mockReset()
+		downloadMethodFile.mockClear()
+	})
+
+	afterEach(() => {
+		delete window.boot
+	})
+
+	test("renders Penjualan Bersih, HPP, Laba Kotor, Laba Bersih KPIs, grouped bar chart, and multi-column P&L statement", async () => {
+		seedAuth("POS 2 Manager")
+		callMethod.mockImplementation(async (_method, args) => {
+			if (args.include_expenses === 0) {
+				return makeSalesReport({
+					include_expenses: 0,
+					pnl: { ...makeSalesReport().pnl, applied_expenses: 0, net_profit: 230000 },
+				})
+			}
+			return makeSalesReport()
+		})
+
+		const wrapper = mount(ReportsProfitLossPage)
+		await flushPromises()
+
+		expect(wrapper.find("[data-pnl-kpi-revenue]").text()).toContain("Rp 430.000")
+		expect(wrapper.find("[data-pnl-kpi-hpp]").text()).toContain("Rp 200.000")
+		expect(wrapper.find("[data-pnl-kpi-gross]").text()).toContain("Rp 230.000")
+		expect(wrapper.find("[data-pnl-kpi-net]").text()).toContain("Rp 150.000")
+		expect(wrapper.find("[data-report-grouped-bar-chart]").exists()).toBe(true)
+		expect(wrapper.find("[data-pnl-statement]").text()).toContain("Listrik & Air")
+		expect(wrapper.find("[data-pnl-statement]").text()).toContain("Rp 80.000")
+
+		// Beban Operasional toggle lives inside the Filter popover, not as a separate toolbar button.
+		expect(wrapper.find("[data-include-expenses]").exists()).toBe(false)
+		await wrapper.find("[data-erp-filter-toggle]").trigger("click")
+		await wrapper.find("[data-include-expenses]").setValue(false)
+		await flushPromises()
+		expect(callMethod.mock.calls.at(-1)[1].include_expenses).toBe(0)
+		expect(wrapper.find("[data-pnl-kpi-net]").text()).toContain("Rp 230.000")
+		expect(wrapper.find("[data-erp-filter-badge]").text()).toBe("1")
+
+		// Export & Cetak are unified into a single dropdown menu.
+		expect(wrapper.find("[data-export-xlsx]").exists()).toBe(false)
+		await wrapper.find("[data-export-menu-toggle]").trigger("click")
+		expect(wrapper.find("[data-print-report]").exists()).toBe(true)
+		expect(wrapper.find("[data-export-xlsx]").exists()).toBe(true)
+		expect(wrapper.find("[data-export-csv]").exists()).toBe(true)
+	})
+})
+
+describe("ReportsStockPage (Prediksi Stok)", () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
 		callMethod.mockReset()
@@ -669,258 +705,124 @@ describe("ReportsStockPage", () => {
 		delete window.boot
 	})
 
-	test("loads categories and stock report, applies filters, renders badges, and switches roving tabs", async () => {
+	function makeStockPrediction(overrides = {}) {
+		return {
+			outlet: "OUT-1",
+			outlet_name: "Outlet Satu",
+			date_from: "2026-12-16",
+			date_to: "2026-12-22",
+			generated_at: "14.15",
+			lookback_days: 7,
+			target_days: 14,
+			lead_time_days: 5,
+			summary: {
+				total_products: 3,
+				out_count: 1,
+				critical_count: 1,
+				reorder_count: 0,
+				safe_count: 1,
+				no_sales_count: 0,
+				order_today_count: 2,
+				overdue_count: 1,
+				order_within_3d_count: 0,
+				stockout_within_7d_count: 2,
+				total_recommended_qty: 28,
+				total_estimated_restock_cost: 140000,
+			},
+			items: [
+				{
+					name: "PRD-1",
+					product_name: "Roti Coklat",
+					sku: "RC-01",
+					category: "CAT-1",
+					category_name: "Roti Manis",
+					unit_name: "Pcs",
+					hpp: 5000,
+					price: 10000,
+					current_stock: 0,
+					incoming_qty: 120,
+					sold_qty: 14,
+					avg_daily_sales: 2,
+					trend_ratio: 1.4,
+					trend_direction: "up",
+					days_of_stock: 0,
+					days_to_order: -5,
+					predicted_stockout_date: "2026-12-22",
+					order_by_date: "2026-12-22",
+					recommended_restock_qty: 28,
+					estimated_restock_cost: 140000,
+					status: "out",
+				},
+			],
+			...overrides,
+		}
+	}
+
+	test("loads stock prediction with runway chart, status donut, velocity badges, and switches lookback/target", async () => {
 		seedAuth("POS 2 Manager")
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/reports/stock")
+		await router.isReady()
+
 		callMethod.mockImplementation(async (method) => {
 			if (method === "ropi_pos_2.api.catalog.list_categories") {
 				return [{ name: "CAT-1", category_name: "Roti Manis", is_active: 1 }]
 			}
-			if (method === "ropi_pos_2.api.reports.get_stock_report") {
-				return makeStockReport()
+			if (method === "ropi_pos_2.api.reports.get_stock_prediction") {
+				return makeStockPrediction()
 			}
 			return []
 		})
 
-		const wrapper = mount(ReportsStockPage)
+		const wrapper = mount(ReportsStockPage, { global: { plugins: [router] } })
 		await flushPromises()
 
-		expect(callMethod).toHaveBeenCalledWith("ropi_pos_2.api.catalog.list_categories", {
+		expect(callMethod).toHaveBeenCalledWith("ropi_pos_2.api.reports.get_stock_prediction", {
 			outlet: "OUT-1",
-			include_inactive: 1,
+			lookback_days: 7,
+			target_days: 14,
+			lead_time_days: 5,
 		})
-		expect(callMethod).toHaveBeenCalledWith(
-			"ropi_pos_2.api.reports.get_stock_report",
-			expect.objectContaining({ outlet: "OUT-1", tracked_only: 1 }),
-		)
-		expect(wrapper.find("[data-stock-stat-sku]").text()).toContain("3 / 2")
-		expect(wrapper.find("[data-stock-stat-value]").text()).toContain("Rp 15.000")
-		expect(wrapper.text()).toContain("Stok Menipis")
-		expect(wrapper.text()).toContain("Stok Habis")
-		expect(wrapper.text()).toContain("Tidak Dilacak")
+		expect(wrapper.find("[data-pred-stat-today]").text()).toContain("2")
+		expect(wrapper.find("[data-pred-stat-7d]").text()).toContain("2")
+		expect(wrapper.find("[data-stock-runway-chart]").exists()).toBe(true)
+		expect(wrapper.find("[data-report-donut-chart]").exists()).toBe(true)
+		expect(wrapper.text()).toContain("Roti Coklat")
+		expect(wrapper.text()).toContain("+120 dipesan")
+		expect(wrapper.text()).toContain("Lonjakan 1,4×")
 
-		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
-		await wrapper.find("[data-stock-category]").setValue("CAT-1")
-		await wrapper.find("[data-stock-tracked-only]").setValue(false)
-		await wrapper.find("[data-stock-date-from]").setValue("2026-12-01")
-		await wrapper.find("[data-stock-date-to]").setValue("2026-12-15")
-		await wrapper.find("[data-pn-filter-apply]").trigger("click")
+		await wrapper.find("[data-lookback-select]").setValue("14")
 		await flushPromises()
-
-		expect(callMethod).toHaveBeenLastCalledWith("ropi_pos_2.api.reports.get_stock_report", {
+		expect(callMethod).toHaveBeenLastCalledWith("ropi_pos_2.api.reports.get_stock_prediction", {
 			outlet: "OUT-1",
-			date_from: "2026-12-01",
-			date_to: "2026-12-15",
-			category: "CAT-1",
-			tracked_only: 0,
+			lookback_days: 14,
+			target_days: 14,
+			lead_time_days: 5,
 		})
 
-		const itemsTab = wrapper.find('[data-tab="items"]')
-		const catTab = wrapper.find('[data-tab="categories"]')
-		const hppTab = wrapper.find('[data-tab="hpp"]')
-
-		await itemsTab.trigger("keydown", { key: "ArrowRight" })
-		expect(catTab.attributes("aria-selected")).toBe("true")
-		expect(wrapper.text()).toContain("Roti Manis")
-
-		await catTab.trigger("keydown", { key: "ArrowRight" })
-		expect(hppTab.attributes("aria-selected")).toBe("true")
-		expect(wrapper.text()).toContain("+Rp 1.000")
-		expect(wrapper.text()).toContain("Purchase Receipt")
-		expect(wrapper.text()).toContain("Kenaikan tepung")
-
-		await hppTab.trigger("keydown", { key: "Home" })
-		expect(itemsTab.attributes("aria-selected")).toBe("true")
-	})
-
-	test("shows 200-entry capped notice in HPP history tab and resets category on outlet switch", async () => {
-		const auth = seedAuth("POS 2 Manager")
-		const capped = Array.from({ length: 200 }, (_, i) => ({
-			name: `HPP-${i}`,
-			product: "PRD-1",
-			product_name: "Roti Coklat",
-			old_hpp: 4000,
-			new_hpp: 4500,
-			source: "Manual",
-			changed_at: "2026-12-20 09:00:00",
-		}))
-
-		callMethod.mockImplementation(async (method, args) => {
-			if (method === "ropi_pos_2.api.catalog.list_categories") {
-				return args.outlet === "OUT-1" ? [{ name: "CAT-1", category_name: "Roti Manis", is_active: 1 }] : []
-			}
-			return makeStockReport({ outlet: args.outlet, hpp_changes: args.outlet === "OUT-1" ? capped : [] })
+		await wrapper.find("[data-target-days]").setValue("30")
+		await flushPromises()
+		expect(callMethod).toHaveBeenLastCalledWith("ropi_pos_2.api.reports.get_stock_prediction", {
+			outlet: "OUT-1",
+			lookback_days: 14,
+			target_days: 30,
+			lead_time_days: 5,
 		})
-
-		const wrapper = mount(ReportsStockPage)
-		await flushPromises()
-		expect(wrapper.find("[data-hpp-capped-notice]").exists()).toBe(true)
-
-		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
-		await wrapper.find("[data-stock-category]").setValue("CAT-1")
-
-		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
-		await flushPromises()
-		const lastStockCall = callMethod.mock.calls.filter(([m]) => m === "ropi_pos_2.api.reports.get_stock_report").at(-1)
-		expect(lastStockCall[1].outlet).toBe("OUT-2")
-		expect(lastStockCall[1].category).toBeUndefined()
-		expect(wrapper.find("[data-hpp-capped-notice]").exists()).toBe(false)
-	})
-
-	test("keeps FilterBar open and skips API call when applying an invalid date range", async () => {
-		seedAuth("POS 2 Manager")
-		callMethod.mockImplementation(async (method) => {
-			if (method === "ropi_pos_2.api.catalog.list_categories") return []
-			return makeStockReport()
-		})
-
-		const wrapper = mount(ReportsStockPage)
-		await flushPromises()
-
-		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
-		const callsBefore = callMethod.mock.calls.length
-		await wrapper.find("[data-stock-date-from]").setValue("2026-12-25")
-		await wrapper.find("[data-stock-date-to]").setValue("2026-12-01")
-		await wrapper.find("[data-pn-filter-apply]").trigger("click")
-		await flushPromises()
-
-		expect(callMethod.mock.calls.length).toBe(callsBefore)
-		expect(wrapper.find("[data-pn-filter-toggle]").attributes("aria-expanded")).toBe("true")
-		expect(wrapper.text()).toContain("lebih awal")
-	})
-})
-
-describe("ReportsOutletsPage", () => {
-	beforeEach(() => {
-		setActivePinia(createPinia())
-		callMethod.mockReset()
-	})
-
-	afterEach(() => {
-		delete window.boot
-	})
-
-	test("works without activeOutlet, toggles training/expenses, and switches outlet then navigates home", async () => {
-		const auth = seedAuth("POS 2 Admin", { withActiveOutlet: false })
-		const router = createAppRouter(createMemoryHistory())
-		await router.push("/reports/outlets")
-		await router.isReady()
-
-		const switchSpy = vi.spyOn(auth, "switchOutlet").mockResolvedValue({
-			active_outlet: { name: "OUT-TRN", outlet_name: "Outlet Latihan" },
-		})
-		const pushSpy = vi.spyOn(router, "push")
-
-		callMethod.mockImplementation(async (_method, args) => {
-			if (args.include_expenses === 0) {
-				return makeMultiOutletSummary({
-					include_expenses: 0,
-					outlets: [
-						{
-							...makeMultiOutletSummary().outlets[1],
-							applied_expenses: 0,
-							total_expenses: 50000,
-						},
-					],
-				})
-			}
-			return makeMultiOutletSummary({ include_training: args.include_training })
-		})
-
-		const wrapper = mount(ReportsOutletsPage, {
-			global: { plugins: [router] },
-		})
-		await flushPromises()
-
-		expect(auth.activeOutlet).toBeNull()
-		expect(callMethod).toHaveBeenCalledWith(
-			"ropi_pos_2.api.reports.get_multi_outlet_summary",
-			expect.objectContaining({ include_training: 0, include_expenses: 1 }),
-		)
-		expect(wrapper.find("[data-outlets-stat-sales]").text()).toContain("Rp 1.500.000")
-		expect(wrapper.text()).toContain("TRAINING")
-
-		await wrapper.find("[data-include-training]").setValue(true)
-		await flushPromises()
-		expect(callMethod.mock.calls.at(-1)[1].include_training).toBe(1)
-
-		await wrapper.find("[data-include-expenses]").setValue(false)
-		await flushPromises()
-		expect(callMethod.mock.calls.at(-1)[1].include_expenses).toBe(0)
-		expect(wrapper.text()).toContain("Aktual: Rp 50.000")
-
-		await wrapper.find('[data-switch-outlet="OUT-TRN"]').trigger("click")
-		await flushPromises()
-		expect(switchSpy).toHaveBeenCalledWith("OUT-TRN")
-		expect(pushSpy).toHaveBeenCalledWith("/")
-		await pushSpy.mock.results[0].value
-		expect(router.currentRoute.value.path).toBe("/")
-	})
-
-	test("shows inline error notice when switchOutlet fails and stays on page", async () => {
-		const auth = seedAuth("POS 2 Admin", { withActiveOutlet: true })
-		const router = createAppRouter(createMemoryHistory())
-		await router.push("/reports/outlets")
-		await router.isReady()
-
-		vi.spyOn(auth, "switchOutlet").mockRejectedValue(new Error("Outlet tidak aktif."))
-		callMethod.mockResolvedValue(makeMultiOutletSummary())
-
-		const wrapper = mount(ReportsOutletsPage, {
-			global: { plugins: [router] },
-		})
-		await flushPromises()
-
-		await wrapper.find('[data-switch-outlet="OUT-TRN"]').trigger("click")
-		await flushPromises()
-		expect(wrapper.text()).toContain("Outlet tidak aktif.")
-		expect(router.currentRoute.value.path).toBe("/reports/outlets")
-		expect(wrapper.find('[data-switch-outlet="OUT-TRN"]').attributes("disabled")).toBeUndefined()
-	})
-
-	test("disables switch button for inactive outlets and keeps UI synced to summaryData.include_expenses on failed toggle", async () => {
-		seedAuth("POS 2 Admin", { withActiveOutlet: true })
-		const router = createAppRouter(createMemoryHistory())
-		await router.push("/reports/outlets")
-		await router.isReady()
-
-		callMethod
-			.mockResolvedValueOnce(
-				makeMultiOutletSummary({
-					include_expenses: 1,
-					outlets: [
-						{ ...makeMultiOutletSummary().outlets[0], is_active: 0 },
-						{ ...makeMultiOutletSummary().outlets[1], is_active: 1 },
-					],
-				}),
-			)
-			.mockRejectedValueOnce(new Error("Gagal memuat ulang."))
-
-		const wrapper = mount(ReportsOutletsPage, {
-			global: { plugins: [router] },
-		})
-		await flushPromises()
-
-		expect(wrapper.find('[data-switch-outlet="OUT-1"]').attributes("disabled")).toBeDefined()
-		expect(wrapper.find('[data-switch-outlet="OUT-TRN"]').attributes("disabled")).toBeUndefined()
-
-		await wrapper.find("[data-include-expenses]").setValue(false)
-		await flushPromises()
-		expect(wrapper.text()).toContain("Gagal memuat ulang.")
-		expect(wrapper.find("[data-outlets-stat-net]").text()).not.toContain("Pengeluaran dikecualikan")
-		expect(wrapper.text()).not.toContain("Aktual:")
 	})
 })
 
 describe("Router report route wiring", () => {
-	test("contains zero PlaceholderPage routes and resolves all 3 report routes", async () => {
+	test("contains zero PlaceholderPage routes, resolves Penjualan, Laba Rugi, Prediksi Stok, and removes Lintas Outlet", async () => {
 		const loaders = appRoutes.map((r) => r.component?.toString?.() || "")
 		expect(loaders.some((src) => src.includes("PlaceholderPage"))).toBe(false)
 
 		const salesRoute = appRoutes.find((r) => r.path === "/reports/sales")
+		const pnlRoute = appRoutes.find((r) => r.path === "/reports/profit-loss")
 		const stockRoute = appRoutes.find((r) => r.path === "/reports/stock")
 		const outletsRoute = appRoutes.find((r) => r.path === "/reports/outlets")
 		expect((await salesRoute.component()).default).toBe(ReportsSalesPage)
+		expect((await pnlRoute.component()).default).toBe(ReportsProfitLossPage)
 		expect((await stockRoute.component()).default).toBe(ReportsStockPage)
-		expect((await outletsRoute.component()).default).toBe(ReportsOutletsPage)
+		expect(outletsRoute).toBeUndefined()
 	})
 })

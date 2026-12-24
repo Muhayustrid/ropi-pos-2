@@ -183,13 +183,17 @@
 			@close="closeCreateDialog"
 		/>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="detailTarget"
-			size="large"
 			data-receipt-detail-dialog
 			:title="t('purchasing.receiptDetailTitle', { no: detailTarget.receipt_no || detailTarget.name })"
 			@close="closeDetailDialog"
 		>
+			<template #actions>
+				<button type="button" class="btn btn-secondary action-btn" @click="closeDetailDialog">
+					{{ t("common.close") }}
+				</button>
+			</template>
 			<div v-if="detailLoading" class="loading-box">{{ t("common.loading") }}</div>
 			<NoticeBanner
 				v-else-if="detailError"
@@ -247,7 +251,12 @@
 							<strong class="cell-primary">{{ row.product_name || row.product }}</strong>
 						</template>
 						<template #cell-qty="{ row }">
-							<span class="tabular-nums">{{ formatQuantity(row.qty) }}</span>
+							<div class="qty-detail-cell tabular-nums">
+								<span>{{ formatQuantity(row.qty) }}{{ row.purchase_uom ? ` ${row.purchase_uom}` : "" }}</span>
+								<small v-if="Number(row.conversion_factor) > 1" class="conv-subtext">
+									→ +{{ formatQuantity(row.stock_qty) }} {{ row.unit_name || "" }}
+								</small>
+							</div>
 						</template>
 						<template #cell-unit_cost="{ row }">
 							<span class="tabular-nums">{{ formatRupiah(row.unit_cost) }}</span>
@@ -258,12 +267,7 @@
 					</DataTable>
 				</div>
 			</div>
-			<template #footer>
-				<button type="button" class="btn btn-secondary action-btn" @click="closeDetailDialog">
-					{{ t("common.close") }}
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 	</section>
 </template>
 
@@ -271,10 +275,10 @@
 import { computed, reactive, ref, useId, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ReceiptCreateDialog from "@/components/purchasing/ReceiptCreateDialog.vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
@@ -714,6 +718,17 @@ watch(
 	clip: rect(0, 0, 0, 0);
 	white-space: nowrap;
 	border: 0;
+}
+.qty-detail-cell {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+}
+.conv-subtext {
+	font-size: 11.5px;
+	font-weight: 600;
+	color: #0e7490;
 }
 @media (max-width: 767px) {
 	.detail-meta-grid {

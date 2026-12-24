@@ -11,6 +11,7 @@ from frappe.utils import today
 
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 from ropi_pos_2.ropi_pos_2.tests.test_master_doctypes import make_outlet, make_user
+from ropi_pos_2.ropi_pos_2.tests.test_master_helpers import activate_outlet_price_list
 from ropi_pos_2.ropi_pos_2.tests.test_security import make_user_access
 
 
@@ -24,6 +25,7 @@ class TestOrdersApi(IntegrationTestCase):
 			"Orders Outlet A",
 			is_active=1,
 			require_shift=1,
+			enable_inventory=1,
 			allow_cashier_void=0,
 			allow_negative_stock=0,
 			enable_tax=1,
@@ -135,12 +137,18 @@ class TestOrdersApi(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True)
 
+		activate_outlet_price_list(
+			self.outlet_a.name,
+			products=[self.prod_bread, self.prod_topping, self.prod_drink],
+			packages=[self.pkg_bundle],
+		)
+
 	def tearDown(self):
 		frappe.set_user(self.orig_user)
 		frappe.db.rollback()
 
 	def _make_product(self, outlet: str, name: str, **overrides):
-		return frappe.get_doc(
+		doc = frappe.get_doc(
 			{
 				"doctype": "POS 2 Product",
 				"outlet": outlet,
@@ -150,6 +158,9 @@ class TestOrdersApi(IntegrationTestCase):
 				**overrides,
 			}
 		).insert(ignore_permissions=True)
+		if frappe.db.get_value("POS 2 Outlet", outlet, "active_price_list"):
+			activate_outlet_price_list(outlet, products=[doc])
+		return doc
 
 	def _make_payment(self, outlet: str, name: str, category: str, **overrides):
 		return frappe.get_doc(
@@ -655,6 +666,7 @@ class TestOrdersApi(IntegrationTestCase):
 			track_stock=1,
 			current_stock=10,
 		)
+		activate_outlet_price_list(outlet_round.name, products=[prod_loss])
 		orig = self._submit_order(
 			self.cashier_a.name,
 			outlet_round.name,
@@ -732,6 +744,83 @@ class TestOrdersApi(IntegrationTestCase):
 		)
 		self.assertLessEqual(ret_500["grand_total"], 0.0)
 		self.assertEqual(ret_500["grand_total"], 0.0)
+
+	def test_component_order_partial_return_and_void_restore_exact_snapshot_after_edit(self):
+		from ropi_pos_2.api import catalog, orders
+
+		frappe.set_user(self.manager_a.name)
+		coffee = catalog.save_product(
+			self.outlet_a.name,
+			{"product_name": "Bubuk Kopi", "hpp": 150, "track_stock": 1, "show_in_pos": 0},
+		)
+		gelas = catalog.save_product(
+			self.outlet_a.name,
+			{"product_name": "Gelas Cup", "hpp": 800, "track_stock": 1, "show_in_pos": 0},
+		)
+		frappe.db.set_value("POS 2 Product", coffee["name"], "current_stock", 500)
+		frappe.db.set_value("POS 2 Product", gelas["name"], "current_stock", 50)
+		drink = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Es Kopi Susu",
+				"price": 18000,
+				"show_in_pos": 1,
+				"components": [
+					{"ingredient": coffee["name"], "qty": 25},
+					{"ingredient": gelas["name"], "qty": 1},
+				],
+			},
+		)
+		drink_doc = frappe.get_doc("POS 2 Product", drink["name"])
+		activate_outlet_price_list(self.outlet_a.name, products=[drink_doc])
+		self._open_shift(self.cashier_a.name, self.outlet_a.name)
+		self._open_shift(self.manager_a.name, self.outlet_a.name)
+
+		ord_ret = self._submit_order(
+			self.cashier_a.name,
+			self.outlet_a.name,
+			req_id="ord-comp-ret-1",
+			items=[{"product": drink["name"], "qty": 2}],
+			payment_method=self.pm_qris_a.name,
+		)
+		ord_void = self._submit_order(
+			self.cashier_a.name,
+			self.outlet_a.name,
+			req_id="ord-comp-void-1",
+			items=[{"product": drink["name"], "qty": 2}],
+			payment_method=self.pm_qris_a.name,
+		)
+		# 4 cups sold -> -100 g coffee (400), -4 pcs gelas (46)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", coffee["name"], "current_stock"), 400.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", gelas["name"], "current_stock"), 46.0)
+
+		# Edit product components AFTER checkout (change coffee from 25 g to 40 g).
+		frappe.set_user(self.manager_a.name)
+		catalog.save_product(
+			self.outlet_a.name,
+			{
+				"name": drink["name"],
+				"components": [
+					{"ingredient": coffee["name"], "qty": 40},
+					{"ingredient": gelas["name"], "qty": 1},
+				],
+			},
+		)
+
+		# Partial return of 1 cup restores exact snapshot (+25 g coffee, +1 gelas), NOT 40 g.
+		orders.create_return(
+			self.outlet_a.name,
+			ord_ret["name"],
+			[{"order_item": ord_ret["items"][0]["name"], "qty": 1}],
+			"Salah pesan",
+		)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", coffee["name"], "current_stock"), 425.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", gelas["name"], "current_stock"), 47.0)
+
+		# Void of 2-cup order restores exact snapshot (+50 g coffee, +2 gelas).
+		orders.void_order(self.outlet_a.name, ord_void["name"], "Batal pelanggan")
+		self.assertEqual(frappe.db.get_value("POS 2 Product", coffee["name"], "current_stock"), 475.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", gelas["name"], "current_stock"), 49.0)
 
 	def test_void_shiftless_order_idor_and_return_input_validation_and_package_restore(self):
 		from ropi_pos_2.api import orders
@@ -922,6 +1011,126 @@ class TestOrdersApi(IntegrationTestCase):
 				"tabPOS 2 Product",
 			],
 		)
+
+	def test_cashier_void_and_return_require_refund_code_when_policy_enabled(self):
+		from ropi_pos_2.api import orders, refund_codes
+
+		frappe.db.set_value(
+			"POS 2 Outlet",
+			self.outlet_a.name,
+			{"allow_cashier_void": 1, "require_cashier_refund_code": 1},
+		)
+		frappe.set_user(self.manager_a.name)
+		inactive_code = refund_codes.create_refund_code(
+			self.outlet_a.name,
+			refund_code="OFF001",
+			max_uses=0,
+		)
+		# Creating a newer code automatically deactivates OFF001.
+		single_use = refund_codes.create_refund_code(
+			self.outlet_a.name,
+			refund_code="ONE001",
+			description="Sekali pakai",
+			max_uses=1,
+		)
+		self.assertEqual(frappe.db.get_value("POS 2 Refund Code", inactive_code["name"], "is_active"), 0)
+
+		self._open_shift(self.cashier_a.name, self.outlet_a.name)
+		ord_void = self._submit_order(
+			self.cashier_a.name,
+			self.outlet_a.name,
+			req_id="ord-rfc-void",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_tunai_a.name,
+		)
+		ord_ret = self._submit_order(
+			self.cashier_a.name,
+			self.outlet_a.name,
+			req_id="ord-rfc-ret",
+			items=[{"product": self.prod_bread.name, "qty": 2}],
+			payment_method=self.pm_tunai_a.name,
+		)
+		ord_mgr = self._submit_order(
+			self.cashier_a.name,
+			self.outlet_a.name,
+			req_id="ord-rfc-mgr",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_tunai_a.name,
+		)
+
+		frappe.set_user(self.cashier_a.name)
+		with self.assertRaises(frappe.ValidationError):
+			orders.void_order(self.outlet_a.name, ord_void["name"], "Salah input")
+		with self.assertRaises(frappe.ValidationError):
+			orders.void_order(self.outlet_a.name, ord_void["name"], "Salah input", refund_code="WRONG9")
+		with self.assertRaises(frappe.ValidationError):
+			orders.void_order(self.outlet_a.name, ord_void["name"], "Salah input", refund_code="OFF001")
+		self.assertEqual(frappe.db.get_value("POS 2 Order", ord_void["name"], "status"), "Paid")
+
+		voided = orders.void_order(
+			self.outlet_a.name,
+			ord_void["name"],
+			"Salah input",
+			refund_code="one001",
+		)
+		self.assertEqual(voided["status"], "Voided")
+		self.assertEqual(voided["refund_code_used"], "ONE001")
+		self.assertEqual(frappe.db.get_value("POS 2 Refund Code", single_use["name"], "used_count"), 1)
+		self.assertEqual(frappe.db.get_value("POS 2 Refund Code", single_use["name"], "is_active"), 0)
+
+		# Exhausted single-use code must fail on subsequent return.
+		with self.assertRaises(frappe.ValidationError):
+			orders.create_return(
+				self.outlet_a.name,
+				ord_ret["name"],
+				[{"order_item": ord_ret["items"][0]["name"], "qty": 1}],
+				"Rusak",
+				refund_code="ONE001",
+			)
+
+		# Manager issues a fresh code for the return after ONE001 is exhausted.
+		frappe.set_user(self.manager_a.name)
+		ret_code = refund_codes.create_refund_code(
+			self.outlet_a.name,
+			refund_code="RET002",
+			max_uses=2,
+		)
+		frappe.set_user(self.cashier_a.name)
+
+		returned = orders.create_return(
+			self.outlet_a.name,
+			ord_ret["name"],
+			[{"order_item": ord_ret["items"][0]["name"], "qty": 1}],
+			"Rusak",
+			refund_code=ret_code["refund_code"],
+		)
+		self.assertEqual(returned["status"], "Returned")
+		self.assertEqual(returned["refund_code_used"], "RET002")
+
+		# Manager bypasses refund code requirement.
+		frappe.set_user(self.manager_a.name)
+		mgr_voided = orders.void_order(self.outlet_a.name, ord_mgr["name"], "Manager override")
+		self.assertEqual(mgr_voided["status"], "Voided")
+		self.assertEqual(mgr_voided["refund_code_used"], "")
+
+	def test_list_orders_includes_shift_label_and_refund_code_used(self):
+		from ropi_pos_2.api import orders, shifts
+
+		frappe.set_user(self.manager_a.name)
+		shifts.open_shift(self.outlet_a.name, opening_cash=100000, shift_label="Shift 1 05.00 - 13.00")
+		created = self._submit_order(
+			self.manager_a.name,
+			self.outlet_a.name,
+			req_id="ord-shift-label",
+			items=[{"product": self.prod_bread.name, "qty": 1}],
+			payment_method=self.pm_tunai_a.name,
+		)
+		frappe.set_user(self.manager_a.name)
+		rows = orders.list_orders(self.outlet_a.name)
+		match = next((row for row in rows if row["name"] == created["name"]), None)
+		self.assertIsNotNone(match)
+		self.assertEqual(match["shift_label"], "Shift 1 05.00 - 13.00")
+		self.assertEqual(match["refund_code_used"], "")
 
 	@staticmethod
 	def _extract_locked_table(sql: str) -> str:

@@ -12,6 +12,7 @@
   "logo",
   "is_active",
   "is_training",
+  "active_price_list",
   "receipt_section",
   "receipt_header",
   "receipt_footer",
@@ -20,8 +21,12 @@
   "enable_kitchen_slip",
   "policy_section",
   "require_shift",
+  "enable_inventory",
   "allow_negative_stock",
   "allow_cashier_void",
+  "require_cashier_refund_code",
+  "refund_code_auto_mode",
+  "refund_code_length",
   "allow_cashier_manual_discount",
   "max_cashier_discount_pct",
   "tax_section",
@@ -38,7 +43,9 @@
   "hq_api_key",
   "hq_api_secret",
   "hq_customer_name",
-  "hq_auto_submit_so"
+  "hq_auto_submit_so",
+  "hq_item_groups",
+  "hq_price_list"
  ],
  "fields": [
   {
@@ -133,6 +140,12 @@
   },
   {
    "default": "0",
+   "fieldname": "enable_inventory",
+   "fieldtype": "Check",
+   "label": "Enable Inventory"
+  },
+  {
+   "default": "0",
    "fieldname": "allow_negative_stock",
    "fieldtype": "Check",
    "label": "Allow Negative Stock"
@@ -142,6 +155,25 @@
    "fieldname": "allow_cashier_void",
    "fieldtype": "Check",
    "label": "Allow Cashier Void"
+  },
+  {
+   "default": "0",
+   "fieldname": "require_cashier_refund_code",
+   "fieldtype": "Check",
+   "label": "Require Cashier Refund Code"
+  },
+  {
+   "default": "Off",
+   "fieldname": "refund_code_auto_mode",
+   "fieldtype": "Select",
+   "label": "Refund Code Auto Mode",
+   "options": "Off\nDaily\nPer Shift"
+  },
+  {
+   "default": "6",
+   "fieldname": "refund_code_length",
+   "fieldtype": "Int",
+   "label": "Refund Code Length"
   },
   {
    "default": "0",
@@ -246,10 +278,28 @@
    "fieldtype": "Check",
    "label": "HQ Auto Submit Sales Order",
    "permlevel": 1
+  },
+  {
+   "fieldname": "hq_item_groups",
+   "fieldtype": "Small Text",
+   "label": "Filter Item Group HQ",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "hq_price_list",
+   "fieldtype": "Data",
+   "label": "Price List HQ",
+   "permlevel": 1
+  },
+  {
+   "fieldname": "active_price_list",
+   "fieldtype": "Link",
+   "label": "Active Selling Price List",
+   "options": "POS 2 Price List"
   }
  ],
  "links": [],
- "modified": "2026-12-21 00:00:00.000000",
+ "modified": "2026-12-23 14:10:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 Outlet",

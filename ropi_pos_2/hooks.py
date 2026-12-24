@@ -22,12 +22,14 @@ _POS2_SCOPED_DOCTYPES = (
 	"POS 2 Category",
 	"POS 2 Product",
 	"POS 2 Package",
+	"POS 2 Price List",
 	"POS 2 Payment Method",
 	"POS 2 Customer",
 	"POS 2 Supplier",
 	"POS 2 Expense Category",
 	"POS 2 Promo",
 	"POS 2 Coupon",
+	"POS 2 Refund Code",
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
@@ -57,4 +59,14 @@ doc_events = {
 	"File": {
 		"before_insert": "ropi_pos_2.api.common.enforce_pos2_private_file",
 	},
+	"Customer": {
+		"after_insert": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
+		"on_update": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
+		"on_trash": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
+	},
+}
+scheduler_events = {
+	"daily": [
+		"ropi_pos_2.api.refund_codes.rotate_daily_refund_codes",
+	],
 }

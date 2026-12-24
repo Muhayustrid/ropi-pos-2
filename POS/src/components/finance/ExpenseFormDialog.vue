@@ -1,12 +1,40 @@
 <template>
-	<CashierDialog
-		form-sheet
-		size="medium"
+	<FormPageSheet
 		data-expense-dialog
+		max-width="820px"
 		:busy="submitting || uploadingProof"
 		:title="isEditing ? t('expenses.editExpense') : t('expenses.addExpense')"
 		@close="!(submitting || uploadingProof) && emit('close')"
 	>
+		<template #actions>
+			<button
+				type="button"
+				class="btn btn-secondary action-btn"
+				:disabled="submitting || uploadingProof"
+				@click="emit('close')"
+			>
+				{{ t("common.cancel") }}
+			</button>
+			<button
+				type="submit"
+				:form="`${uid}-expense-form`"
+				class="btn btn-primary action-btn"
+				data-save-expense
+				:disabled="submitting || uploadingProof"
+			>
+				<span class="ms" aria-hidden="true">save</span>
+				<span>
+					{{
+						uploadingProof
+							? t("expenses.proofUploading")
+							: submitting
+								? t("common.saving")
+								: t("common.save")
+					}}
+				</span>
+			</button>
+		</template>
+
 		<form
 			:id="`${uid}-expense-form`"
 			data-expense-form
@@ -148,38 +176,12 @@
 				</div>
 			</fieldset>
 		</form>
-
-		<template #footer>
-			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				:disabled="submitting || uploadingProof"
-				@click="emit('close')"
-			>
-				{{ t("common.cancel") }}
-			</button>
-			<button
-				type="submit"
-				:form="`${uid}-expense-form`"
-				class="btn btn-primary action-btn"
-				data-save-expense
-				:disabled="submitting || uploadingProof"
-			>
-				{{
-					uploadingProof
-						? t("expenses.proofUploading")
-						: submitting
-							? t("common.saving")
-							: t("common.save")
-				}}
-			</button>
-		</template>
-	</CashierDialog>
+	</FormPageSheet>
 </template>
 
 <script setup>
 import { computed, ref, useId, watch } from "vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { t } from "@/utils/i18n"

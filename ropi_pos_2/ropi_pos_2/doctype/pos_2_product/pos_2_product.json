@@ -11,12 +11,17 @@
   "barcode",
   "category",
   "unit",
+  "purchase_uom",
+  "purchase_conversion_factor",
   "pricing_section",
   "price",
   "hpp",
   "track_stock",
+  "show_in_pos",
   "current_stock",
   "hq_item_code",
+  "component_mode",
+  "components",
   "details_section",
   "image",
   "description",
@@ -64,6 +69,17 @@
    "options": "POS 2 Unit"
   },
   {
+   "fieldname": "purchase_uom",
+   "fieldtype": "Data",
+   "label": "Purchase UOM"
+  },
+  {
+   "default": "1",
+   "fieldname": "purchase_conversion_factor",
+   "fieldtype": "Float",
+   "label": "Purchase Conversion Factor"
+  },
+  {
    "fieldname": "pricing_section",
    "fieldtype": "Section Break",
    "label": "Harga & Stok"
@@ -89,6 +105,12 @@
    "label": "Track Stock"
   },
   {
+   "default": "1",
+   "fieldname": "show_in_pos",
+   "fieldtype": "Check",
+   "label": "Tampil di Kasir"
+  },
+  {
    "default": "0",
    "fieldname": "current_stock",
    "fieldtype": "Float",
@@ -99,6 +121,19 @@
    "fieldname": "hq_item_code",
    "fieldtype": "Data",
    "label": "HQ Item Code"
+  },
+  {
+   "default": "Auto",
+   "fieldname": "component_mode",
+   "fieldtype": "Select",
+   "label": "Component Mode",
+   "options": "Auto\nBatch"
+  },
+  {
+   "fieldname": "components",
+   "fieldtype": "Table",
+   "label": "Stock Components",
+   "options": "POS 2 Product Component"
   },
   {
    "fieldname": "details_section",
@@ -130,7 +165,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-21 05:30:00.000000",
+ "modified": "2026-12-23 14:10:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 Product",

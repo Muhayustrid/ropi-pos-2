@@ -1,4 +1,5 @@
 import frappe
+from frappe.utils import cint
 
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 
@@ -29,12 +30,14 @@ OUTLET_SCOPED_DOCTYPES = (
 	"POS 2 Category",
 	"POS 2 Product",
 	"POS 2 Package",
+	"POS 2 Price List",
 	"POS 2 Payment Method",
 	"POS 2 Customer",
 	"POS 2 Supplier",
 	"POS 2 Expense Category",
 	"POS 2 Promo",
 	"POS 2 Coupon",
+	"POS 2 Refund Code",
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
@@ -56,6 +59,7 @@ PROTECTED_DOCTYPES = (
 
 MANAGER_MIN_DOCTYPES = frozenset(
 	{
+		"POS 2 Refund Code",
 		"POS 2 Supplier",
 		"POS 2 Expense Category",
 		"POS 2 Stock Ledger",
@@ -201,6 +205,8 @@ def get_permission_query_conditions(
 		return "1=0"
 	if not access["outlets"]:
 		return "1=0"
+	if doctype == "POS 2 Supplier":
+		return _supplier_query_condition(access["outlets"])
 	return f"`tab{doctype}`.outlet IN ({_sql_in_list(access['outlets'])})"
 
 
@@ -238,6 +244,10 @@ def has_permission(doc, ptype: str = "read", user: str | None = None) -> bool:
 		return False
 
 	allowed = set(access["outlets"])
+	if doctype == "POS 2 Supplier" and cint(doc.get("is_global")):
+		if ptype in WRITE_PTYPES:
+			return False
+		return _can_read_global_supplier(doc, allowed)
 	if not _has_outlet_scope(doc, doctype, allowed):
 		return False
 
@@ -264,6 +274,37 @@ def _get_doctype(doc) -> str | None:
 
 def _sql_in_list(values: list[str]) -> str:
 	return ", ".join(frappe.db.escape(value) for value in values)
+
+
+def _supplier_query_condition(outlets: list[str]) -> str:
+	outlets_sql = _sql_in_list(outlets)
+	return (
+		f"((`tabPOS 2 Supplier`.is_global = 0 AND `tabPOS 2 Supplier`.outlet IN ({outlets_sql})) "
+		f"OR (`tabPOS 2 Supplier`.is_global = 1 AND EXISTS ("
+		f"SELECT 1 FROM `tabPOS 2 Supplier Outlet` so "
+		f"WHERE so.parent = `tabPOS 2 Supplier`.name "
+		f"AND so.parenttype = 'POS 2 Supplier' "
+		f"AND so.outlet IN ({outlets_sql}))))"
+	)
+
+
+def _can_read_global_supplier(doc, allowed_outlets: set[str]) -> bool:
+	if not allowed_outlets:
+		return False
+	doc_name = doc.get("name")
+	if doc_name:
+		return bool(
+			frappe.db.exists(
+				"POS 2 Supplier Outlet",
+				{
+					"parent": doc_name,
+					"parenttype": "POS 2 Supplier",
+					"outlet": ["in", sorted(allowed_outlets)],
+				},
+			)
+		)
+	rows = doc.get("allowed_outlets") or []
+	return any((row.get("outlet") if isinstance(row, dict) else getattr(row, "outlet", None)) in allowed_outlets for row in rows)
 
 
 def _has_outlet_scope(doc, doctype: str, allowed: set[str]) -> bool:

@@ -34,6 +34,10 @@ watch(
 
 function handleInput(event) {
 	const input = event.target
+	if (input.readOnly) {
+		input.value = display.value
+		return
+	}
 	const raw = input.value
 	const position = input.selectionStart ?? raw.length
 	const charsBeforeCaret = raw.slice(0, position).replaceAll(".", "").length

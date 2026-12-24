@@ -7,7 +7,7 @@ from urllib.parse import quote
 import frappe
 import requests
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, today
+from frappe.utils import add_days, cint, today
 
 from ropi_pos_2 import hq_bridge
 from ropi_pos_2.api import purchasing
@@ -52,8 +52,8 @@ class TestPurchasingApi(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self._created_file_paths: list[Path] = []
 
-		self.outlet_a = make_outlet("PURA-A", "Purchasing Outlet A")
-		self.outlet_b = make_outlet("PURA-B", "Purchasing Outlet B")
+		self.outlet_a = make_outlet("PURA-A", "Purchasing Outlet A", enable_inventory=1)
+		self.outlet_b = make_outlet("PURA-B", "Purchasing Outlet B", enable_inventory=1)
 
 		self.cashier_a = make_user("pos2-pura-cashier-a@example.com")
 		self.manager_a = make_user("pos2-pura-manager-a@example.com")
@@ -155,6 +155,7 @@ class TestPurchasingApi(IntegrationTestCase):
 			purchasing.save_purchase_order: ({"POST"}, dict),
 			purchasing.submit_purchase_order: ({"POST"}, dict),
 			purchasing.cancel_purchase_order: ({"POST"}, dict),
+			purchasing.delete_purchase_order: ({"POST"}, dict),
 			purchasing.list_purchase_receipts: ({"GET", "POST", "QUERY"}, list),
 			purchasing.get_purchase_receipt: ({"GET", "POST", "QUERY"}, dict),
 			purchasing.create_purchase_receipt: ({"POST"}, dict),
@@ -164,7 +165,7 @@ class TestPurchasingApi(IntegrationTestCase):
 			purchasing.sync_po_to_hq: ({"POST"}, dict),
 			purchasing.pull_hq_po_status: ({"POST"}, dict),
 		}
-		self.assertEqual(len(expected), 16)
+		self.assertEqual(len(expected), 17)
 		for fn, (methods, return_type) in expected.items():
 			self.assertIn(fn, frappe.whitelisted)
 			self.assertNotIn(fn, frappe.guest_methods)
@@ -195,6 +196,7 @@ class TestPurchasingApi(IntegrationTestCase):
 			),
 			lambda: purchasing.submit_purchase_order(self.outlet_a.name, po_a["name"]),
 			lambda: purchasing.cancel_purchase_order(self.outlet_a.name, po_a["name"]),
+			lambda: purchasing.delete_purchase_order(self.outlet_a.name, po_a["name"]),
 			lambda: purchasing.list_purchase_receipts(self.outlet_a.name),
 			lambda: purchasing.get_purchase_receipt(self.outlet_a.name, rcpt_a["name"]),
 			lambda: purchasing.create_purchase_receipt(
@@ -228,6 +230,7 @@ class TestPurchasingApi(IntegrationTestCase):
 			),
 			lambda: purchasing.submit_purchase_order(self.outlet_b.name, po_a["name"]),
 			lambda: purchasing.cancel_purchase_order(self.outlet_b.name, po_a["name"]),
+			lambda: purchasing.delete_purchase_order(self.outlet_b.name, po_a["name"]),
 			lambda: purchasing.list_purchase_receipts(self.outlet_a.name),
 			lambda: purchasing.get_purchase_receipt(self.outlet_b.name, rcpt_a["name"]),
 			lambda: purchasing.create_purchase_receipt(
@@ -347,12 +350,34 @@ class TestPurchasingApi(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			purchasing.list_purchase_orders(self.outlet_a.name, date_from="0001-01-01")
 
+		# Delete Draft PO permanently removes header and child items; Ordered/Cancelled POs cannot be deleted.
+		deletable_draft = purchasing.save_purchase_order(
+			self.outlet_a.name,
+			{
+				"supplier": self.sup_a.name,
+				"order_date": today(),
+				"items": [{"product": self.prod_a1.name, "qty": 2, "unit_cost": 5000}],
+			},
+		)
+		deleted = purchasing.delete_purchase_order(self.outlet_a.name, deletable_draft["name"])
+		self.assertEqual(deleted["deleted"], True)
+		self.assertEqual(deleted["name"], deletable_draft["name"])
+		self.assertFalse(frappe.db.exists("POS 2 Purchase Order", deletable_draft["name"]))
+		self.assertEqual(
+			frappe.db.count("POS 2 Purchase Order Item", {"parent": deletable_draft["name"]}),
+			0,
+		)
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.delete_purchase_order(self.outlet_a.name, ordered["name"])
+
 		# Cancel Ordered PO with zero receipts and zero payments.
 		cancelled = purchasing.cancel_purchase_order(self.outlet_a.name, ordered["name"])
 		self.assertEqual(cancelled["status"], "Cancelled")
 		self.assertEqual(cancelled["outstanding_amount"], 0.0)
 		with self.assertRaises(frappe.ValidationError):
 			purchasing.cancel_purchase_order(self.outlet_a.name, ordered["name"])
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.delete_purchase_order(self.outlet_a.name, ordered["name"])
 
 		# expected_date earlier than order_date is rejected.
 		with self.assertRaises(frappe.ValidationError):
@@ -365,6 +390,75 @@ class TestPurchasingApi(IntegrationTestCase):
 					"items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 1000}],
 				},
 			)
+
+		# Future order_date is rejected (while future expected_date remains valid).
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.save_purchase_order(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_a.name,
+					"order_date": add_days(today(), 1),
+					"items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 1000}],
+				},
+			)
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.create_purchase_receipt(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_a.name,
+					"receipt_date": add_days(today(), 1),
+					"items": [{"product": self.prod_a1.name, "qty": 1, "unit_cost": 1000}],
+				},
+			)
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.create_purchase_payment(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_a.name,
+					"purchase_order": ordered["name"],
+					"payment_date": add_days(today(), 1),
+					"amount": 1000,
+					"payment_method_name": "Tunai",
+				},
+			)
+
+		# Save and submit atomically in one step (both on create and on editing an existing Draft).
+		direct_ordered = purchasing.save_purchase_order(
+			self.outlet_a.name,
+			{
+				"supplier": self.sup_a.name,
+				"order_date": today(),
+				"submit": 1,
+				"items": [{"product": self.prod_a1.name, "qty": 3, "unit_cost": 10000}],
+			},
+		)
+		self.assertEqual(direct_ordered["status"], "Ordered")
+		self.assertEqual(direct_ordered["grand_total"], 30000.0)
+		self.assertEqual(direct_ordered["outstanding_amount"], 30000.0)
+
+		draft_then_order = purchasing.save_purchase_order(
+			self.outlet_a.name,
+			{
+				"supplier": self.sup_a.name,
+				"order_date": today(),
+				"items": [{"product": self.prod_a1.name, "qty": 2, "unit_cost": 10000}],
+			},
+		)
+		self.assertEqual(draft_then_order["status"], "Draft")
+		edited_and_ordered = purchasing.save_purchase_order(
+			self.outlet_a.name,
+			{
+				"name": draft_then_order["name"],
+				"supplier": self.sup_a.name,
+				"order_date": today(),
+				"submit": 1,
+				"items": [{"product": self.prod_a1.name, "qty": 4, "unit_cost": 10000}],
+			},
+		)
+		self.assertEqual(edited_and_ordered["po_no"], draft_then_order["po_no"])
+		self.assertEqual(edited_and_ordered["status"], "Ordered")
+		self.assertEqual(edited_and_ordered["grand_total"], 40000.0)
+		self.assertEqual(edited_and_ordered["outstanding_amount"], 40000.0)
 
 		# Switching a Draft PO from HQ supplier to non-HQ supplier clears hq_last_synced_at.
 		hq_draft = purchasing.save_purchase_order(
@@ -1335,3 +1429,271 @@ class TestPurchasingApi(IntegrationTestCase):
 		self.assertTrue(
 			any("`tabFile`" in q and "file_url = %s" in q and "FOR UPDATE" in q for q in sql_queries)
 		)
+
+	def test_hq_po_autolinks_new_and_existing_hq_items_with_guards_and_rollback(self):
+		from ropi_pos_2.api import purchasing
+
+		frappe.set_user("Administrator")
+		frappe.db.set_value(
+			"POS 2 Outlet",
+			self.outlet_a.name,
+			{
+				"hq_bridge_mode": "Remote REST API",
+				"hq_base_url": "https://hq.juri.example",
+				"hq_customer_name": "FRC A",
+			},
+		)
+		# Local product without hq_item_code sharing the same name as an HQ item.
+		local_same_name = frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_a.name,
+				"product_name": "Adonan Frozen",
+				"price": 25000,
+				"hpp": 15000,
+				"track_stock": 1,
+				"show_in_pos": 1,
+				"is_active": 1,
+			}
+		).insert(ignore_permissions=True)
+		# Archived product already linked to HQ-ARCHIVED.
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Product",
+				"outlet": self.outlet_a.name,
+				"product_name": "Item Lama Arsip",
+				"price": 10000,
+				"hpp": 5000,
+				"hq_item_code": "HQ-ARCHIVED",
+				"is_active": 0,
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user(self.manager_a.name)
+
+		# 1) Local supplier rejects hq_item_code-only rows.
+		with self.assertRaises(frappe.ValidationError):
+			purchasing.save_purchase_order(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_a.name,
+					"order_date": today(),
+					"items": [{"hq_item_code": "HQ-NEW-DOUGH", "qty": 2, "unit_cost": 40000}],
+				},
+			)
+
+		# 2) Archived duplicate hq_item_code is rejected clearly.
+		with self.assertRaises(frappe.ValidationError) as ctx_arch:
+			purchasing.save_purchase_order(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_hq_a.name,
+					"order_date": today(),
+					"items": [{"hq_item_code": "hq-archived", "qty": 1, "unit_cost": 5000}],
+				},
+			)
+		self.assertIn("arsip", str(ctx_arch.exception).lower())
+
+		# 3) Unknown HQ item code raises ValidationError and rolls back any auto-created product.
+		before_count = frappe.db.count("POS 2 Product", {"outlet": self.outlet_a.name})
+		with patch(
+			"ropi_pos_2.api.purchasing.hq_bridge.fetch_hq_items_by_codes",
+			return_value={
+				"hq-new-dough": {
+					"hq_item_code": "HQ-NEW-DOUGH",
+					"item_name": "Adonan Frozen",
+					"item_group": "Bahan Baku FRC",
+					"stock_uom": "Pack",
+					"hq_rate": 40000.0,
+				}
+			},
+		):
+			with self.assertRaises(frappe.ValidationError):
+				purchasing.save_purchase_order(
+					self.outlet_a.name,
+					{
+						"supplier": self.sup_hq_a.name,
+						"order_date": today(),
+						"items": [
+							{"hq_item_code": "HQ-NEW-DOUGH", "qty": 2, "unit_cost": 40000},
+							{"hq_item_code": "HQ-UNKNOWN", "qty": 1, "unit_cost": 1000},
+						],
+					},
+				)
+		self.assertEqual(frappe.db.count("POS 2 Product", {"outlet": self.outlet_a.name}), before_count)
+
+		# 4) Valid HQ PO: mixes existing HQ product (prod_a1, hq_item_code='HQ-TEPUNG') and new HQ item colliding on name.
+		orig_price = frappe.db.get_value("POS 2 Product", self.prod_a1.name, "price")
+		with patch(
+			"ropi_pos_2.api.purchasing.hq_bridge.fetch_hq_items_by_codes",
+			return_value={
+				"hq-new-dough": {
+					"hq_item_code": "HQ-NEW-DOUGH",
+					"item_name": "Adonan Frozen",
+					"item_group": "Bahan Baku FRC",
+					"stock_uom": "Pack Baru",
+					"hq_rate": 40000.0,
+				}
+			},
+		):
+			po = purchasing.save_purchase_order(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_hq_a.name,
+					"order_date": today(),
+					"submit": 1,
+					"items": [
+						{"hq_item_code": "hq-tepung", "qty": 3, "unit_cost": 11000},
+						{"hq_item_code": "HQ-NEW-DOUGH", "qty": 2, "unit_cost": 41000},
+					],
+				},
+			)
+
+		self.assertEqual(po["status"], "Ordered")
+		self.assertEqual(len(po["items"]), 2)
+		self.assertEqual(po["items"][0]["product"], self.prod_a1.name)
+		self.assertEqual(po["items"][0]["hq_item_code"], "HQ-TEPUNG")
+		# Existing product selling price and show_in_pos untouched.
+		self.assertEqual(frappe.db.get_value("POS 2 Product", self.prod_a1.name, "price"), orig_price)
+
+		auto_prod_name = po["items"][1]["product"]
+		self.assertNotEqual(auto_prod_name, local_same_name.name)
+		auto_prod = frappe.get_doc("POS 2 Product", auto_prod_name)
+		self.assertEqual(auto_prod.product_name, "Adonan Frozen (HQ-NEW-DOUGH)")
+		self.assertEqual(auto_prod.hq_item_code, "HQ-NEW-DOUGH")
+		self.assertEqual(cint(auto_prod.show_in_pos), 0)
+		self.assertEqual(cint(auto_prod.track_stock), 1)
+		self.assertEqual(auto_prod.price, 0)
+		self.assertEqual(auto_prod.hpp, 41000)
+		self.assertEqual(frappe.db.get_value("POS 2 Unit", auto_prod.unit, "unit_name"), "Pack Baru")
+
+		# Receiving the HQ PO updates stock & weighted HPP on the auto-created local product.
+		purchasing.create_purchase_receipt(
+			self.outlet_a.name,
+			{
+				"purchase_order": po["name"],
+				"receipt_date": today(),
+				"items": [
+					{"po_item_ref": po["items"][1]["name"], "qty": 2, "unit_cost": 41000},
+				],
+			},
+		)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", auto_prod_name, "current_stock"), 2)
+
+	def test_purchase_uom_conversion_on_hq_autocreate_and_receipts(self):
+		frappe.set_user("Administrator")
+		frappe.db.set_value(
+			"POS 2 Outlet",
+			self.outlet_a.name,
+			{
+				"hq_bridge_mode": "Remote REST API",
+				"hq_base_url": "https://hq.juri.example",
+				"hq_customer_name": "FRC A",
+			},
+		)
+		unit_g = frappe.get_doc(
+			{"doctype": "POS 2 Unit", "outlet": self.outlet_a.name, "unit_name": "g", "is_active": 1}
+		).insert(ignore_permissions=True)
+		coffee = make_product(
+			self.outlet_a.name,
+			"Coffee Latte (500 g)",
+			unit=unit_g.name,
+			price=0,
+			hpp=0,
+			track_stock=1,
+			show_in_pos=0,
+		)
+		frappe.db.set_value(
+			"POS 2 Product",
+			coffee.name,
+			{"purchase_uom": "Pack", "purchase_conversion_factor": 500.0},
+		)
+
+		frappe.set_user(self.manager_a.name)
+		with patch(
+			"ropi_pos_2.api.purchasing.hq_bridge.fetch_hq_items_by_codes",
+			return_value={
+				"pj260013": {
+					"hq_item_code": "PJ260013",
+					"item_name": "Dough Ropi Coklat",
+					"item_group": "Produk Jadi Pabrik",
+					"stock_uom": "Pack",
+					"base_stock_uom": "Pcs",
+					"conversion_factor": 12.0,
+					"hq_rate": 36000.0,
+				}
+			},
+		):
+			po = purchasing.save_purchase_order(
+				self.outlet_a.name,
+				{
+					"supplier": self.sup_hq_a.name,
+					"order_date": today(),
+					"submit": 1,
+					"items": [{"hq_item_code": "PJ260013", "qty": 3, "unit_cost": 36000}],
+				},
+			)
+
+		po_item = po["items"][0]
+		dough = frappe.get_doc("POS 2 Product", po_item["product"])
+		self.assertEqual(frappe.db.get_value("POS 2 Unit", dough.unit, "unit_name"), "Pcs")
+		self.assertEqual(dough.purchase_uom, "Pack")
+		self.assertEqual(dough.purchase_conversion_factor, 12.0)
+		self.assertEqual(dough.hpp, 3000.0)
+		self.assertEqual(cint(dough.show_in_pos), 0)
+		self.assertEqual(po_item["purchase_uom"], "Pack")
+		self.assertEqual(po_item["unit_name"], "Pcs")
+		self.assertEqual(po_item["conversion_factor"], 12.0)
+
+		# Partial PO receipt: 2 Pack @ 36,000 -> +24 Pcs @ 3,000/Pcs, AP = 72,000
+		rcpt_1 = purchasing.create_purchase_receipt(
+			self.outlet_a.name,
+			{
+				"purchase_order": po["name"],
+				"receipt_date": today(),
+				"items": [{"po_item_ref": po_item["name"], "qty": 2, "unit_cost": 36000}],
+			},
+		)
+		self.assertEqual(rcpt_1["grand_total"], 72000.0)
+		self.assertEqual(rcpt_1["items"][0]["qty"], 2.0)
+		self.assertEqual(rcpt_1["items"][0]["purchase_uom"], "Pack")
+		self.assertEqual(rcpt_1["items"][0]["conversion_factor"], 12.0)
+		self.assertEqual(rcpt_1["items"][0]["stock_qty"], 24.0)
+		self.assertEqual(rcpt_1["items"][0]["unit_name"], "Pcs")
+		self.assertEqual(frappe.db.get_value("POS 2 Product", dough.name, "current_stock"), 24.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", dough.name, "hpp"), 3000.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Purchase Order Item", po_item["name"], "received_qty"), 2.0)
+
+		# Remaining 1 Pack @ 35,000 (non-divisible by 12, Review Focus #3) -> +12 Pcs, total 36 Pcs
+		rcpt_2 = purchasing.create_purchase_receipt(
+			self.outlet_a.name,
+			{
+				"purchase_order": po["name"],
+				"receipt_date": today(),
+				"items": [{"po_item_ref": po_item["name"], "qty": 1, "unit_cost": 35000}],
+			},
+		)
+		self.assertEqual(rcpt_2["items"][0]["stock_qty"], 12.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", dough.name, "current_stock"), 36.0)
+		# Weighted avg: (24 * 3000 + 35000) / 36 = 107000 / 36 = 2972.22 -> rounded IDR 2972
+		self.assertAlmostEqual(
+			frappe.db.get_value("POS 2 Product", dough.name, "hpp"),
+			2972.0,
+			delta=1.0,
+		)
+
+		# Standalone receipt: 1 Pack Coffee Latte @ 75,000 -> +500 g @ 150/g
+		rcpt_coffee = purchasing.create_purchase_receipt(
+			self.outlet_a.name,
+			{
+				"supplier": self.sup_a.name,
+				"receipt_date": today(),
+				"items": [{"product": coffee.name, "qty": 1, "unit_cost": 75000}],
+			},
+		)
+		self.assertEqual(rcpt_coffee["grand_total"], 75000.0)
+		self.assertEqual(rcpt_coffee["items"][0]["purchase_uom"], "Pack")
+		self.assertEqual(rcpt_coffee["items"][0]["conversion_factor"], 500.0)
+		self.assertEqual(rcpt_coffee["items"][0]["stock_qty"], 500.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", coffee.name, "current_stock"), 500.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", coffee.name, "hpp"), 150.0)

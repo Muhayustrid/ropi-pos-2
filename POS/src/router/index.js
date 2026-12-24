@@ -12,14 +12,18 @@ const ADMIN_ONLY = [ROLE_ADMIN]
 
 const LoginPage = () => import("@/pages/LoginPage.vue")
 const CashierPage = () => import("@/pages/CashierPage.vue")
+const DailyStockPage = () => import("@/pages/DailyStockPage.vue")
 const TransactionsPage = () => import("@/pages/TransactionsPage.vue")
+const RefundCodesPage = () => import("@/pages/RefundCodesPage.vue")
 const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
+const CatalogPriceListsPage = () => import("@/pages/CatalogPriceListsPage.vue")
 const CatalogTaxonomyPage = () => import("@/pages/CatalogTaxonomyPage.vue")
 const CatalogPackagesPage = () => import("@/pages/CatalogPackagesPage.vue")
 const CatalogPaymentsPage = () => import("@/pages/CatalogPaymentsPage.vue")
 const PromotionsPage = () => import("@/pages/PromotionsPage.vue")
-const CustomersPage = () => import("@/pages/CustomersPage.vue")
 const InventoryStockPage = () => import("@/pages/InventoryStockPage.vue")
+const InventoryProductionPage = () => import("@/pages/InventoryProductionPage.vue")
+const InventoryLedgerPage = () => import("@/pages/InventoryLedgerPage.vue")
 const InventoryEntriesPage = () => import("@/pages/InventoryEntriesPage.vue")
 const PurchasingOrdersPage = () => import("@/pages/PurchasingOrdersPage.vue")
 const PurchasingReceiptsPage = () => import("@/pages/PurchasingReceiptsPage.vue")
@@ -28,9 +32,9 @@ const PurchasingSuppliersPage = () => import("@/pages/PurchasingSuppliersPage.vu
 const FinanceExpensesPage = () => import("@/pages/FinanceExpensesPage.vue")
 const OutletsPage = () => import("@/pages/OutletsPage.vue")
 const ReportsSalesPage = () => import("@/pages/ReportsSalesPage.vue")
+const ReportsProfitLossPage = () => import("@/pages/ReportsProfitLossPage.vue")
 const ReportsStockPage = () => import("@/pages/ReportsStockPage.vue")
 const ReportsShiftsPage = () => import("@/pages/ReportsShiftsPage.vue")
-const ReportsOutletsPage = () => import("@/pages/ReportsOutletsPage.vue")
 const UsersPage = () => import("@/pages/UsersPage.vue")
 const SettingsPage = () => import("@/pages/SettingsPage.vue")
 
@@ -51,13 +55,45 @@ export const appRoutes = [
 		path: "/transactions",
 		name: "Transactions",
 		component: TransactionsPage,
-		meta: { roles: ALL_ROLES, title: "Riwayat Transaksi", group: "TRANSAKSI" },
+		meta: {
+			roles: ALL_ROLES,
+			title: "Manajemen Penjualan",
+			group: "TRANSAKSI",
+			parent: "Penjualan",
+		},
 	},
 	{
-		path: "/customers",
-		name: "Customers",
-		component: CustomersPage,
-		meta: { roles: ALL_ROLES, title: "Pelanggan", group: "TRANSAKSI" },
+		path: "/sales/refund-codes",
+		name: "RefundCodes",
+		component: RefundCodesPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Kode Refund",
+			group: "TRANSAKSI",
+			parent: "Penjualan",
+		},
+	},
+	{
+		path: "/promotions",
+		name: "Promotions",
+		component: PromotionsPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Promosi",
+			group: "TRANSAKSI",
+			parent: "Penjualan",
+		},
+	},
+	{
+		path: "/daily-stock",
+		name: "DailyStock",
+		component: DailyStockPage,
+		meta: {
+			roles: ALL_ROLES,
+			title: "Stok Harian",
+			group: "TRANSAKSI",
+			requiresSimpleMode: true,
+		},
 	},
 	{
 		path: "/inventory/stock",
@@ -65,8 +101,34 @@ export const appRoutes = [
 		component: InventoryStockPage,
 		meta: {
 			roles: MANAGER_ADMIN,
-			title: "Stok & Ledger",
-			group: "STOK & BELANJA",
+			title: "Saldo Stok",
+			group: "MANAJEMEN",
+			parent: "Manajemen Stok",
+			requiresInventory: true,
+		},
+	},
+	{
+		path: "/inventory/production",
+		name: "InventoryProduction",
+		component: InventoryProductionPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Masak / Produksi",
+			group: "MANAJEMEN",
+			parent: "Manajemen Stok",
+			requiresInventory: true,
+		},
+	},
+	{
+		path: "/inventory/ledger",
+		name: "InventoryLedger",
+		component: InventoryLedgerPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Stock Ledger",
+			group: "MANAJEMEN",
+			parent: "Manajemen Stok",
+			requiresInventory: true,
 		},
 	},
 	{
@@ -75,8 +137,10 @@ export const appRoutes = [
 		component: InventoryEntriesPage,
 		meta: {
 			roles: MANAGER_ADMIN,
-			title: "Stok Masuk/Keluar/Opname",
-			group: "STOK & BELANJA",
+			title: "Stock Entry",
+			group: "MANAJEMEN",
+			parent: "Manajemen Stok",
+			requiresInventory: true,
 		},
 	},
 	{
@@ -86,7 +150,8 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Purchase Order",
-			group: "STOK & BELANJA",
+			group: "MANAJEMEN",
+			parent: "Belanja",
 		},
 	},
 	{
@@ -96,7 +161,9 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Purchase Receipt",
-			group: "STOK & BELANJA",
+			group: "MANAJEMEN",
+			parent: "Belanja",
+			requiresInventory: true,
 		},
 	},
 	{
@@ -106,17 +173,8 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Tagihan & Pembayaran",
-			group: "STOK & BELANJA",
-		},
-	},
-	{
-		path: "/purchasing/suppliers",
-		name: "PurchasingSuppliers",
-		component: PurchasingSuppliersPage,
-		meta: {
-			roles: MANAGER_ADMIN,
-			title: "Supplier",
-			group: "STOK & BELANJA",
+			group: "MANAJEMEN",
+			parent: "Belanja",
 		},
 	},
 	{
@@ -126,7 +184,8 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Pengeluaran",
-			group: "KEUANGAN & LAPORAN",
+			group: "MANAJEMEN",
+			parent: "Belanja",
 		},
 	},
 	{
@@ -135,8 +194,20 @@ export const appRoutes = [
 		component: ReportsSalesPage,
 		meta: {
 			roles: MANAGER_ADMIN,
-			title: "Penjualan & Laba Rugi",
-			group: "KEUANGAN & LAPORAN",
+			title: "Laporan Penjualan",
+			group: "MANAJEMEN",
+			parent: "Laporan",
+		},
+	},
+	{
+		path: "/reports/profit-loss",
+		name: "ReportsProfitLoss",
+		component: ReportsProfitLossPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Laba Rugi",
+			group: "MANAJEMEN",
+			parent: "Laporan",
 		},
 	},
 	{
@@ -145,8 +216,10 @@ export const appRoutes = [
 		component: ReportsStockPage,
 		meta: {
 			roles: MANAGER_ADMIN,
-			title: "Laporan Stok",
-			group: "KEUANGAN & LAPORAN",
+			title: "Prediksi Stok",
+			group: "MANAJEMEN",
+			parent: "Laporan",
+			requiresInventory: true,
 		},
 	},
 	{
@@ -156,17 +229,8 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Riwayat Shift",
-			group: "KEUANGAN & LAPORAN",
-		},
-	},
-	{
-		path: "/reports/outlets",
-		name: "ReportsOutlets",
-		component: ReportsOutletsPage,
-		meta: {
-			roles: ADMIN_ONLY,
-			title: "Lintas Outlet",
-			group: "KEUANGAN & LAPORAN",
+			group: "MANAJEMEN",
+			parent: "Laporan",
 		},
 	},
 	{
@@ -175,8 +239,20 @@ export const appRoutes = [
 		component: CatalogProductsPage,
 		meta: {
 			roles: MANAGER_ADMIN,
-			title: "Produk, Harga & HPP",
-			group: "KATALOG",
+			title: "Produk & HPP",
+			group: "MANAJEMEN",
+			parent: "Katalog",
+		},
+	},
+	{
+		path: "/catalog/price-lists",
+		name: "CatalogPriceLists",
+		component: CatalogPriceListsPage,
+		meta: {
+			roles: MANAGER_ADMIN,
+			title: "Daftar Harga Jual",
+			group: "MANAJEMEN",
+			parent: "Katalog",
 		},
 	},
 	{
@@ -186,7 +262,8 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Kategori & Satuan",
-			group: "KATALOG",
+			group: "MANAJEMEN",
+			parent: "Katalog",
 		},
 	},
 	{
@@ -196,7 +273,8 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Paket / Combo",
-			group: "KATALOG",
+			group: "MANAJEMEN",
+			parent: "Katalog",
 		},
 	},
 	{
@@ -206,17 +284,19 @@ export const appRoutes = [
 		meta: {
 			roles: MANAGER_ADMIN,
 			title: "Metode Pembayaran",
-			group: "KATALOG",
+			group: "MANAJEMEN",
+			parent: "Katalog",
 		},
 	},
 	{
-		path: "/promotions",
-		name: "Promotions",
-		component: PromotionsPage,
+		path: "/printer",
+		name: "PrinterSettings",
+		component: SettingsPage,
+		props: { mode: "device" },
 		meta: {
-			roles: MANAGER_ADMIN,
-			title: "Promo & Kupon",
-			group: "KATALOG",
+			roles: ALL_ROLES,
+			title: "Printer & Perangkat",
+			group: "MANAJEMEN",
 		},
 	},
 	{
@@ -224,9 +304,10 @@ export const appRoutes = [
 		name: "Outlets",
 		component: OutletsPage,
 		meta: {
-			roles: MANAGER_ADMIN,
+			roles: ADMIN_ONLY,
 			title: "Outlet, HQ & Training",
-			group: "ADMIN",
+			group: "MANAJEMEN",
+			parent: "Admin",
 		},
 	},
 	{
@@ -234,19 +315,33 @@ export const appRoutes = [
 		name: "Users",
 		component: UsersPage,
 		meta: {
-			roles: MANAGER_ADMIN,
+			roles: ADMIN_ONLY,
 			title: "Pengguna",
-			group: "ADMIN",
+			group: "MANAJEMEN",
+			parent: "Admin",
+		},
+	},
+	{
+		path: "/purchasing/suppliers",
+		name: "PurchasingSuppliers",
+		component: PurchasingSuppliersPage,
+		meta: {
+			roles: ADMIN_ONLY,
+			title: "Supplier",
+			group: "MANAJEMEN",
+			parent: "Admin",
 		},
 	},
 	{
 		path: "/settings",
 		name: "Settings",
 		component: SettingsPage,
+		props: { mode: "admin" },
 		meta: {
-			roles: ALL_ROLES,
+			roles: ADMIN_ONLY,
 			title: "Pengaturan",
-			group: "ADMIN",
+			group: "MANAJEMEN",
+			parent: "Admin",
 		},
 	},
 	{
@@ -300,6 +395,14 @@ export function createAppRouter(history = createWebHistory("/ropi-pos-2")) {
 		}
 
 		if (to.meta?.roles && !auth.canAccess(to.meta.roles)) {
+			return to.path === "/" ? true : "/"
+		}
+
+		if (to.meta?.requiresInventory && !auth.isInventoryEnabled) {
+			return to.path === "/" ? true : "/"
+		}
+
+		if (to.meta?.requiresSimpleMode && auth.isInventoryEnabled) {
 			return to.path === "/" ? true : "/"
 		}
 

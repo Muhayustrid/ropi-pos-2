@@ -1,10 +1,80 @@
 <template>
-	<CashierDialog
-		size="large"
+	<FormPageSheet
+		max-width="980px"
 		data-po-detail-dialog
 		:title="t('purchasing.poDetailTitle', { no: target.po_no || target.name })"
+		:busy="actionBusy || hqBusy"
 		@close="emit('close')"
 	>
+		<template #actions>
+			<template v-if="po && (po.status === 'Draft' || po.status === 'Ordered')">
+				<button
+					v-if="po.status === 'Draft'"
+					type="button"
+					class="btn btn-secondary action-btn"
+					data-detail-edit-po
+					:disabled="actionBusy || hqBusy"
+					@click="emit('edit', po)"
+				>
+					<span class="ms" aria-hidden="true">edit</span>
+					<span>{{ t("purchasing.editDraftAction") }}</span>
+				</button>
+				<button
+					v-if="canRevisePo(po)"
+					type="button"
+					class="btn btn-secondary action-btn"
+					data-detail-revise-po
+					:disabled="actionBusy || hqBusy"
+					@click="emit('revise', po)"
+				>
+					<span class="ms" aria-hidden="true">edit</span>
+					<span>{{ t("purchasing.revisePoAction") }}</span>
+				</button>
+				<button
+					v-if="po.status === 'Draft'"
+					type="button"
+					class="btn btn-primary action-btn"
+					data-detail-submit-po
+					:disabled="actionBusy || hqBusy"
+					@click="emit('submit-po', po)"
+				>
+					<span class="ms" aria-hidden="true">check_circle</span>
+					<span>{{ t("purchasing.poSubmit") }}</span>
+				</button>
+				<button
+					v-if="canDeletePo(po)"
+					type="button"
+					class="btn btn-outline action-btn danger-outline"
+					data-detail-delete-po
+					:disabled="actionBusy || hqBusy"
+					@click="emit('delete-po', po)"
+				>
+					<span class="ms" aria-hidden="true">delete</span>
+					<span>{{ t("purchasing.poDelete") }}</span>
+				</button>
+				<button
+					v-if="canCancelPo(po)"
+					type="button"
+					class="btn btn-outline action-btn danger-outline"
+					data-detail-cancel-po
+					:disabled="actionBusy || hqBusy"
+					@click="emit('cancel-po', po)"
+				>
+					<span class="ms" aria-hidden="true">cancel</span>
+					<span>{{ t("purchasing.poCancel") }}</span>
+				</button>
+			</template>
+			<button
+				type="button"
+				class="btn btn-secondary action-btn"
+				data-drawer-close
+				:disabled="actionBusy || hqBusy"
+				@click="emit('close')"
+			>
+				{{ t("common.close") }}
+			</button>
+		</template>
+
 		<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
 		<NoticeBanner
 			v-else-if="error"
@@ -14,70 +84,72 @@
 			:message="error"
 		/>
 		<div v-else-if="po" class="detail-stack">
-			<dl class="detail-meta-grid">
-				<div>
-					<dt>{{ t("purchasing.colSupplier") }}</dt>
-					<dd class="supplier-meta">
+			<div class="info-card">
+				<div class="info-row">
+					<span class="info-label">{{ t("purchasing.colSupplier") }}</span>
+					<span class="info-val supplier-meta">
 						<span>{{ po.supplier_name || po.supplier }}</span>
 						<StatusBadge
 							v-if="Number(po.is_hq_order)"
 							:label="t('purchasing.hqBadge')"
 							tone="primary"
 						/>
-					</dd>
+					</span>
 				</div>
-				<div>
-					<dt>{{ t("common.status") }}</dt>
-					<dd>
+				<div class="info-row">
+					<span class="info-label">{{ t("common.status") }}</span>
+					<span class="info-val">
 						<StatusBadge :label="poStatusMeta(po.status).label" :tone="poStatusMeta(po.status).tone" />
-					</dd>
+					</span>
 				</div>
-				<div>
-					<dt>{{ t("purchasing.colReceiptStatus") }}</dt>
-					<dd>
+				<div v-if="auth.isInventoryEnabled" class="info-row">
+					<span class="info-label">{{ t("purchasing.colReceiptStatus") }}</span>
+					<span class="info-val">
 						<StatusBadge
 							:label="receiptStatusMeta(po.receipt_status).label"
 							:tone="receiptStatusMeta(po.receipt_status).tone"
 						/>
-					</dd>
+					</span>
 				</div>
-				<div>
-					<dt>{{ t("purchasing.colPaymentStatus") }}</dt>
-					<dd>
+				<div class="info-row">
+					<span class="info-label">{{ t("purchasing.colPaymentStatus") }}</span>
+					<span class="info-val">
 						<StatusBadge
 							:label="paymentStatusMeta(po.payment_status).label"
 							:tone="paymentStatusMeta(po.payment_status).tone"
 						/>
-					</dd>
+					</span>
 				</div>
-				<div>
-					<dt>{{ t("purchasing.colOrderDate") }}</dt>
-					<dd class="tabular-nums">{{ formatPurchasingDate(po.order_date) }}</dd>
+				<div class="info-row">
+					<span class="info-label">{{ t("purchasing.colOrderDate") }}</span>
+					<span class="info-val tabular-nums">{{ formatPurchasingDate(po.order_date) }}</span>
 				</div>
-				<div>
-					<dt>{{ t("purchasing.colExpectedDate") }}</dt>
-					<dd class="tabular-nums">{{ po.expected_date ? formatPurchasingDate(po.expected_date) : "-" }}</dd>
+				<div class="info-row">
+					<span class="info-label">{{ t("purchasing.colExpectedDate") }}</span>
+					<span class="info-val tabular-nums">
+						{{ po.expected_date ? formatPurchasingDate(po.expected_date) : "-" }}
+					</span>
 				</div>
-				<div>
-					<dt>{{ t("purchasing.colGrandTotal") }}</dt>
-					<dd class="tabular-nums cell-primary">{{ formatRupiah(po.grand_total) }}</dd>
+				<div class="info-row">
+					<span class="info-label">{{ t("purchasing.colGrandTotal") }}</span>
+					<span class="info-val tabular-nums">{{ formatRupiah(po.grand_total) }}</span>
 				</div>
-				<div>
-					<dt>{{ t("purchasing.colPaidAmount") }}</dt>
-					<dd class="tabular-nums">{{ formatRupiah(po.paid_amount) }}</dd>
+				<div class="info-row">
+					<span class="info-label">{{ t("purchasing.colPaidAmount") }}</span>
+					<span class="info-val tabular-nums">{{ formatRupiah(po.paid_amount) }}</span>
 				</div>
-				<div>
-					<dt>{{ t("purchasing.colOutstanding") }}</dt>
-					<dd class="tabular-nums cell-primary">{{ formatRupiah(po.outstanding_amount) }}</dd>
+				<div class="info-row">
+					<span class="info-label">{{ t("purchasing.colOutstanding") }}</span>
+					<span class="info-val tabular-nums">{{ formatRupiah(po.outstanding_amount) }}</span>
 				</div>
-				<div v-if="po.notes" class="span-full">
-					<dt>{{ t("purchasing.colNotes") }}</dt>
-					<dd>{{ po.notes }}</dd>
+				<div v-if="po.notes" class="info-row">
+					<span class="info-label">{{ t("purchasing.colNotes") }}</span>
+					<span class="info-val">{{ po.notes }}</span>
 				</div>
-			</dl>
+			</div>
 
 			<div
-				v-if="Number(po.is_hq_order) === 1 || po.hq_sales_order"
+				v-if="showHqPanel"
 				class="hq-panel"
 				data-hq-panel
 			>
@@ -98,7 +170,20 @@
 					:message="hqErrorBanner"
 				/>
 
+				<NoticeBanner
+					v-if="po.status === 'Ordered' && isHqPoLocked(po)"
+					type="warning"
+					:inline="true"
+					:dismissible="false"
+					data-hq-locked-hint
+					:message="t('purchasing.hqLockedHint')"
+				/>
+
 				<dl class="hq-meta-grid">
+					<div v-if="po.hq_warehouse">
+						<dt>{{ t("purchasing.hqWarehouseLabel") }}</dt>
+						<dd>{{ po.hq_warehouse }}</dd>
+					</div>
 					<div>
 						<dt>{{ t("purchasing.hqSalesOrderLabel") }}</dt>
 						<dd class="tabular-nums">{{ po.hq_sales_order || "-" }}</dd>
@@ -121,24 +206,18 @@
 					</div>
 				</dl>
 
-				<div class="hq-actions">
+				<div v-if="showSyncHqButton || po.hq_sales_order" class="hq-actions">
 					<button
-						v-if="canSyncPoToHq(po)"
+						v-if="showSyncHqButton"
 						type="button"
 						class="btn btn-primary action-btn"
 						data-detail-sync-hq
-						:disabled="hqBusy"
+						:disabled="hqBusy || actionBusy"
 						@click="emit('sync-hq', po)"
 					>
 						<span class="ms" aria-hidden="true">send</span>
 						<span>
-							{{
-								hqBusy
-									? t("purchasing.hqBusy")
-									: isHqRetry(po)
-										? t("purchasing.resendToHq")
-										: t("purchasing.sendToHq")
-							}}
+							{{ hqBusy ? t("purchasing.hqBusy") : t("purchasing.resendToHq") }}
 						</span>
 					</button>
 					<button
@@ -146,7 +225,7 @@
 						type="button"
 						class="btn btn-secondary action-btn"
 						data-detail-pull-hq
-						:disabled="hqBusy"
+						:disabled="hqBusy || actionBusy"
 						@click="emit('pull-hq', po)"
 					>
 						<span class="ms" aria-hidden="true">sync</span>
@@ -157,108 +236,87 @@
 
 			<div class="section-box">
 				<h3 class="section-heading">{{ t("purchasing.detailItemsHeading") }}</h3>
-				<DataTable :rows="itemRows" :columns="itemColumns" row-key="name">
-					<template #cell-item_name_snapshot="{ row }">
-						<strong class="cell-primary">{{ row.item_name_snapshot }}</strong>
-					</template>
-					<template #cell-hq_item_code="{ row }">
-						<span class="tabular-nums">{{ row.hq_item_code || "-" }}</span>
-					</template>
-					<template #cell-qty="{ row }">
-						<span class="tabular-nums">{{ formatQuantity(row.qty) }}</span>
-					</template>
-					<template #cell-received_qty="{ row }">
-						<span class="tabular-nums">{{ formatQuantity(row.received_qty) }}</span>
-					</template>
-					<template #cell-remaining="{ row }">
-						<span class="tabular-nums">{{ formatQuantity(row.remaining) }}</span>
-					</template>
-					<template #cell-unit_cost="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.unit_cost) }}</span>
-					</template>
-					<template #cell-line_total="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.line_total) }}</span>
-					</template>
-				</DataTable>
+				<div class="detail-list">
+					<div v-for="row in itemRows" :key="row.name" class="detail-item-card">
+						<div class="detail-item-head">
+							<strong class="cell-primary">{{ row.item_name_snapshot }}</strong>
+							<strong class="tabular-nums">{{ formatRupiah(row.line_total) }}</strong>
+						</div>
+						<div class="detail-item-meta tabular-nums">
+							<span>{{ t("purchasing.colQtyOrdered") }}: {{ formatQuantity(row.qty) }}</span>
+							<span>{{ t("purchasing.colQtyReceived") }}: {{ formatQuantity(row.received_qty) }}</span>
+							<span>{{ t("purchasing.colQtyRemaining") }}: {{ formatQuantity(row.remaining) }}</span>
+							<span>{{ t("purchasing.colUnitCost") }}: {{ formatRupiah(row.unit_cost) }}</span>
+						</div>
+						<div v-if="row.hq_item_code" class="detail-item-sub tabular-nums">
+							{{ t("purchasing.colHqItemCode") }}: {{ row.hq_item_code }}
+						</div>
+					</div>
+				</div>
 			</div>
 
-			<div class="section-box">
+			<div v-if="auth.isInventoryEnabled" class="section-box" data-po-detail-receipts>
 				<h3 class="section-heading">{{ t("purchasing.detailReceiptsHeading") }}</h3>
-				<DataTable
-					:rows="po.receipts || []"
-					:columns="receiptColumns"
-					row-key="name"
-					:empty-text="t('purchasing.noReceiptsYet')"
-				>
-					<template #cell-receipt_no="{ row }">
-						<span class="tabular-nums cell-primary">{{ row.receipt_no }}</span>
-					</template>
-					<template #cell-receipt_date="{ row }">
-						<span class="tabular-nums">{{ formatPurchasingDate(row.receipt_date) }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="receiptDocStatusMeta(row.status).label"
-							:tone="receiptDocStatusMeta(row.status).tone"
-						/>
-					</template>
-					<template #cell-payment_status="{ row }">
-						<StatusBadge
-							:label="paymentStatusMeta(row.payment_status).label"
-							:tone="paymentStatusMeta(row.payment_status).tone"
-						/>
-					</template>
-					<template #cell-grand_total="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
-					</template>
-				</DataTable>
+				<p v-if="!(po.receipts || []).length" class="empty-inline">{{ t("purchasing.noReceiptsYet") }}</p>
+				<div v-else class="detail-list">
+					<div v-for="row in po.receipts" :key="row.name" class="detail-item-card">
+						<div class="detail-item-head">
+							<strong class="tabular-nums cell-primary">{{ row.receipt_no }}</strong>
+							<strong class="tabular-nums">{{ formatRupiah(row.grand_total) }}</strong>
+						</div>
+						<div class="detail-item-meta tabular-nums">
+							<span>{{ formatPurchasingDate(row.receipt_date) }}</span>
+							<StatusBadge
+								:label="receiptDocStatusMeta(row.status).label"
+								:tone="receiptDocStatusMeta(row.status).tone"
+							/>
+							<StatusBadge
+								:label="paymentStatusMeta(row.payment_status).label"
+								:tone="paymentStatusMeta(row.payment_status).tone"
+							/>
+						</div>
+					</div>
+				</div>
 			</div>
 
 			<div class="section-box">
 				<h3 class="section-heading">{{ t("purchasing.detailPaymentsHeading") }}</h3>
-				<DataTable
-					:rows="po.payments || []"
-					:columns="paymentColumns"
-					row-key="name"
-					:empty-text="t('purchasing.noPaymentsYet')"
-				>
-					<template #cell-payment_no="{ row }">
-						<span class="tabular-nums cell-primary">{{ row.payment_no }}</span>
-					</template>
-					<template #cell-payment_date="{ row }">
-						<span class="tabular-nums">{{ formatPurchasingDate(row.payment_date) }}</span>
-					</template>
-					<template #cell-reference_no="{ row }">
-						<span class="tabular-nums">{{ row.reference_no || "-" }}</span>
-					</template>
-					<template #cell-amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.amount) }}</span>
-					</template>
-				</DataTable>
+				<p v-if="!(po.payments || []).length" class="empty-inline">{{ t("purchasing.noPaymentsYet") }}</p>
+				<div v-else class="detail-list">
+					<div v-for="row in po.payments" :key="row.name" class="detail-item-card">
+						<div class="detail-item-head">
+							<strong class="tabular-nums cell-primary">{{ row.payment_no }}</strong>
+							<strong class="tabular-nums">{{ formatRupiah(row.amount) }}</strong>
+						</div>
+						<div class="detail-item-meta tabular-nums">
+							<span>{{ formatPurchasingDate(row.payment_date) }}</span>
+							<span>{{ row.payment_method_name }}</span>
+							<span v-if="row.reference_no">{{ row.reference_no }}</span>
+						</div>
+					</div>
+				</div>
 			</div>
 		</div>
-
-		<template #footer>
-			<button type="button" class="btn btn-secondary action-btn" @click="emit('close')">
-				{{ t("common.close") }}
-			</button>
-		</template>
-	</CashierDialog>
+	</FormPageSheet>
 </template>
 
 <script setup>
 import { computed } from "vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
+import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
 import { formatQuantity, roundQty, toFiniteNumber } from "@/utils/inventoryHelpers"
 import {
+	canCancelPo,
+	canDeletePo,
+	canRevisePo,
 	canSyncPoToHq,
 	formatPurchasingDate,
 	hqSyncStatusMeta,
-	isHqRetry,
+	isHqPoLocked,
+	isOutletHqBridgeActive,
 	paymentStatusMeta,
 	poStatusMeta,
 	receiptDocStatusMeta,
@@ -270,12 +328,31 @@ const props = defineProps({
 	po: { type: Object, default: null },
 	loading: { type: Boolean, default: false },
 	error: { type: String, default: "" },
+	actionBusy: { type: Boolean, default: false },
 	hqBusy: { type: Boolean, default: false },
 	hqActionError: { type: String, default: "" },
 })
 
-const emit = defineEmits(["close", "sync-hq", "pull-hq"])
+const emit = defineEmits([
+	"close",
+	"edit",
+	"revise",
+	"submit-po",
+	"delete-po",
+	"cancel-po",
+	"sync-hq",
+	"pull-hq",
+])
 
+const auth = useAuthStore()
+const isHqBridgeActive = computed(() => isOutletHqBridgeActive(auth.activeOutlet))
+const showHqPanel = computed(() => {
+	const po = props.po
+	if (!po || po.status === "Draft") return false
+	if (po.hq_sales_order) return true
+	return isHqBridgeActive.value && Number(po.is_hq_order) === 1
+})
+const showSyncHqButton = computed(() => canSyncPoToHq(props.po, isHqBridgeActive.value))
 const hqErrorBanner = computed(() => props.hqActionError || props.po?.hq_sync_error || "")
 
 const itemRows = computed(() =>
@@ -284,89 +361,60 @@ const itemRows = computed(() =>
 		remaining: Math.max(0, roundQty(toFiniteNumber(line.qty) - toFiniteNumber(line.received_qty))),
 	})),
 )
-
-const itemColumns = computed(() => [
-	{ key: "item_name_snapshot", label: t("purchasing.colProduct") },
-	{ key: "hq_item_code", label: t("purchasing.colHqItemCode") },
-	{ key: "qty", label: t("purchasing.colQtyOrdered"), class: "text-right" },
-	{ key: "received_qty", label: t("purchasing.colQtyReceived"), class: "text-right" },
-	{ key: "remaining", label: t("purchasing.colQtyRemaining"), class: "text-right" },
-	{ key: "unit_cost", label: t("purchasing.colUnitCost"), class: "text-right" },
-	{ key: "line_total", label: t("purchasing.colLineTotal"), class: "text-right" },
-])
-
-const receiptColumns = computed(() => [
-	{ key: "receipt_no", label: t("purchasing.colReceiptNo") },
-	{ key: "receipt_date", label: t("purchasing.colReceiptDate") },
-	{ key: "status", label: t("common.status") },
-	{ key: "payment_status", label: t("purchasing.colPaymentStatus") },
-	{ key: "grand_total", label: t("purchasing.colGrandTotal"), class: "text-right" },
-])
-
-const paymentColumns = computed(() => [
-	{ key: "payment_no", label: t("purchasing.colPaymentNo") },
-	{ key: "payment_date", label: t("purchasing.colPaymentDate") },
-	{ key: "payment_method_name", label: t("purchasing.colPaymentMethod") },
-	{ key: "reference_no", label: t("purchasing.colReferenceNo") },
-	{ key: "amount", label: t("purchasing.colAmount"), class: "text-right" },
-])
 </script>
 
 <style scoped>
-.detail-stack {
-	display: flex;
-	flex-direction: column;
-	gap: 14px;
-}
 .loading-box {
 	padding: 32px;
 	text-align: center;
 	color: var(--v2-muted, #64748b);
 	font-size: 14px;
 }
-.detail-meta-grid,
-.hq-meta-grid {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+.detail-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.info-card {
+	background: #f8fafc;
+	border-radius: 14px;
+	padding: 14px 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.info-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
 	gap: 12px;
-	margin: 0;
-	padding: 14px;
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
-	background: var(--v2-bg, #f7f9fc);
-}
-.detail-meta-grid dt,
-.hq-meta-grid dt {
-	font-size: 11.5px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.03em;
-	color: var(--v2-muted, #64748b);
-	margin-bottom: 4px;
-}
-.detail-meta-grid dd,
-.hq-meta-grid dd {
-	margin: 0;
 	font-size: 13.5px;
-	color: var(--v2-ink, #0f172a);
+}
+.info-label {
+	color: #64748b;
+	flex-shrink: 0;
+}
+.info-val {
+	color: #0f172a;
+	font-weight: 600;
+	text-align: right;
+	word-break: break-word;
 }
 .supplier-meta {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
 	flex-wrap: wrap;
-}
-.span-full {
-	grid-column: 1 / -1;
+	justify-content: flex-end;
 }
 .hq-panel {
+	border: 1px solid #bfdbfe;
+	border-radius: 12px;
+	padding: 14px;
+	background: #f0f9ff;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 14px;
-	border: 1px solid #bfdaf5;
-	border-radius: 12px;
-	background: #f5f9ff;
 }
 .hq-panel-head {
 	display: flex;
@@ -375,7 +423,21 @@ const paymentColumns = computed(() => [
 	gap: 12px;
 }
 .hq-meta-grid {
-	background: var(--v2-surface, #ffffff);
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+	margin: 0;
+}
+.hq-meta-grid dt {
+	font-size: 11.5px;
+	color: var(--v2-muted, #64748b);
+	margin-bottom: 2px;
+}
+.hq-meta-grid dd {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
 }
 .hq-actions {
 	display: flex;
@@ -386,9 +448,6 @@ const paymentColumns = computed(() => [
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
-	padding: 14px;
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
 }
 .section-heading {
 	margin: 0;
@@ -398,6 +457,52 @@ const paymentColumns = computed(() => [
 	color: var(--v2-muted, #64748b);
 	text-transform: uppercase;
 }
+.detail-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.detail-item-card {
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 12px;
+	padding: 12px 14px;
+	background: #ffffff;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.detail-item-head,
+.detail-item-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.detail-item-meta {
+	font-size: 12.5px;
+	color: var(--v2-muted, #64748b);
+}
+.detail-item-sub {
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
+}
+.empty-inline {
+	margin: 0;
+	font-size: 13px;
+	color: var(--v2-muted, #64748b);
+}
+.drawer-footer-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	width: 100%;
+}
+.drawer-footer-actions .action-btn {
+	flex: 1 1 auto;
+	justify-content: center;
+}
 .cell-primary {
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
@@ -405,11 +510,17 @@ const paymentColumns = computed(() => [
 .action-btn {
 	min-height: 40px;
 }
+.danger-outline {
+	color: #b91c1c;
+	border-color: #fecaca;
+}
+.danger-outline:hover:not(:disabled) {
+	background: #fef2f2;
+}
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
 }
 @media (max-width: 767px) {
-	.detail-meta-grid,
 	.hq-meta-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}

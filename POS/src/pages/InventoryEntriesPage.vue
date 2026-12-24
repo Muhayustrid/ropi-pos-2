@@ -51,6 +51,7 @@
 							<option value="Stock In">{{ t("inventory.typeStockIn") }}</option>
 							<option value="Stock Out">{{ t("inventory.typeStockOut") }}</option>
 							<option value="Adjustment">{{ t("inventory.typeAdjustment") }}</option>
+							<option value="Production">{{ t("inventory.typeProduction") }}</option>
 						</select>
 					</div>
 				</template>
@@ -97,7 +98,15 @@
 
 			<div class="panel-card table-card">
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="entries" :columns="columns" row-key="name">
+				<DataTable
+					v-else
+					:rows="entries"
+					:columns="columns"
+					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-entry-row': row.name })"
+					@row-click="openDetailDialog"
+				>
 					<template #cell-entry_no="{ row }">
 						<strong class="cell-primary tabular-nums">{{ row.entry_no || row.name }}</strong>
 					</template>
@@ -128,17 +137,6 @@
 					<template #cell-created_by_name="{ row }">
 						<span>{{ row.created_by_name || row.created_by || "-" }}</span>
 					</template>
-					<template #cell-actions="{ row }">
-						<button
-							type="button"
-							class="btn btn-secondary action-btn row-btn"
-							:data-entry-detail="row.name"
-							@click="openDetailDialog(row)"
-						>
-							<span class="ms" aria-hidden="true">visibility</span>
-							<span>{{ t("inventory.actionDetail") }}</span>
-						</button>
-					</template>
 					<template #empty>
 						<EmptyState
 							icon="swap_horiz"
@@ -150,11 +148,11 @@
 			</div>
 		</template>
 
-		<CashierDialog
+		<SlideOverDrawer
 			v-if="detailTarget"
+			data-entry-detail-drawer
 			size="large"
-			data-entry-detail-dialog
-			:title="t('inventory.detailTitle', { name: detailTarget.entry_no || detailTarget.name })"
+			:title="`${t('inventory.entryDetailHeading')} — ${detailTarget.entry_no || detailTarget.name}`"
 			@close="closeDetailDialog"
 		>
 			<div v-if="detailLoading" class="loading-box">{{ t("common.loading") }}</div>
@@ -165,391 +163,147 @@
 				:dismissible="false"
 				:message="detailError"
 			/>
-			<div v-else-if="detailData" class="detail-stack">
-				<dl class="detail-meta-grid">
-					<div>
-						<dt>{{ t("inventory.colEntryType") }}</dt>
-						<dd>
+			<div v-else-if="detailData" class="detail-stack entry-detail-max">
+				<div class="info-card">
+					<div class="info-row">
+						<span class="info-label">{{ t("inventory.colEntryNo") }}</span>
+						<span class="info-val tabular-nums">{{ detailData.entry_no || detailData.name }}</span>
+					</div>
+					<div class="info-row">
+						<span class="info-label">{{ t("inventory.colEntryType") }}</span>
+						<span class="info-val">
 							<StatusBadge
 								:label="entryTypeMeta(detailData.entry_type).label"
 								:tone="entryTypeMeta(detailData.entry_type).tone"
 							/>
-						</dd>
+						</span>
 					</div>
-					<div>
-						<dt>{{ t("common.status") }}</dt>
-						<dd>
+					<div class="info-row">
+						<span class="info-label">{{ t("common.status") }}</span>
+						<span class="info-val">
 							<StatusBadge
 								:label="entryStatusMeta(detailData.status).label"
 								:tone="entryStatusMeta(detailData.status).tone"
 							/>
-						</dd>
+						</span>
 					</div>
-					<div>
-						<dt>{{ t("inventory.colPostingTime") }}</dt>
-						<dd class="tabular-nums">{{ formatDateTime(detailData.posting_datetime) || "-" }}</dd>
+					<div class="info-row">
+						<span class="info-label">{{ t("inventory.colPostingTime") }}</span>
+						<span class="info-val tabular-nums">
+							{{ formatDateTime(detailData.posting_datetime) || "-" }}
+						</span>
 					</div>
-					<div>
-						<dt>{{ t("inventory.colUser") }}</dt>
-						<dd>{{ detailData.created_by_name || detailData.created_by || "-" }}</dd>
+					<div class="info-row">
+						<span class="info-label">{{ t("inventory.colReason") }}</span>
+						<span class="info-val">{{ detailData.reason || "-" }}</span>
 					</div>
-					<div>
-						<dt>{{ t("inventory.colReason") }}</dt>
-						<dd>{{ detailData.reason || "-" }}</dd>
+					<div class="info-row">
+						<span class="info-label">{{ t("inventory.colTotalAmount") }}</span>
+						<span class="info-val tabular-nums">{{ formatRupiah(detailData.total_amount) }}</span>
 					</div>
-					<div>
-						<dt>{{ t("inventory.colTotalAmount") }}</dt>
-						<dd class="tabular-nums cell-primary">{{ formatRupiah(detailData.total_amount) }}</dd>
+					<div v-if="detailData.notes" class="info-row">
+						<span class="info-label">{{ t("inventory.colNotes") }}</span>
+						<span class="info-val">{{ detailData.notes }}</span>
 					</div>
-					<div v-if="detailData.notes" class="span-full">
-						<dt>{{ t("inventory.colNotes") }}</dt>
-						<dd>{{ detailData.notes }}</dd>
-					</div>
-				</dl>
+				</div>
 
-				<div class="detail-items-box">
+				<div class="drawer-section">
 					<h3 class="section-heading">{{ t("inventory.detailItemsHeading") }}</h3>
-					<DataTable
-						:rows="detailData.items || []"
-						:columns="detailItemColumns"
-						row-key="name"
-					>
-						<template #cell-product_name="{ row }">
-							<strong class="cell-primary">{{ row.product_name || row.product }}</strong>
-						</template>
-						<template #cell-unit_name="{ row }">
-							<span>{{ row.unit_name || "-" }}</span>
-						</template>
-						<template #cell-system_qty="{ row }">
-							<span class="tabular-nums">{{ formatQuantity(row.system_qty) }}</span>
-						</template>
-						<template #cell-actual_qty="{ row }">
-							<span class="tabular-nums">{{ formatQuantity(row.actual_qty) }}</span>
-						</template>
-						<template #cell-qty="{ row }">
-							<span
-								class="tabular-nums"
-								:class="detailData.entry_type === 'Adjustment' ? ['qty-value', qtyToneClass(row.qty)] : ''"
-							>
-								{{
-									detailData.entry_type === "Adjustment"
-										? formatSignedQuantity(row.qty)
-										: formatQuantity(row.qty)
-								}}
-							</span>
-						</template>
-						<template #cell-unit_cost="{ row }">
-							<span class="tabular-nums">{{ formatRupiah(row.unit_cost) }}</span>
-						</template>
-						<template #cell-total_cost="{ row }">
-							<span class="tabular-nums">{{ formatRupiah(row.total_cost) }}</span>
-						</template>
-					</DataTable>
+					<div class="detail-item-list">
+						<div
+							v-for="item in detailData.items || []"
+							:key="item.name || item.product"
+							class="detail-item-card"
+						>
+							<div class="detail-item-head">
+								<strong class="cell-primary">{{ item.product_name || item.product }}</strong>
+								<span
+									class="tabular-nums qty-value"
+									:class="detailData.entry_type === 'Adjustment' ? qtyToneClass(item.qty) : ''"
+								>
+									{{
+										detailData.entry_type === "Adjustment"
+											? formatSignedQuantityWithUnit(item.qty, item.unit_name)
+											: formatQuantityWithUnit(item.qty, item.unit_name)
+									}}
+								</span>
+							</div>
+							<div v-if="detailData.entry_type === 'Adjustment'" class="detail-item-meta tabular-nums">
+								<span>
+									{{ t("inventory.colSystemQty") }}:
+									{{ formatQuantityWithUnit(item.system_qty, item.unit_name) }}
+								</span>
+								<span>
+									{{ t("inventory.colActualQty") }}:
+									{{ formatQuantityWithUnit(item.actual_qty, item.unit_name) }}
+								</span>
+							</div>
+							<div v-else class="detail-item-meta tabular-nums">
+								<span>{{ t("inventory.colUnitCost") }}: {{ formatRupiah(item.unit_cost) }}</span>
+								<span>
+									{{ t("inventory.colTotalCost") }}:
+									<strong>{{ formatRupiah(item.total_cost) }}</strong>
+								</span>
+							</div>
+						</div>
+					</div>
+				</div>
+
+				<div class="drawer-section activity-section" data-activity-section>
+					<h3 class="section-heading">{{ t("inventory.activityHeading") }}</h3>
+					<ul class="activity-timeline">
+						<li class="activity-item">
+							<span class="activity-dot" aria-hidden="true"></span>
+							<div class="activity-content">
+								<span class="activity-text">
+									{{
+										t("inventory.activityCreated", {
+											user: detailData.created_by_name || detailData.created_by || "-",
+										})
+									}}
+								</span>
+								<span class="activity-time tabular-nums">
+									{{ formatDateTime(detailData.creation || detailData.posting_datetime) || "-" }}
+								</span>
+							</div>
+						</li>
+						<li class="activity-item">
+							<span class="activity-dot" aria-hidden="true"></span>
+							<div class="activity-content">
+								<span class="activity-text">
+									{{
+										t("inventory.activityModified", {
+											user:
+												detailData.modified_by_name ||
+												detailData.modified_by ||
+												detailData.created_by_name ||
+												detailData.created_by ||
+												"-",
+										})
+									}}
+								</span>
+								<span class="activity-time tabular-nums">
+									{{ formatDateTime(detailData.modified || detailData.posting_datetime) || "-" }}
+								</span>
+							</div>
+						</li>
+					</ul>
 				</div>
 			</div>
+		</SlideOverDrawer>
 
-			<template #footer>
-				<button type="button" class="btn btn-secondary action-btn" @click="closeDetailDialog">
-					{{ t("common.close") }}
-				</button>
-			</template>
-		</CashierDialog>
-
-		<CashierDialog
+		<FormPageSheet
 			v-if="createOpen"
-			form-sheet
-			size="large"
-			:busy="submitting"
+			data-entry-sheet
 			:title="t('inventory.createEntry')"
+			:busy="submitting"
 			@close="closeCreateDialog"
 		>
-			<form
-				:id="`${uid}-entry-form`"
-				data-entry-form
-				class="dialog-form"
-				@submit.prevent="submitEntry"
-			>
-				<fieldset :disabled="submitting" class="dialog-fieldset">
-					<NoticeBanner
-						v-if="formError"
-						type="error"
-						:inline="true"
-						:message="formError"
-						@close="formError = ''"
-					/>
-
-					<NoticeBanner
-						v-if="productsLoadError"
-						type="error"
-						:inline="true"
-						:dismissible="false"
-						data-products-load-error
-						:message="productsLoadError"
-					/>
-
-					<NoticeBanner
-						v-if="hasDuplicateAdjustmentProducts"
-						type="error"
-						:inline="true"
-						:dismissible="false"
-						data-duplicate-error
-						:message="t('inventory.duplicateProductError')"
-					/>
-
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label :for="`${uid}-entry-type`" class="form-label">
-								{{ t("inventory.entryTypeLabel") }}
-							</label>
-							<select
-								:id="`${uid}-entry-type`"
-								v-model="form.entry_type"
-								class="form-input form-select field-control"
-								data-entry-type
-								@change="handleEntryTypeChange"
-							>
-								<option value="Stock In">{{ t("inventory.typeStockIn") }}</option>
-								<option value="Stock Out">{{ t("inventory.typeStockOut") }}</option>
-								<option value="Adjustment">{{ t("inventory.typeAdjustment") }}</option>
-							</select>
-						</div>
-
-						<div class="form-field">
-							<label :for="`${uid}-entry-reason`" class="form-label">
-								{{ t("inventory.reasonLabel") }}
-							</label>
-							<input
-								:id="`${uid}-entry-reason`"
-								v-model="form.reason"
-								type="text"
-								class="form-input field-control"
-								data-entry-reason
-								:placeholder="t('inventory.reasonPlaceholder')"
-							/>
-						</div>
-					</div>
-
-					<div class="form-field">
-						<label :for="`${uid}-entry-notes`" class="form-label">
-							{{ t("inventory.notesLabel") }}
-						</label>
-						<textarea
-							:id="`${uid}-entry-notes`"
-							v-model="form.notes"
-							rows="2"
-							class="form-input form-textarea"
-							data-entry-notes
-							:placeholder="t('inventory.notesPlaceholder')"
-						/>
-					</div>
-
-					<div class="items-section">
-						<div class="items-head">
-							<h3 class="section-heading">{{ t("inventory.itemsHeading") }}</h3>
-							<button
-								type="button"
-								class="btn btn-secondary action-btn"
-								data-add-row
-								:disabled="!trackedProducts.length"
-								@click="addRow"
-							>
-								<span class="ms" aria-hidden="true">add</span>
-								<span>{{ t("inventory.addRow") }}</span>
-							</button>
-						</div>
-
-						<p v-if="!productsLoadError && !trackedProducts.length" class="empty-hint">
-							{{ t("inventory.noTrackedProducts") }}
-						</p>
-
-						<div
-							v-for="(row, idx) in form.items"
-							:key="row.key"
-							class="entry-row-card"
-							:class="{ 'row-has-error': isDuplicateRow(row) }"
-						>
-							<div class="entry-row-grid" :class="`mode-${entryModeClass}`">
-								<div class="form-field product-field">
-									<label :for="`${uid}-prod-${row.key}`" class="form-label">
-										{{ t("inventory.colProduct") }}
-									</label>
-									<select
-										:id="`${uid}-prod-${row.key}`"
-										v-model="row.product"
-										class="form-input form-select field-control"
-										:data-row-product="idx"
-										@change="handleProductPick(row)"
-									>
-										<option value="">{{ t("inventory.selectProduct") }}</option>
-										<option
-											v-for="prod in trackedProducts"
-											:key="prod.name"
-											:value="prod.name"
-										>
-											{{ prod.product_name }}
-										</option>
-									</select>
-								</div>
-
-								<template v-if="form.entry_type === 'Stock In'">
-									<div class="form-field">
-										<label :for="`${uid}-qty-${row.key}`" class="form-label">
-											{{ t("inventory.qtyLabel") }}
-										</label>
-										<IndonesianNumberInput
-											:id="`${uid}-qty-${row.key}`"
-											v-model="row.qty"
-											class="field-control"
-											:data-row-qty="idx"
-										/>
-									</div>
-									<div class="form-field">
-										<label :for="`${uid}-cost-${row.key}`" class="form-label">
-											{{ t("inventory.unitCostLabel") }}
-										</label>
-										<IndonesianNumberInput
-											:id="`${uid}-cost-${row.key}`"
-											v-model="row.unit_cost"
-											class="field-control"
-											:data-row-unit-cost="idx"
-										/>
-									</div>
-								</template>
-
-								<template v-else-if="form.entry_type === 'Stock Out'">
-									<div class="form-field">
-										<span class="form-label">{{ t("inventory.colCurrentStock") }}</span>
-										<div class="readonly-metric tabular-nums">
-											{{ selectedProduct(row) ? formatQuantity(selectedProduct(row).current_stock) : "-" }}
-										</div>
-									</div>
-									<div class="form-field">
-										<label :for="`${uid}-qty-${row.key}`" class="form-label">
-											{{ t("inventory.qtyLabel") }}
-										</label>
-										<IndonesianNumberInput
-											:id="`${uid}-qty-${row.key}`"
-											v-model="row.qty"
-											class="field-control"
-											:data-row-qty="idx"
-										/>
-									</div>
-								</template>
-
-								<template v-else>
-									<div class="form-field">
-										<span class="form-label">{{ t("inventory.colSystemQty") }}</span>
-										<div class="readonly-metric tabular-nums">
-											{{ selectedProduct(row) ? formatQuantity(selectedProduct(row).current_stock) : "-" }}
-										</div>
-									</div>
-									<div class="form-field">
-										<label :for="`${uid}-actual-${row.key}`" class="form-label">
-											{{ t("inventory.actualQtyLabel") }}
-										</label>
-										<IndonesianNumberInput
-											:id="`${uid}-actual-${row.key}`"
-											v-model="row.actual_qty"
-											class="field-control"
-											:data-row-actual-qty="idx"
-										/>
-									</div>
-									<div class="form-field">
-										<span class="form-label">{{ t("inventory.colDelta") }}</span>
-										<div
-											class="readonly-metric tabular-nums qty-value"
-											:class="adjustmentDeltaMeta(row).toneClass"
-											:data-row-delta="idx"
-										>
-											{{ adjustmentDeltaMeta(row).text }}
-										</div>
-									</div>
-								</template>
-
-								<div class="row-remove-wrap">
-									<button
-										type="button"
-										class="btn btn-outline btn-icon control-btn danger-outline"
-										:data-remove-row="idx"
-										:disabled="form.items.length <= 1"
-										:aria-label="t('inventory.removeRow', { index: idx + 1 })"
-										@click="removeRow(idx)"
-									>
-										<span class="ms" aria-hidden="true">delete</span>
-									</button>
-								</div>
-							</div>
-
-							<div
-								v-if="form.entry_type === 'Stock In' && selectedProduct(row)"
-								class="row-preview"
-							>
-								<span class="tabular-nums">
-									{{
-										t("inventory.currentStockHint", {
-											qty: formatQuantity(
-												stockInPreviews.get(row.key)?.stockBefore ?? selectedProduct(row).current_stock,
-											),
-										})
-									}}
-								</span>
-								<span class="tabular-nums">
-									{{
-										t("inventory.currentHppHint", {
-											amount: formatRupiah(
-												stockInPreviews.get(row.key)?.hppBefore ?? selectedProduct(row).hpp,
-											),
-										})
-									}}
-								</span>
-								<span
-									v-if="stockInPreviews.get(row.key)"
-									:data-row-hpp-preview="idx"
-									class="preview-highlight tabular-nums"
-								>
-									{{ t("inventory.projectedHppLabel") }}
-									<strong>{{ formatRupiah(stockInPreviews.get(row.key).projectedHpp) }}</strong>
-								</span>
-								<span
-									v-if="stockInPreviews.get(row.key)"
-									:data-row-line-total="idx"
-									class="preview-highlight tabular-nums"
-								>
-									{{ t("inventory.lineTotalLabel") }}
-									<strong>{{ formatRupiah(stockInPreviews.get(row.key).lineTotal) }}</strong>
-								</span>
-							</div>
-
-							<div
-								v-if="form.entry_type === 'Stock Out' && stockOutWarnings.get(row.key)"
-								class="row-warning"
-								role="status"
-								:data-row-negative-warning="idx"
-							>
-								<span class="ms" aria-hidden="true">warning</span>
-								<span>
-									{{
-										t("inventory.negativeStockWarning", {
-											qty: formatQuantity(stockOutWarnings.get(row.key).qty),
-											stock: formatQuantity(stockOutWarnings.get(row.key).availableBeforeRow),
-										})
-									}}
-								</span>
-							</div>
-						</div>
-
-						<div v-if="form.entry_type !== 'Adjustment'" class="estimated-total-bar">
-							<span>{{ t("inventory.estimatedTotalLabel") }}</span>
-							<strong class="tabular-nums">{{ formatRupiah(estimatedTotal) }}</strong>
-						</div>
-					</div>
-				</fieldset>
-			</form>
-
-			<template #footer>
+			<template #actions>
 				<button
 					type="button"
 					class="btn btn-secondary action-btn"
+					data-close-entry-sheet
 					:disabled="submitting"
 					@click="closeCreateDialog"
 				>
@@ -562,23 +316,330 @@
 					data-submit-entry
 					:disabled="submitting || hasDuplicateAdjustmentProducts || !trackedProducts.length"
 				>
-					{{ submitting ? t("inventory.submitting") : t("inventory.submitEntry") }}
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ submitting ? t("inventory.submitting") : t("inventory.submitEntry") }}</span>
 				</button>
 			</template>
-		</CashierDialog>
+
+			<form
+				:id="`${uid}-entry-form`"
+				data-entry-form
+				class="dialog-form"
+				@submit.prevent="submitEntry"
+			>
+						<fieldset :disabled="submitting" class="dialog-fieldset">
+							<NoticeBanner
+								v-if="formError"
+								type="error"
+								:inline="true"
+								:message="formError"
+								@close="formError = ''"
+							/>
+
+							<NoticeBanner
+								v-if="productsLoadError"
+								type="error"
+								:inline="true"
+								:dismissible="false"
+								data-products-load-error
+								:message="productsLoadError"
+							/>
+
+							<NoticeBanner
+								v-if="hasDuplicateAdjustmentProducts"
+								type="error"
+								:inline="true"
+								:dismissible="false"
+								data-duplicate-error
+								:message="t('inventory.duplicateProductError')"
+							/>
+
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label :for="`${uid}-entry-type`" class="form-label">
+										{{ t("inventory.entryTypeLabel") }}
+									</label>
+									<select
+										:id="`${uid}-entry-type`"
+										v-model="form.entry_type"
+										class="form-input form-select field-control"
+										data-entry-type
+										@change="handleEntryTypeChange"
+									>
+										<option value="Stock In">{{ t("inventory.typeStockIn") }}</option>
+										<option value="Stock Out">{{ t("inventory.typeStockOut") }}</option>
+										<option value="Adjustment">{{ t("inventory.typeAdjustment") }}</option>
+									</select>
+								</div>
+
+								<div class="form-field">
+									<label :for="`${uid}-entry-reason`" class="form-label">
+										{{ t("inventory.reasonLabel") }}
+									</label>
+									<input
+										:id="`${uid}-entry-reason`"
+										v-model="form.reason"
+										type="text"
+										class="form-input field-control"
+										data-entry-reason
+										:placeholder="t('inventory.reasonPlaceholder')"
+									/>
+								</div>
+							</div>
+
+							<div class="items-section">
+								<div class="items-head">
+									<h3 class="section-heading">{{ t("inventory.itemsHeading") }}</h3>
+									<button
+										type="button"
+										class="btn btn-secondary action-btn"
+										data-add-row
+										:disabled="!trackedProducts.length"
+										@click="addRow"
+									>
+										<span class="ms" aria-hidden="true">add</span>
+										<span>{{ t("inventory.addRow") }}</span>
+									</button>
+								</div>
+
+								<p v-if="!productsLoadError && !trackedProducts.length" class="empty-hint">
+									{{ t("inventory.noTrackedProducts") }}
+								</p>
+								<p v-else-if="!form.items.length" class="empty-rows-hint" data-empty-items-hint>
+									{{ t("inventory.emptyItemsHint") }}
+								</p>
+
+								<div
+									v-for="(row, idx) in form.items"
+									:key="row.key"
+									class="entry-row-card"
+									:class="{ 'row-has-error': isDuplicateRow(row) }"
+								>
+									<div class="entry-row-grid" :class="`mode-${entryModeClass}`">
+										<div class="form-field product-field">
+											<label :for="`${uid}-prod-${row.key}`" class="form-label">
+												{{ t("inventory.colProduct") }}
+											</label>
+											<SearchableSelect
+												:id="`${uid}-prod-${row.key}`"
+												v-model="row.product"
+												:options="trackedProductOptions"
+												:placeholder="t('inventory.selectProduct')"
+												:data-row-product="idx"
+												@change="handleProductPick(row)"
+											/>
+										</div>
+
+										<template v-if="form.entry_type === 'Stock In'">
+											<div class="form-field">
+												<label :for="`${uid}-qty-${row.key}`" class="form-label">
+													{{ t("inventory.qtyLabel") }}
+												</label>
+												<IndonesianNumberInput
+													:id="`${uid}-qty-${row.key}`"
+													v-model="row.qty"
+													class="field-control"
+													:data-row-qty="idx"
+												/>
+											</div>
+											<div class="form-field">
+												<span class="form-label">{{ t("inventory.colUnit") }}</span>
+												<div class="readonly-metric unit-metric" :data-row-unit="idx">
+													{{ selectedProduct(row)?.unit_name || "-" }}
+												</div>
+											</div>
+											<div class="form-field">
+												<label :for="`${uid}-cost-${row.key}`" class="form-label">
+													{{ t("inventory.unitCostLabel") }}
+												</label>
+												<IndonesianNumberInput
+													:id="`${uid}-cost-${row.key}`"
+													v-model="row.unit_cost"
+													class="field-control"
+													:data-row-unit-cost="idx"
+												/>
+											</div>
+										</template>
+
+										<template v-else-if="form.entry_type === 'Stock Out'">
+											<div class="form-field">
+												<span class="form-label">{{ t("inventory.colCurrentStock") }}</span>
+												<div class="readonly-metric tabular-nums">
+													{{
+														selectedProduct(row)
+															? formatQuantityWithUnit(
+																	selectedProduct(row).current_stock,
+																	selectedProduct(row).unit_name,
+																)
+															: "-"
+													}}
+												</div>
+											</div>
+											<div class="form-field">
+												<label :for="`${uid}-qty-${row.key}`" class="form-label">
+													{{ t("inventory.qtyLabel") }}
+												</label>
+												<IndonesianNumberInput
+													:id="`${uid}-qty-${row.key}`"
+													v-model="row.qty"
+													class="field-control"
+													:data-row-qty="idx"
+												/>
+											</div>
+											<div class="form-field">
+												<span class="form-label">{{ t("inventory.colUnit") }}</span>
+												<div class="readonly-metric unit-metric" :data-row-unit="idx">
+													{{ selectedProduct(row)?.unit_name || "-" }}
+												</div>
+											</div>
+										</template>
+
+										<template v-else>
+											<div class="form-field">
+												<span class="form-label">{{ t("inventory.colSystemQty") }}</span>
+												<div class="readonly-metric tabular-nums">
+													{{
+														selectedProduct(row)
+															? formatQuantityWithUnit(
+																	selectedProduct(row).current_stock,
+																	selectedProduct(row).unit_name,
+																)
+															: "-"
+													}}
+												</div>
+											</div>
+											<div class="form-field">
+												<label :for="`${uid}-actual-${row.key}`" class="form-label">
+													{{ t("inventory.actualQtyLabel") }}
+												</label>
+												<IndonesianNumberInput
+													:id="`${uid}-actual-${row.key}`"
+													v-model="row.actual_qty"
+													class="field-control"
+													:data-row-actual-qty="idx"
+												/>
+											</div>
+											<div class="form-field">
+												<span class="form-label">{{ t("inventory.colUnit") }}</span>
+												<div class="readonly-metric unit-metric" :data-row-unit="idx">
+													{{ selectedProduct(row)?.unit_name || "-" }}
+												</div>
+											</div>
+											<div class="form-field">
+												<span class="form-label">{{ t("inventory.colDelta") }}</span>
+												<div
+													class="readonly-metric tabular-nums qty-value"
+													:class="adjustmentDeltaMeta(row).toneClass"
+													:data-row-delta="idx"
+												>
+													{{ adjustmentDeltaMeta(row).text }}
+												</div>
+											</div>
+										</template>
+
+										<div class="row-remove-wrap">
+											<button
+												type="button"
+												class="btn btn-outline btn-icon control-btn danger-outline"
+												:data-remove-row="idx"
+												:aria-label="t('inventory.removeRow', { index: idx + 1 })"
+												@click="removeRow(idx)"
+											>
+												<span class="ms" aria-hidden="true">delete</span>
+											</button>
+										</div>
+									</div>
+
+									<div
+										v-if="form.entry_type === 'Stock In' && selectedProduct(row)"
+										class="row-preview"
+									>
+										<span class="tabular-nums">
+											{{
+												t("inventory.currentStockHint", {
+													qty: formatQuantityWithUnit(
+														stockInPreviews.get(row.key)?.stockBefore ??
+															selectedProduct(row).current_stock,
+														selectedProduct(row).unit_name,
+													),
+												})
+											}}
+										</span>
+										<span class="tabular-nums">
+											{{
+												t("inventory.currentHppHint", {
+													amount: formatRupiah(
+														stockInPreviews.get(row.key)?.hppBefore ??
+															selectedProduct(row).hpp,
+													),
+												})
+											}}
+										</span>
+										<span
+											v-if="stockInPreviews.get(row.key)"
+											:data-row-hpp-preview="idx"
+											class="preview-highlight tabular-nums"
+										>
+											{{ t("inventory.projectedHppLabel") }}
+											<strong>{{ formatRupiah(stockInPreviews.get(row.key).projectedHpp) }}</strong>
+										</span>
+										<span
+											v-if="stockInPreviews.get(row.key)"
+											:data-row-line-total="idx"
+											class="preview-highlight tabular-nums"
+										>
+											{{ t("inventory.lineTotalLabel") }}
+											<strong>{{ formatRupiah(stockInPreviews.get(row.key).lineTotal) }}</strong>
+										</span>
+									</div>
+
+									<div
+										v-if="form.entry_type === 'Stock Out' && stockOutWarnings.get(row.key)"
+										class="row-warning"
+										role="status"
+										:data-row-negative-warning="idx"
+									>
+										<span class="ms" aria-hidden="true">warning</span>
+										<span>
+											{{
+												t("inventory.negativeStockWarning", {
+													qty: formatQuantityWithUnit(
+														stockOutWarnings.get(row.key).qty,
+														selectedProduct(row)?.unit_name,
+													),
+													stock: formatQuantityWithUnit(
+														stockOutWarnings.get(row.key).availableBeforeRow,
+														selectedProduct(row)?.unit_name,
+													),
+												})
+											}}
+										</span>
+									</div>
+								</div>
+
+								<div v-if="form.entry_type !== 'Adjustment'" class="estimated-total-bar">
+									<span>{{ t("inventory.estimatedTotalLabel") }}</span>
+									<strong class="tabular-nums">{{ formatRupiah(estimatedTotal) }}</strong>
+								</div>
+							</div>
+						</fieldset>
+					</form>
+		</FormPageSheet>
 	</section>
 </template>
 
 <script setup>
 import { computed, reactive, ref, useId, watch } from "vue"
 import { callMethod } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
+import SearchableSelect from "@/components/ui/SearchableSelect.vue"
+import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
@@ -586,8 +647,8 @@ import {
 	computeWeightedAverageHpp,
 	entryStatusMeta,
 	entryTypeMeta,
-	formatQuantity,
-	formatSignedQuantity,
+	formatQuantityWithUnit,
+	formatSignedQuantityWithUnit,
 	parseStrictNumber,
 	qtyToneClass,
 	roundQty,
@@ -630,6 +691,16 @@ const trackedProducts = computed(() =>
 	products.value.filter((prod) => Number(prod.track_stock) === 1),
 )
 
+const trackedProductOptions = computed(() =>
+	trackedProducts.value.map((prod) => ({
+		value: prod.name,
+		label: formatProductOption(prod),
+		searchText: [prod.sku, prod.barcode, prod.product_name, prod.unit_name]
+			.filter(Boolean)
+			.join(" "),
+	})),
+)
+
 const trackedProductsById = computed(() =>
 	Object.fromEntries(trackedProducts.value.map((prod) => [prod.name, prod])),
 )
@@ -643,29 +714,7 @@ const columns = computed(() => [
 	{ key: "total_amount", label: t("inventory.colTotalAmount"), class: "text-right" },
 	{ key: "status", label: t("common.status") },
 	{ key: "created_by_name", label: t("inventory.colUser") },
-	{ key: "actions", label: t("common.actions"), class: "text-right" },
 ])
-
-const detailItemColumns = computed(() => {
-	const base = [
-		{ key: "product_name", label: t("inventory.colProduct") },
-		{ key: "unit_name", label: t("inventory.colUnit") },
-	]
-	if (detailData.value?.entry_type === "Adjustment") {
-		return [
-			...base,
-			{ key: "system_qty", label: t("inventory.colSystemQty"), class: "text-right" },
-			{ key: "actual_qty", label: t("inventory.colActualQty"), class: "text-right" },
-			{ key: "qty", label: t("inventory.colDelta"), class: "text-right" },
-		]
-	}
-	return [
-		...base,
-		{ key: "qty", label: t("inventory.colQty"), class: "text-right" },
-		{ key: "unit_cost", label: t("inventory.colUnitCost"), class: "text-right" },
-		{ key: "total_cost", label: t("inventory.colTotalCost"), class: "text-right" },
-	]
-})
 
 const activeFilterCount = computed(() =>
 	[dateFrom.value, dateTo.value].filter(Boolean).length,
@@ -778,7 +827,6 @@ function emptyForm(entryType = "Stock In") {
 	return {
 		entry_type: entryType,
 		reason: "",
-		notes: "",
 		items: [emptyRow()],
 	}
 }
@@ -794,6 +842,11 @@ function clearNotice() {
 
 function selectedProduct(row) {
 	return row.product ? trackedProductsById.value[row.product] || null : null
+}
+
+function formatProductOption(prod) {
+	const unit = String(prod?.unit_name || "").trim()
+	return unit ? `${prod.product_name} (${unit})` : prod.product_name
 }
 
 function isDuplicateRow(row) {
@@ -817,7 +870,7 @@ function addRow() {
 }
 
 function removeRow(index) {
-	if (form.items.length > 1) {
+	if (index >= 0 && index < form.items.length) {
 		form.items.splice(index, 1)
 	}
 }
@@ -830,7 +883,7 @@ function adjustmentDeltaMeta(row) {
 	}
 	const delta = roundQty(actual - toFiniteNumber(product.current_stock, 0))
 	return {
-		text: formatSignedQuantity(delta),
+		text: formatSignedQuantityWithUnit(delta, product.unit_name),
 		toneClass: qtyToneClass(delta),
 	}
 }
@@ -1024,7 +1077,7 @@ function buildEntryPayload() {
 		data: {
 			entry_type: form.entry_type,
 			reason: String(form.reason || "").trim(),
-			notes: String(form.notes || "").trim(),
+			notes: "",
 			items,
 		},
 	}
@@ -1130,6 +1183,11 @@ watch(
 	flex-direction: column;
 	gap: 14px;
 }
+.entry-detail-max {
+	max-width: 1080px;
+	width: 100%;
+	margin: 0 auto;
+}
 .dialog-fieldset {
 	display: flex;
 	flex-direction: column;
@@ -1176,33 +1234,62 @@ watch(
 .danger-outline:hover:not(:disabled) {
 	background: #fef2f2;
 }
-.detail-meta-grid {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+.info-card {
+	background: #f8fafc;
+	border-radius: 14px;
+	padding: 14px 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.info-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
 	gap: 12px;
-	margin: 0;
-	padding: 14px;
+	font-size: 13.5px;
+}
+.info-label {
+	color: #64748b;
+	flex-shrink: 0;
+}
+.info-val {
+	color: #0f172a;
+	font-weight: 600;
+	text-align: right;
+	word-break: break-word;
+}
+.drawer-section {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.detail-item-list {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.detail-item-card {
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 12px;
-	background: var(--v2-bg, #f7f9fc);
+	padding: 12px 14px;
+	background: #ffffff;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
 }
-.detail-meta-grid dt {
-	font-size: 11.5px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.03em;
+.detail-item-head,
+.detail-item-meta {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.detail-item-meta {
+	font-size: 12.5px;
 	color: var(--v2-muted, #64748b);
-	margin-bottom: 4px;
 }
-.detail-meta-grid dd {
-	margin: 0;
-	font-size: 13.5px;
-	color: var(--v2-ink, #0f172a);
-}
-.span-full {
-	grid-column: 1 / -1;
-}
-.detail-items-box,
 .items-section {
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 12px;
@@ -1228,6 +1315,15 @@ watch(
 	font-size: 13px;
 	color: #92400e;
 }
+.empty-rows-hint {
+	margin: 0 0 10px;
+	padding: 16px;
+	border: 1px dashed var(--v2-border, #cbd5e1);
+	border-radius: 10px;
+	text-align: center;
+	font-size: 13px;
+	color: var(--v2-muted, #64748b);
+}
 .entry-row-card {
 	padding: 12px;
 	border: 1px solid var(--v2-border, #e8eef6);
@@ -1245,13 +1341,19 @@ watch(
 	align-items: end;
 }
 .entry-row-grid.mode-stock-in {
-	grid-template-columns: minmax(180px, 2fr) minmax(100px, 1fr) minmax(130px, 1.2fr) auto;
+	grid-template-columns: minmax(190px, 2fr) minmax(96px, 0.9fr) minmax(96px, 0.75fr) minmax(130px, 1.2fr) auto;
 }
 .entry-row-grid.mode-stock-out {
-	grid-template-columns: minmax(180px, 2fr) minmax(100px, 0.9fr) minmax(110px, 1fr) auto;
+	grid-template-columns: minmax(190px, 2fr) minmax(105px, 0.9fr) minmax(96px, 0.9fr) minmax(96px, 0.75fr) auto;
 }
 .entry-row-grid.mode-adjustment {
-	grid-template-columns: minmax(180px, 2fr) minmax(90px, 0.8fr) minmax(110px, 1fr) minmax(90px, 0.8fr) auto;
+	grid-template-columns:
+		minmax(180px, 1.8fr)
+		minmax(96px, 0.85fr)
+		minmax(96px, 0.85fr)
+		minmax(88px, 0.7fr)
+		minmax(96px, 0.8fr)
+		auto;
 }
 .readonly-metric {
 	min-height: 40px;
@@ -1263,6 +1365,127 @@ watch(
 	border: 1px solid var(--v2-border, #e8eef6);
 	font-size: 13.5px;
 	font-weight: 600;
+}
+.unit-metric {
+	color: var(--v2-muted, #475569);
+	background: #f1f5f9;
+}
+/* Full content-body sheet: fills main body flush without covering sidebar or top header. */
+.entry-sheet-overlay {
+	position: fixed;
+	top: var(--header-height, 64px);
+	right: 0;
+	bottom: 0;
+	left: var(--shell-sidebar-offset, var(--sidebar-width, 260px));
+	z-index: 25;
+	background: var(--v2-surface, #ffffff);
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.entry-sheet-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 16px 28px;
+	background: var(--v2-surface, #ffffff);
+	border-bottom: 1px solid var(--v2-border, #e8eef6);
+	flex-shrink: 0;
+}
+.entry-sheet-header-left {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+}
+.entry-sheet-back,
+.entry-sheet-close {
+	min-width: 40px;
+	min-height: 40px;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.entry-sheet-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 700;
+	line-height: 1.25;
+	color: var(--v2-ink, #0f172a);
+}
+.entry-sheet-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 24px 28px 32px;
+}
+.entry-sheet-card {
+	width: 100%;
+	max-width: 1120px;
+}
+.entry-sheet-footer {
+	padding: 14px 28px;
+	background: var(--v2-surface, #ffffff);
+	border-top: 1px solid var(--v2-border, #e8eef6);
+	flex-shrink: 0;
+}
+.entry-sheet-footer-inner {
+	width: 100%;
+	max-width: 1120px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.activity-section {
+	padding-top: 16px;
+	border-top: 1px solid var(--v2-border, #e8eef6);
+}
+.activity-timeline {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.activity-item {
+	position: relative;
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+.activity-item:not(:last-child)::before {
+	content: "";
+	position: absolute;
+	left: 3.5px;
+	top: 14px;
+	bottom: -14px;
+	width: 1px;
+	background: #dbe4ef;
+}
+.activity-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+	background: #94a3b8;
+	margin-top: 5px;
+	flex-shrink: 0;
+}
+.activity-content {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.activity-text {
+	font-size: 13px;
+	color: var(--v2-ink, #0f172a);
+}
+.activity-time {
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
 }
 .row-preview {
 	display: flex;
@@ -1326,7 +1549,20 @@ watch(
 	white-space: nowrap;
 	border: 0;
 }
+@media (max-width: 1023px) {
+	.entry-sheet-overlay {
+		top: calc(var(--header-height, 64px) + env(safe-area-inset-top, 0px));
+		left: 0;
+	}
+}
 @media (max-width: 767px) {
+	.entry-sheet-header,
+	.entry-sheet-footer {
+		padding: 12px 16px;
+	}
+	.entry-sheet-body {
+		padding: 16px;
+	}
 	.form-grid-2,
 	.detail-meta-grid,
 	.entry-row-grid.mode-stock-in,

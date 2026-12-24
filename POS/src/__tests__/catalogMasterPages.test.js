@@ -23,7 +23,17 @@ function parseJsonBody(options) {
 	return JSON.parse(options?.body || "{}")
 }
 
-function seedOutlet(outletName = "OUT-1", displayName = "Outlet Satu") {
+async function pickCombobox(wrapper, selector, value) {
+	const input = wrapper.find(selector)
+	await input.trigger("focus")
+	const root = input.element.closest(".ss-root")
+	const opt = root.querySelector(`[data-combobox-option="${value}"]`)
+	if (!opt) throw new Error(`Combobox option not found: ${value}`)
+	opt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
+	await wrapper.vm.$nextTick()
+}
+
+function seedOutlet(outletName = "OUT-1", displayName = "Outlet Satu", overrides = {}) {
 	const auth = useAuthStore()
 	auth.applyContext({
 		user: {
@@ -32,10 +42,15 @@ function seedOutlet(outletName = "OUT-1", displayName = "Outlet Satu") {
 			role_level: "POS 2 Manager",
 		},
 		outlets: [
-			{ name: "OUT-1", outlet_name: "Outlet Satu" },
-			{ name: "OUT-2", outlet_name: "Outlet Dua" },
+			{ name: "OUT-1", outlet_name: "Outlet Satu", enable_inventory: 1 },
+			{ name: "OUT-2", outlet_name: "Outlet Dua", enable_inventory: 1 },
 		],
-		active_outlet: { name: outletName, outlet_name: displayName },
+		active_outlet: {
+			name: outletName,
+			outlet_name: displayName,
+			enable_inventory: 1,
+			...overrides,
+		},
 		csrf_token: "csrf-task5",
 	})
 	return auth
@@ -282,6 +297,12 @@ describe("CatalogTaxonomyPage", () => {
 				categories.push(saved)
 				return Promise.resolve(jsonResponse({ message: saved }))
 			}
+			if (method === "ropi_pos_2.api.catalog.save_unit") {
+				const body = parseJsonBody(options)
+				const saved = { name: "UNIT-2", outlet: "OUT-1", ...body.data }
+				units.push(saved)
+				return Promise.resolve(jsonResponse({ message: saved }))
+			}
 			if (method === "ropi_pos_2.api.catalog.delete_unit") {
 				return Promise.resolve(
 					jsonResponse({ message: { action: "archived", name: "UNIT-1" } }),
@@ -299,12 +320,14 @@ describe("CatalogTaxonomyPage", () => {
 		await flushPromises()
 
 		expect(wrapper.text()).toContain("Roti Manis")
+		expect(wrapper.text()).not.toContain("Urutan")
 
 		await wrapper.find("[data-add-taxonomy]").trigger("click")
+		expect(wrapper.find("[data-taxonomy-sheet]").exists()).toBe(true)
+		expect(wrapper.find("[data-category-sort]").exists()).toBe(false)
 		await wrapper.find("[data-category-name]").setValue("Roti Tawar")
 		await wrapper.find('[data-color-swatch="#0f766e"]').trigger("click")
 		await wrapper.find('[data-icon-option="storefront"]').trigger("click")
-		await wrapper.find("[data-category-sort]").setValue("20")
 		await wrapper.find("[data-taxonomy-form]").trigger("submit.prevent")
 		await flushPromises()
 
@@ -317,7 +340,6 @@ describe("CatalogTaxonomyPage", () => {
 				category_name: "Roti Tawar",
 				color: "#0f766e",
 				icon: "storefront",
-				sort_order: 20,
 				is_active: 1,
 			},
 		})
@@ -326,11 +348,36 @@ describe("CatalogTaxonomyPage", () => {
 		await wrapper.find('[data-tab="units"]').trigger("click")
 		await flushPromises()
 		expect(wrapper.text()).toContain("Pcs")
+		expect(wrapper.text()).not.toContain("Nama Satuan")
+		expect(wrapper.text()).not.toContain("Urutan")
 
+		await wrapper.find("[data-add-taxonomy]").trigger("click")
+		expect(wrapper.find("[data-taxonomy-sheet]").exists()).toBe(true)
+		expect(wrapper.find("[data-unit-sort]").exists()).toBe(false)
+		await wrapper.find("[data-unit-name]").setValue("Loyang")
+		await wrapper.find("[data-taxonomy-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const saveUnitCall = fetch.mock.calls.find(([url]) =>
+			url.endsWith("ropi_pos_2.api.catalog.save_unit"),
+		)
+		expect(parseJsonBody(saveUnitCall[1])).toEqual({
+			outlet: "OUT-1",
+			data: {
+				unit_name: "Loyang",
+				is_active: 1,
+			},
+		})
+		expect(wrapper.text()).toContain("Loyang")
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Aksi")
+
+		await wrapper.find('[data-unit-row="UNIT-1"]').trigger("click")
+		expect(wrapper.find("[data-taxonomy-sheet]").exists()).toBe(true)
 		await wrapper.find('[data-delete-unit="UNIT-1"]').trigger("click")
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
 
+		expect(wrapper.find("[data-taxonomy-sheet]").exists()).toBe(false)
 		expect(wrapper.text()).toContain("Diarsipkan karena sudah digunakan")
 	})
 })
@@ -362,6 +409,7 @@ describe("CatalogProductsPage", () => {
 					category: "CAT-1",
 					unit: "UNIT-1",
 					price: 20000,
+					active_price: 20000,
 					hpp: 12000,
 					track_stock: 1,
 					current_stock: 15,
@@ -369,6 +417,44 @@ describe("CatalogProductsPage", () => {
 					image: "",
 					description: "Isi coklat lumer",
 					sort_order: 5,
+					is_active: 1,
+				},
+				{
+					name: "PROD-FREE",
+					outlet: "OUT-1",
+					product_name: "Air Gratis",
+					sku: "",
+					barcode: "",
+					category: null,
+					unit: null,
+					price: 0,
+					active_price: 0,
+					hpp: 0,
+					track_stock: 0,
+					current_stock: 0,
+					hq_item_code: "",
+					image: "",
+					description: "",
+					sort_order: 0,
+					is_active: 1,
+				},
+				{
+					name: "PROD-UNPRICED",
+					outlet: "OUT-1",
+					product_name: "Bahan Mentah",
+					sku: "",
+					barcode: "",
+					category: null,
+					unit: null,
+					price: 0,
+					active_price: null,
+					hpp: 5000,
+					track_stock: 1,
+					current_stock: 5,
+					hq_item_code: "",
+					image: "",
+					description: "",
+					sort_order: 0,
 					is_active: 1,
 				},
 			],
@@ -382,6 +468,7 @@ describe("CatalogProductsPage", () => {
 					category: null,
 					unit: null,
 					price: 10000,
+					active_price: 10000,
 					hpp: 4000,
 					track_stock: 0,
 					current_stock: 0,
@@ -445,27 +532,38 @@ describe("CatalogProductsPage", () => {
 		})
 		await flushPromises()
 
-		expect(wrapper.text()).toContain("Roti Coklat")
+		const firstRow = wrapper.find('[data-product-row="PROD-1"]')
+		expect(firstRow.text()).toContain("Roti Coklat")
+		expect(firstRow.text()).not.toContain("SKU-1")
+		expect(firstRow.find(".product-thumb").exists()).toBe(false)
+		expect(firstRow.find("[data-stock-tracked]").text()).toContain("Lacak stok")
+		expect(firstRow.find("[data-stock-tracked]").text()).not.toContain("15")
 		expect(wrapper.text()).toContain("Rp 20.000")
 		expect(wrapper.text()).toContain("Rp 12.000")
 		expect(wrapper.text()).toContain("Rp 8.000")
 		expect(wrapper.text()).toContain("40,0%")
-		expect(wrapper.text()).toContain("Lacak stok")
+		expect(wrapper.find('[data-product-row="PROD-FREE"]').text()).toContain("Rp 0")
+		expect(wrapper.find('[data-product-row="PROD-UNPRICED"]').text()).toContain("-")
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Aksi")
 
-		await wrapper.find('[data-edit-product="PROD-1"]').trigger("click")
+		// Non-HQ outlet never renders HQ badge or confusing HQ sync link box.
+		expect(wrapper.find('[data-product-row="PROD-1"] [data-product-hq-badge]').exists()).toBe(false)
+
+		await wrapper.find('[data-product-row="PROD-1"]').trigger("click")
+		expect(wrapper.find("[data-product-sheet]").exists()).toBe(true)
+		expect(wrapper.find("[data-product-hq-linked]").exists()).toBe(false)
+		expect(wrapper.find("[data-hq-picker-toggle]").exists()).toBe(false)
+		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("tautan HQ")
+		expect(wrapper.find('[data-delete-product="PROD-1"]').exists()).toBe(true)
+		expect(wrapper.find("[data-product-price]").exists()).toBe(false)
+		expect(wrapper.find("[data-margin-preview]").exists()).toBe(false)
+		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("Urutan")
 		expect(wrapper.text()).toContain("15")
-		const priceInput = wrapper.find("[data-product-price]")
-		priceInput.element.value = "25000"
-		priceInput.element.setSelectionRange(5, 5)
-		await priceInput.trigger("input")
 		const hppInput = wrapper.find("[data-product-hpp]")
 		hppInput.element.value = "10000"
 		hppInput.element.setSelectionRange(5, 5)
 		await hppInput.trigger("input")
 		await flushPromises()
-
-		expect(wrapper.find("[data-margin-preview]").text()).toContain("Rp 15.000")
-		expect(wrapper.find("[data-margin-preview]").text()).toContain("60,0%")
 
 		await wrapper.find("[data-product-form]").trigger("submit.prevent")
 		await flushPromises()
@@ -475,10 +573,10 @@ describe("CatalogProductsPage", () => {
 		)
 		const payload = parseJsonBody(saveCall[1])
 		expect(payload.outlet).toBe("OUT-1")
-		expect(payload.data.price).toBe(25000)
 		expect(payload.data.hpp).toBe(10000)
-		expect(typeof payload.data.price).toBe("number")
 		expect(typeof payload.data.hpp).toBe("number")
+		expect(Object.hasOwn(payload.data, "price")).toBe(false)
+		expect(Object.hasOwn(payload.data, "sort_order")).toBe(false)
 		expect(Object.hasOwn(payload.data, "current_stock")).toBe(false)
 
 		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
@@ -538,6 +636,392 @@ describe("CatalogProductsPage", () => {
 		expect(wrapper.text()).not.toContain("Produk Basi")
 		expect(wrapper.text()).toContain("Pilih outlet aktif")
 	})
+
+	test("supports show_in_pos filter, HQ badge, and optional HQ catalog picker auto-fill", async () => {
+		const auth = seedOutlet("OUT-HQ", "Outlet FRC")
+		auth.activeOutlet = {
+			name: "OUT-HQ",
+			outlet_name: "Outlet FRC",
+			hq_bridge_mode: "Remote REST API",
+			enable_inventory: 1,
+		}
+		const calls = []
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_units") {
+				return Promise.resolve(
+					jsonResponse({ message: [{ name: "UNIT-PCS", unit_name: "Pcs", is_active: 1 }] }),
+				)
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(
+					jsonResponse({
+						message: [
+							{
+								name: "PROD-HQ-1",
+								product_name: "Roti Pusat",
+								price: 15000,
+								hpp: 8000,
+								track_stock: 1,
+								show_in_pos: 1,
+								hq_item_code: "ITEM-ROTI",
+								is_active: 1,
+							},
+							{
+								name: "PROD-LOCAL-1",
+								product_name: "Es Teh Lokal",
+								price: 6000,
+								hpp: 2000,
+								track_stock: 0,
+								show_in_pos: 1,
+								hq_item_code: "",
+								is_active: 1,
+							},
+						],
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.catalog.list_hq_catalog_items") {
+				return Promise.resolve(
+					jsonResponse({
+						message: {
+							bridge_enabled: true,
+							error: null,
+							items: [
+								{
+									hq_item_code: "ITEM-DOUGH",
+									item_name: "Adonan Frozen 1kg",
+									item_group: "Bahan Baku FRC",
+									stock_uom: "Pack",
+									hq_rate: 45000,
+									local_product: null,
+								},
+							],
+						},
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.catalog.save_product") {
+				return Promise.resolve(jsonResponse({ message: { name: "PROD-NEW", ...body.data } }))
+			}
+			return Promise.reject(new Error(`Unexpected method: ${method}`))
+		})
+
+		const wrapper = mount(CatalogProductsPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.find('[data-product-row="PROD-HQ-1"] [data-product-hq-badge]').exists()).toBe(true)
+		expect(wrapper.find('[data-product-row="PROD-LOCAL-1"] [data-product-hq-badge]').exists()).toBe(false)
+
+		// Switch to Bahan Baku tab -> passes show_in_pos: 0 to list_products.
+		await wrapper.find('[data-product-tab="raw"]').trigger("click")
+		await flushPromises()
+		const filteredCall = calls
+			.filter((c) => c.method === "ropi_pos_2.api.catalog.list_products")
+			.at(-1)
+		expect(filteredCall.body.show_in_pos).toBe(0)
+
+		// Open create form from Bahan Baku tab -> defaults to raw material role; HQ picker is tucked behind optional button.
+		await wrapper.find("[data-add-product]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-product-hq-linked]").exists()).toBe(false)
+		expect(wrapper.find("[data-hq-catalog-picker]").exists()).toBe(false)
+		expect(wrapper.find("[data-hq-picker-toggle]").exists()).toBe(true)
+		await wrapper.find("[data-hq-picker-toggle]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-hq-catalog-picker]").exists()).toBe(true)
+		await pickCombobox(wrapper, "[data-hq-catalog-select]", "ITEM-DOUGH")
+		await flushPromises()
+		expect(wrapper.find("[data-product-name]").element.value).toBe("Adonan Frozen 1kg")
+
+		// Already in raw material mode (show_in_pos = 0); submit directly.
+		await wrapper.find("[data-product-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.catalog.save_product")
+		expect(saveCall.body.data.hq_item_code).toBe("ITEM-DOUGH")
+		expect(saveCall.body.data.hq_unit_name).toBe("Pack")
+		expect(saveCall.body.data.hpp).toBe(45000)
+		expect(saveCall.body.data.show_in_pos).toBe(0)
+	})
+
+	test("supports purchase UOM conversion on raw materials and component mode on menu items with live HPP preview", async () => {
+		const auth = seedOutlet("OUT-HQ", "Outlet FRC")
+		auth.activeOutlet = {
+			name: "OUT-HQ",
+			outlet_name: "Outlet FRC",
+			hq_bridge_mode: "Same-Site",
+			enable_inventory: 1,
+		}
+		const calls = []
+		const baseProducts = [
+			{
+				name: "PROD-COFFEE",
+				product_name: "Coffee Latte (500 g)",
+				unit: "UNIT-G",
+				unit_name: "g",
+				purchase_uom: "Pack",
+				purchase_conversion_factor: 500,
+				hpp: 150,
+				track_stock: 1,
+				show_in_pos: 0,
+				current_stock: 500,
+				has_components: 0,
+				components: [],
+				is_active: 1,
+			},
+			{
+				name: "PROD-CUP",
+				product_name: "Gelas 14 oz",
+				unit: "UNIT-PCS",
+				unit_name: "Pcs",
+				purchase_uom: "slop",
+				purchase_conversion_factor: 50,
+				hpp: 800,
+				track_stock: 1,
+				show_in_pos: 0,
+				current_stock: 50,
+				has_components: 0,
+				components: [],
+				is_active: 1,
+			},
+		]
+		fetch.mockImplementation((url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_units") {
+				return Promise.resolve(
+					jsonResponse({
+						message: [
+							{ name: "UNIT-G", unit_name: "g", is_active: 1 },
+							{ name: "UNIT-PCS", unit_name: "Pcs", is_active: 1 },
+							{ name: "UNIT-CUP", unit_name: "Cup", is_active: 1 },
+						],
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(jsonResponse({ message: baseProducts }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_hq_catalog_items") {
+				return Promise.resolve(
+					jsonResponse({
+						message: {
+							bridge_enabled: true,
+							items: [
+								{
+									hq_item_code: "PJ260013",
+									item_name: "Dough Ropi Coklat",
+									item_group: "Produk Jadi Pabrik",
+									stock_uom: "Pack",
+									base_stock_uom: "Pcs",
+									conversion_factor: 12,
+									hq_rate: 36000,
+									local_product: null,
+								},
+							],
+							error: null,
+						},
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.catalog.save_product") {
+				return Promise.resolve(jsonResponse({ message: { name: "PROD-NEW", ...body.data } }))
+			}
+			return Promise.reject(new Error(`Unexpected method: ${method}`))
+		})
+
+		const wrapper = mount(CatalogProductsPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// 1. Raw material mode: HQ picker fills stock unit (Pcs), purchase_uom (Pack), factor (12), and per-Pcs HPP (3000), without showing component editor.
+		await wrapper.find("[data-add-product]").trigger("click")
+		await wrapper.find('[data-item-role="raw"]').trigger("click")
+		expect(wrapper.find("[data-add-component]").exists()).toBe(false)
+		await wrapper.find("[data-hq-picker-toggle]").trigger("click")
+		await flushPromises()
+		await pickCombobox(wrapper, "[data-hq-catalog-select]", "PJ260013")
+		await flushPromises()
+		expect(wrapper.find("[data-product-purchase-uom]").element.value).toBe("Pack")
+		expect(wrapper.find("[data-product-conversion-factor]").element.value).toBe("12")
+		expect(wrapper.find("[data-product-hpp]").element.value).toBe("3.000")
+
+		// 2. Switch to Menu Jual -> Potong Otomatis saat Kasir: hides purchase_uom & manual HPP, auto-adds first component row.
+		await wrapper.find('[data-item-role="menu"]').trigger("click")
+		await wrapper.find('[data-stock-mode="auto"]').trigger("click")
+		expect(wrapper.find("[data-product-purchase-uom]").exists()).toBe(false)
+		expect(wrapper.find("[data-product-hpp]").exists()).toBe(false)
+
+		await wrapper.find("[data-product-name]").setValue("Es Coffee Latte")
+		await pickCombobox(wrapper, '[data-component-ingredient="0"]', "PROD-COFFEE")
+		await wrapper.find('[data-component-qty="0"]').setValue("25")
+		await wrapper.find("[data-add-component]").trigger("click")
+		await pickCombobox(wrapper, '[data-component-ingredient="1"]', "PROD-CUP")
+		await wrapper.find('[data-component-qty="1"]').setValue("1")
+
+		expect(wrapper.find('[data-component-unit="0"]').text()).toBe("g")
+		expect(wrapper.find('[data-component-unit="1"]').text()).toBe("Pcs")
+		expect(wrapper.find("[data-component-hpp-preview]").text()).toContain("4.550")
+
+		await wrapper.find("[data-product-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.catalog.save_product")
+		expect(saveCall.body.data.show_in_pos).toBe(1)
+		expect(saveCall.body.data.track_stock).toBe(1)
+		expect(saveCall.body.data.component_mode).toBe("Auto")
+		expect(saveCall.body.data.purchase_uom).toBeUndefined()
+		expect(saveCall.body.data.components).toEqual([
+			{ ingredient: "PROD-COFFEE", qty: 25 },
+			{ ingredient: "PROD-CUP", qty: 1 },
+		])
+	})
+
+	test("Simple Mode (enable_inventory=0) hides role tabs/raw items and edits manual stock directly", async () => {
+		seedOutlet("OUT-1", "Outlet Simpel", { enable_inventory: 0 })
+		const calls = []
+		const productRows = [
+			{
+				name: "PROD-MENU",
+				product_name: "Roti Ropi Coklat",
+				category: "CAT-1",
+				unit: "U-PCS",
+				unit_name: "Pcs",
+				active_price: 13000,
+				hpp: 4000,
+				track_stock: 1,
+				current_stock: 10,
+				show_in_pos: 1,
+				is_active: 1,
+			},
+			{
+				name: "PROD-RAW",
+				product_name: "Dough HQ Shadow",
+				category: "CAT-1",
+				unit: "U-PCS",
+				unit_name: "Pcs",
+				hpp: 2500,
+				track_stock: 1,
+				current_stock: 50,
+				show_in_pos: 0,
+				is_active: 1,
+			},
+		]
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return jsonResponse({ message: [{ name: "CAT-1", category_name: "Roti", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_units") {
+				return jsonResponse({ message: [{ name: "U-PCS", unit_name: "Pcs", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: productRows })
+			}
+			if (method === "ropi_pos_2.api.catalog.save_product") {
+				return jsonResponse({ message: { ...productRows[0], current_stock: body.data.manual_stock ?? 10 } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(CatalogProductsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.find("[data-product-tab]").exists()).toBe(false)
+		expect(wrapper.find('[data-product-row="PROD-MENU"]').exists()).toBe(true)
+		expect(wrapper.find('[data-product-row="PROD-RAW"]').exists()).toBe(false)
+
+		// Edit product without changing manual stock -> omits manual_stock.
+		await wrapper.find('[data-product-row="PROD-MENU"]').trigger("click")
+		expect(wrapper.find('[data-item-role="raw"]').exists()).toBe(false)
+		expect(wrapper.find('[data-stock-mode="auto"]').exists()).toBe(false)
+		const stockInput = wrapper.find("[data-product-manual-stock]")
+		expect(stockInput.exists()).toBe(true)
+		await wrapper.find("[data-product-form]").trigger("submit.prevent")
+		await flushPromises()
+		expect(calls.find((c) => c.method === "ropi_pos_2.api.catalog.save_product").body.data.manual_stock).toBeUndefined()
+
+		// Edit product and change manual stock to 25 -> sends manual_stock: 25.
+		calls.length = 0
+		await wrapper.find('[data-product-row="PROD-MENU"]').trigger("click")
+		await wrapper.find("[data-product-manual-stock]").setValue("25")
+		await wrapper.find("[data-product-form]").trigger("submit.prevent")
+		await flushPromises()
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.catalog.save_product")
+		expect(saveCall.body.data.manual_stock).toBe(25)
+		expect(saveCall.body.data.show_in_pos).toBe(1)
+	})
+
+	test("Full Inventory Mode supports Batch production component mode", async () => {
+		seedOutlet("OUT-1", "Outlet Satu", { enable_inventory: 1 })
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_units") {
+				return jsonResponse({ message: [{ name: "U-PCS", unit_name: "Pcs", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({
+					message: [
+						{
+							name: "PROD-DOUGH",
+							product_name: "Dough Coklat",
+							unit: "U-PCS",
+							unit_name: "Pcs",
+							hpp: 2500,
+							track_stock: 1,
+							show_in_pos: 0,
+							has_components: 0,
+							is_active: 1,
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.catalog.save_product") {
+				return jsonResponse({ message: { name: "PROD-BATCH", ...body.data } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(CatalogProductsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-add-product]").trigger("click")
+		await wrapper.find('[data-stock-mode="batch"]').trigger("click")
+		await wrapper.find("[data-product-name]").setValue("Roti Coklat Batch")
+		await pickCombobox(wrapper, '[data-component-ingredient="0"]', "PROD-DOUGH")
+		await wrapper.find('[data-component-qty="0"]').setValue("1")
+		await wrapper.find("[data-product-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.catalog.save_product")
+		expect(saveCall.body.data.component_mode).toBe("Batch")
+		expect(saveCall.body.data.components).toEqual([{ ingredient: "PROD-DOUGH", qty: 1 }])
+	})
 })
 
 describe("CatalogPackagesPage", () => {
@@ -560,7 +1044,22 @@ describe("CatalogPackagesPage", () => {
 			const method = parseMethodFromUrl(url)
 			const body = parseJsonBody(options)
 			if (method === "ropi_pos_2.api.catalog.list_packages") {
-				return Promise.resolve(jsonResponse({ message: [] }))
+				return Promise.resolve(
+					jsonResponse({
+						message: [
+							{
+								name: "PKG-EXISTING",
+								package_name: "Paket Lama",
+								category: "CAT-1",
+								active_price: null,
+								is_active: 1,
+								items: [],
+								groups: [],
+								options: [],
+							},
+						],
+					}),
+				)
 			}
 			if (method === "ropi_pos_2.api.catalog.list_categories") {
 				return Promise.resolve(
@@ -599,31 +1098,33 @@ describe("CatalogPackagesPage", () => {
 		})
 		await flushPromises()
 
+		expect(wrapper.findAll("th").map((th) => th.text())).toContain("Harga Jual")
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Harga Dasar")
+		expect(wrapper.find('[data-package-row="PKG-EXISTING"]').text()).toContain("-")
+
 		await wrapper.find("[data-add-package]").trigger("click")
+		expect(wrapper.find("[data-package-sheet]").exists()).toBe(true)
+		expect(wrapper.find("[data-package-price]").exists()).toBe(false)
 		await wrapper.find("[data-package-name]").setValue("Paket Sarapan")
 		await wrapper.find("[data-package-category]").setValue("CAT-1")
 
-		const basePriceInput = wrapper.find("[data-package-price]")
-		basePriceInput.element.value = "35000"
-		basePriceInput.element.setSelectionRange(5, 5)
-		await basePriceInput.trigger("input")
-
 		await wrapper.find("[data-add-item]").trigger("click")
-		await wrapper.find('[data-item-product="0"]').setValue("PROD-1")
+		await pickCombobox(wrapper, '[data-item-product="0"]', "PROD-1")
 		const qtyInput = wrapper.find('[data-item-qty="0"]')
 		qtyInput.element.value = "2"
 		qtyInput.element.setSelectionRange(1, 1)
 		await qtyInput.trigger("input")
 
 		await wrapper.find("[data-add-group]").trigger("click")
+		expect(wrapper.find('[data-group-sort="0"]').exists()).toBe(false)
+		expect(wrapper.find("[data-package-sheet]").text()).not.toContain("Urutan")
 		await wrapper.find('[data-group-title="0"]').setValue("Pilih Varian")
 		await wrapper.find('[data-group-min="0"]').setValue("1")
 		await wrapper.find('[data-group-max="0"]').setValue("2")
-		await wrapper.find('[data-group-sort="0"]').setValue("10")
 
 		await wrapper.find("[data-add-option]").trigger("click")
 		await wrapper.find('[data-option-group="0"]').setValue("Pilih Varian")
-		await wrapper.find('[data-option-product="0"]').setValue("PROD-2")
+		await pickCombobox(wrapper, '[data-option-product="0"]', "PROD-2")
 		const extraPriceInput = wrapper.find('[data-option-extra="0"]')
 		extraPriceInput.element.value = "5000"
 		extraPriceInput.element.setSelectionRange(4, 4)
@@ -636,7 +1137,6 @@ describe("CatalogPackagesPage", () => {
 			'[data-group-title="0"]',
 			'[data-group-min="0"]',
 			'[data-group-max="0"]',
-			'[data-group-sort="0"]',
 			'[data-option-group="0"]',
 			'[data-option-product="0"]',
 			'[data-option-extra="0"]',
@@ -663,7 +1163,6 @@ describe("CatalogPackagesPage", () => {
 			data: {
 				package_name: "Paket Sarapan",
 				category: "CAT-1",
-				base_price: 35000,
 				valid_from: null,
 				valid_upto: null,
 				description: "",
@@ -675,7 +1174,6 @@ describe("CatalogPackagesPage", () => {
 						group_title: "Pilih Varian",
 						min_select: 1,
 						max_select: 2,
-						sort_order: 10,
 					},
 				],
 				options: [

@@ -8,7 +8,16 @@ from pathlib import Path
 from uuid import uuid4
 
 import frappe
-from frappe.utils import getdate
+from frappe.utils import cint, getdate
+
+
+def is_inventory_enabled(outlet: str) -> bool:
+	return bool(cint(frappe.db.get_value("POS 2 Outlet", outlet, "enable_inventory")))
+
+
+def require_inventory_enabled(outlet: str) -> None:
+	if not is_inventory_enabled(outlet):
+		frappe.throw("Fitur Inventory tidak aktif pada outlet ini.", frappe.ValidationError)
 
 CATALOG_IMAGE_DOCTYPES = frozenset({"POS 2 Outlet", "POS 2 Product", "POS 2 Package"})
 MANAGER_ONLY_MEDIA_DOCTYPES = frozenset(

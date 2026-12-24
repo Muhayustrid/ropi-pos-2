@@ -28,7 +28,7 @@
 						type="button"
 						class="btn btn-primary shift-gate-btn"
 						data-shift-gate-open
-						@click="shiftDialogOpen = true"
+						@click="openShiftActionDialog"
 					>
 						{{ t("cashier.shiftGateOpen") }}
 					</button>
@@ -76,45 +76,33 @@
 						</button>
 					</div>
 
-					<div class="catalog-view-controls">
+					<div
+						class="catalog-view-toggle"
+						role="group"
+						:aria-label="t('cashier.viewModeLabel')"
+					>
 						<button
 							type="button"
-							class="btn btn-secondary catalog-sort-btn"
-							data-sort-toggle
-							:aria-label="t('cashier.sortToggleAria', { order: sortLabel })"
-							@click="toggleSort"
+							class="catalog-view-btn"
+							:class="{ active: viewMode === 'grid' }"
+							data-view-grid
+							:aria-label="t('cashier.viewGrid')"
+							:aria-pressed="String(viewMode === 'grid')"
+							@click="viewMode = 'grid'"
 						>
-							<span class="ms" aria-hidden="true">sort</span>
-							<span>{{ sortLabel }}</span>
+							<span class="ms" aria-hidden="true">grid_view</span>
 						</button>
-						<div
-							class="catalog-view-toggle"
-							role="group"
-							:aria-label="t('cashier.viewModeLabel')"
+						<button
+							type="button"
+							class="catalog-view-btn"
+							:class="{ active: viewMode === 'list' }"
+							data-view-list
+							:aria-label="t('cashier.viewList')"
+							:aria-pressed="String(viewMode === 'list')"
+							@click="viewMode = 'list'"
 						>
-							<button
-								type="button"
-								class="catalog-view-btn"
-								:class="{ active: viewMode === 'grid' }"
-								data-view-grid
-								:aria-label="t('cashier.viewGrid')"
-								:aria-pressed="String(viewMode === 'grid')"
-								@click="viewMode = 'grid'"
-							>
-								<span class="ms" aria-hidden="true">grid_view</span>
-							</button>
-							<button
-								type="button"
-								class="catalog-view-btn"
-								:class="{ active: viewMode === 'list' }"
-								data-view-list
-								:aria-label="t('cashier.viewList')"
-								:aria-pressed="String(viewMode === 'list')"
-								@click="viewMode = 'list'"
-							>
-								<span class="ms" aria-hidden="true">view_list</span>
-							</button>
-						</div>
+							<span class="ms" aria-hidden="true">view_list</span>
+						</button>
 					</div>
 				</div>
 
@@ -123,6 +111,18 @@
 					role="group"
 					:aria-label="t('cashier.categoryFilterLabel')"
 				>
+					<button
+						type="button"
+						class="catalog-sort-btn"
+						data-sort-toggle
+						:aria-label="t('cashier.sortToggleAria', { order: sortLabel })"
+						@click="toggleSort"
+					>
+						<span class="ms" aria-hidden="true">
+							{{ sortDir === "asc" ? "arrow_upward" : "arrow_downward" }}
+						</span>
+						<span>{{ sortLabel }}</span>
+					</button>
 					<button
 						type="button"
 						class="catalog-cat-pill"
@@ -134,19 +134,7 @@
 						{{ t("cashier.categoryAll") }}
 					</button>
 					<button
-						v-if="packages.length"
-						type="button"
-						class="catalog-cat-pill"
-						:class="{ active: selectedCategory === 'PACKAGE' }"
-						data-category-pill="PACKAGE"
-						:aria-pressed="String(selectedCategory === 'PACKAGE')"
-						@click="selectedCategory = 'PACKAGE'"
-					>
-						<span class="ms" aria-hidden="true">shopping_bag</span>
-						<span>{{ t("cashier.categoryPackage") }}</span>
-					</button>
-					<button
-						v-for="cat in categories"
+						v-for="cat in displayCategories"
 						:key="cat.name"
 						type="button"
 						class="catalog-cat-pill"
@@ -155,8 +143,18 @@
 						:aria-pressed="String(selectedCategory === cat.name)"
 						@click="selectedCategory = cat.name"
 					>
-						<span class="ms" aria-hidden="true">{{ categoryIcon(cat) }}</span>
-						<span>{{ cat.category_name }}</span>
+						{{ cat.category_name }}
+					</button>
+					<button
+						v-if="packages.length"
+						type="button"
+						class="catalog-cat-pill"
+						:class="{ active: selectedCategory === 'PACKAGE' }"
+						data-category-pill="PACKAGE"
+						:aria-pressed="String(selectedCategory === 'PACKAGE')"
+						@click="selectedCategory = 'PACKAGE'"
+					>
+						{{ t("cashier.categoryPackage") }}
 					</button>
 				</div>
 
@@ -186,10 +184,29 @@
 
 					<EmptyState
 						v-else-if="!products.length && !packages.length"
-						icon="inventory_2"
-						:title="t('cashier.catalogNoItemsTitle')"
-						:message="t('cashier.catalogNoItemsBody')"
-					/>
+						icon="sell"
+						:title="
+							activePriceList
+								? t('cashier.noPricedItemsTitle')
+								: t('cashier.noActivePriceListTitle')
+						"
+						:message="
+							activePriceList
+								? t('cashier.noPricedItemsBody')
+								: t('cashier.noActivePriceListBody')
+						"
+					>
+						<template v-if="isManagerOrAdmin" #action>
+							<button
+								type="button"
+								class="btn btn-primary"
+								data-open-price-lists-shortcut
+								@click="navigateShortcut('/catalog/price-lists')"
+							>
+								{{ t("cashier.openPriceListsShortcut") }}
+							</button>
+						</template>
+					</EmptyState>
 
 					<EmptyState
 						v-else-if="!filteredProducts.length && !filteredPackages.length"
@@ -238,15 +255,9 @@
 								<strong class="catalog-card-name" data-product-name>
 									{{ product.product_name }}
 								</strong>
-								<span v-if="product.sku" class="catalog-card-sku">
-									{{ product.sku }}
-								</span>
 								<div class="catalog-card-price-row">
 									<span class="catalog-card-price tabular-nums">
 										{{ formatRupiah(product.price) }}
-									</span>
-									<span v-if="product.unit_name" class="catalog-card-unit">
-										/{{ product.unit_name }}
 									</span>
 								</div>
 							</div>
@@ -300,12 +311,18 @@
 				:outlet="activeOutlet"
 				:outlet-info="outletInfo"
 				:products="products"
+				:packages="packages"
+				:active-promos="activePromos"
+				:active-shift="auth.activeShift"
+				:can-view-shift-history="isManagerOrAdmin"
 				:shift-disabled="shiftRequiredAndClosed"
 				:can-manual-discount="canManualDiscount"
 				:mobile-open="mobileCartOpen"
 				@close-mobile="mobileCartOpen = false"
 				@open-checkout="openCheckout"
 				@open-recovery="openRecoveryFromBar"
+				@open-shift-action="openShiftActionDialog"
+				@navigate="navigateShortcut"
 				@apply-coupon="handleApplyCoupon"
 				@clear-coupon="handleClearDiscount"
 				@apply-manual="handleApplyManual"
@@ -362,15 +379,17 @@
 
 		<ShiftActionDialogs
 			v-model:open="shiftDialogOpen"
-			mode="open"
+			:mode="shiftDialogMode"
 			:outlet="activeOutlet"
-			@completed="handleShiftOpened"
+			:shift="shiftDialogTarget"
+			@completed="handleShiftCompleted"
 		/>
 	</div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { routerKey } from "vue-router"
 import { callMethod } from "@/api/client"
 import CashierCartPanel from "@/components/cashier/CashierCartPanel.vue"
 import CheckoutDialog from "@/components/cashier/CheckoutDialog.vue"
@@ -379,14 +398,13 @@ import PendingRecoveryDialog from "@/components/cashier/PendingRecoveryDialog.vu
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
-import { CATEGORY_ICONS } from "@/constants/icons"
 import { useAuthStore } from "@/stores/auth"
 import { useCartStore } from "@/stores/cart"
 import { formatRupiah, t } from "@/utils/i18n"
 
-const SAFE_CATEGORY_ICONS = new Set(CATEGORY_ICONS)
 const PREVIEW_DEBOUNCE_MS = 180
 
+const router = inject(routerKey, null)
 const auth = useAuthStore()
 const cart = useCartStore()
 
@@ -396,6 +414,7 @@ const products = ref([])
 const packages = ref([])
 const paymentMethods = ref([])
 const activePromos = ref([])
+const activePriceList = ref(null)
 const catalogLoading = ref(false)
 const catalogError = ref("")
 
@@ -415,6 +434,8 @@ const recoveredOrder = ref(null)
 const recoveryOpen = ref(false)
 const recoveryAttempt = ref(null)
 const shiftDialogOpen = ref(false)
+const shiftDialogMode = ref("open")
+const shiftDialogTarget = ref(null)
 
 let catalogSeq = 0
 let previewTimer = null
@@ -456,6 +477,26 @@ const directQtyByProduct = computed(() => {
 	return totals
 })
 
+const displayCategories = computed(() => {
+	if (!packages.value.length) {
+		return categories.value
+	}
+	const categoriesWithProducts = new Set(
+		products.value
+			.filter((prod) => prod.is_active === undefined || Number(prod.is_active) !== 0)
+			.map((prod) => prod.category),
+	)
+	return categories.value.filter(
+		(cat) =>
+			String(cat.category_name || "").trim().toLowerCase() !== "paket" ||
+			categoriesWithProducts.has(cat.name),
+	)
+})
+
+function hasValidPrice(value) {
+	return value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
+}
+
 const filteredProducts = computed(() => {
 	if (selectedCategory.value === "PACKAGE") {
 		return []
@@ -463,6 +504,9 @@ const filteredProducts = computed(() => {
 	const q = searchQuery.value.trim().toLowerCase()
 	const list = products.value.filter((product) => {
 		if (product.is_active !== undefined && Number(product.is_active) === 0) {
+			return false
+		}
+		if (!hasValidPrice(product.price)) {
 			return false
 		}
 		if (selectedCategory.value !== "ALL" && product.category !== selectedCategory.value) {
@@ -532,6 +576,7 @@ async function loadCatalog(outlet, { silent = false } = {}) {
 			return
 		}
 		outletInfo.value = res?.outlet ?? null
+		activePriceList.value = res?.active_price_list ?? null
 		categories.value = Array.isArray(res?.categories) ? res.categories : []
 		products.value = Array.isArray(res?.products) ? res.products : []
 		packages.value = Array.isArray(res?.packages) ? res.packages : []
@@ -573,6 +618,7 @@ async function loadCatalog(outlet, { silent = false } = {}) {
 
 function resetCatalogState() {
 	outletInfo.value = null
+	activePriceList.value = null
 	categories.value = []
 	products.value = []
 	packages.value = []
@@ -592,6 +638,7 @@ function resetCatalogState() {
 	recoveryOpen.value = false
 	recoveryAttempt.value = null
 	shiftDialogOpen.value = false
+	shiftDialogTarget.value = null
 }
 
 function handleAddProduct(product) {
@@ -613,6 +660,9 @@ function handleSearchEnter() {
 	}
 	const matches = products.value.filter((product) => {
 		if (product.is_active !== undefined && Number(product.is_active) === 0) {
+			return false
+		}
+		if (!hasValidPrice(product.price)) {
 			return false
 		}
 		const barcode = String(product.barcode || "").trim().toLowerCase()
@@ -728,9 +778,26 @@ function handleRecoveryCancelled() {
 	notice.value = { type: "info", message: t("cashier.recoveryCancelledNotice") }
 }
 
-function handleShiftOpened(shift) {
-	if (shift && !auth.activeShift) {
+function openShiftActionDialog() {
+	if (!activeOutlet.value) {
+		return
+	}
+	mobileCartOpen.value = false
+	shiftDialogTarget.value = auth.activeShift ? { ...auth.activeShift } : null
+	shiftDialogMode.value = auth.activeShift ? "close" : "open"
+	shiftDialogOpen.value = true
+}
+
+function handleShiftCompleted(shift) {
+	if (shiftDialogMode.value === "open" && shift && !auth.activeShift) {
 		auth.activeShift = shift
+	}
+}
+
+function navigateShortcut(path) {
+	mobileCartOpen.value = false
+	if (router && path) {
+		router.push(path)
 	}
 }
 
@@ -743,10 +810,6 @@ function handleStockBlocked({ name, available }) {
 
 function toggleSort() {
 	sortDir.value = sortDir.value === "asc" ? "desc" : "asc"
-}
-
-function categoryIcon(cat) {
-	return SAFE_CATEGORY_ICONS.has(cat?.icon) ? cat.icon : "category"
 }
 
 function isProductDisabled(product) {
@@ -781,6 +844,9 @@ function filterAndSortPackages(list) {
 	const q = searchQuery.value.trim().toLowerCase()
 	const filtered = list.filter((pkg) => {
 		if (pkg.is_active !== undefined && Number(pkg.is_active) === 0) {
+			return false
+		}
+		if (!hasValidPrice(pkg.base_price)) {
 			return false
 		}
 		if (!q) {
@@ -836,6 +902,12 @@ function onDocumentKeydown(event) {
 	}
 	mobileCartOpen.value = false
 }
+
+watch(shiftDialogOpen, (isOpen) => {
+	if (!isOpen) {
+		shiftDialogTarget.value = null
+	}
+})
 
 watch(
 	() => auth.activeShift,
@@ -914,13 +986,14 @@ onBeforeUnmount(() => {
 	display: flex;
 	flex-direction: column;
 	background: var(--v2-bg, #f7f9fc);
+	container-type: inline-size;
 }
 .cashier-shift-gate {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	padding: 12px 16px;
+	padding: 10px 14px;
 	background: #fef3c7;
 	border-bottom: 1px solid #fcd34d;
 	color: #92400e;
@@ -933,32 +1006,31 @@ onBeforeUnmount(() => {
 	min-width: 0;
 }
 .shift-gate-copy .ms {
-	font-size: 22px;
+	font-size: 20px;
 	flex-shrink: 0;
 }
 .shift-gate-copy strong {
 	display: block;
-	font-size: 13.5px;
+	font-size: 13px;
 }
 .shift-gate-copy p {
 	margin: 2px 0 0;
-	font-size: 12.5px;
+	font-size: 12px;
 }
 .shift-gate-btn {
-	min-height: 40px;
+	min-height: 36px;
 	flex-shrink: 0;
 }
 .cashier-notice-pad {
-	padding: 10px 14px 0;
+	padding: 8px 14px 0;
 	flex-shrink: 0;
 }
 .catalog-toolbar {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 12px 14px 10px;
+	gap: 8px;
+	padding: 10px 14px 6px;
 	background: var(--v2-surface, #ffffff);
-	border-bottom: 1px solid var(--v2-border, #e8eef6);
 	flex-shrink: 0;
 }
 .catalog-search-wrap {
@@ -970,25 +1042,35 @@ onBeforeUnmount(() => {
 }
 .catalog-search-icon {
 	position: absolute;
-	left: 12px;
-	font-size: 19px;
-	color: var(--v2-faint, #94a3b8);
+	left: 11px;
+	font-size: 18px;
+	color: #94a3b8;
 	pointer-events: none;
 }
 .catalog-search-input {
 	width: 100%;
-	min-height: 42px;
-	padding: 0 40px 0 38px;
-	border-radius: 12px;
+	height: 38px;
+	min-height: 38px;
+	padding: 0 36px 0 36px;
+	border-radius: 10px;
 	border: 1px solid var(--v2-border, #e8eef6);
 	background: #f4f7fb;
-	font-size: 13.5px;
+	font-size: 13px;
+	color: var(--v2-ink, #0f172a);
+}
+.catalog-search-input::placeholder {
+	color: #94a3b8;
+}
+.catalog-search-input:focus {
+	background: #ffffff;
+	border-color: var(--primary, #0070cc);
+	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.12);
 }
 .catalog-search-clear {
 	position: absolute;
-	right: 2px;
-	min-width: 40px;
-	min-height: 40px;
+	right: 3px;
+	width: 32px;
+	height: 32px;
 	border: 0;
 	border-radius: 8px;
 	background: transparent;
@@ -998,52 +1080,47 @@ onBeforeUnmount(() => {
 	justify-content: center;
 	cursor: pointer;
 }
-.catalog-view-controls {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	flex-shrink: 0;
-}
-.catalog-sort-btn {
-	min-height: 42px;
-	padding: 0 12px;
-	border-radius: 12px;
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12.5px;
-	font-weight: 600;
+.catalog-search-clear .ms {
+	font-size: 17px;
 }
 .catalog-view-toggle {
 	display: inline-flex;
-	padding: 3px;
-	border-radius: 12px;
+	padding: 2px;
+	border-radius: 10px;
 	border: 1px solid var(--v2-border, #e8eef6);
 	background: #f4f7fb;
 	gap: 2px;
+	flex-shrink: 0;
 }
 .catalog-view-btn {
-	min-width: 40px;
-	min-height: 40px;
+	width: 32px;
+	height: 32px;
 	border: 0;
-	border-radius: 9px;
+	border-radius: 8px;
 	background: transparent;
-	color: #64748b;
+	color: #7c8ba1;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	cursor: pointer;
+	transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.catalog-view-btn .ms {
+	font-size: 18px;
+}
+.catalog-view-btn:hover {
+	color: var(--v2-ink, #0f172a);
 }
 .catalog-view-btn.active {
 	background: #ffffff;
 	color: var(--primary, #0070cc);
-	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .catalog-categories {
 	display: flex;
 	align-items: center;
-	gap: 8px;
-	padding: 8px 14px;
+	gap: 6px;
+	padding: 4px 14px 10px;
 	background: var(--v2-surface, #ffffff);
 	border-bottom: 1px solid var(--v2-border, #e8eef6);
 	overflow-x: auto;
@@ -1053,25 +1130,53 @@ onBeforeUnmount(() => {
 .catalog-categories::-webkit-scrollbar {
 	display: none;
 }
+.catalog-sort-btn {
+	flex-shrink: 0;
+	height: 34px;
+	padding: 0 10px;
+	border-radius: 10px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: #ffffff;
+	color: #334155;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	cursor: pointer;
+	white-space: nowrap;
+	transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.catalog-sort-btn .ms {
+	font-size: 15px;
+	color: #64748b;
+}
+.catalog-sort-btn:hover {
+	border-color: #bfdaf5;
+	background: #f4f7fb;
+	color: var(--primary, #0070cc);
+}
 .catalog-cat-pill {
 	flex-shrink: 0;
-	min-height: 40px;
-	padding: 0 14px;
-	border-radius: 12px;
+	height: 34px;
+	padding: 0 13px;
+	border-radius: 10px;
 	border: 1px solid transparent;
 	background: #f4f7fb;
-	color: #475569;
+	color: #51627a;
 	font: inherit;
 	font-size: 12.5px;
 	font-weight: 600;
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
 	cursor: pointer;
 	white-space: nowrap;
+	transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.catalog-cat-pill .ms {
-	font-size: 17px;
+.catalog-cat-pill:hover {
+	background: #eaf1f9;
+	color: var(--v2-ink, #0f172a);
 }
 .catalog-cat-pill.active {
 	background: rgba(0, 112, 204, 0.12);
@@ -1082,7 +1187,7 @@ onBeforeUnmount(() => {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
-	padding: 14px;
+	padding: 12px 14px;
 }
 .catalog-error-banner {
 	margin-bottom: 12px;
@@ -1092,7 +1197,7 @@ onBeforeUnmount(() => {
 	justify-content: center;
 }
 .catalog-retry-btn {
-	min-height: 40px;
+	min-height: 38px;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -1101,17 +1206,37 @@ onBeforeUnmount(() => {
 	padding: 36px 16px;
 	text-align: center;
 	color: var(--v2-muted, #64748b);
-	font-size: 14px;
+	font-size: 13.5px;
 }
 .catalog-items.is-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
-	gap: 12px;
+	grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+	gap: 10px;
+}
+@container (min-width: 600px) {
+	.catalog-items.is-grid {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+}
+@container (min-width: 1080px) {
+	.catalog-items.is-grid {
+		grid-template-columns: repeat(5, minmax(0, 1fr));
+	}
+}
+@container (max-width: 599px) {
+	.catalog-items.is-grid {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+@container (max-width: 420px) {
+	.catalog-items.is-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
 }
 .catalog-items.is-list {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
 }
 .catalog-card {
 	position: relative;
@@ -1119,10 +1244,10 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	text-align: left;
 	padding: 8px;
-	border-radius: 16px;
+	border-radius: 14px;
 	border: 1px solid var(--v2-border, #e8eef6);
 	background: var(--v2-surface, #ffffff);
-	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 	color: var(--v2-ink, #0f172a);
 	font: inherit;
 	cursor: pointer;
@@ -1130,7 +1255,7 @@ onBeforeUnmount(() => {
 }
 .catalog-card:hover:not(:disabled) {
 	border-color: #bfdaf5;
-	box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+	box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07);
 	transform: translateY(-1px);
 }
 .catalog-card:disabled,
@@ -1146,7 +1271,7 @@ onBeforeUnmount(() => {
 .catalog-card-media {
 	position: relative;
 	aspect-ratio: 1 / 1;
-	border-radius: 12px;
+	border-radius: 10px;
 	background: linear-gradient(180deg, #f4f7fb 0%, #eef3f9 100%);
 	display: flex;
 	align-items: center;
@@ -1160,19 +1285,21 @@ onBeforeUnmount(() => {
 	object-fit: cover;
 }
 .catalog-card-placeholder {
-	font-size: 32px;
-	color: #94a3b8;
+	font-size: 28px;
+	color: #b8c4d4;
 }
 .catalog-stock-badge,
 .catalog-pkg-badge {
 	position: absolute;
 	top: 6px;
 	right: 6px;
-	padding: 3px 8px;
+	padding: 2px 8px;
 	border-radius: 999px;
 	font-size: 10.5px;
 	font-weight: 700;
 	border: 1px solid transparent;
+	backdrop-filter: blur(6px);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .catalog-stock-badge.is-ok {
 	background: #ecfdf3;
@@ -1202,50 +1329,53 @@ onBeforeUnmount(() => {
 	min-width: 0;
 }
 .catalog-card-name {
-	font-size: 13px;
+	font-size: 12.5px;
 	font-weight: 600;
 	line-height: 1.3;
+	letter-spacing: -0.01em;
+	color: var(--v2-ink, #0f172a);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
 	overflow-wrap: anywhere;
-}
-.catalog-card-sku {
-	font-size: 11px;
-	color: var(--v2-faint, #94a3b8);
 }
 .catalog-card-price-row {
 	display: flex;
 	align-items: baseline;
-	gap: 3px;
 }
 .catalog-card-price {
-	font-size: 14.5px;
+	font-size: 14px;
 	font-weight: 700;
+	letter-spacing: -0.02em;
 	color: var(--primary, #0070cc);
-}
-.catalog-card-unit {
-	font-size: 11px;
-	color: var(--v2-muted, #64748b);
 }
 .catalog-items.is-list .catalog-card {
 	flex-direction: row;
 	align-items: center;
-	gap: 12px;
-	padding: 10px 12px;
+	gap: 10px;
+	padding: 8px 10px;
 	border-radius: 12px;
 }
 .catalog-items.is-list .catalog-card-media {
-	width: 52px;
-	height: 52px;
+	width: 46px;
+	height: 46px;
 	aspect-ratio: 1 / 1;
 	margin-bottom: 0;
 	flex-shrink: 0;
 }
 .catalog-items.is-list .catalog-card-body {
 	flex: 1;
+	gap: 2px;
+	padding: 0;
 }
 .catalog-items.is-list .catalog-stock-badge,
 .catalog-items.is-list .catalog-pkg-badge {
 	position: static;
-	align-self: flex-start;
+	align-self: center;
+	margin-left: auto;
+	backdrop-filter: none;
+	box-shadow: none;
 }
 .mobile-cart-backdrop,
 .mobile-cart-bar {
@@ -1255,6 +1385,13 @@ onBeforeUnmount(() => {
 	font-variant-numeric: tabular-nums;
 }
 @media (max-width: 1023px) {
+	.cashier-page {
+		margin: 0;
+		height: calc(
+			100dvh - var(--header-height, 64px) - env(safe-area-inset-top, 0px) -
+				var(--bottom-nav-space, 0px)
+		);
+	}
 	.cashier-layout {
 		flex-direction: column;
 	}
@@ -1269,10 +1406,12 @@ onBeforeUnmount(() => {
 	.catalog-cat-pill,
 	.catalog-search-clear,
 	.catalog-retry-btn {
+		height: 44px;
 		min-height: 44px;
 	}
 	.catalog-view-btn,
 	.catalog-search-clear {
+		width: 44px;
 		min-width: 44px;
 	}
 	.catalog-scroll {
@@ -1293,7 +1432,7 @@ onBeforeUnmount(() => {
 		position: fixed;
 		left: 12px;
 		right: 12px;
-		bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+		bottom: calc(12px + var(--bottom-nav-space, 0px));
 		z-index: 80;
 		min-height: 52px;
 		padding: 8px 16px;
@@ -1315,21 +1454,6 @@ onBeforeUnmount(() => {
 	.mobile-bar-action {
 		font-size: 12.5px;
 		font-weight: 700;
-	}
-}
-@media (max-width: 767px) {
-	.cashier-page {
-		margin: -14px;
-	}
-	.catalog-toolbar {
-		flex-wrap: wrap;
-	}
-	.catalog-search-wrap {
-		flex: 1 1 100%;
-	}
-	.catalog-view-controls {
-		width: 100%;
-		justify-content: space-between;
 	}
 }
 </style>

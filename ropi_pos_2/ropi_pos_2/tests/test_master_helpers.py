@@ -63,6 +63,49 @@ def make_category(outlet: str, name: str):
 	).insert(ignore_permissions=True)
 
 
+def activate_outlet_price_list(
+	outlet: str,
+	*,
+	products: list | None = None,
+	packages: list | None = None,
+	price_list_name: str = "Harga Tes",
+):
+	active_name = frappe.db.get_value("POS 2 Outlet", outlet, "active_price_list")
+	if active_name and frappe.db.exists("POS 2 Price List", active_name):
+		pl = frappe.get_doc("POS 2 Price List", active_name)
+	else:
+		pl = frappe.get_doc(
+			{
+				"doctype": "POS 2 Price List",
+				"outlet": outlet,
+				"price_list_name": price_list_name,
+				"is_active": 1,
+				"items": [],
+			}
+		)
+	existing = {
+		(row.item_type, row.product or row.package): row for row in (pl.items or [])
+	}
+	for entry in products or []:
+		prod_id, price = entry if isinstance(entry, tuple) else (entry.name, float(entry.price or 0))
+		if ("Product", prod_id) in existing:
+			existing[("Product", prod_id)].price = price
+		else:
+			pl.append("items", {"item_type": "Product", "product": prod_id, "price": price})
+	for entry in packages or []:
+		pkg_id, price = entry if isinstance(entry, tuple) else (entry.name, float(entry.base_price or 0))
+		if ("Package", pkg_id) in existing:
+			existing[("Package", pkg_id)].price = price
+		else:
+			pl.append("items", {"item_type": "Package", "package": pkg_id, "price": price})
+	if pl.is_new():
+		pl.insert(ignore_permissions=True)
+	else:
+		pl.save(ignore_permissions=True)
+	frappe.db.set_value("POS 2 Outlet", outlet, "active_price_list", pl.name, update_modified=False)
+	return pl
+
+
 def _disk_path(file_url: str) -> Path:
 	if file_url.startswith("/private/files/"):
 		return Path(frappe.get_site_path("private", "files", file_url.removeprefix("/private/files/")))

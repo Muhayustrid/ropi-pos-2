@@ -1,10 +1,15 @@
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
 import frappe
 from frappe.query_builder import Order
-from frappe.utils import cint, flt, now_datetime
+from frappe.utils import cint, flt, getdate, now_datetime
 
+from ropi_pos_2 import hq_bridge
 from ropi_pos_2.api.common import (
 	MAX_UPLOAD_BYTES,
 	delete_or_archive,
+	is_inventory_enabled,
+	next_document_number,
 	optional_str,
 	parse_dict_arg,
 	parse_flag,
@@ -16,6 +21,7 @@ from ropi_pos_2.api.common import (
 	save_private_outlet_file,
 	validate_outlet_media_url,
 )
+from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.security import ROLE_CASHIER, ROLE_MANAGER, ROLE_RANK, require_outlet_access
 
 LIST_LIMIT = 500
@@ -29,16 +35,20 @@ PRODUCT_CASHIER_FIELDS = (
 	"barcode",
 	"category",
 	"unit",
+	"purchase_uom",
+	"purchase_conversion_factor",
 	"price",
 	"track_stock",
+	"show_in_pos",
 	"current_stock",
 	"hq_item_code",
+	"component_mode",
 	"image",
 	"description",
 	"sort_order",
 	"is_active",
 )
-PRODUCT_MANAGER_FIELDS = (*PRODUCT_CASHIER_FIELDS[:8], "hpp", *PRODUCT_CASHIER_FIELDS[8:])
+PRODUCT_MANAGER_FIELDS = (*PRODUCT_CASHIER_FIELDS[:10], "hpp", *PRODUCT_CASHIER_FIELDS[10:])
 PACKAGE_FIELDS = (
 	"name",
 	"outlet",
@@ -56,6 +66,8 @@ _PACKAGE_CHILD_SPECS = (
 	("groups", "POS 2 Package Group", ["name", "parent", "group_title", "min_select", "max_select", "sort_order", "idx"]),
 	("options", "POS 2 Package Option", ["name", "parent", "group_title", "product", "extra_price", "idx"]),
 )
+PRICE_LIST_FIELDS = ("name", "outlet", "price_list_name", "notes", "is_active", "modified")
+PRICE_LIST_ITEM_FIELDS = ("name", "item_type", "product", "package", "price", "idx")
 PAYMENT_METHOD_FIELDS = (
 	"name",
 	"outlet",
@@ -180,6 +192,7 @@ def list_products(
 	search: str | None = None,
 	category: str | None = None,
 	include_inactive: int = 0,
+	show_in_pos: str | int | None = None,
 ) -> list:
 	clean_outlet = require_str(outlet, "Outlet")
 	access = require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
@@ -192,6 +205,8 @@ def list_products(
 	query = frappe.qb.from_(table).select(*(table[f] for f in fields)).where(table.outlet == clean_outlet)
 	if not cint(include_inactive):
 		query = query.where(table.is_active == 1)
+	if show_in_pos is not None and str(show_in_pos).strip() != "":
+		query = query.where(table.show_in_pos == parse_flag(show_in_pos, "Tampil di Kasir"))
 	if clean_category:
 		query = query.where(table.category == clean_category)
 	if clean_search:
@@ -202,7 +217,85 @@ def list_products(
 			| (table.barcode.like(pattern))
 		)
 	query = query.orderby(table.sort_order, order=Order.asc).orderby(table.product_name, order=Order.asc)
-	return query.limit(LIST_LIMIT).run(as_dict=True)
+	rows = query.limit(LIST_LIMIT).run(as_dict=True)
+	unit_ids = list(dict.fromkeys(row.unit for row in rows if row.unit))
+	unit_names: dict[str, str] = {}
+	if unit_ids:
+		unit_rows = frappe.get_all(
+			"POS 2 Unit",
+			filters={"outlet": clean_outlet, "name": ["in", unit_ids]},
+			fields=["name", "unit_name"],
+			limit=len(unit_ids),
+		)
+		unit_names = {u.name: u.unit_name for u in unit_rows}
+	active_prod_prices, _ = _load_outlet_active_prices(clean_outlet)
+	for row in rows:
+		row["unit_name"] = unit_names.get(row.unit, row.unit) if row.unit else None
+		row["purchase_uom"] = (row.get("purchase_uom") or "").strip()
+		row["purchase_conversion_factor"] = flt(row.get("purchase_conversion_factor") or 1.0) or 1.0
+		row["active_price"] = active_prod_prices.get(row["name"])
+	_enrich_product_rows_with_components(clean_outlet, rows, include_hpp=can_view_hpp)
+	return rows
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_hq_catalog_items(outlet: str, search: str | None = None, limit: int = 50) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	outlet_doc = frappe.get_doc("POS 2 Outlet", clean_outlet)
+	mode = (outlet_doc.hq_bridge_mode or "Off").strip()
+	if mode not in hq_bridge.ALLOWED_BRIDGE_MODES:
+		return {"bridge_enabled": False, "items": [], "error": None}
+
+	clean_search = optional_str(search, "Pencarian item HQ")
+	try:
+		hq_items = hq_bridge.list_hq_catalog_items(outlet_doc, search=clean_search, limit=limit)
+	except hq_bridge.HQBridgeError as exc:
+		return {"bridge_enabled": True, "items": [], "error": str(exc)}
+
+	local_by_code = _fetch_local_products_by_hq_code(clean_outlet)
+	enriched = []
+	for item in hq_items:
+		code_key = (item.get("hq_item_code") or "").strip().lower()
+		local_match = local_by_code.get(code_key)
+		enriched.append({**item, "local_product": local_match})
+	return {"bridge_enabled": True, "items": enriched, "error": None}
+
+
+def ensure_outlet_unit(outlet: str, unit_name: str | None) -> str | None:
+	clean_unit_name = (unit_name or "").strip()
+	if not clean_unit_name:
+		return None
+	existing = frappe.get_all(
+		"POS 2 Unit",
+		filters={"outlet": outlet},
+		fields=["name", "unit_name", "is_active"],
+		limit=0,
+	)
+	target_key = clean_unit_name.lower()
+	active_match = next(
+		(row.name for row in existing if (row.unit_name or "").strip().lower() == target_key and cint(row.is_active)),
+		None,
+	)
+	if active_match:
+		return active_match
+	inactive_match = next(
+		(row.name for row in existing if (row.unit_name or "").strip().lower() == target_key),
+		None,
+	)
+	if inactive_match:
+		frappe.db.set_value("POS 2 Unit", inactive_match, "is_active", 1)
+		return inactive_match
+	unit_doc = frappe.get_doc(
+		{
+			"doctype": "POS 2 Unit",
+			"outlet": outlet,
+			"unit_name": clean_unit_name,
+			"sort_order": 0,
+			"is_active": 1,
+		}
+	).insert(ignore_permissions=True)
+	return unit_doc.name
 
 
 @frappe.whitelist(methods=["POST"])
@@ -215,17 +308,32 @@ def save_product(outlet: str, data: dict | str) -> dict:
 	old_hpp = flt(doc.hpp)
 
 	_apply_product_fields(doc, clean_outlet, payload)
+	if not is_new and not cint(doc.is_active):
+		_assert_not_used_as_active_component(clean_outlet, doc.name)
 	doc.save()
 
 	_record_manual_hpp_change(clean_outlet, doc, is_new=is_new, old_hpp=old_hpp)
+	if "manual_stock" in payload:
+		_apply_manual_stock_adjustment(clean_outlet, doc, payload.get("manual_stock"))
 	if doc.image:
 		reattach_outlet_file(clean_outlet, doc.image, "POS 2 Product", doc.name)
-	return _serialize_doc(doc, PRODUCT_MANAGER_FIELDS)
+	serialized = _serialize_doc(doc, PRODUCT_MANAGER_FIELDS)
+	serialized["component_mode"] = (serialized.get("component_mode") or "Auto").strip() or "Auto"
+	serialized["purchase_uom"] = (serialized.get("purchase_uom") or "").strip()
+	serialized["purchase_conversion_factor"] = (
+		flt(serialized.get("purchase_conversion_factor") or 1.0) or 1.0
+	)
+	serialized["unit_name"] = (
+		frappe.db.get_value("POS 2 Unit", doc.unit, "unit_name") if doc.unit else None
+	)
+	_enrich_product_rows_with_components(clean_outlet, [serialized], include_hpp=True)
+	return serialized
 
 
 @frappe.whitelist(methods=["POST"])
 def delete_product(outlet: str, name: str) -> dict:
-	_, clean_name = _require_scoped_record("POS 2 Product", outlet, name, "Produk")
+	clean_outlet, clean_name = _require_scoped_record("POS 2 Product", outlet, name, "Produk")
+	_assert_not_used_as_active_component(clean_outlet, clean_name)
 	reference_checks = [
 		("POS 2 Package Item", {"product": clean_name}),
 		("POS 2 Package Option", {"product": clean_name}),
@@ -236,6 +344,8 @@ def delete_product(outlet: str, name: str) -> dict:
 		("POS 2 Purchase Order Item", {"product": clean_name}),
 		("POS 2 Purchase Receipt Item", {"product": clean_name}),
 	]
+	if not any(frappe.db.exists(dt, flt_map) for dt, flt_map in reference_checks):
+		frappe.db.delete("POS 2 Price List Item", {"item_type": "Product", "product": clean_name})
 	return delete_or_archive("POS 2 Product", clean_name, reference_checks)
 
 
@@ -255,9 +365,11 @@ def list_packages(outlet: str, include_inactive: int = 0) -> list:
 
 	package_names = [row["name"] for row in packages]
 	grouped = {key: _fetch_package_children(doctype, fields, key, package_names) for key, doctype, fields in _PACKAGE_CHILD_SPECS}
+	_, active_pkg_prices = _load_outlet_active_prices(clean_outlet)
 	for row in packages:
 		for key, _, _ in _PACKAGE_CHILD_SPECS:
 			row[key] = grouped[key].get(row["name"], [])
+		row["active_price"] = active_pkg_prices.get(row["name"])
 	return packages
 
 
@@ -278,7 +390,215 @@ def save_package(outlet: str, data: dict | str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def delete_package(outlet: str, name: str) -> dict:
 	_, clean_name = _require_scoped_record("POS 2 Package", outlet, name, "Paket")
-	return delete_or_archive("POS 2 Package", clean_name, [("POS 2 Order Item", {"package": clean_name})])
+	reference_checks = [("POS 2 Order Item", {"package": clean_name})]
+	if not any(frappe.db.exists(dt, flt_map) for dt, flt_map in reference_checks):
+		frappe.db.delete("POS 2 Price List Item", {"item_type": "Package", "package": clean_name})
+	return delete_or_archive("POS 2 Package", clean_name, reference_checks)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_price_lists(outlet: str, include_inactive: int = 0) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	filters = {"outlet": clean_outlet}
+	if not cint(include_inactive):
+		filters["is_active"] = 1
+	rows = frappe.get_all(
+		"POS 2 Price List",
+		filters=filters,
+		fields=list(PRICE_LIST_FIELDS),
+		order_by="price_list_name asc, name asc",
+		limit=LIST_LIMIT,
+	)
+	active_meta = _get_outlet_active_price_list_meta(clean_outlet)
+	active_name = active_meta["name"] if active_meta else None
+
+	counts_by_parent: dict[str, int] = {}
+	if rows:
+		parent_names = [row["name"] for row in rows]
+		child_rows = frappe.get_all(
+			"POS 2 Price List Item",
+			filters={"parent": ["in", parent_names], "parenttype": "POS 2 Price List"},
+			fields=["parent"],
+			limit=0,
+		)
+		for child in child_rows:
+			counts_by_parent[child.parent] = counts_by_parent.get(child.parent, 0) + 1
+
+	reference_meta = active_meta
+	if reference_meta is None:
+		latest = frappe.get_all(
+			"POS 2 Price List",
+			filters={"outlet": clean_outlet, "is_active": 1},
+			fields=["name", "price_list_name"],
+			order_by="modified desc, creation desc",
+			limit=1,
+		)
+		if latest:
+			reference_meta = {"name": latest[0].name, "price_list_name": latest[0].price_list_name}
+
+	items = [
+		{
+			**row,
+			"item_count": counts_by_parent.get(row["name"], 0),
+			"is_current": 1 if active_name and row["name"] == active_name else 0,
+		}
+		for row in rows
+	]
+	return {
+		"active_price_list": active_meta,
+		"reference_price_list": reference_meta,
+		"items": items,
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_price_list(outlet: str, name: str) -> dict:
+	clean_outlet, clean_name = _require_scoped_record("POS 2 Price List", outlet, name, "Price list")
+	doc = frappe.get_doc("POS 2 Price List", clean_name)
+	active_meta = _get_outlet_active_price_list_meta(clean_outlet)
+	return _serialize_price_list_doc(doc, active_meta)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_price_list(outlet: str, data: dict | str) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	payload = parse_dict_arg(data, "Data price list")
+	doc = _get_or_new_doc("POS 2 Price List", clean_outlet, payload.get("name"), "Price list")
+
+	if "price_list_name" in payload or doc.is_new():
+		doc.price_list_name = require_str(payload.get("price_list_name"), "Nama price list")
+	if "notes" in payload:
+		doc.notes = optional_str(payload.get("notes"), "Catatan")
+	if "is_active" in payload:
+		doc.is_active = parse_flag(payload["is_active"], "Status aktif")
+	elif doc.is_new():
+		doc.is_active = 1
+
+	if "items" in payload:
+		raw_rows = _require_dict_rows(payload["items"], "Daftar harga")
+		normalized_rows = []
+		for row in raw_rows:
+			raw_price = row.get("price")
+			if raw_price is None or (isinstance(raw_price, str) and not raw_price.strip()):
+				continue
+			item_type = require_str(row.get("item_type"), "Tipe item")
+			price_val = parse_float(raw_price, "Harga jual")
+			if item_type == "Product":
+				normalized_rows.append(
+					{
+						"item_type": "Product",
+						"product": require_str(row.get("product"), "Produk"),
+						"package": None,
+						"price": price_val,
+					}
+				)
+			elif item_type == "Package":
+				normalized_rows.append(
+					{
+						"item_type": "Package",
+						"product": None,
+						"package": require_str(row.get("package"), "Paket"),
+						"price": price_val,
+					}
+				)
+			else:
+				frappe.throw("Tipe item harus Product atau Package.", frappe.ValidationError)
+		doc.set("items", normalized_rows)
+
+	doc.save()
+
+	if "activate" in payload:
+		should_activate = bool(parse_flag(payload["activate"], "Aktifkan price list"))
+		if should_activate:
+			if not cint(doc.is_active):
+				frappe.throw(
+					"Price list yang nonaktif tidak dapat langsung diaktifkan di kasir.",
+					frappe.ValidationError,
+				)
+			frappe.db.set_value(
+				"POS 2 Outlet",
+				clean_outlet,
+				"active_price_list",
+				doc.name,
+				update_modified=False,
+			)
+		else:
+			current_active = frappe.db.get_value("POS 2 Outlet", clean_outlet, "active_price_list")
+			if current_active == doc.name:
+				frappe.db.set_value(
+					"POS 2 Outlet",
+					clean_outlet,
+					"active_price_list",
+					None,
+					update_modified=False,
+				)
+
+	active_meta = _get_outlet_active_price_list_meta(clean_outlet)
+	return _serialize_price_list_doc(doc, active_meta)
+
+
+@frappe.whitelist(methods=["POST"])
+def set_active_price_list(outlet: str, price_list: str | None = None) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	clean_pl = optional_str(price_list, "Price list")
+
+	if not clean_pl:
+		frappe.db.set_value(
+			"POS 2 Outlet",
+			clean_outlet,
+			"active_price_list",
+			None,
+			update_modified=False,
+		)
+		return {"active_price_list": None}
+
+	pl_row = frappe.db.get_value(
+		"POS 2 Price List",
+		clean_pl,
+		["name", "outlet", "price_list_name", "is_active"],
+		as_dict=True,
+	)
+	if not pl_row or pl_row.outlet != clean_outlet:
+		frappe.throw("Price list tidak ditemukan di outlet ini.", frappe.ValidationError)
+	if not cint(pl_row.is_active):
+		frappe.throw("Price list nonaktif tidak dapat digunakan di kasir.", frappe.ValidationError)
+
+	frappe.db.set_value(
+		"POS 2 Outlet",
+		clean_outlet,
+		"active_price_list",
+		pl_row.name,
+		update_modified=False,
+	)
+	return {
+		"active_price_list": {
+			"name": pl_row.name,
+			"price_list_name": pl_row.price_list_name,
+		}
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_price_list(outlet: str, name: str) -> dict:
+	clean_outlet, clean_name = _require_scoped_record("POS 2 Price List", outlet, name, "Price list")
+	current = frappe.db.get_value("POS 2 Outlet", clean_outlet, "active_price_list")
+	if current == clean_name:
+		frappe.db.set_value(
+			"POS 2 Outlet",
+			clean_outlet,
+			"active_price_list",
+			None,
+			update_modified=False,
+		)
+	frappe.delete_doc("POS 2 Price List", clean_name)
+	return {
+		"action": "deleted",
+		"name": clean_name,
+		"active_price_list": _get_outlet_active_price_list_meta(clean_outlet),
+	}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -663,17 +983,326 @@ def _apply_product_fields(doc, outlet: str, payload: dict) -> None:
 	_apply_optional_text(
 		doc,
 		payload,
-		(("barcode", "Barcode"), ("hq_item_code", "Kode item HQ"), ("description", "Deskripsi")),
+		(
+			("barcode", "Barcode"),
+			("hq_item_code", "Kode item HQ"),
+			("purchase_uom", "Satuan beli"),
+			("description", "Deskripsi"),
+		),
 	)
+	if "purchase_conversion_factor" in payload:
+		raw_cf = payload["purchase_conversion_factor"]
+		if raw_cf is None or (isinstance(raw_cf, str) and not raw_cf.strip()):
+			doc.purchase_conversion_factor = 1.0
+		else:
+			doc.purchase_conversion_factor = _parse_float(raw_cf, "Isi per satuan beli")
 	if "price" in payload:
 		doc.price = _parse_float(payload["price"], "Harga jual")
 	if "hpp" in payload:
 		doc.hpp = _parse_float(payload["hpp"], "HPP")
 	if "track_stock" in payload:
 		doc.track_stock = _parse_flag(payload["track_stock"], "Lacak stok")
+	if "show_in_pos" in payload:
+		doc.show_in_pos = _parse_flag(payload["show_in_pos"], "Tampil di Kasir")
+	elif doc.is_new():
+		doc.show_in_pos = 1
+	if not doc.unit and payload.get("hq_unit_name"):
+		hq_unit_name = optional_str(payload.get("hq_unit_name"), "Satuan HQ")
+		if hq_unit_name:
+			doc.unit = ensure_outlet_unit(outlet, hq_unit_name)
+	if "component_mode" in payload:
+		raw_mode = optional_str(payload.get("component_mode"), "Mode komposisi") or "Auto"
+		doc.component_mode = raw_mode
+	elif doc.is_new():
+		doc.component_mode = "Auto"
+	if "components" in payload:
+		raw_components = payload["components"]
+		if raw_components is None:
+			doc.set("components", [])
+		else:
+			comp_rows = _require_dict_rows(raw_components, "Bahan baku produk")
+			parsed_components = []
+			for idx, raw_row in enumerate(comp_rows, start=1):
+				ingredient = require_str(raw_row.get("ingredient"), f"Bahan baku baris ke-{idx}")
+				qty = _parse_float(raw_row.get("qty"), f"Qty bahan baris ke-{idx}")
+				if qty <= 0:
+					frappe.throw(
+						f"Qty bahan baku baris ke-{idx} harus lebih dari 0.",
+						frappe.ValidationError,
+					)
+				parsed_components.append({"ingredient": ingredient, "qty": qty})
+			doc.set("components", parsed_components)
 	if "image" in payload:
 		doc.image = validate_outlet_media_url(outlet, payload["image"], "Gambar")
 	_apply_common_flags(doc, payload, with_sort_order=True)
+	_validate_unique_hq_item_code(outlet, doc)
+
+
+def _apply_manual_stock_adjustment(outlet: str, doc, raw_manual_stock) -> None:
+	if raw_manual_stock is None or (isinstance(raw_manual_stock, str) and not raw_manual_stock.strip()):
+		return
+	if isinstance(raw_manual_stock, bool):
+		frappe.throw("Stok saat ini harus berupa angka.", frappe.ValidationError)
+	try:
+		target_qty = Decimal(str(raw_manual_stock).strip())
+	except (InvalidOperation, TypeError, ValueError):
+		frappe.throw("Stok saat ini harus berupa angka yang valid.", frappe.ValidationError)
+	if not target_qty.is_finite() or target_qty < Decimal("0"):
+		frappe.throw("Stok saat ini tidak boleh negatif.", frappe.ValidationError)
+	target_qty = target_qty.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+	if not cint(doc.track_stock):
+		return
+	has_auto_components = bool(doc.get("components")) and ((doc.component_mode or "Auto") == "Auto")
+	if is_inventory_enabled(outlet) and has_auto_components:
+		frappe.throw(
+			"Produk dengan pemotongan bahan otomatis tidak dapat diubah stoknya secara manual.",
+			frappe.ValidationError,
+		)
+
+	current_qty = Decimal(str(doc.current_stock or 0)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+	delta = (target_qty - current_qty).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+	if delta == Decimal("0"):
+		return
+
+	unit_cost = Decimal(str(doc.hpp or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+	total_cost = (abs(delta) * unit_cost).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+	posting_dt = now_datetime()
+	savepoint = "pos2_manual_product_stock"
+	frappe.db.savepoint(savepoint)
+	try:
+		entry_no = next_document_number(
+			"POS 2 Stock Entry",
+			"entry_no",
+			outlet,
+			"SE",
+			getdate(posting_dt),
+		)
+		entry_doc = frappe.get_doc(
+			{
+				"doctype": "POS 2 Stock Entry",
+				"entry_no": entry_no,
+				"outlet": outlet,
+				"entry_type": "Adjustment",
+				"posting_datetime": posting_dt,
+				"reason": "Penyesuaian stok manual",
+				"notes": "Input stok manual dari Katalog Produk",
+				"status": "Posted",
+				"total_amount": float(total_cost),
+				"created_by": frappe.session.user,
+				"items": [
+					{
+						"product": doc.name,
+						"qty": float(delta),
+						"system_qty": float(current_qty),
+						"actual_qty": float(target_qty),
+						"unit_cost": float(unit_cost),
+						"total_cost": float(total_cost),
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+		apply_stock_movements(
+			outlet,
+			[
+				{
+					"product": doc.name,
+					"qty_change": float(delta),
+					"unit_cost": float(unit_cost),
+					"notes": "Penyesuaian stok manual",
+				}
+			],
+			voucher_type="POS 2 Stock Entry",
+			voucher_no=entry_doc.name,
+			posting_datetime=posting_dt,
+			allow_negative=False,
+			update_hpp=False,
+			notes="Penyesuaian stok manual",
+		)
+		doc.current_stock = float(target_qty)
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
+
+
+def load_product_components(outlet: str, product_ids, *, auto_only: bool = False) -> dict[str, list[dict]]:
+	"""Bulk-load stock components for the given outlet products, enriched with live ingredient state."""
+	unique_ids = list(dict.fromkeys(pid for pid in (product_ids or []) if pid))
+	if not unique_ids:
+		return {}
+	if auto_only:
+		mode_rows = frappe.get_all(
+			"POS 2 Product",
+			filters={"outlet": outlet, "name": ["in", unique_ids]},
+			fields=["name", "component_mode"],
+			limit=len(unique_ids),
+		)
+		unique_ids = [
+			row.name for row in mode_rows if ((row.component_mode or "Auto").strip() or "Auto") == "Auto"
+		]
+		if not unique_ids:
+			return {}
+	comp_rows = frappe.get_all(
+		"POS 2 Product Component",
+		filters={"parenttype": "POS 2 Product", "parent": ["in", unique_ids]},
+		fields=["parent", "ingredient", "qty", "idx"],
+		order_by="parent asc, idx asc",
+		limit=0,
+	)
+	if not comp_rows:
+		return {}
+
+	ing_ids = list(dict.fromkeys(row.ingredient for row in comp_rows if row.ingredient))
+	ing_rows = frappe.get_all(
+		"POS 2 Product",
+		filters={"outlet": outlet, "name": ["in", ing_ids]},
+		fields=["name", "product_name", "unit", "hpp", "current_stock", "track_stock", "is_active"],
+		limit=len(ing_ids),
+	)
+	ing_by_id = {row.name: row for row in ing_rows}
+	unit_ids = list(dict.fromkeys(row.unit for row in ing_rows if row.unit))
+	unit_names: dict[str, str] = {}
+	if unit_ids:
+		unit_rows = frappe.get_all(
+			"POS 2 Unit",
+			filters={"outlet": outlet, "name": ["in", unit_ids]},
+			fields=["name", "unit_name"],
+			limit=len(unit_ids),
+		)
+		unit_names = {u.name: (u.unit_name or "").strip() for u in unit_rows}
+
+	grouped: dict[str, list[dict]] = {}
+	for row in comp_rows:
+		ing = ing_by_id.get(row.ingredient)
+		if not ing:
+			continue
+		qty_dec = Decimal(str(row.qty or 0))
+		if qty_dec <= Decimal("0"):
+			continue
+		grouped.setdefault(row.parent, []).append(
+			{
+				"ingredient": ing.name,
+				"product": ing.name,
+				"ingredient_name": ing.product_name,
+				"product_name": ing.product_name,
+				"unit": ing.unit,
+				"unit_name": unit_names.get(ing.unit, "") if ing.unit else "",
+				"qty": qty_dec,
+				"hpp": Decimal(str(ing.hpp or 0)),
+				"current_stock": Decimal(str(ing.current_stock or 0)),
+				"track_stock": cint(ing.track_stock),
+				"is_active": cint(ing.is_active),
+			}
+		)
+	return grouped
+
+
+def compute_component_availability(components: list[dict]) -> tuple[float | None, float]:
+	if not components:
+		return None, 0.0
+	raw_hpp = sum((ing["qty"] * ing["hpp"] for ing in components), Decimal("0"))
+	estimated_hpp = float(raw_hpp.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+	tracked = [ing for ing in components if cint(ing["track_stock"]) and ing["qty"] > Decimal("0")]
+	if not tracked:
+		return None, estimated_hpp
+	max_units = min(int(ing["current_stock"] // ing["qty"]) for ing in tracked)
+	return float(max(0, max_units)), estimated_hpp
+
+
+def _enrich_product_rows_with_components(outlet: str, rows: list[dict], *, include_hpp: bool) -> None:
+	if not rows:
+		return
+	comp_map = load_product_components(outlet, [row["name"] for row in rows])
+	for row in rows:
+		comps = comp_map.get(row["name"]) or []
+		available, est_hpp = compute_component_availability(comps)
+		row["component_mode"] = (row.get("component_mode") or "Auto").strip() or "Auto"
+		row["has_components"] = 1 if comps else 0
+		row["available_from_components"] = available
+		if include_hpp:
+			row["estimated_component_hpp"] = est_hpp
+		row["components"] = [
+			{
+				"ingredient": c["ingredient"],
+				"ingredient_name": c["ingredient_name"],
+				"unit_name": c["unit_name"],
+				"qty": float(c["qty"]),
+				"current_stock": float(c["current_stock"]),
+				**({"hpp": float(c["hpp"])} if include_hpp else {}),
+			}
+			for c in comps
+		]
+
+
+def _assert_not_used_as_active_component(outlet: str, product_name: str) -> None:
+	used = frappe.db.sql(
+		"""
+		SELECT p.product_name
+		FROM `tabPOS 2 Product Component` c
+		INNER JOIN `tabPOS 2 Product` p ON p.name = c.parent
+		WHERE c.parenttype = 'POS 2 Product'
+		  AND c.ingredient = %s
+		  AND p.outlet = %s
+		  AND p.is_active = 1
+		LIMIT 1
+		""",
+		(product_name, outlet),
+		as_dict=True,
+	)
+	if used:
+		frappe.throw(
+			f"Produk ini sedang dipakai sebagai bahan baku pada produk aktif '{used[0].product_name}'. "
+			"Hapus dari daftar bahan produk tersebut terlebih dahulu.",
+			frappe.ValidationError,
+		)
+
+
+def _validate_unique_hq_item_code(outlet: str, doc) -> None:
+	code = (doc.hq_item_code or "").strip()
+	if not code:
+		return
+	existing = frappe.get_all(
+		"POS 2 Product",
+		filters={"outlet": outlet, "hq_item_code": ["is", "set"]},
+		fields=["name", "product_name", "hq_item_code"],
+		limit=0,
+	)
+	target_key = code.lower()
+	for row in existing:
+		if row.name == doc.name:
+			continue
+		if (row.hq_item_code or "").strip().lower() == target_key:
+			frappe.throw(
+				f"Kode item HQ '{code}' sudah terhubung ke produk '{row.product_name}' pada outlet ini.",
+				frappe.ValidationError,
+			)
+
+
+def _fetch_local_products_by_hq_code(outlet: str) -> dict[str, dict]:
+	rows = frappe.get_all(
+		"POS 2 Product",
+		filters={"outlet": outlet, "hq_item_code": ["is", "set"]},
+		fields=["name", "product_name", "price", "hpp", "show_in_pos", "is_active", "hq_item_code", "unit"],
+		limit=0,
+	)
+	matched: dict[str, dict] = {}
+	for row in rows:
+		code_key = (row.hq_item_code or "").strip().lower()
+		if not code_key:
+			continue
+		# Prefer active match if an archived duplicate ever exists.
+		if code_key in matched and cint(matched[code_key]["is_active"]):
+			continue
+		matched[code_key] = {
+			"name": row.name,
+			"product_name": row.product_name,
+			"price": flt(row.price),
+			"hpp": flt(row.hpp),
+			"show_in_pos": cint(row.show_in_pos),
+			"is_active": cint(row.is_active),
+			"unit": row.unit,
+		}
+	return matched
 
 
 def _record_manual_hpp_change(outlet: str, doc, *, is_new: bool, old_hpp: float) -> None:
@@ -783,6 +1412,53 @@ def _serialize_package_doc(doc) -> dict:
 	for key, _, fields in _PACKAGE_CHILD_SPECS:
 		child_fields = [f for f in fields if f != "parent"]
 		data[key] = [{f: row.get(f) for f in child_fields} for row in (doc.get(key) or [])]
+	return data
+
+
+def _get_outlet_active_price_list_meta(outlet: str) -> dict | None:
+	active_name = frappe.db.get_value("POS 2 Outlet", outlet, "active_price_list")
+	if not active_name:
+		return None
+	row = frappe.db.get_value(
+		"POS 2 Price List",
+		active_name,
+		["name", "outlet", "price_list_name", "is_active"],
+		as_dict=True,
+	)
+	if not row or row.outlet != outlet or not cint(row.is_active):
+		return None
+	return {"name": row.name, "price_list_name": row.price_list_name}
+
+
+def _load_outlet_active_prices(outlet: str) -> tuple[dict[str, float], dict[str, float]]:
+	active_meta = _get_outlet_active_price_list_meta(outlet)
+	if not active_meta:
+		return {}, {}
+	rows = frappe.get_all(
+		"POS 2 Price List Item",
+		filters={"parent": active_meta["name"], "parenttype": "POS 2 Price List"},
+		fields=["item_type", "product", "package", "price"],
+		limit=0,
+	)
+	prod_prices: dict[str, float] = {}
+	pkg_prices: dict[str, float] = {}
+	for row in rows:
+		if row.item_type == "Product" and row.product:
+			prod_prices[row.product] = flt(row.price)
+		elif row.item_type == "Package" and row.package:
+			pkg_prices[row.package] = flt(row.price)
+	return prod_prices, pkg_prices
+
+
+def _serialize_price_list_doc(doc, active_meta: dict | None) -> dict:
+	data = _serialize_doc(doc, PRICE_LIST_FIELDS)
+	data["items"] = [
+		{field: row.get(field) for field in PRICE_LIST_ITEM_FIELDS}
+		for row in (doc.get("items") or [])
+	]
+	data["item_count"] = len(data["items"])
+	data["is_current"] = 1 if active_meta and active_meta["name"] == doc.name else 0
+	data["active_price_list"] = active_meta
 	return data
 
 

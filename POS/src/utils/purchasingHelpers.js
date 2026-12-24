@@ -84,14 +84,43 @@ export function payableDoctypeLabel(doctype) {
 		: t("purchasing.typePo")
 }
 
-export function canSyncPoToHq(po) {
-	if (!po || Number(po.is_hq_order) !== 1) return false
-	if (po.status !== "Ordered" && po.status !== "Completed") return false
-	return po.hq_sync_status !== "Synced"
+export function isOutletHqBridgeActive(outlet) {
+	const mode = String(outlet?.hq_bridge_mode || "Off").trim()
+	return mode === "Remote REST API" || mode === "Same-Site"
 }
 
-export function isHqRetry(po) {
-	return Boolean(po && (po.hq_sync_status === "Failed" || po.hq_sales_order))
+export function canSyncPoToHq(po, hqBridgeActive = true) {
+	if (!hqBridgeActive || !po || Number(po.is_hq_order) !== 1) return false
+	if (po.status !== "Ordered" && po.status !== "Completed") return false
+	return po.hq_sync_status === "Failed"
+}
+
+export function isHqPoLocked(po) {
+	if (!po || Number(po.is_hq_order) !== 1 || !po.hq_sales_order) return false
+	const delivery = String(po.hq_delivery_status || "").trim()
+	const invoice = String(po.hq_invoice_status || "").trim()
+	const soStatus = String(po.hq_so_status || "").trim()
+	if (delivery && delivery !== "Belum Dikirim") return true
+	if (invoice && invoice !== "Belum Ditagih") return true
+	return soStatus === "Closed" || soStatus === "Completed"
+}
+
+export function canRevisePo(po) {
+	if (!po || po.status !== "Ordered") return false
+	if (po.receipt_status !== "Belum") return false
+	if (toFiniteNumber(po.paid_amount, 0) > 0) return false
+	return !isHqPoLocked(po)
+}
+
+export function canDeletePo(po) {
+	return Boolean(po && po.status === "Draft")
+}
+
+export function canCancelPo(po) {
+	if (!po || po.status !== "Ordered") return false
+	if (po.receipt_status !== "Belum") return false
+	if (toFiniteNumber(po.paid_amount, 0) > 0) return false
+	return !isHqPoLocked(po)
 }
 
 export function safeProofUrl(url) {

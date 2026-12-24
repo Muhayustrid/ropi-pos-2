@@ -157,15 +157,41 @@
 			/>
 		</div>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="uploadOpen"
 			:title="t('settings.apkUploadTitle')"
-			size="medium"
-			:form-sheet="true"
+			max-width="720px"
 			:busy="actionBusy"
 			data-apk-upload-dialog
 			@close="closeUploadDialog"
 		>
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="actionBusy"
+					@click="closeUploadDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="apk-upload-form"
+					class="btn btn-primary action-btn"
+					data-submit-apk-upload
+					:disabled="actionBusy"
+				>
+					<span class="ms" aria-hidden="true">upload</span>
+					<span>
+						{{
+							actionBusy
+								? t("settings.apkUploading")
+								: t("settings.apkUploadBtn")
+						}}
+					</span>
+				</button>
+			</template>
+
 			<form
 				id="apk-upload-form"
 				class="upload-form"
@@ -276,33 +302,7 @@
 					<span>{{ t("settings.apkPublishNowLabel") }}</span>
 				</label>
 			</form>
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="actionBusy"
-					@click="closeUploadDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="apk-upload-form"
-					class="btn btn-primary action-btn"
-					data-submit-apk-upload
-					:disabled="actionBusy"
-				>
-					<span class="ms" aria-hidden="true">upload</span>
-					<span>
-						{{
-							actionBusy
-								? t("settings.apkUploading")
-								: t("settings.apkUploadBtn")
-						}}
-					</span>
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 
 		<ConfirmDialog
 			v-if="publishTarget"
@@ -340,10 +340,10 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod, downloadMethodFile, uploadFile } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { formatDateTime, t } from "@/utils/i18n"

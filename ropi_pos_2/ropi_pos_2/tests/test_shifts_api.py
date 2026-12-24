@@ -706,3 +706,76 @@ class TestShiftsApi(IntegrationTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				shifts._lock_and_load_shift(self.outlet_b.name, closed_shift.name)
 		self.assertFalse(any("FOR UPDATE" in q for q in sql_queries))
+
+	def test_get_shift_report_aggregates_summary_daily_and_payments(self):
+		from ropi_pos_2.api import shifts
+
+		s1 = make_shift(
+			self.outlet_a.name,
+			self.cashier_a1.name,
+			shift_label="Shift Pagi",
+			status="Closed",
+			opened_at="2026-12-20 08:00:00",
+			closed_at="2026-12-20 15:00:00",
+			closed_by=self.cashier_a1.name,
+			opening_cash=100000,
+			expected_cash=150000,
+			closing_cash=150000,
+			cash_difference=0,
+			total_orders=1,
+			total_net_sales=50000,
+		)
+		make_order(
+			self.outlet_a.name,
+			self.cashier_a1.name,
+			shift=s1.name,
+			subtotal=50000,
+			grand_total=50000,
+			payment_method=self.pm_tunai_a.name,
+			payment_method_name="Tunai",
+			payment_category="Tunai",
+		)
+		s2 = make_shift(
+			self.outlet_a.name,
+			self.cashier_a2.name,
+			shift_label="Shift Sore",
+			status="Open",
+			opened_at="2026-12-21 15:00:00",
+			opening_cash=200000,
+		)
+		make_order(
+			self.outlet_a.name,
+			self.cashier_a2.name,
+			shift=s2.name,
+			subtotal=75000,
+			grand_total=75000,
+			payment_method=self.pm_qris_a.name,
+			payment_method_name="QRIS",
+			payment_category="QRIS",
+		)
+
+		frappe.set_user(self.manager_a.name)
+		res = shifts.get_shift_report(
+			self.outlet_a.name,
+			date_from="2026-12-20",
+			date_to="2026-12-21",
+		)
+		self.assertEqual(res["summary"]["shift_count"], 2)
+		self.assertEqual(res["summary"]["closed_count"], 1)
+		self.assertEqual(res["summary"]["open_count"], 1)
+		self.assertEqual(res["summary"]["total_opening_cash"], 300000.0)
+		self.assertEqual(res["summary"]["total_net_sales"], 125000.0)
+		self.assertEqual(len(res["daily_sales"]), 2)
+		pm_map = {r["payment_method_name"]: r["net_amount"] for r in res["payment_breakdown"]}
+		self.assertEqual(pm_map["Tunai"], 50000.0)
+		self.assertEqual(pm_map["QRIS"], 75000.0)
+
+		# Search filters by shift label
+		filtered = shifts.get_shift_report(
+			self.outlet_a.name,
+			date_from="2026-12-20",
+			date_to="2026-12-21",
+			search="Sore",
+		)
+		self.assertEqual(filtered["summary"]["shift_count"], 1)
+		self.assertEqual(filtered["shifts"][0]["name"], s2.name)

@@ -19,6 +19,7 @@
   "notes",
   "hq_section",
   "is_hq_order",
+  "hq_warehouse",
   "hq_sync_status",
   "hq_sales_order",
   "hq_so_status",
@@ -123,6 +124,11 @@
    "fieldname": "is_hq_order",
    "fieldtype": "Check",
    "label": "Is HQ Order"
+  },
+  {
+   "fieldname": "hq_warehouse",
+   "fieldtype": "Data",
+   "label": "Gudang HQ"
   },
   {
    "default": "None",

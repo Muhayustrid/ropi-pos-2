@@ -29,174 +29,63 @@
 
 		<div class="cart-head">
 			<CashierCustomerPicker :outlet="outlet" />
-		</div>
 
-		<div v-if="hasPendingAttempt" class="cart-pending-box" data-cart-pending-bar>
-			<div class="cart-pending-copy">
-				<span class="ms" aria-hidden="true">warning</span>
-				<div>
-					<strong>{{ t("cashier.pendingRecoveryTitle") }}</strong>
-					<small>{{ t("cashier.pendingRecoveryBody") }}</small>
-				</div>
-			</div>
-			<button
-				type="button"
-				class="btn btn-secondary cart-pending-btn"
-				data-cart-open-recovery
-				@click="emit('open-recovery')"
-			>
-				<span class="ms" aria-hidden="true">replay</span>
-				<span>{{ t("cashier.pendingRecoveryBtn") }}</span>
-			</button>
-		</div>
-
-		<div class="cart-items-wrap">
-			<EmptyState
-				v-if="!cart.items.length"
-				icon="shopping_cart"
-				:title="t('cashier.cartEmptyTitle')"
-				:message="t('cashier.cartEmptyBody')"
-			/>
-			<ul v-else class="cart-items-list">
-				<li
-					v-for="line in cart.items"
-					:key="line.lineKey"
-					class="cart-line"
-					:class="{ 'is-package': Boolean(line.is_package) }"
-					:data-cart-line="line.lineKey"
-				>
-					<div class="cart-line-top">
-						<div class="cart-line-copy">
-							<strong class="cart-line-name">{{ line.name }}</strong>
-							<span class="cart-line-unit tabular-nums">
-								{{ formatRupiah(line.unit_price) }}
-							</span>
-						</div>
-						<button
-							type="button"
-							class="cart-icon-btn cart-remove-btn"
-							:data-cart-remove="line.lineKey"
-							:aria-label="t('cashier.itemRemove', { name: line.name })"
-							@click="cart.removeItem(line.lineKey)"
-						>
-							<span class="ms" aria-hidden="true">delete</span>
-						</button>
-					</div>
-
-					<div v-if="line.selected_options?.length" class="cart-opt-chips">
-						<span
-							v-for="(opt, idx) in line.selected_options"
-							:key="opt.name || `${opt.group_title}-${opt.product}-${idx}`"
-							class="cart-opt-chip"
-						>
-							+ {{ opt.product_name || opt.product }}
-							<template v-if="Number(opt.extra_price) > 0">
-								(+{{ formatRupiah(opt.extra_price) }})
-							</template>
-						</span>
-					</div>
-
-					<p v-if="line.item_note && !isNoteOpen(line.lineKey)" class="cart-note-preview">
-						{{ line.item_note }}
-					</p>
-
-					<input
-						v-if="isNoteOpen(line.lineKey)"
-						type="text"
-						class="form-input cart-note-input"
-						:data-cart-note-input="line.lineKey"
-						:aria-label="t('cashier.itemNoteToggle', { name: line.name })"
-						:value="line.item_note"
-						:placeholder="t('cashier.itemNotePlaceholder')"
-						@input="cart.updateNote(line.lineKey, $event.target.value)"
-					/>
-
-					<div class="cart-line-bottom">
-						<div class="cart-line-controls">
-							<div class="cart-stepper">
-								<button
-									type="button"
-									class="cart-step-btn"
-									:data-cart-dec="line.lineKey"
-									:aria-label="t('cashier.itemDecrease', { name: line.name })"
-									@click="cart.updateQty(line.lineKey, line.qty - 1)"
-								>
-									<span class="ms" aria-hidden="true">remove</span>
-								</button>
-								<span class="cart-step-qty tabular-nums">{{ formatQty(line.qty) }}</span>
-								<button
-									type="button"
-									class="cart-step-btn"
-									:data-cart-inc="line.lineKey"
-									:disabled="isLineIncDisabled(line)"
-									:aria-label="t('cashier.itemIncrease', { name: line.name })"
-									@click="handleIncrement(line)"
-								>
-									<span class="ms" aria-hidden="true">add</span>
-								</button>
-							</div>
-							<button
-								type="button"
-								class="cart-icon-btn"
-								:class="{ 'is-active': isNoteOpen(line.lineKey) || Boolean(line.item_note) }"
-								:data-cart-note-toggle="line.lineKey"
-								:aria-label="t('cashier.itemNoteToggle', { name: line.name })"
-								:aria-pressed="String(isNoteOpen(line.lineKey))"
-								@click="toggleNote(line.lineKey)"
-							>
-								<span class="ms" aria-hidden="true">edit_note</span>
-							</button>
-						</div>
-						<strong class="cart-line-subtotal tabular-nums">
-							{{ formatRupiah(line.unit_price * line.qty) }}
-						</strong>
-					</div>
-				</li>
-			</ul>
-		</div>
-
-		<div class="cart-footer">
-			<div class="cart-discounts">
-				<div
-					v-if="cart.preview?.discount_source === 'Promo' && discountAmountRounded > 0"
-					class="cart-auto-promo"
-					data-auto-promo-pill
+			<div class="cart-tools-row">
+				<button
+					type="button"
+					class="cart-tool-btn"
+					:class="{
+						'is-active': activeTool === 'promo' || isPromoOrManualApplied,
+					}"
+					data-tool-promo
+					:aria-expanded="String(activeTool === 'promo')"
+					@click="toggleTool('promo')"
 				>
 					<span class="ms" aria-hidden="true">local_offer</span>
-					<span class="cart-auto-promo-label">
-						{{ t("cashier.autoPromoApplied", { label: cart.preview.discount_label || t("cashier.discount") }) }}
-					</span>
-					<strong class="tabular-nums">-{{ formatRupiah(discountAmountRounded) }}</strong>
-				</div>
+					<span>{{ t("cashier.promoTool") }}</span>
+				</button>
+				<button
+					type="button"
+					class="cart-tool-btn"
+					:class="{
+						'is-active': activeTool === 'coupon' || cart.discountMode === 'coupon',
+					}"
+					data-tool-coupon
+					:aria-expanded="String(activeTool === 'coupon')"
+					@click="toggleTool('coupon')"
+				>
+					<span class="ms" aria-hidden="true">confirmation_number</span>
+					<span>{{ t("cashier.couponTool") }}</span>
+				</button>
+				<button
+					v-if="cart.items.length > 0"
+					type="button"
+					class="cart-clear-icon-btn"
+					data-cashier-clear-btn
+					:aria-label="t('cashier.clearCartAria')"
+					:title="t('cashier.clearCart')"
+					@click="emit('clear-cart')"
+				>
+					<span class="ms" aria-hidden="true">delete</span>
+				</button>
+			</div>
 
-				<div class="cart-coupon-row">
-					<input
-						v-model="couponDraft"
-						type="text"
-						class="form-input cart-disc-input"
-						data-coupon-input
-						:aria-label="t('cashier.couponLabel')"
-						:placeholder="t('cashier.couponPlaceholder')"
-						@keydown.enter.prevent="submitCoupon"
-					/>
-					<button
-						type="button"
-						class="btn btn-secondary cart-disc-btn"
-						data-coupon-apply
-						@click="submitCoupon"
+			<div v-if="activeTool === 'promo'" class="cart-tool-drawer" data-promo-drawer>
+				<div v-if="activePromos.length" class="cart-promo-list">
+					<div
+						v-for="promo in activePromos"
+						:key="promo.name"
+						class="cart-promo-item"
 					>
-						{{ t("cashier.couponApply") }}
-					</button>
-					<button
-						v-if="cart.discountMode === 'coupon'"
-						type="button"
-						class="btn btn-ghost cart-disc-btn cart-disc-clear"
-						data-coupon-clear
-						@click="clearCoupon"
-					>
-						{{ t("cashier.couponClear") }}
-					</button>
+						<span class="cart-promo-name">{{ promo.promo_name }}</span>
+						<span class="cart-promo-meta tabular-nums">
+							{{ formatPromoSummary(promo) }}
+						</span>
+					</div>
 				</div>
+				<p v-else-if="!canManualDiscount" class="cart-promo-empty">
+					{{ t("cashier.noActivePromos") }}
+				</p>
 
 				<div v-if="canManualDiscount" class="cart-manual-box" data-manual-discount-section>
 					<div class="cart-manual-head">
@@ -262,6 +151,268 @@
 				</p>
 			</div>
 
+			<div v-else-if="activeTool === 'coupon'" class="cart-tool-drawer" data-coupon-drawer>
+				<div class="cart-coupon-row">
+					<input
+						v-model="couponDraft"
+						type="text"
+						class="form-input cart-disc-input"
+						data-coupon-input
+						:aria-label="t('cashier.couponLabel')"
+						:placeholder="t('cashier.couponPlaceholder')"
+						@keydown.enter.prevent="submitCoupon"
+					/>
+					<button
+						type="button"
+						class="btn btn-secondary cart-disc-btn"
+						data-coupon-apply
+						@click="submitCoupon"
+					>
+						{{ t("cashier.couponApply") }}
+					</button>
+					<button
+						v-if="cart.discountMode === 'coupon'"
+						type="button"
+						class="btn btn-ghost cart-disc-btn cart-disc-clear"
+						data-coupon-clear
+						@click="clearCoupon"
+					>
+						{{ t("cashier.couponClear") }}
+					</button>
+				</div>
+				<p v-if="discountInputError" class="cart-input-error" role="alert">
+					{{ discountInputError }}
+				</p>
+			</div>
+
+			<div
+				v-if="cart.preview?.discount_source === 'Promo' && discountAmountRounded > 0"
+				class="cart-applied-pill"
+				data-auto-promo-pill
+			>
+				<span class="ms" aria-hidden="true">local_offer</span>
+				<span class="cart-applied-label">
+					{{ t("cashier.autoPromoApplied", { label: cart.preview.discount_label || t("cashier.discount") }) }}
+				</span>
+				<strong class="tabular-nums">-{{ formatRupiah(discountAmountRounded) }}</strong>
+			</div>
+			<div
+				v-else-if="cart.discountMode === 'coupon' && cart.couponCode"
+				class="cart-applied-pill"
+				data-applied-coupon-pill
+			>
+				<span class="ms" aria-hidden="true">confirmation_number</span>
+				<span class="cart-applied-label">
+					{{ previewData.discount_label || cart.couponCode }}
+				</span>
+				<strong v-if="discountAmountRounded > 0" class="tabular-nums">
+					-{{ formatRupiah(discountAmountRounded) }}
+				</strong>
+				<button
+					type="button"
+					class="cart-applied-remove"
+					:aria-label="t('cashier.couponClear')"
+					@click="clearCoupon"
+				>
+					<span class="ms" aria-hidden="true">close</span>
+				</button>
+			</div>
+			<div
+				v-else-if="cart.discountMode === 'manual'"
+				class="cart-applied-pill"
+				data-applied-manual-pill
+			>
+				<span class="ms" aria-hidden="true">local_offer</span>
+				<span class="cart-applied-label">
+					{{ previewData.discount_label || t("cashier.manualDiscountLabel") }}
+				</span>
+				<strong v-if="discountAmountRounded > 0" class="tabular-nums">
+					-{{ formatRupiah(discountAmountRounded) }}
+				</strong>
+				<button
+					type="button"
+					class="cart-applied-remove"
+					:aria-label="t('cashier.manualClear')"
+					@click="clearManual"
+				>
+					<span class="ms" aria-hidden="true">close</span>
+				</button>
+			</div>
+		</div>
+
+		<div v-if="hasPendingAttempt" class="cart-pending-box" data-cart-pending-bar>
+			<div class="cart-pending-copy">
+				<span class="ms" aria-hidden="true">warning</span>
+				<div>
+					<strong>{{ t("cashier.pendingRecoveryTitle") }}</strong>
+					<small>{{ t("cashier.pendingRecoveryBody") }}</small>
+				</div>
+			</div>
+			<button
+				type="button"
+				class="btn btn-secondary cart-pending-btn"
+				data-cart-open-recovery
+				@click="emit('open-recovery')"
+			>
+				<span class="ms" aria-hidden="true">replay</span>
+				<span>{{ t("cashier.pendingRecoveryBtn") }}</span>
+			</button>
+		</div>
+
+		<div class="cart-items-wrap" :class="{ 'is-empty': !cart.items.length }">
+			<div v-if="!cart.items.length" class="cart-empty-state" data-cart-empty-state>
+				<div class="cart-empty-icon" aria-hidden="true">
+					<span class="ms">shopping_cart</span>
+				</div>
+				<strong class="cart-empty-title">{{ t("cashier.cartEmptyTitle") }}</strong>
+				<p class="cart-empty-desc">{{ t("cashier.cartEmptyBody") }}</p>
+
+				<div class="cart-shortcuts-grid">
+					<button
+						type="button"
+						class="cart-shortcut-btn"
+						data-shortcut-shift
+						@click="emit('open-shift-action')"
+					>
+						<span
+							class="cart-shortcut-icon"
+							:class="activeShift ? 'is-rose' : 'is-blue'"
+							aria-hidden="true"
+						>
+							<span class="ms">{{ activeShift ? "lock_clock" : "schedule" }}</span>
+						</span>
+						<span class="cart-shortcut-label">
+							{{ activeShift ? t("cashier.shortcutCloseShift") : t("cashier.shortcutOpenShift") }}
+						</span>
+					</button>
+
+					<button
+						type="button"
+						class="cart-shortcut-btn"
+						data-shortcut-transactions
+						@click="emit('navigate', '/transactions')"
+					>
+						<span class="cart-shortcut-icon is-slate" aria-hidden="true">
+							<span class="ms">receipt_long</span>
+						</span>
+						<span class="cart-shortcut-label">{{ t("cashier.shortcutTransactions") }}</span>
+					</button>
+
+					<button
+						v-if="canViewShiftHistory"
+						type="button"
+						class="cart-shortcut-btn"
+						data-shortcut-shifts
+						@click="emit('navigate', '/reports/shifts')"
+					>
+						<span class="cart-shortcut-icon is-indigo" aria-hidden="true">
+							<span class="ms">history</span>
+						</span>
+						<span class="cart-shortcut-label">{{ t("cashier.shortcutShiftHistory") }}</span>
+					</button>
+				</div>
+			</div>
+
+			<ul v-else class="cart-items-list">
+				<li
+					v-for="line in cart.items"
+					:key="line.lineKey"
+					class="cart-line"
+					:class="{ 'is-package': Boolean(line.is_package) }"
+					:data-cart-line="line.lineKey"
+				>
+					<div class="cart-line-main">
+						<button
+							type="button"
+							class="cart-line-info-btn"
+							:data-cart-note-toggle="line.lineKey"
+							:aria-label="t('cashier.itemNoteToggle', { name: line.name })"
+							:aria-pressed="String(isNoteOpen(line.lineKey))"
+							@click="toggleNote(line.lineKey)"
+						>
+							<div class="cart-line-thumb">
+								<img
+									v-if="lineImage(line) && !brokenThumbs[line.lineKey]"
+									:src="lineImage(line)"
+									:alt="line.name"
+									class="cart-line-img"
+									loading="lazy"
+									@error="markThumbBroken(line.lineKey)"
+								/>
+								<span v-else class="ms cart-line-placeholder" aria-hidden="true">
+									{{ line.is_package ? "shopping_bag" : "bakery_dining" }}
+								</span>
+							</div>
+							<div class="cart-line-copy">
+								<strong class="cart-line-name">{{ line.name }}</strong>
+								<span class="cart-line-meta tabular-nums">
+									<span>{{ formatRupiah(line.unit_price) }} × {{ formatQty(line.qty) }}</span>
+									<span v-if="lineUnit(line)" class="cart-line-unit-tag">
+										{{ lineUnit(line) }}
+									</span>
+								</span>
+								<strong class="cart-line-subtotal tabular-nums">
+									{{ formatRupiah(line.unit_price * line.qty) }}
+								</strong>
+							</div>
+						</button>
+
+						<div class="cart-stepper">
+							<button
+								type="button"
+								class="cart-step-btn"
+								:data-cart-dec="line.lineKey"
+								:aria-label="t('cashier.itemDecrease', { name: line.name })"
+								@click="cart.updateQty(line.lineKey, line.qty - 1)"
+							>
+								<span class="ms" aria-hidden="true">remove</span>
+							</button>
+							<span class="cart-step-qty tabular-nums">{{ formatQty(line.qty) }}</span>
+							<button
+								type="button"
+								class="cart-step-btn"
+								:data-cart-inc="line.lineKey"
+								:disabled="isLineIncDisabled(line)"
+								:aria-label="t('cashier.itemIncrease', { name: line.name })"
+								@click="handleIncrement(line)"
+							>
+								<span class="ms" aria-hidden="true">add</span>
+							</button>
+						</div>
+					</div>
+
+					<div v-if="line.selected_options?.length" class="cart-opt-chips">
+						<span
+							v-for="(opt, idx) in line.selected_options"
+							:key="opt.name || `${opt.group_title}-${opt.product}-${idx}`"
+							class="cart-opt-chip"
+						>
+							+ {{ opt.product_name || opt.product }}
+							<template v-if="Number(opt.extra_price) > 0">
+								(+{{ formatRupiah(opt.extra_price) }})
+							</template>
+						</span>
+					</div>
+
+					<p v-if="line.item_note && !isNoteOpen(line.lineKey)" class="cart-note-preview">
+						{{ line.item_note }}
+					</p>
+
+					<input
+						v-if="isNoteOpen(line.lineKey)"
+						type="text"
+						class="form-input cart-note-input"
+						:data-cart-note-input="line.lineKey"
+						:aria-label="t('cashier.itemNoteToggle', { name: line.name })"
+						:value="line.item_note"
+						:placeholder="t('cashier.itemNotePlaceholder')"
+						@input="cart.updateNote(line.lineKey, $event.target.value)"
+					/>
+				</li>
+			</ul>
+		</div>
+
+		<div class="cart-footer">
 			<NoticeBanner
 				v-if="cart.previewError"
 				type="error"
@@ -286,7 +437,7 @@
 				</div>
 				<div class="cart-total-row">
 					<span>{{ t("cashier.subtotal") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(previewData.subtotal) }}</span>
+					<span class="cart-total-val tabular-nums">{{ formatRupiah(previewData.subtotal) }}</span>
 				</div>
 				<div v-if="discountAmountRounded > 0" class="cart-total-row is-discount">
 					<span>{{ previewData.discount_label || t("cashier.discount") }}</span>
@@ -294,15 +445,15 @@
 				</div>
 				<div v-if="serviceChargeRounded > 0" class="cart-total-row">
 					<span>{{ serviceChargeLabel }}</span>
-					<span class="tabular-nums">{{ formatRupiah(serviceChargeRounded) }}</span>
+					<span class="cart-total-val tabular-nums">{{ formatRupiah(serviceChargeRounded) }}</span>
 				</div>
 				<div v-if="taxAmountRounded > 0" class="cart-total-row">
 					<span>{{ taxLabel }}</span>
-					<span class="tabular-nums">{{ formatRupiah(taxAmountRounded) }}</span>
+					<span class="cart-total-val tabular-nums">{{ formatRupiah(taxAmountRounded) }}</span>
 				</div>
 				<div v-if="roundingRounded !== 0" class="cart-total-row">
 					<span>{{ t("cashier.rounding") }}</span>
-					<span class="tabular-nums">{{ formatSignedRupiah(roundingRounded) }}</span>
+					<span class="cart-total-val tabular-nums">{{ formatSignedRupiah(roundingRounded) }}</span>
 				</div>
 				<div class="cart-grand-total">
 					<span>{{ t("cashier.grandTotal") }}</span>
@@ -312,28 +463,16 @@
 				</div>
 			</div>
 
-			<div class="cart-actions">
-				<button
-					type="button"
-					class="btn btn-secondary cart-clear-all-btn"
-					data-cashier-clear-btn
-					:disabled="!cart.items.length"
-					:aria-label="t('cashier.clearCartAria')"
-					@click="emit('clear-cart')"
-				>
-					{{ t("cashier.clearCart") }}
-				</button>
-				<button
-					type="button"
-					class="btn btn-primary cart-pay-btn"
-					data-cashier-pay-btn
-					:disabled="!cart.items.length || shiftDisabled || hasPendingAttempt"
-					@click="emit('open-checkout')"
-				>
-					<span class="ms" aria-hidden="true">payments</span>
-					<span>{{ t("cashier.pay") }}</span>
-				</button>
-			</div>
+			<button
+				type="button"
+				class="btn btn-primary cart-pay-btn"
+				data-cashier-pay-btn
+				:disabled="!cart.items.length || shiftDisabled || hasPendingAttempt"
+				@click="emit('open-checkout')"
+			>
+				<span class="ms" aria-hidden="true">payments</span>
+				<span>{{ t("cashier.pay") }}</span>
+			</button>
 		</div>
 	</aside>
 </template>
@@ -341,7 +480,6 @@
 <script setup>
 import { computed, ref, watch } from "vue"
 import CashierCustomerPicker from "@/components/cashier/CashierCustomerPicker.vue"
-import EmptyState from "@/components/ui/EmptyState.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { useCartStore } from "@/stores/cart"
@@ -351,6 +489,10 @@ const props = defineProps({
 	outlet: { type: String, default: "" },
 	outletInfo: { type: Object, default: null },
 	products: { type: Array, default: () => [] },
+	packages: { type: Array, default: () => [] },
+	activePromos: { type: Array, default: () => [] },
+	activeShift: { type: Object, default: null },
+	canViewShiftHistory: { type: Boolean, default: false },
 	shiftDisabled: { type: Boolean, default: false },
 	canManualDiscount: { type: Boolean, default: false },
 	mobileOpen: { type: Boolean, default: false },
@@ -360,6 +502,8 @@ const emit = defineEmits([
 	"close-mobile",
 	"open-checkout",
 	"open-recovery",
+	"open-shift-action",
+	"navigate",
 	"apply-coupon",
 	"clear-coupon",
 	"apply-manual",
@@ -370,11 +514,13 @@ const emit = defineEmits([
 
 const cart = useCartStore()
 
+const activeTool = ref("")
 const couponDraft = ref("")
 const manualTypeDraft = ref("pct")
 const manualValueDraft = ref("")
 const discountInputError = ref("")
 const openNoteKeys = ref({})
+const brokenThumbs = ref({})
 
 const allowNegativeStock = computed(
 	() => Number(props.outletInfo?.allow_negative_stock) === 1,
@@ -386,11 +532,25 @@ const hasPendingAttempt = computed(() =>
 			cart.pendingAttempt.outlet === props.outlet,
 	),
 )
+const isPromoOrManualApplied = computed(
+	() =>
+		cart.discountMode === "manual" ||
+		(cart.preview?.discount_source === "Promo" && discountAmountRounded.value > 0),
+)
 const productMap = computed(() => {
 	const map = new Map()
 	for (const product of props.products || []) {
 		if (product?.name) {
 			map.set(product.name, product)
+		}
+	}
+	return map
+})
+const packageMap = computed(() => {
+	const map = new Map()
+	for (const pkg of props.packages || []) {
+		if (pkg?.name) {
+			map.set(pkg.name, pkg)
 		}
 	}
 	return map
@@ -465,6 +625,21 @@ const stockWarningMessage = computed(() => {
 	return t("cashier.stockWarning", { items })
 })
 
+function toggleTool(tool) {
+	discountInputError.value = ""
+	activeTool.value = activeTool.value === tool ? "" : tool
+}
+
+function formatPromoSummary(promo) {
+	const val = Number(promo?.discount_value) || 0
+	const disc =
+		promo?.discount_type === "Percentage" ? `${val}%` : formatRupiah(val)
+	const minOrder = Number(promo?.min_order_amount) || 0
+	return minOrder > 0
+		? `${disc} · ${t("cashier.promoMinOrder", { amount: formatRupiah(minOrder) })}`
+		: disc
+}
+
 function stockInfoForLine(line) {
 	if (line.is_package || !line.product) {
 		return { tracked: false, available: Infinity }
@@ -497,6 +672,30 @@ function handleIncrement(line) {
 		return
 	}
 	cart.updateQty(line.lineKey, line.qty + 1)
+}
+
+function lineImage(line) {
+	if (line.image) {
+		return line.image
+	}
+	if (line.is_package && line.package) {
+		return packageMap.value.get(line.package)?.image || ""
+	}
+	if (line.product) {
+		return productMap.value.get(line.product)?.image || ""
+	}
+	return ""
+}
+
+function lineUnit(line) {
+	if (line.is_package) {
+		return ""
+	}
+	return line.unit || productMap.value.get(line.product)?.unit || ""
+}
+
+function markThumbBroken(lineKey) {
+	brokenThumbs.value = { ...brokenThumbs.value, [lineKey]: true }
 }
 
 function isNoteOpen(lineKey) {
@@ -556,11 +755,13 @@ function clearManual() {
 }
 
 function resetDrafts() {
+	activeTool.value = ""
 	couponDraft.value = ""
 	manualTypeDraft.value = "pct"
 	manualValueDraft.value = ""
 	discountInputError.value = ""
 	openNoteKeys.value = {}
+	brokenThumbs.value = {}
 }
 
 function roundAmount(value) {
@@ -616,7 +817,7 @@ watch(
 	display: flex;
 	flex-direction: column;
 	min-height: 0;
-	width: clamp(330px, 31vw, 400px);
+	width: clamp(320px, 30vw, 390px);
 	flex-shrink: 0;
 	background: var(--v2-surface, #ffffff);
 	border-left: 1px solid var(--v2-border, #e8eef6);
@@ -626,233 +827,151 @@ watch(
 	display: none;
 }
 .cart-head {
-	padding: 12px 14px;
-	border-bottom: 1px solid var(--v2-border, #e8eef6);
-	flex-shrink: 0;
-}
-.cart-pending-box {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
+	flex-direction: column;
 	gap: 8px;
-	padding: 10px 14px;
-	background: #fef3c7;
-	border-bottom: 1px solid #fcd34d;
-	color: #92400e;
-	flex-shrink: 0;
-}
-.cart-pending-copy {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	min-width: 0;
-}
-.cart-pending-copy .ms {
-	font-size: 18px;
-	flex-shrink: 0;
-}
-.cart-pending-copy strong {
-	display: block;
-	font-size: 12.5px;
-}
-.cart-pending-copy small {
-	display: block;
-	font-size: 11.5px;
-	line-height: 1.3;
-}
-.cart-pending-btn {
-	min-height: 40px;
-	flex-shrink: 0;
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12.5px;
-}
-.cart-items-wrap {
-	flex: 1 1 auto;
-	min-height: 0;
-	overflow-y: auto;
-	overscroll-behavior: contain;
 	padding: 10px 12px;
-	background: var(--v2-bg, #f7f9fc);
+	border-bottom: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	flex-shrink: 0;
 }
-.cart-items-list {
-	list-style: none;
-	margin: 0;
-	padding: 0;
+.cart-tools-row {
 	display: flex;
-	flex-direction: column;
-	gap: 8px;
+	align-items: center;
+	gap: 6px;
 }
-.cart-line {
+.cart-tool-btn {
+	flex: 1 1 0%;
+	height: 36px;
+	min-height: 36px;
+	padding: 0 10px;
+	border-radius: 10px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	color: #475569;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	cursor: pointer;
+	transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.cart-tool-btn .ms {
+	font-size: 16px;
+	color: var(--primary, #0070cc);
+}
+.cart-tool-btn:hover,
+.cart-tool-btn.is-active {
+	border-color: #bfdaf5;
+	background: var(--v2-primary-tint, #eef6ff);
+	color: var(--primary, #0070cc);
+}
+.cart-clear-icon-btn {
+	width: 36px;
+	height: 36px;
+	flex-shrink: 0;
+	border-radius: 10px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	color: #b91c1c;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	transition: border-color 120ms ease, background 120ms ease;
+}
+.cart-clear-icon-btn .ms {
+	font-size: 17px;
+}
+.cart-clear-icon-btn:hover {
+	border-color: #fecaca;
+	background: #fef2f2;
+}
+.cart-tool-drawer {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	padding: 10px;
-	border-radius: 14px;
+	padding: 8px;
+	border-radius: 10px;
+	background: var(--v2-bg, #f7f9fc);
 	border: 1px solid var(--v2-border, #e8eef6);
-	background: var(--v2-surface, #ffffff);
-	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
-.cart-line.is-package {
-	border-color: #c9def5;
-	background: #fbfdff;
-}
-.cart-line-top {
-	display: flex;
-	align-items: flex-start;
-	justify-content: space-between;
-	gap: 8px;
-}
-.cart-line-copy {
+.cart-promo-list {
 	display: flex;
 	flex-direction: column;
-	min-width: 0;
-}
-.cart-line-name {
-	font-size: 13px;
-	font-weight: 600;
-	color: var(--v2-ink, #0f172a);
-	overflow-wrap: anywhere;
-}
-.cart-line-unit {
-	font-size: 11.5px;
-	color: var(--v2-muted, #64748b);
-}
-.cart-opt-chips {
-	display: flex;
-	flex-wrap: wrap;
 	gap: 4px;
 }
-.cart-opt-chip {
-	padding: 2px 7px;
-	border-radius: 999px;
-	background: var(--primary-light, #eef6ff);
-	color: var(--primary-dark, #0059a8);
-	font-size: 11px;
-	font-weight: 600;
-}
-.cart-note-preview {
-	margin: 0;
-	font-size: 11.5px;
-	color: var(--v2-muted, #64748b);
-	font-style: italic;
-	overflow-wrap: anywhere;
-}
-.cart-note-input {
-	min-height: 40px;
-	font-size: 12.5px;
-}
-.cart-line-bottom {
+.cart-promo-item {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-}
-.cart-line-controls {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-}
-.cart-stepper {
-	display: inline-flex;
-	align-items: center;
+	padding: 5px 8px;
+	border-radius: 8px;
+	background: #ffffff;
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 10px;
-	background: #f4f7fb;
+	font-size: 11.5px;
+}
+.cart-promo-name {
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+	min-width: 0;
 	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
-.cart-step-btn {
-	min-width: 40px;
-	min-height: 40px;
-	border: 0;
-	background: transparent;
-	color: #334155;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-}
-.cart-step-btn:hover:not(:disabled) {
-	background: #e6eef8;
-	color: var(--primary, #0070cc);
-}
-.cart-step-btn:disabled {
-	opacity: 0.4;
-	cursor: not-allowed;
-}
-.cart-step-qty {
-	min-width: 26px;
-	text-align: center;
-	font-size: 13px;
-	font-weight: 700;
-}
-.cart-icon-btn {
-	min-width: 40px;
-	min-height: 40px;
-	border: 0;
-	border-radius: 10px;
-	background: transparent;
-	color: var(--v2-muted, #64748b);
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-}
-.cart-icon-btn:hover {
-	background: #f1f5f9;
-	color: var(--v2-ink, #0f172a);
-}
-.cart-icon-btn.is-active {
-	color: var(--primary, #0070cc);
-	background: var(--primary-light, #eef6ff);
-}
-.cart-remove-btn:hover {
-	background: #fef2f2;
-	color: #b91c1c;
-}
-.cart-line-subtotal {
-	font-size: 13.5px;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
-}
-.cart-footer {
-	padding: 12px 14px 14px;
-	border-top: 1px solid var(--v2-border, #e8eef6);
-	background: var(--v2-surface, #ffffff);
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
+.cart-promo-meta {
 	flex-shrink: 0;
-	max-height: 55%;
-	overflow-y: auto;
+	font-weight: 600;
+	color: var(--primary, #0070cc);
 }
-.cart-discounts {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
+.cart-promo-empty {
+	margin: 0;
+	font-size: 11.5px;
+	color: var(--v2-muted, #64748b);
+	text-align: center;
+	padding: 4px 0;
 }
-.cart-auto-promo {
+.cart-applied-pill {
 	display: flex;
 	align-items: center;
 	gap: 6px;
-	padding: 6px 10px;
-	border-radius: 10px;
+	padding: 5px 8px;
+	border-radius: 9px;
 	background: #ecfdf3;
 	border: 1px solid #bbf7d0;
 	color: #15803d;
-	font-size: 12px;
+	font-size: 11.5px;
 }
-.cart-auto-promo .ms {
-	font-size: 16px;
+.cart-applied-pill .ms {
+	font-size: 15px;
 	flex-shrink: 0;
 }
-.cart-auto-promo-label {
+.cart-applied-label {
 	flex: 1;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.cart-applied-remove {
+	width: 22px;
+	height: 22px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: #15803d;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+.cart-applied-remove:hover {
+	background: rgba(21, 128, 61, 0.12);
 }
 .cart-coupon-row {
 	display: flex;
@@ -862,11 +981,13 @@ watch(
 .cart-disc-input {
 	flex: 1;
 	min-width: 0;
-	min-height: 40px;
+	height: 36px;
+	min-height: 36px;
 	font-size: 12.5px;
 }
 .cart-disc-btn {
-	min-height: 40px;
+	height: 36px;
+	min-height: 36px;
 	padding: 0 10px;
 	font-size: 12px;
 	flex-shrink: 0;
@@ -878,10 +999,6 @@ watch(
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	padding: 8px;
-	border-radius: 10px;
-	background: var(--v2-bg, #f7f9fc);
-	border: 1px solid var(--v2-border, #e8eef6);
 }
 .cart-manual-head {
 	display: flex;
@@ -902,13 +1019,13 @@ watch(
 	background: #ffffff;
 }
 .cart-type-btn {
-	min-width: 40px;
-	min-height: 40px;
+	min-width: 34px;
+	height: 28px;
 	border: 0;
 	background: transparent;
 	color: var(--v2-muted, #64748b);
 	font: inherit;
-	font-size: 12px;
+	font-size: 11.5px;
 	font-weight: 700;
 	cursor: pointer;
 }
@@ -918,17 +1035,336 @@ watch(
 }
 .cart-input-error {
 	margin: 0;
-	font-size: 12px;
+	font-size: 11.5px;
 	color: #b91c1c;
+}
+.cart-pending-box {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 12px;
+	background: #fef3c7;
+	border-bottom: 1px solid #fcd34d;
+	color: #92400e;
+	flex-shrink: 0;
+}
+.cart-pending-copy {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	min-width: 0;
+}
+.cart-pending-copy .ms {
+	font-size: 18px;
+	flex-shrink: 0;
+}
+.cart-pending-copy strong {
+	display: block;
+	font-size: 12px;
+}
+.cart-pending-copy small {
+	display: block;
+	font-size: 11px;
+	line-height: 1.3;
+}
+.cart-pending-btn {
+	min-height: 34px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 12px;
+}
+.cart-items-wrap {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 10px;
+	background: var(--v2-bg, #f7f9fc);
+}
+.cart-items-wrap.is-empty {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: var(--v2-surface, #ffffff);
+	padding: 18px 14px;
+}
+.cart-empty-state {
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+}
+.cart-empty-icon {
+	width: 52px;
+	height: 52px;
+	border-radius: 999px;
+	background: #eef3f9;
+	color: #94a3b8;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	margin-bottom: 10px;
+}
+.cart-empty-icon .ms {
+	font-size: 24px;
+}
+.cart-empty-title {
+	font-size: 14px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	margin-bottom: 4px;
+}
+.cart-empty-desc {
+	margin: 0 0 14px;
+	max-width: 260px;
+	font-size: 12px;
+	line-height: 1.4;
+	color: var(--v2-muted, #64748b);
+}
+.cart-shortcuts-grid {
+	width: 100%;
+	max-width: 316px;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 7px;
+}
+.cart-shortcut-btn {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 40px;
+	padding: 7px 9px;
+	border-radius: 11px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	color: #334155;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: border-color 120ms ease, background 120ms ease;
+}
+.cart-shortcut-btn:hover {
+	border-color: #bfdaf5;
+	background: var(--v2-primary-tint, #eef6ff);
+}
+.cart-shortcut-icon {
+	width: 26px;
+	height: 26px;
+	border-radius: 7px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.cart-shortcut-icon .ms {
+	font-size: 15px;
+}
+.cart-shortcut-icon.is-blue {
+	background: #eef6ff;
+	color: #0070cc;
+}
+.cart-shortcut-icon.is-rose {
+	background: #fef2f2;
+	color: #be123c;
+}
+.cart-shortcut-icon.is-slate {
+	background: #f1f5f9;
+	color: #475569;
+}
+.cart-shortcut-icon.is-teal {
+	background: #f0fdfa;
+	color: #0f766e;
+}
+.cart-shortcut-icon.is-indigo {
+	background: #eef2ff;
+	color: #4338ca;
+}
+.cart-shortcut-label {
+	font-size: 11.5px;
+	font-weight: 600;
+	line-height: 1.2;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.cart-items-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.cart-line {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 11px 12px;
+	border-radius: 14px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+.cart-line.is-package {
+	border-color: #c9def5;
+	background: #fbfdff;
+}
+.cart-line-main {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+.cart-line-info-btn {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 11px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.cart-line-thumb {
+	width: 46px;
+	height: 46px;
+	border-radius: 10px;
+	background: #f4f7fb;
+	border: 1px solid #eef2f7;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	flex-shrink: 0;
+}
+.cart-line-img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.cart-line-placeholder {
+	font-size: 20px;
+	color: #b8c4d4;
+}
+.cart-line-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	flex: 1;
+}
+.cart-line-name {
+	font-size: 13.5px;
+	font-weight: 700;
+	line-height: 1.25;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
+}
+.cart-line-meta {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	font-size: 11.5px;
+	color: var(--v2-muted, #64748b);
+	line-height: 1.3;
+}
+.cart-line-unit-tag {
+	color: #94a3b8;
+}
+.cart-line-subtotal {
+	font-size: 13.5px;
+	font-weight: 700;
+	line-height: 1.3;
+	color: var(--primary, #0070cc);
+}
+.cart-opt-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.cart-opt-chip {
+	padding: 2px 7px;
+	border-radius: 999px;
+	background: var(--primary-light, #eef6ff);
+	color: var(--primary-dark, #0059a8);
+	font-size: 10.5px;
+	font-weight: 600;
+}
+.cart-note-preview {
+	margin: 0;
+	font-size: 11px;
+	color: var(--v2-muted, #64748b);
+	font-style: italic;
+	overflow-wrap: anywhere;
+}
+.cart-note-input {
+	min-height: 34px;
+	font-size: 12px;
+}
+.cart-stepper {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.cart-step-btn {
+	width: 30px;
+	height: 30px;
+	border-radius: 999px;
+	border: 1px solid #e8eef6;
+	background: #f4f7fb;
+	color: #334155;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.cart-step-btn .ms {
+	font-size: 16px;
+}
+.cart-step-btn:hover:not(:disabled) {
+	background: #eaf3fd;
+	border-color: #bfdaf5;
+	color: var(--primary, #0070cc);
+}
+.cart-step-btn:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+.cart-step-qty {
+	min-width: 18px;
+	text-align: center;
+	font-size: 13.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.cart-footer {
+	padding: 10px 12px 12px;
+	border-top: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	flex-shrink: 0;
 }
 .cart-totals {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	font-size: 12.5px;
+	font-size: 12px;
 }
 .cart-preview-loading {
-	font-size: 11.5px;
+	font-size: 11px;
 	color: var(--v2-muted, #64748b);
 }
 .cart-total-row {
@@ -936,7 +1372,11 @@ watch(
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
-	color: #475569;
+	color: #64748b;
+}
+.cart-total-val {
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
 }
 .cart-total-row.is-discount {
 	color: #15803d;
@@ -948,40 +1388,46 @@ watch(
 	justify-content: space-between;
 	gap: 10px;
 	margin-top: 4px;
-	padding: 10px 12px;
+	padding: 10px 14px;
 	border-radius: 12px;
 	background: var(--v2-primary-tint, #eef6ff);
 	border: 1px solid #d7e8fb;
 }
 .cart-grand-total span {
-	font-size: 13px;
+	font-size: 12.5px;
 	font-weight: 600;
 	color: #475569;
 }
 .cart-grand-total strong {
 	font-size: 20px;
 	font-weight: 800;
+	letter-spacing: -0.02em;
 	color: var(--primary, #0070cc);
 }
-.cart-actions {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-.cart-clear-all-btn {
-	min-height: 48px;
-	padding: 0 14px;
-	flex-shrink: 0;
-}
 .cart-pay-btn {
-	flex: 1;
-	min-height: 48px;
+	width: 100%;
+	min-height: 46px;
+	border-radius: 12px;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 8px;
-	font-size: 14.5px;
+	gap: 7px;
+	font-size: 14px;
 	font-weight: 700;
+	background: linear-gradient(135deg, #0b7ed8 0%, #0067bd 100%);
+	box-shadow: 0 8px 18px rgba(0, 112, 204, 0.22);
+}
+.cart-pay-btn:hover:not(:disabled) {
+	background: linear-gradient(135deg, #0a72c6 0%, #005ba6 100%);
+}
+.cart-pay-btn:disabled {
+	background: #cfd8e3;
+	color: #8494a7;
+	box-shadow: none;
+	opacity: 1;
+}
+.cart-pay-btn .ms {
+	font-size: 18px;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
@@ -1046,19 +1492,24 @@ watch(
 		justify-content: center;
 	}
 	.cart-sheet-close,
-	.cart-step-btn,
-	.cart-icon-btn,
+	.cart-tool-btn,
+	.cart-clear-icon-btn,
 	.cart-disc-input,
 	.cart-disc-btn,
 	.cart-type-btn,
 	.cart-note-input,
-	.cart-pending-btn {
+	.cart-pending-btn,
+	.cart-shortcut-btn {
 		min-height: 44px;
 	}
+	.cart-step-btn {
+		width: 36px;
+		height: 36px;
+	}
 	.cart-sheet-close,
-	.cart-step-btn,
-	.cart-icon-btn,
+	.cart-clear-icon-btn,
 	.cart-type-btn {
+		width: 44px;
 		min-width: 44px;
 	}
 	.cart-sheet-close {

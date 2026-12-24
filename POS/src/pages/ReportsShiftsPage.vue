@@ -1,13 +1,23 @@
 <template>
-	<section class="master-page">
-		<PageHeader title="shifts.historyTitle" />
+	<section class="report-page">
+		<div class="report-header no-print">
+			<h1 class="report-title">{{ t("shifts.historyTitle") }}</h1>
+		</div>
+
+		<div class="print-only-header">
+			<h1>{{ t("shifts.historyTitle") }}</h1>
+			<p class="print-meta">
+				<strong>{{ report.outlet_name || auth.activeOutlet?.outlet_name || activeOutlet }}</strong>
+				<span v-if="rangeBadge"> · {{ rangeBadge }}</span>
+			</p>
+		</div>
 
 		<NoticeBanner
 			v-if="notice.message"
 			:type="notice.type"
 			:inline="true"
 			:message="notice.message"
-			class="page-notice"
+			class="page-notice no-print"
 			@close="clearNotice"
 		/>
 
@@ -16,154 +26,164 @@
 		</div>
 
 		<template v-else>
-			<FilterBar
-				v-model:search="cashierFilter"
-				v-model:open="filterOpen"
-				:placeholder="t('shifts.filterCashierPlaceholder')"
-				:filter-count="activeFilterCount"
-				@update:search="scheduleLoad"
-				@apply="applyFilters"
-				@reset="resetFilters"
-			>
-				<template #filters>
-					<div class="filter-fields">
-						<div class="form-field">
-							<label for="shift-filter-status" class="form-label">
-								{{ t("shifts.filterStatusLabel") }}
-							</label>
-							<select
-								id="shift-filter-status"
-								v-model="statusFilter"
-								class="form-input form-select field-control"
-								data-filter-status
-							>
-								<option value="">{{ t("shifts.allStatuses") }}</option>
-								<option value="Open">{{ t("shifts.statusOpen") }}</option>
-								<option value="Closed">{{ t("shifts.statusClosed") }}</option>
-							</select>
-						</div>
+			<div class="no-print">
+				<PeriodBar
+					v-model:preset="periodPreset"
+					v-model:date-from="dateFrom"
+					v-model:date-to="dateTo"
+					:aria-label="t('shifts.historyTitle')"
+					@change="loadReport"
+				/>
+			</div>
 
-						<div class="form-field">
-							<label for="shift-filter-from" class="form-label">
-								{{ t("shifts.filterDateFrom") }}
-							</label>
-							<input
-								id="shift-filter-from"
-								v-model="dateFrom"
-								type="date"
-								class="form-input field-control"
-								data-filter-date-from
-							/>
-						</div>
+			<div class="no-print">
+				<ErpFilterPopover
+					v-model:search="searchQuery"
+					v-model:conditions="filterConditions"
+					:fields="filterFields"
+					:placeholder="t('reports.shiftSearchPlaceholder')"
+					@update:search="scheduleLoad"
+					@apply="loadReport"
+				>
+					<template #actions>
+						<button
+							type="button"
+							class="btn btn-primary report-print-btn"
+							data-print-report
+							:disabled="loading"
+							@click="handlePrintReport"
+						>
+							<span class="ms" aria-hidden="true">print</span>
+							<span>{{ t("reports.printReport") }}</span>
+						</button>
+					</template>
+				</ErpFilterPopover>
+			</div>
 
-						<div class="form-field">
-							<label for="shift-filter-to" class="form-label">
-								{{ t("shifts.filterDateTo") }}
-							</label>
-							<input
-								id="shift-filter-to"
-								v-model="dateTo"
-								type="date"
-								class="form-input field-control"
-								data-filter-date-to
-							/>
-						</div>
-					</div>
-				</template>
+			<div class="kpi-grid-4">
+				<ReportKpiCard
+					data-shift-kpi-count
+					icon="schedule"
+					tone="cyan"
+					:label="t('reports.shiftCountLabel')"
+					:value="summary.shift_count"
+					:sub="t('reports.shiftCountSub', { closed: summary.closed_count, open: summary.open_count })"
+				/>
+				<ReportKpiCard
+					data-shift-kpi-sales
+					icon="payments"
+					tone="blue"
+					:label="t('reports.statNetSales')"
+					:value="formatRupiah(summary.total_net_sales)"
+					:sub="t('reports.shiftNetSalesSub', { orders: summary.total_orders })"
+				/>
+				<ReportKpiCard
+					data-shift-kpi-opening
+					icon="account_balance_wallet"
+					tone="indigo"
+					:label="t('reports.shiftOpeningCashLabel')"
+					:value="formatRupiah(summary.total_opening_cash)"
+					:sub="t('reports.shiftOpeningCashSub')"
+				/>
+				<ReportKpiCard
+					data-shift-kpi-diff
+					tone="amber"
+					:label="t('reports.shiftDiffLabel')"
+					:value="formatRupiah(summary.total_cash_difference)"
+					:sub="t('reports.shiftDiffSub', { count: summary.diff_shift_count })"
+					:value-class="diffToneClass(summary.total_cash_difference)"
+				>
+					<template #icon>
+						<svg
+							width="22"
+							height="22"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"
+						>
+							<line x1="12" y1="3" x2="12" y2="21" />
+							<path d="M5 7h14" />
+							<path d="M5 7l-2.5 6a3 3 0 0 0 5 0L5 7z" />
+							<path d="M19 7l-2.5 6a3 3 0 0 0 5 0L19 7z" />
+							<line x1="8" y1="21" x2="16" y2="21" />
+						</svg>
+					</template>
+				</ReportKpiCard>
+			</div>
 
-				<template #actions>
-					<button
-						type="button"
-						class="btn btn-secondary btn-icon control-btn"
-						:aria-label="t('common.refresh')"
-						:disabled="loading"
-						@click="loadShifts"
-					>
-						<span class="ms" aria-hidden="true">refresh</span>
-					</button>
-				</template>
-			</FilterBar>
+			<div class="charts-grid">
+				<ReportBarChart
+					:title="t('reports.salesPerDay')"
+					:badge="rangeBadge"
+					:items="dailyChartItems"
+				/>
+				<ReportDonutChart
+					:title="t('reports.receiptsPerMethod')"
+					:items="paymentChartItems"
+				/>
+			</div>
 
 			<div class="panel-card table-card">
+				<div class="table-card-head">
+					<h2 class="table-card-title">{{ t("reports.shiftListHeading") }}</h2>
+					<span class="count-pill tabular-nums" data-shift-count-pill>
+						{{ t("reports.shiftCountBadge", { count: shifts.length }) }}
+					</span>
+				</div>
+
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="shifts" :columns="columns" row-key="name">
-					<template #cell-opened_at="{ row }">
-						<span class="tabular-nums">{{ formatDateTime(row.opened_at) || "-" }}</span>
-					</template>
-					<template #cell-closed_at="{ row }">
-						<span class="tabular-nums">{{ formatDateTime(row.closed_at) || "-" }}</span>
-					</template>
-					<template #cell-cashier_name="{ row }">
-						<strong class="cell-primary">{{ row.cashier_name || row.cashier }}</strong>
+				<DataTable
+					v-else
+					:rows="shifts"
+					:columns="columns"
+					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-shift-row': row.name })"
+					@row-click="openDetailDialog"
+				>
+					<template #cell-shift="{ row }">
+						<div class="cell-stack">
+							<strong class="cell-primary tabular-nums">{{ row.name }}</strong>
+							<span class="cell-sub">{{ row.outlet_name || auth.activeOutlet?.outlet_name || row.outlet }}</span>
+						</div>
 					</template>
 					<template #cell-shift_label="{ row }">
 						<span>{{ row.shift_label || "-" }}</span>
 					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="row.status === 'Open' ? t('shifts.statusOpen') : t('shifts.statusClosed')"
-							:tone="row.status === 'Open' ? 'success' : 'gray'"
-						/>
+					<template #cell-opened_at="{ row }">
+						<div class="cell-stack tabular-nums">
+							<span class="cell-date">{{ formatDateId(row.opened_at) || "-" }}</span>
+							<span class="cell-sub">{{ formatShiftTimeRange(row.opened_at, row.closed_at, row.status) }}</span>
+						</div>
 					</template>
-					<template #cell-total_orders="{ row }">
-						<span class="tabular-nums">{{ Number(row.total_orders || 0) }}</span>
+					<template #cell-cashier_name="{ row }">
+						<span>{{ row.cashier_name || row.cashier }}</span>
+					</template>
+					<template #cell-opening_cash="{ row }">
+						<span class="tabular-nums">{{ formatRupiah(row.opening_cash) }}</span>
 					</template>
 					<template #cell-total_net_sales="{ row }">
 						<span class="tabular-nums">{{ formatRupiah(row.total_net_sales) }}</span>
 					</template>
-					<template #cell-expected_cash="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.expected_cash) }}</span>
-					</template>
-					<template #cell-closing_cash="{ row }">
-						<span class="tabular-nums">
-							{{ row.status === "Closed" ? formatRupiah(row.closing_cash) : "-" }}
-						</span>
-					</template>
 					<template #cell-cash_difference="{ row }">
 						<span
 							v-if="row.status === 'Closed'"
-							class="tabular-nums diff-value"
+							class="tabular-nums"
 							:class="diffToneClass(row.cash_difference)"
 						>
-							{{ formatSignedRupiah(row.cash_difference) }}
+							{{ formatRupiah(row.cash_difference) }}
 						</span>
-						<span v-else>-</span>
+						<span v-else class="tabular-nums">Rp 0</span>
 					</template>
-					<template #cell-actions="{ row }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-shift-detail="row.name"
-								:aria-label="`${t('shifts.detailAction')} ${row.name}`"
-								@click="openDetailDialog(row)"
-							>
-								<span class="ms" aria-hidden="true">visibility</span>
-								<span>{{ t("shifts.detailAction") }}</span>
-							</button>
-							<button
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-shift-print="row.name"
-								:disabled="Boolean(printingShiftName)"
-								:aria-label="`${t('shifts.printAction')} ${row.name}`"
-								@click="printRowRecap(row)"
-							>
-								<span class="ms" aria-hidden="true">print</span>
-								<span>{{ t("shifts.printAction") }}</span>
-							</button>
-							<button
-								v-if="row.status === 'Open'"
-								type="button"
-								class="btn btn-outline action-btn row-btn danger-outline"
-								:data-force-close="row.name"
-								:aria-label="`${t('shifts.forceCloseAction')} ${row.name}`"
-								@click="openForceClose(row)"
-							>
-								<span class="ms" aria-hidden="true">lock_clock</span>
-								<span>{{ t("shifts.forceCloseAction") }}</span>
-							</button>
-						</div>
+					<template #cell-status="{ row }">
+						<StatusBadge
+							:label="row.status === 'Open' ? t('shifts.statusOpen') : t('shifts.statusClosed')"
+							:tone="row.status === 'Open' ? 'primary' : 'success'"
+						/>
 					</template>
 					<template #empty>
 						<EmptyState
@@ -176,14 +196,40 @@
 			</div>
 		</template>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="detailTarget"
-			size="large"
+			max-width="960px"
 			data-shift-detail-dialog
 			:busy="detailPrinting"
 			:title="t('shifts.detailTitle', { name: detailTarget.name })"
 			@close="closeDetailDialog"
 		>
+			<template #actions>
+				<button
+					v-if="detailData && detailData.status === 'Open'"
+					type="button"
+					class="btn btn-outline action-btn danger-outline"
+					data-force-close-detail
+					@click="openForceClose(detailData)"
+				>
+					<span class="ms" aria-hidden="true">lock_clock</span>
+					<span>{{ t("shifts.forceCloseAction") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-primary action-btn"
+					data-detail-print
+					:disabled="!detailData || detailPrinting"
+					@click="printDetail"
+				>
+					<span class="ms" aria-hidden="true">print</span>
+					<span>{{ detailPrinting ? t("shifts.printing") : t("shifts.printClosing") }}</span>
+				</button>
+				<button type="button" class="btn btn-secondary action-btn" @click="closeDetailDialog">
+					{{ t("common.close") }}
+				</button>
+			</template>
+
 			<div v-if="detailLoading" class="loading-box">{{ t("common.loading") }}</div>
 			<NoticeBanner
 				v-else-if="detailError"
@@ -229,23 +275,7 @@
 					</DataTable>
 				</div>
 			</div>
-
-			<template #footer>
-				<button type="button" class="btn btn-secondary action-btn" @click="closeDetailDialog">
-					{{ t("common.close") }}
-				</button>
-				<button
-					type="button"
-					class="btn btn-primary action-btn"
-					data-detail-print
-					:disabled="!detailData || detailPrinting"
-					@click="printDetail"
-				>
-					<span class="ms" aria-hidden="true">print</span>
-					<span>{{ detailPrinting ? t("shifts.printing") : t("shifts.printClosing") }}</span>
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 
 		<ShiftActionDialogs
 			v-model:open="forceCloseOpen"
@@ -260,29 +290,36 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
+import ReportBarChart from "@/components/reports/ReportBarChart.vue"
+import ReportDonutChart from "@/components/reports/ReportDonutChart.vue"
+import ReportKpiCard from "@/components/reports/ReportKpiCard.vue"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import ShiftSummaryMetrics from "@/components/shifts/ShiftSummaryMetrics.vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
-import FilterBar from "@/components/ui/FilterBar.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
+import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
-import PageHeader from "@/components/ui/PageHeader.vue"
+import PeriodBar from "@/components/ui/PeriodBar.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
+import { resolvePresetRange } from "@/utils/periodPresets"
 import { printShiftClosing } from "@/utils/print/printService"
+import { formatDateId, formatDateRangeBadge, formatShiftTimeRange } from "@/utils/reportFormat"
 
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 
-const shifts = ref([])
+const initialRange = resolvePresetRange("30d")
+const periodPreset = ref("30d")
+const dateFrom = ref(initialRange.dateFrom)
+const dateTo = ref(initialRange.dateTo)
+const searchQuery = ref("")
+const filterConditions = ref([])
+
 const loading = ref(false)
-const filterOpen = ref(false)
-const statusFilter = ref("")
-const dateFrom = ref("")
-const dateTo = ref("")
-const cashierFilter = ref("")
+const report = ref(emptyReport())
 const notice = reactive({ type: "info", message: "" })
 
 const detailTarget = ref(null)
@@ -291,42 +328,92 @@ const detailLoading = ref(false)
 const detailError = ref("")
 const detailPrintError = ref("")
 const detailPrinting = ref(false)
-const printingShiftName = ref("")
-
 const forceCloseOpen = ref(false)
 const forceCloseShift = ref(null)
 
 let listSeq = 0
 let detailSeq = 0
-let detailPrintSeq = 0
-let printSeq = 0
 let searchTimer = null
 
+const filterFields = computed(() => [
+	{
+		key: "status",
+		label: t("shifts.filterStatusLabel"),
+		type: "select",
+		options: [
+			{ value: "Open", label: t("shifts.statusOpen") },
+			{ value: "Closed", label: t("shifts.statusClosed") },
+		],
+	},
+	{
+		key: "cashier",
+		label: t("shifts.colCashier"),
+		type: "text",
+	},
+])
+
+const shifts = computed(() => report.value.shifts || [])
+const summary = computed(() => report.value.summary || emptyReport().summary)
+const rangeBadge = computed(() =>
+	formatDateRangeBadge(report.value.date_from || dateFrom.value, report.value.date_to || dateTo.value),
+)
+
+const dailyChartItems = computed(() =>
+	(report.value.daily_sales || []).map((row) => ({
+		key: row.date,
+		date: row.date,
+		value: Number(row.net_sales || 0),
+	})),
+)
+
+const paymentChartItems = computed(() =>
+	(report.value.payment_breakdown || []).map((row) => ({
+		key: `${row.payment_method_name}-${row.payment_category}`,
+		label: row.payment_method_name || row.payment_category || "-",
+		value: Number(row.net_amount || 0),
+	})),
+)
+
 const columns = computed(() => [
-	{ key: "opened_at", label: t("shifts.colOpenedAt") },
-	{ key: "closed_at", label: t("shifts.colClosedAt") },
-	{ key: "cashier_name", label: t("shifts.colCashier") },
-	{ key: "shift_label", label: t("shifts.colLabel") },
+	{ key: "shift", label: t("reports.shiftColShift") },
+	{ key: "shift_label", label: t("reports.shiftColSlot") },
+	{ key: "opened_at", label: t("reports.shiftColDate") },
+	{ key: "cashier_name", label: t("reports.shiftColCashier") },
+	{ key: "opening_cash", label: t("reports.shiftColOpening"), class: "text-right" },
+	{ key: "total_net_sales", label: t("reports.shiftColSales"), class: "text-right" },
+	{ key: "cash_difference", label: t("reports.shiftColDiff"), class: "text-right" },
 	{ key: "status", label: t("common.status") },
-	{ key: "total_orders", label: t("shifts.colOrders"), class: "text-right" },
-	{ key: "total_net_sales", label: t("shifts.colNetSales"), class: "text-right" },
-	{ key: "expected_cash", label: t("shifts.colExpectedCash"), class: "text-right" },
-	{ key: "closing_cash", label: t("shifts.colClosingCash"), class: "text-right" },
-	{ key: "cash_difference", label: t("shifts.colDifference"), class: "text-right" },
-	{ key: "actions", label: t("common.actions"), class: "text-right" },
 ])
 
 const orderColumns = computed(() => [
 	{ key: "order_no", label: t("shifts.colOrderNo") },
 	{ key: "order_datetime", label: t("shifts.colOrderTime") },
+	{ key: "payment_method_name", label: t("shifts.colOrderPayment") },
 	{ key: "status", label: t("common.status") },
-	{ key: "payment_method_name", label: t("shifts.colPayment") },
-	{ key: "grand_total", label: t("shifts.colTotal"), class: "text-right" },
+	{ key: "grand_total", label: t("shifts.colOrderTotal"), class: "text-right" },
 ])
 
-const activeFilterCount = computed(
-	() => [statusFilter.value, dateFrom.value, dateTo.value].filter(Boolean).length,
-)
+function emptyReport() {
+	return {
+		outlet: "",
+		outlet_name: "",
+		date_from: "",
+		date_to: "",
+		summary: {
+			shift_count: 0,
+			open_count: 0,
+			closed_count: 0,
+			total_orders: 0,
+			total_net_sales: 0,
+			total_opening_cash: 0,
+			total_cash_difference: 0,
+			diff_shift_count: 0,
+		},
+		daily_sales: [],
+		payment_breakdown: [],
+		shifts: [],
+	}
+}
 
 function setNotice(type, message) {
 	notice.type = type
@@ -337,86 +424,92 @@ function clearNotice() {
 	notice.message = ""
 }
 
-function clearSearchTimer() {
-	if (searchTimer !== null) {
-		clearTimeout(searchTimer)
-		searchTimer = null
-	}
+function diffToneClass(value) {
+	const num = Number(value) || 0
+	if (num < 0) return "diff-short"
+	if (num > 0) return "diff-over"
+	return ""
+}
+
+function orderStatusLabel(status) {
+	if (status === "Paid") return t("shifts.orderPaid")
+	if (status === "Voided") return t("shifts.orderVoided")
+	if (status === "Returned") return t("shifts.orderReturned")
+	return status || "-"
+}
+
+function orderStatusTone(status) {
+	if (status === "Paid") return "success"
+	if (status === "Voided") return "warning"
+	if (status === "Returned") return "danger"
+	return "gray"
 }
 
 function scheduleLoad() {
-	clearSearchTimer()
+	if (searchTimer) clearTimeout(searchTimer)
 	searchTimer = setTimeout(() => {
-		searchTimer = null
-		loadShifts()
+		loadReport()
 	}, 250)
 }
 
-function applyFilters() {
-	filterOpen.value = false
-	clearSearchTimer()
-	loadShifts()
+function extractFilterArgs() {
+	let status = ""
+	let cashier = ""
+	for (const cond of filterConditions.value || []) {
+		if (!cond.value) continue
+		if (cond.field === "status") status = cond.value
+		if (cond.field === "cashier") cashier = cond.value
+	}
+	return { status, cashier }
 }
 
-function resetFilters() {
-	statusFilter.value = ""
-	dateFrom.value = ""
-	dateTo.value = ""
-	cashierFilter.value = ""
-	filterOpen.value = false
-	clearSearchTimer()
-	loadShifts()
-}
-
-async function loadShifts() {
+async function loadReport() {
 	const outlet = activeOutlet.value
 	if (!outlet) {
 		listSeq += 1
-		shifts.value = []
+		report.value = emptyReport()
 		loading.value = false
 		return
 	}
 	const seq = ++listSeq
 	loading.value = true
-	if (notice.type === "error") {
-		clearNotice()
-	}
 	try {
-		const args = { outlet }
-		if (statusFilter.value) {
-			args.status = statusFilter.value
+		const { status, cashier } = extractFilterArgs()
+		const args = { outlet, limit: 200 }
+		if (status) args.status = status
+		if (cashier) args.cashier = cashier
+		if (dateFrom.value) args.date_from = dateFrom.value
+		if (dateTo.value) args.date_to = dateTo.value
+		const cleanSearch = searchQuery.value.trim()
+		if (cleanSearch) args.search = cleanSearch
+
+		const data = await callMethod("ropi_pos_2.api.shifts.get_shift_report", args)
+		if (seq !== listSeq || activeOutlet.value !== outlet) return
+		report.value = {
+			...emptyReport(),
+			...(data || {}),
+			summary: { ...emptyReport().summary, ...(data?.summary || {}) },
+			daily_sales: Array.isArray(data?.daily_sales) ? data.daily_sales : [],
+			payment_breakdown: Array.isArray(data?.payment_breakdown) ? data.payment_breakdown : [],
+			shifts: Array.isArray(data?.shifts) ? data.shifts : [],
 		}
-		if (dateFrom.value) {
-			args.date_from = dateFrom.value
-		}
-		if (dateTo.value) {
-			args.date_to = dateTo.value
-		}
-		if (cashierFilter.value.trim()) {
-			args.cashier = cashierFilter.value.trim()
-		}
-		const rows = await callMethod("ropi_pos_2.api.shifts.list_shifts", args)
-		if (seq !== listSeq || activeOutlet.value !== outlet) {
-			return
-		}
-		shifts.value = Array.isArray(rows) ? rows : []
 	} catch (error) {
-		if (seq !== listSeq || activeOutlet.value !== outlet) {
-			return
-		}
-		setNotice("error", error?.message || t("shifts.listLoadFailed"))
+		if (seq !== listSeq || activeOutlet.value !== outlet) return
+		setNotice("error", error?.message || t("shifts.loadError"))
 	} finally {
-		if (seq === listSeq) {
-			loading.value = false
-		}
+		if (seq === listSeq) loading.value = false
+	}
+}
+
+function handlePrintReport() {
+	if (typeof window !== "undefined" && typeof window.print === "function") {
+		window.print()
 	}
 }
 
 async function openDetailDialog(row) {
 	const outlet = activeOutlet.value
-	if (!outlet || !row?.name) {
-		return
-	}
+	if (!outlet || !row?.name) return
 	const seq = ++detailSeq
 	detailTarget.value = row
 	detailData.value = null
@@ -424,274 +517,246 @@ async function openDetailDialog(row) {
 	detailPrintError.value = ""
 	detailLoading.value = true
 	try {
-		const result = await callMethod("ropi_pos_2.api.shifts.get_shift_detail", {
+		const data = await callMethod("ropi_pos_2.api.shifts.get_shift_detail", {
 			outlet,
 			shift: row.name,
 		})
-		if (seq !== detailSeq || activeOutlet.value !== outlet) {
-			return
-		}
-		detailData.value = result
+		if (seq !== detailSeq || activeOutlet.value !== outlet) return
+		detailData.value = data
 	} catch (error) {
-		if (seq !== detailSeq || activeOutlet.value !== outlet) {
-			return
-		}
-		detailError.value = error?.message || t("shifts.detailLoadFailed")
+		if (seq !== detailSeq || activeOutlet.value !== outlet) return
+		detailError.value = error?.message || t("shifts.detailError")
 	} finally {
-		if (seq === detailSeq) {
-			detailLoading.value = false
-		}
+		if (seq === detailSeq) detailLoading.value = false
 	}
 }
 
 function closeDetailDialog() {
+	if (detailPrinting.value) return
 	detailSeq += 1
-	detailPrintSeq += 1
 	detailTarget.value = null
 	detailData.value = null
 	detailError.value = ""
 	detailPrintError.value = ""
-	detailLoading.value = false
-	detailPrinting.value = false
 }
 
 async function printDetail() {
-	if (!detailData.value || detailPrinting.value) {
-		return
-	}
-	const seq = ++detailPrintSeq
-	const outlet = activeOutlet.value
+	if (!detailData.value || detailPrinting.value) return
 	detailPrinting.value = true
 	detailPrintError.value = ""
 	try {
-		await printShiftClosing(
-			detailData.value,
-			detailData.value.outlet_info || auth.activeOutlet,
-		)
-	} catch (error) {
-		if (seq !== detailPrintSeq || activeOutlet.value !== outlet) {
-			return
+		const result = await printShiftClosing(detailData.value, detailData.value.outlet_info)
+		if (!result.ok) {
+			detailPrintError.value = result.error || t("shifts.printFailed")
 		}
+	} catch (error) {
 		detailPrintError.value = error?.message || t("shifts.printFailed")
 	} finally {
-		if (seq === detailPrintSeq) {
-			detailPrinting.value = false
-		}
-	}
-}
-
-async function printRowRecap(row) {
-	const outlet = activeOutlet.value
-	if (!outlet || !row?.name || printingShiftName.value) {
-		return
-	}
-	const seq = ++printSeq
-	printingShiftName.value = row.name
-	clearNotice()
-	try {
-		const detail = await callMethod("ropi_pos_2.api.shifts.get_shift_detail", {
-			outlet,
-			shift: row.name,
-		})
-		if (seq !== printSeq || activeOutlet.value !== outlet) {
-			return
-		}
-		await printShiftClosing(detail, detail.outlet_info || auth.activeOutlet)
-	} catch (error) {
-		if (seq !== printSeq || activeOutlet.value !== outlet) {
-			return
-		}
-		setNotice("error", error?.message || t("shifts.printFailed"))
-	} finally {
-		if (seq === printSeq) {
-			printingShiftName.value = ""
-		}
+		detailPrinting.value = false
 	}
 }
 
 function openForceClose(row) {
+	closeDetailDialog()
 	forceCloseShift.value = row
 	forceCloseOpen.value = true
 }
 
-function handleForceCloseCompleted(result) {
-	setNotice(
-		"success",
-		t("shifts.forceCloseSuccess", {
-			name: result?.name || forceCloseShift.value?.name || "",
-			cashier: result?.cashier_name || result?.cashier || "",
-		}),
-	)
-	loadShifts()
-}
-
-function formatSignedRupiah(value) {
-	const rounded = Math.round(Number(value) || 0)
-	return rounded > 0 ? `+${formatRupiah(rounded)}` : formatRupiah(rounded)
-}
-
-function diffToneClass(value) {
-	const rounded = Math.round(Number(value) || 0)
-	if (rounded > 0) {
-		return "diff-positive"
-	}
-	return rounded < 0 ? "diff-negative" : "diff-zero"
-}
-
-function orderStatusLabel(status) {
-	if (status === "Voided") {
-		return t("customers.orderStatusVoided")
-	}
-	if (status === "Returned") {
-		return t("customers.orderStatusReturned")
-	}
-	return t("customers.orderStatusPaid")
-}
-
-function orderStatusTone(status) {
-	if (status === "Voided") {
-		return "danger"
-	}
-	if (status === "Returned") {
-		return "warning"
-	}
-	return "success"
+function handleForceCloseCompleted() {
+	setNotice("success", t("shifts.forceCloseSuccess"))
+	loadReport()
 }
 
 watch(
 	activeOutlet,
 	() => {
-		clearSearchTimer()
-		printSeq += 1
-		printingShiftName.value = ""
-		shifts.value = []
+		clearNotice()
+		report.value = emptyReport()
 		closeDetailDialog()
 		forceCloseOpen.value = false
 		forceCloseShift.value = null
-		clearNotice()
-		loadShifts()
+		loadReport()
 	},
 	{ immediate: true },
 )
 
 onBeforeUnmount(() => {
-	clearSearchTimer()
+	if (searchTimer) clearTimeout(searchTimer)
 })
 </script>
 
 <style scoped>
-.master-page {
-	width: 100%;
-	max-width: 1280px;
-	margin: 0 auto;
+.report-page {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.report-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.report-title {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 800;
+	color: var(--v2-ink, #0f172a);
+}
+.print-only-header {
+	display: none;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
+}
+.report-print-btn {
+	min-height: 40px;
+	padding: 0 16px;
+	border-radius: 10px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13.5px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.report-print-btn .ms {
+	font-size: 18px;
+}
+.kpi-grid-4 {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 14px;
+}
+.charts-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
+	gap: 16px;
+	align-items: stretch;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 16px;
-	padding: 20px;
+	padding: 16px;
 }
 .table-card {
 	padding: 0;
 	overflow: hidden;
 }
-.loading-box {
-	padding: 32px;
-	text-align: center;
-	color: var(--v2-muted, #64748b);
-	font-size: 14px;
-}
-.filter-fields,
-.detail-stack {
+.table-card-head {
 	display: flex;
-	flex-direction: column;
+	align-items: center;
+	justify-content: space-between;
 	gap: 12px;
+	padding: 16px 20px 12px;
+	border-bottom: 1px solid var(--v2-border, #e8eef6);
 }
-.form-field {
+.table-card-title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.count-pill {
+	padding: 4px 12px;
+	border-radius: 999px;
+	background: #e8f3fd;
+	color: #0070cc;
+	font-size: 12px;
+	font-weight: 700;
+}
+.cell-stack {
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 2px;
 }
 .cell-primary {
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.cell-date {
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
 }
-.row-actions {
+.cell-sub {
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
+}
+.diff-short {
+	color: #dc2626;
+	font-weight: 700;
+}
+.diff-over {
+	color: #15803d;
+	font-weight: 700;
+}
+.loading-box {
+	padding: 36px 20px;
+	text-align: center;
+	color: var(--v2-muted, #64748b);
+}
+.detail-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.orders-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.section-heading {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.muted-note {
+	margin: 0;
+	font-size: 13px;
+	color: var(--v2-muted, #64748b);
+}
+.action-btn {
 	display: inline-flex;
 	align-items: center;
-	justify-content: flex-end;
-	flex-wrap: wrap;
 	gap: 6px;
-}
-.action-btn,
-.control-btn,
-.field-control {
-	min-height: 40px;
-}
-.control-btn {
-	min-width: 40px;
-	justify-content: center;
-}
-.row-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	padding: 0 10px;
-	font-size: 12.5px;
+	min-height: 38px;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
-}
-.orders-section {
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
-	padding: 12px 14px;
-}
-.section-heading {
-	margin: 0 0 8px;
-	font-size: 12.5px;
-	font-weight: 700;
-	letter-spacing: 0.02em;
-	color: var(--v2-muted, #64748b);
-	text-transform: uppercase;
-}
-.muted-note {
-	margin: 0;
-	padding: 12px 0;
-	text-align: center;
-	font-size: 13px;
-	color: var(--v2-muted, #64748b);
-}
-.diff-value {
-	font-weight: 600;
-}
-.diff-zero {
-	color: #15803d;
-}
-.diff-positive {
-	color: var(--primary-dark, #005ba6);
-}
-.diff-negative {
-	color: #b91c1c;
-}
-.tabular-nums {
-	font-variant-numeric: tabular-nums;
-}
-@media (max-width: 767px) {
-	.action-btn,
-	.control-btn,
-	.field-control {
-		min-height: 44px;
+
+@media (max-width: 1180px) {
+	.kpi-grid-4 {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	.control-btn {
-		min-width: 44px;
+	.charts-grid {
+		grid-template-columns: 1fr;
+	}
+}
+@media (max-width: 640px) {
+	.kpi-grid-4 {
+		grid-template-columns: 1fr;
+	}
+}
+@media print {
+	.no-print {
+		display: none !important;
+	}
+	.print-only-header {
+		display: block;
+		margin-bottom: 12px;
+	}
+	.print-only-header h1 {
+		margin: 0 0 4px;
+		font-size: 18px;
+	}
+	.print-meta {
+		margin: 0;
+		font-size: 12px;
+		color: #475569;
 	}
 }
 </style>

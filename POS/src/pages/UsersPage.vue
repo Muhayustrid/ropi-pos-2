@@ -145,14 +145,35 @@
 			</DataTable>
 		</div>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="dialogOpen"
-			form-sheet
-			size="medium"
+			max-width="760px"
 			:title="isEditing ? t('users.edit') : t('users.add')"
 			:busy="saving"
 			@close="closeDialog"
 		>
+			<template #actions>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					data-cancel-user
+					:disabled="saving"
+					@click="closeDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="user-form"
+					class="btn btn-primary action-btn"
+					data-save-user
+					:disabled="saving"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
+				</button>
+			</template>
+
 			<form
 				id="user-form"
 				data-user-form
@@ -291,37 +312,36 @@
 					<p v-else class="field-hint">{{ t("users.noOutletsAvailable") }}</p>
 				</fieldset>
 			</form>
+		</FormPageSheet>
 
-			<template #footer>
+		<FormPageSheet
+			v-if="resetTarget"
+			max-width="560px"
+			:title="t('users.resetPasswordTitle', { name: resetTarget.full_name || resetTarget.user })"
+			:busy="resetting"
+			@close="closeResetPasswordDialog"
+		>
+			<template #actions>
 				<button
 					type="button"
 					class="btn btn-secondary action-btn"
-					data-cancel-user
-					:disabled="saving"
-					@click="closeDialog"
+					:disabled="resetting"
+					@click="closeResetPasswordDialog"
 				>
 					{{ t("common.cancel") }}
 				</button>
 				<button
 					type="submit"
-					form="user-form"
+					form="reset-password-form"
 					class="btn btn-primary action-btn"
-					data-save-user
-					:disabled="saving"
+					data-submit-reset-password
+					:disabled="resetting"
 				>
-					{{ saving ? t("common.saving") : t("common.save") }}
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ resetting ? t("common.saving") : t("users.resetPasswordSubmit") }}</span>
 				</button>
 			</template>
-		</CashierDialog>
 
-		<CashierDialog
-			v-if="resetTarget"
-			form-sheet
-			size="compact"
-			:title="t('users.resetPasswordTitle', { name: resetTarget.full_name || resetTarget.user })"
-			:busy="resetting"
-			@close="closeResetPasswordDialog"
-		>
 			<form
 				id="reset-password-form"
 				data-reset-password-form
@@ -372,37 +392,17 @@
 					/>
 				</div>
 			</form>
-
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="resetting"
-					@click="closeResetPasswordDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="reset-password-form"
-					class="btn btn-primary action-btn"
-					data-submit-reset-password
-					:disabled="resetting"
-				>
-					{{ resetting ? t("common.saving") : t("users.resetPasswordSubmit") }}
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 	</section>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
 import { callMethod } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"

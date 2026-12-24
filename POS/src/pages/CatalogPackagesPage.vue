@@ -53,7 +53,15 @@
 			<div class="panel-card table-card">
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
 
-				<DataTable v-else :rows="packages" :columns="columns" row-key="name">
+				<DataTable
+					v-else
+					:rows="packages"
+					:columns="columns"
+					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-package-row': row.name })"
+					@row-click="openEditDialog"
+				>
 					<template #cell-package="{ row }">
 						<div class="pkg-cell">
 							<img
@@ -77,7 +85,10 @@
 						{{ categoryLabel(row.category) }}
 					</template>
 					<template #cell-base_price="{ row }">
-						<span class="tabular-nums cell-strong">{{ formatRupiah(row.base_price) }}</span>
+						<span v-if="hasActivePrice(row)" class="tabular-nums cell-strong">
+							{{ formatRupiah(row.active_price) }}
+						</span>
+						<span v-else class="cell-muted">-</span>
 					</template>
 					<template #cell-items_count="{ row }">
 						<span class="tabular-nums">
@@ -98,28 +109,6 @@
 							:tone="Number(row.is_active) ? 'success' : 'gray'"
 						/>
 					</template>
-					<template #cell-actions="{ row }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary btn-icon row-action-btn"
-								:data-edit-package="row.name"
-								:aria-label="`${t('common.edit')} ${row.package_name}`"
-								@click="openEditDialog(row)"
-							>
-								<span class="ms" aria-hidden="true">edit</span>
-							</button>
-							<button
-								type="button"
-								class="btn btn-outline btn-icon row-action-btn danger-outline"
-								:data-delete-package="row.name"
-								:aria-label="`${t('common.delete')} ${row.package_name}`"
-								@click="requestDelete(row)"
-							>
-								<span class="ms" aria-hidden="true">delete</span>
-							</button>
-						</div>
-					</template>
 					<template #empty>
 						<EmptyState
 							icon="shopping_bag"
@@ -131,14 +120,46 @@
 			</div>
 		</template>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="dialogOpen"
-			form-sheet
-			size="large"
+			data-package-sheet
+			max-width="1040px"
 			:title="form.name ? t('packages.edit') : t('packages.add')"
 			:busy="saving"
 			@close="closeDialog"
 		>
+			<template #actions>
+				<button
+					v-if="form.name"
+					type="button"
+					class="btn btn-outline action-btn danger-outline"
+					:data-delete-package="form.name"
+					:disabled="saving || deleting"
+					@click="requestDelete({ name: form.name, package_name: form.package_name })"
+				>
+					<span class="ms" aria-hidden="true">delete</span>
+					<span>{{ t("common.delete") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="saving || deleting"
+					@click="closeDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="package-form"
+					class="btn btn-primary action-btn"
+					data-save-package
+					:disabled="saving || imageUploading"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
+				</button>
+			</template>
+
 			<form
 				id="package-form"
 				data-package-form
@@ -183,17 +204,6 @@
 								{{ formatOptionLabel(cat.category_name, cat.is_active) }}
 							</option>
 						</select>
-					</div>
-
-					<div class="form-field">
-						<label for="pkg-price" class="form-label">
-							{{ t("packages.basePriceLabel") }} <span class="required">*</span>
-						</label>
-						<IndonesianNumberInput
-							id="pkg-price"
-							v-model="form.base_price"
-							data-package-price
-						/>
 					</div>
 
 					<div class="form-field">
@@ -273,17 +283,13 @@
 								<label :for="`pkg-item-product-${item.uid}`" class="form-label">
 									{{ t("packages.itemProduct") }}
 								</label>
-								<select
+								<SearchableSelect
 									:id="`pkg-item-product-${item.uid}`"
 									v-model="item.product"
-									class="form-input form-select field-control"
+									:options="productOptions"
+									:placeholder="t('packages.selectProduct')"
 									:data-item-product="index"
-								>
-									<option value="">{{ t("packages.selectProduct") }}</option>
-									<option v-for="prod in products" :key="prod.name" :value="prod.name">
-										{{ formatOptionLabel(prod.product_name, prod.is_active) }}
-									</option>
-								</select>
+								/>
 							</div>
 							<div class="form-field">
 								<label :for="`pkg-item-qty-${item.uid}`" class="form-label">
@@ -369,19 +375,6 @@
 									:data-group-max="index"
 								/>
 							</div>
-							<div class="form-field">
-								<label :for="`pkg-group-sort-${group.uid}`" class="form-label">
-									{{ t("common.sortOrder") }}
-								</label>
-								<input
-									:id="`pkg-group-sort-${group.uid}`"
-									v-model="group.sort_order"
-									type="number"
-									step="1"
-									class="form-input field-control tabular-nums"
-									:data-group-sort="index"
-								/>
-							</div>
 							<button
 								type="button"
 								class="btn btn-outline btn-icon row-action-btn danger-outline remove-btn"
@@ -443,17 +436,13 @@
 								<label :for="`pkg-option-product-${opt.uid}`" class="form-label">
 									{{ t("packages.optionProduct") }}
 								</label>
-								<select
+								<SearchableSelect
 									:id="`pkg-option-product-${opt.uid}`"
 									v-model="opt.product"
-									class="form-input form-select field-control"
+									:options="productOptions"
+									:placeholder="t('packages.selectProduct')"
 									:data-option-product="index"
-								>
-									<option value="">{{ t("packages.selectProduct") }}</option>
-									<option v-for="prod in products" :key="prod.name" :value="prod.name">
-										{{ formatOptionLabel(prod.product_name, prod.is_active) }}
-									</option>
-								</select>
+								/>
 							</div>
 							<div class="form-field">
 								<label :for="`pkg-option-extra-${opt.uid}`" class="form-label">
@@ -477,27 +466,7 @@
 					</div>
 				</div>
 			</form>
-
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="saving"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="package-form"
-					class="btn btn-primary action-btn"
-					data-save-package
-					:disabled="saving || imageUploading"
-				>
-					{{ saving ? t("common.saving") : t("common.save") }}
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 
 		<ConfirmDialog
 			v-if="pendingDelete"
@@ -515,14 +484,15 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import ImageUploadField from "@/components/ui/ImageUploadField.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
+import SearchableSelect from "@/components/ui/SearchableSelect.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
@@ -563,11 +533,18 @@ const columns = computed(() => [
 	{ key: "groups_count", label: t("packages.colGroups"), width: "110px" },
 	{ key: "validity", label: t("packages.colValidity"), width: "180px" },
 	{ key: "status", label: t("common.status"), width: "100px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "110px" },
 ])
 
 const categoriesById = computed(() =>
 	Object.fromEntries(categories.value.map((row) => [row.name, row])),
+)
+
+const productOptions = computed(() =>
+	products.value.map((prod) => ({
+		value: prod.name,
+		label: formatOptionLabel(prod.product_name, prod.is_active),
+		searchText: [prod.sku, prod.barcode, prod.product_name].filter(Boolean).join(" "),
+	})),
 )
 
 const availableGroupTitles = computed(() => {
@@ -593,7 +570,6 @@ function emptyForm() {
 		name: "",
 		package_name: "",
 		category: "",
-		base_price: 0,
 		valid_from: "",
 		valid_upto: "",
 		description: "",
@@ -603,6 +579,14 @@ function emptyForm() {
 		groups: [],
 		options: [],
 	}
+}
+
+function hasActivePrice(row) {
+	return (
+		row?.active_price !== null &&
+		row?.active_price !== undefined &&
+		Number.isFinite(Number(row.active_price))
+	)
 }
 
 function toFiniteNumber(value, fallback = 0) {
@@ -758,7 +742,6 @@ function addGroup() {
 		group_title: "",
 		min_select: 0,
 		max_select: 1,
-		sort_order: 0,
 	})
 }
 
@@ -797,7 +780,6 @@ function openEditDialog(row) {
 		name: row.name,
 		package_name: row.package_name || "",
 		category: row.category || "",
-		base_price: toFiniteNumber(row.base_price, 0),
 		valid_from: row.valid_from || "",
 		valid_upto: row.valid_upto || "",
 		description: row.description || "",
@@ -813,7 +795,6 @@ function openEditDialog(row) {
 			group_title: group.group_title || "",
 			min_select: Number(group.min_select ?? 0),
 			max_select: Number(group.max_select ?? 1),
-			sort_order: Number(group.sort_order ?? 0),
 		})),
 		options: (row.options || []).map((opt) => ({
 			uid: nextUid(),
@@ -838,10 +819,6 @@ function buildValidatedPayload() {
 	const packageName = String(form.package_name || "").trim()
 	if (!packageName) {
 		return { error: t("packages.nameRequired") }
-	}
-	const basePrice = parseNonNegative(form.base_price)
-	if (basePrice === null) {
-		return { error: t("packages.basePriceRequired") }
 	}
 	const validFrom = String(form.valid_from || "").trim() || null
 	const validUpto = String(form.valid_upto || "").trim() || null
@@ -874,11 +851,9 @@ function buildValidatedPayload() {
 		}
 		const minSelect = parseInteger(row.min_select, 0)
 		const maxSelect = parseInteger(row.max_select, 1)
-		const sortOrder = parseInteger(row.sort_order, 0)
 		if (
 			minSelect === null ||
 			maxSelect === null ||
-			sortOrder === null ||
 			minSelect < 0 ||
 			maxSelect < 0 ||
 			(maxSelect > 0 && minSelect > maxSelect)
@@ -890,7 +865,6 @@ function buildValidatedPayload() {
 			group_title: title,
 			min_select: minSelect,
 			max_select: maxSelect,
-			sort_order: sortOrder,
 		})
 	}
 
@@ -923,7 +897,6 @@ function buildValidatedPayload() {
 			...(form.name ? { name: form.name } : {}),
 			package_name: packageName,
 			category: String(form.category || "").trim() || null,
-			base_price: basePrice,
 			valid_from: validFrom,
 			valid_upto: validUpto,
 			description: String(form.description || "").trim(),
@@ -1018,6 +991,11 @@ async function confirmDelete() {
 		deleting.value = false
 		deleteSeq += 1
 		pendingDelete.value = null
+		if (dialogOpen.value && form.name === target.name) {
+			dialogSeq += 1
+			dialogOpen.value = false
+			formError.value = ""
+		}
 		if (result?.action === "archived") {
 			setNotice("warning", t("common.archivedNotice", { name: target.package_name }))
 		} else {
@@ -1249,7 +1227,7 @@ watch(
 	grid-template-columns: minmax(0, 2fr) minmax(110px, 1fr) auto;
 }
 .group-row {
-	grid-template-columns: minmax(0, 2fr) repeat(3, minmax(90px, 1fr)) auto;
+	grid-template-columns: minmax(0, 2fr) repeat(2, minmax(90px, 1fr)) auto;
 }
 .option-row {
 	grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.5fr) minmax(120px, 1fr) auto;

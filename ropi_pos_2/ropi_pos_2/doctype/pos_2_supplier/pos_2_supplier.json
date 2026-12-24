@@ -6,21 +6,32 @@
  "engine": "InnoDB",
  "field_order": [
   "outlet",
+  "is_global",
   "supplier_name",
   "phone",
   "address",
   "notes",
   "is_hq_supplier",
-  "is_active"
+  "is_active",
+  "allowed_outlets"
  ],
  "fields": [
   {
+   "depends_on": "eval:!doc.is_global",
    "fieldname": "outlet",
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Outlet",
    "options": "POS 2 Outlet",
-   "reqd": 1,
+   "reqd": 0,
+   "set_only_once": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_global",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Is Global Supplier",
    "set_only_once": 1
   },
   {
@@ -57,6 +68,13 @@
    "fieldtype": "Check",
    "in_list_view": 1,
    "label": "Is Active"
+  },
+  {
+   "depends_on": "eval:doc.is_global",
+   "fieldname": "allowed_outlets",
+   "fieldtype": "Table",
+   "label": "Allowed To Transact With",
+   "options": "POS 2 Supplier Outlet"
   }
  ],
  "links": [],

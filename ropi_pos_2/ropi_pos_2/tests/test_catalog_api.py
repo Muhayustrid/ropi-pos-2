@@ -676,6 +676,255 @@ class TestCatalogApi(IntegrationTestCase):
 				{"package_name": "Hijack Pkg", "base_price": 1000, "image": uploaded_pkg["file_url"]},
 			)
 
+	def test_show_in_pos_filter_hq_unit_autocreate_duplicate_hq_code_and_hq_catalog_endpoint(self):
+		from ropi_pos_2 import hq_bridge
+		from ropi_pos_2.api import catalog
+
+		frappe.set_user(self.manager_a.name)
+		p_pos = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Roti Jual",
+				"price": 15000,
+				"hpp": 7000,
+				"hq_item_code": "HQ-ROTI-01",
+				"hq_unit_name": "Box Baru",
+			},
+		)
+		self.assertEqual(p_pos["show_in_pos"], 1)
+		self.assertEqual(
+			frappe.db.get_value("POS 2 Unit", p_pos["unit"], "unit_name"),
+			"Box Baru",
+		)
+
+		p_raw = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Adonan Frozen",
+				"price": 0,
+				"hpp": 42000,
+				"show_in_pos": 0,
+				"hq_item_code": "HQ-DOUGH-01",
+			},
+		)
+		self.assertEqual(p_raw["show_in_pos"], 0)
+
+		# Case-insensitive duplicate hq_item_code in same outlet is rejected.
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(
+				self.outlet_a.name,
+				{"product_name": "Duplikat HQ", "price": 10000, "hq_item_code": "hq-roti-01"},
+			)
+
+		# Same hq_item_code in another outlet is allowed.
+		frappe.set_user(self.manager_b.name)
+		p_other = catalog.save_product(
+			self.outlet_b.name,
+			{"product_name": "Roti Jual B", "price": 16000, "hq_item_code": "hq-roti-01"},
+		)
+		self.assertEqual(p_other["hq_item_code"], "hq-roti-01")
+
+		# Filter list_products by show_in_pos.
+		frappe.set_user(self.manager_a.name)
+		pos_only = catalog.list_products(self.outlet_a.name, show_in_pos=1)
+		raw_only = catalog.list_products(self.outlet_a.name, show_in_pos=0)
+		self.assertIn(p_pos["name"], [r["name"] for r in pos_only])
+		self.assertNotIn(p_raw["name"], [r["name"] for r in pos_only])
+		self.assertEqual([r["name"] for r in raw_only], [p_raw["name"]])
+
+		# HQ catalog endpoint: Off returns bridge_enabled=False without error.
+		off_res = catalog.list_hq_catalog_items(self.outlet_a.name)
+		self.assertEqual(off_res, {"bridge_enabled": False, "items": [], "error": None})
+
+		# Cashier cannot read HQ catalog.
+		frappe.set_user(self.cashier_a.name)
+		with self.assertRaises(frappe.PermissionError):
+			catalog.list_hq_catalog_items(self.outlet_a.name)
+
+		# Bridge active: enriches local_product match and handles HQBridgeError gracefully.
+		frappe.set_user("Administrator")
+		frappe.db.set_value(
+			"POS 2 Outlet",
+			self.outlet_a.name,
+			{"hq_bridge_mode": "Remote REST API", "hq_base_url": "https://hq.juri.example"},
+		)
+		frappe.set_user(self.manager_a.name)
+		mock_hq_rows = [
+			{
+				"hq_item_code": "HQ-ROTI-01",
+				"item_name": "Roti Jual Pusat",
+				"item_group": "Produk Jadi FRC",
+				"stock_uom": "Box Baru",
+				"hq_rate": 8000.0,
+			},
+			{
+				"hq_item_code": "HQ-SELAI-02",
+				"item_name": "Selai Coklat 1kg",
+				"item_group": "Bahan Baku FRC",
+				"stock_uom": "Pack",
+				"hq_rate": 35000.0,
+			},
+		]
+		with patch("ropi_pos_2.api.catalog.hq_bridge.list_hq_catalog_items", return_value=mock_hq_rows):
+			active_res = catalog.list_hq_catalog_items(self.outlet_a.name, search="roti", limit=20)
+		self.assertTrue(active_res["bridge_enabled"])
+		self.assertIsNone(active_res["error"])
+		self.assertEqual(active_res["items"][0]["local_product"]["name"], p_pos["name"])
+		self.assertIsNone(active_res["items"][1]["local_product"])
+
+		with patch(
+			"ropi_pos_2.api.catalog.hq_bridge.list_hq_catalog_items",
+			side_effect=hq_bridge.HQBridgeError("Server HQ timeout"),
+		):
+			err_res = catalog.list_hq_catalog_items(self.outlet_a.name)
+		self.assertTrue(err_res["bridge_enabled"])
+		self.assertEqual(err_res["items"], [])
+		self.assertIn("Server HQ timeout", err_res["error"])
+
+	def test_product_purchase_uom_and_stock_components_crud_and_guards(self):
+		from ropi_pos_2.api import catalog
+
+		frappe.set_user(self.manager_a.name)
+		unit_g = catalog.save_unit(self.outlet_a.name, {"unit_name": "g"})
+		unit_pcs = catalog.save_unit(self.outlet_a.name, {"unit_name": "Pcs"})
+		unit_cup = catalog.save_unit(self.outlet_a.name, {"unit_name": "Cup"})
+
+		# 1. Purchase UOM & conversion factor persistence + normalization.
+		coffee = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Coffee Latte (500 g)",
+				"unit": unit_g["name"],
+				"purchase_uom": "Pack",
+				"purchase_conversion_factor": 500,
+				"hpp": 150,
+				"show_in_pos": 0,
+			},
+		)
+		self.assertEqual(coffee["purchase_uom"], "Pack")
+		self.assertEqual(coffee["purchase_conversion_factor"], 500.0)
+
+		gelas = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Gelas 14 oz",
+				"unit": unit_pcs["name"],
+				"purchase_uom": "slop",
+				"purchase_conversion_factor": 50,
+				"hpp": 800,
+				"show_in_pos": 0,
+			},
+		)
+		# Blank purchase_uom normalizes factor to 1; non-positive factor when purchase_uom set is rejected.
+		plain = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Air Mineral",
+				"unit": unit_pcs["name"],
+				"purchase_uom": "",
+				"purchase_conversion_factor": 24,
+			},
+		)
+		self.assertEqual(plain["purchase_uom"], "")
+		self.assertEqual(plain["purchase_conversion_factor"], 1.0)
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(
+				self.outlet_a.name,
+				{
+					"product_name": "Bad Conv",
+					"unit": unit_pcs["name"],
+					"purchase_uom": "ctn",
+					"purchase_conversion_factor": 0,
+				},
+			)
+
+		# Give ingredients stock so availability & HPP enrichment can be verified.
+		frappe.db.set_value("POS 2 Product", coffee["name"], "current_stock", 500)
+		frappe.db.set_value("POS 2 Product", gelas["name"], "current_stock", 50)
+
+		# 2. Save multi-ingredient composite product.
+		drink = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Es Coffee Latte",
+				"unit": unit_cup["name"],
+				"show_in_pos": 1,
+				"components": [
+					{"ingredient": coffee["name"], "qty": 25},
+					{"ingredient": gelas["name"], "qty": 1},
+				],
+			},
+		)
+		self.assertEqual(drink["has_components"], 1)
+		self.assertEqual(len(drink["components"]), 2)
+		self.assertEqual(drink["estimated_component_hpp"], 4550.0)
+		self.assertEqual(drink["available_from_components"], 20.0)
+
+		listed = {row["name"]: row for row in catalog.list_products(self.outlet_a.name)}
+		self.assertEqual(listed[drink["name"]]["has_components"], 1)
+		self.assertEqual(listed[drink["name"]]["estimated_component_hpp"], 4550.0)
+		self.assertEqual(listed[drink["name"]]["available_from_components"], 20.0)
+		self.assertEqual(listed[drink["name"]]["components"][0]["unit_name"], "g")
+
+		# Bulk loader returns active component map.
+		comp_map = catalog.load_product_components(self.outlet_a.name, [drink["name"], coffee["name"]])
+		self.assertIn(drink["name"], comp_map)
+		self.assertNotIn(coffee["name"], comp_map)
+		self.assertEqual(len(comp_map[drink["name"]]), 2)
+
+		# 3. Validation guards: self-ref, duplicates, qty <= 0, chaining (both directions), archive/delete protection.
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(
+				self.outlet_a.name,
+				{"name": drink["name"], "components": [{"ingredient": drink["name"], "qty": 1}]},
+			)
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(
+				self.outlet_a.name,
+				{
+					"name": drink["name"],
+					"components": [
+						{"ingredient": coffee["name"], "qty": 10},
+						{"ingredient": coffee["name"], "qty": 15},
+					],
+				},
+			)
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(
+				self.outlet_a.name,
+				{"name": drink["name"], "components": [{"ingredient": coffee["name"], "qty": 0}]},
+			)
+		# Forward chaining: using `drink` (which has components) as an ingredient of another product.
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(
+				self.outlet_a.name,
+				{
+					"product_name": "Combo Berantai",
+					"components": [{"ingredient": drink["name"], "qty": 1}],
+				},
+			)
+		# Reverse chaining: adding components to `coffee` (already used as an ingredient by active `drink`).
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(
+				self.outlet_a.name,
+				{
+					"name": coffee["name"],
+					"components": [{"ingredient": plain["name"], "qty": 1}],
+				},
+			)
+		# Archive & delete protection on active ingredient.
+		with self.assertRaises(frappe.ValidationError):
+			catalog.save_product(self.outlet_a.name, {"name": coffee["name"], "is_active": 0})
+		with self.assertRaises(frappe.ValidationError):
+			catalog.delete_product(self.outlet_a.name, coffee["name"])
+
+		# Partial update omitting `components` preserves existing components.
+		updated_drink = catalog.save_product(
+			self.outlet_a.name,
+			{"name": drink["name"], "description": "Segar"},
+		)
+		self.assertEqual(len(updated_drink["components"]), 2)
+
 
 class TestCatalogMediaWSGI(IntegrationTestCase):
 	"""Separate class so multipart WSGI requests never collide with uncommitted setUp() locks."""
