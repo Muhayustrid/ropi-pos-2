@@ -17,6 +17,7 @@
   "line_total",
   "item_note",
   "package_selections_json",
+  "recipe_deductions_json",
   "source_order_item"
  ],
  "fields": [
@@ -96,6 +97,12 @@
    "label": "Package Selections JSON"
   },
   {
+   "fieldname": "recipe_deductions_json",
+   "fieldtype": "Long Text",
+   "label": "Recipe Deductions JSON",
+   "read_only": 1
+  },
+  {
    "fieldname": "source_order_item",
    "fieldtype": "Data",
    "label": "Source Order Item"
@@ -103,7 +110,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-21 10:40:00.000000",
+ "modified": "2026-12-23 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 Order Item",

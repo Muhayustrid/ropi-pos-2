@@ -16,9 +16,14 @@
   "grand_total",
   "paid_amount",
   "outstanding_amount",
+  "shortage_closed",
+  "shortage_close_reason",
+  "shortage_closed_by",
+  "shortage_closed_at",
   "notes",
   "hq_section",
   "is_hq_order",
+  "hq_warehouse",
   "hq_sync_status",
   "hq_sales_order",
   "hq_so_status",
@@ -109,6 +114,28 @@
    "label": "Outstanding Amount"
   },
   {
+   "default": "0",
+   "fieldname": "shortage_closed",
+   "fieldtype": "Check",
+   "label": "Shortage Closed"
+  },
+  {
+   "fieldname": "shortage_close_reason",
+   "fieldtype": "Small Text",
+   "label": "Shortage Close Reason"
+  },
+  {
+   "fieldname": "shortage_closed_by",
+   "fieldtype": "Link",
+   "label": "Shortage Closed By",
+   "options": "User"
+  },
+  {
+   "fieldname": "shortage_closed_at",
+   "fieldtype": "Datetime",
+   "label": "Shortage Closed At"
+  },
+  {
    "fieldname": "notes",
    "fieldtype": "Small Text",
    "label": "Notes"
@@ -123,6 +150,11 @@
    "fieldname": "is_hq_order",
    "fieldtype": "Check",
    "label": "Is HQ Order"
+  },
+  {
+   "fieldname": "hq_warehouse",
+   "fieldtype": "Data",
+   "label": "Gudang HQ"
   },
   {
    "default": "None",

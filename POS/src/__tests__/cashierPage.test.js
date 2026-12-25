@@ -210,6 +210,7 @@ function makeCatalog(outlet = "OUT-1", overrides = {}) {
 		],
 		active_promos: overrides.active_promos ?? [],
 		active_shift: overrides.active_shift ?? null,
+		active_price_list: overrides.active_price_list ?? null,
 	}
 }
 
@@ -425,7 +426,7 @@ describe("CashierPage", () => {
 		expect(auth.activeShift?.name).toBe("SHIFT-OUT2")
 	})
 
-	test("enforces shift gate when require_shift is 1 and unlocks after opening shift", async () => {
+	test("enforces mandatory non-dismissible shift popup when require_shift is 1 and unlocks after opening shift", async () => {
 		const { wrapper, auth, cart } = await mountCashier({
 			handler: (url) => {
 				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
@@ -450,21 +451,37 @@ describe("CashierPage", () => {
 			},
 		})
 
+		const gate = wrapper.find("[data-shift-gate]")
+		expect(gate.exists()).toBe(true)
+		expect(gate.find("[data-shift-form]").exists()).toBe(true)
+		expect(gate.find(".cashier-modal-close").exists()).toBe(false)
+		expect(gate.text()).not.toContain("Batal")
+		expect(wrapper.find(".cashier-layout").attributes("inert")).toBeDefined()
+		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(false)
+
+		// Backdrop click and Escape must not dismiss the mandatory shift gate.
+		await gate.trigger("click")
+		await gate.trigger("keydown", { key: "Escape" })
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }))
+		await nextTick()
 		expect(wrapper.find("[data-shift-gate]").exists()).toBe(true)
+
+		// Adding products is blocked until shift is opened.
 		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
 		await nextTick()
-		expect(cart.items).toHaveLength(1)
-		expect(wrapper.find("[data-cashier-pay-btn]").attributes("disabled")).toBeDefined()
-
-		await wrapper.find("[data-shift-gate-open]").trigger("click")
-		await flushPromises()
-		expect(wrapper.find("[data-shift-form]").exists()).toBe(true)
+		expect(cart.items).toHaveLength(0)
 
 		await wrapper.find("[data-shift-submit]").trigger("click")
 		await flushPromises()
 
 		expect(auth.activeShift?.name).toBe("SHIFT-NEW")
 		expect(wrapper.find("[data-shift-gate]").exists()).toBe(false)
+		expect(wrapper.find(".cashier-layout").attributes("inert")).toBeUndefined()
+		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(true)
+
+		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
+		await nextTick()
+		expect(cart.items).toHaveLength(1)
 		expect(wrapper.find("[data-cashier-pay-btn]").attributes("disabled")).toBeUndefined()
 	})
 
@@ -514,13 +531,14 @@ describe("CashierPage", () => {
 		expect(allowed.cart.items[0].qty).toBe(1)
 	})
 
-	test("supports search filtering, exact barcode/SKU Enter instant-add, view/sort toggles, and category validation", async () => {
+	test("hides SKU on cards while supporting search filtering, exact barcode/SKU Enter instant-add, view/sort toggles, and clean category pills", async () => {
 		const { wrapper, cart } = await mountCashier()
 
-		// Unknown category icon falls back to "category".
-		const unsafePill = wrapper.find('[data-category-pill="CAT-UNSAFE"]')
-		expect(unsafePill.find(".ms").text()).toBe("category")
-		expect(wrapper.find('[data-category-pill="CAT-ROTI"] .ms').text()).toBe("bakery_dining")
+		// Minimalist cards hide SKU/item code, and category pills render text-only without raw/unsafe icons.
+		const coklatCard = wrapper.find('[data-product-card="PROD-COKLAT"]')
+		expect(coklatCard.text()).not.toContain("RC-01")
+		expect(wrapper.find('[data-category-pill="CAT-UNSAFE"]').text()).toBe("Minuman")
+		expect(wrapper.find('[data-category-pill="CAT-UNSAFE"] .ms').exists()).toBe(false)
 
 		// Category filter: Paket
 		await wrapper.find('[data-category-pill="PACKAGE"]').trigger("click")
@@ -549,13 +567,16 @@ describe("CashierPage", () => {
 		expect(searchInput.element.value).toBe("")
 		expect(wrapper.text()).toContain("Stok")
 
-		// Grid/List toggle aria-pressed
+		// Grid/List toggle aria-pressed and list stock badge sits on the right (outside media box)
 		const listBtn = wrapper.find("[data-view-list]")
 		const gridBtn = wrapper.find("[data-view-grid]")
 		expect(gridBtn.attributes("aria-pressed")).toBe("true")
 		await listBtn.trigger("click")
 		expect(listBtn.attributes("aria-pressed")).toBe("true")
 		expect(wrapper.find("[data-catalog-items]").classes()).toContain("is-list")
+		const listCard = wrapper.find('[data-product-card="PROD-COKLAT"]')
+		expect(listCard.find(".catalog-card-media [data-stock-badge]").exists()).toBe(false)
+		expect(listCard.element.lastElementChild?.matches("[data-stock-badge]")).toBe(true)
 
 		// Sort A-Z / Z-A toggle
 		const sortBtn = wrapper.find("[data-sort-toggle]")
@@ -584,67 +605,26 @@ describe("CashierPage", () => {
 		expect(wrapper.text()).toContain("Tanpa es")
 	})
 
-	test("supports customer picker search, inline create with data wrapper, reset to Walk-in, and buyer_name", async () => {
-		const { wrapper, cart } = await mountCashier({
-			handler: (url, args) => {
-				if (url === "/api/method/ropi_pos_2.api.catalog.list_customers") {
-					return jsonResponse({
-						message: [
-							{ name: "CUST-1", customer_name: "Budi Santoso", phone: "0811111111" },
-						],
-					})
-				}
-				if (url === "/api/method/ropi_pos_2.api.catalog.save_customer") {
-					return jsonResponse({
-						message: {
-							name: "CUST-NEW",
-							customer_name: args.data.customer_name,
-							phone: args.data.phone,
-						},
-					})
-				}
-				return undefined
-			},
-		})
+	test("supports free-text customer name input without customer master picker or API calls", async () => {
+		const { wrapper, cart } = await mountCashier()
 
-		expect(wrapper.find("[data-selected-customer]").text()).toContain("Walk-in")
-		await wrapper.find("[data-buyer-name-input]").setValue("Meja 4")
-		expect(cart.buyerName).toBe("Meja 4")
+		expect(wrapper.find("[data-open-customer-picker]").exists()).toBe(false)
+		expect(wrapper.find("[data-shortcut-customers]").exists()).toBe(false)
 
-		await wrapper.find("[data-open-customer-picker]").trigger("click")
-		await flushPromises()
-		expect(methodCalls("ropi_pos_2.api.catalog.list_customers")).toHaveLength(1)
-
-		await wrapper.find('[data-customer-option="CUST-1"]').trigger("click")
-		await flushPromises()
-		expect(cart.customer).toBe("CUST-1")
-		expect(cart.customerName).toBe("Budi Santoso")
-
-		await wrapper.find("[data-clear-customer]").trigger("click")
+		await wrapper.find("[data-buyer-name-input]").setValue("Budi Meja 4")
+		expect(cart.buyerName).toBe("Budi Meja 4")
 		expect(cart.customer).toBeNull()
-		expect(wrapper.find("[data-selected-customer]").text()).toContain("Walk-in")
+		expect(methodCalls("ropi_pos_2.api.catalog.list_customers")).toHaveLength(0)
+		expect(methodCalls("ropi_pos_2.api.catalog.save_customer")).toHaveLength(0)
 
-		// Inline create customer
-		await wrapper.find("[data-open-customer-picker]").trigger("click")
-		await flushPromises()
-		await wrapper.find("[data-toggle-create-customer]").trigger("click")
-		await wrapper.find("[data-new-customer-name]").setValue("Rina Wijaya")
-		await wrapper.find("[data-new-customer-phone]").setValue("0822222222")
-		await wrapper.find("[data-save-new-customer]").trigger("click")
-		await flushPromises()
-
-		const saveCall = methodCalls("ropi_pos_2.api.catalog.save_customer")[0]
-		expect(parseCallArgs(saveCall)).toEqual({
-			outlet: "OUT-1",
-			data: { customer_name: "Rina Wijaya", phone: "0822222222" },
-		})
-		expect(cart.customer).toBe("CUST-NEW")
-		expect(cart.customerName).toBe("Rina Wijaya")
+		await wrapper.find("[data-clear-buyer-name]").trigger("click")
+		expect(cart.buyerName).toBe("")
 	})
 
 	test("enforces manual discount visibility rules and non-stackable coupon/manual mutual exclusivity", async () => {
 		// Cashier with disallowed manual discount (default)
 		const restricted = await mountCashier()
+		await restricted.wrapper.find("[data-tool-promo]").trigger("click")
 		expect(restricted.wrapper.find("[data-manual-discount-section]").exists()).toBe(false)
 		restricted.wrapper.unmount()
 
@@ -661,10 +641,11 @@ describe("CashierPage", () => {
 				return undefined
 			},
 		})
+		await zeroCap.wrapper.find("[data-tool-promo]").trigger("click")
 		expect(zeroCap.wrapper.find("[data-manual-discount-section]").exists()).toBe(false)
 		zeroCap.wrapper.unmount()
 
-		// Cashier with allow=1 and max=10 -> visible
+		// Cashier with allow=1 and max=10 -> visible when Promo tool opened
 		const allowed = await mountCashier({
 			handler: (url) => {
 				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
@@ -686,6 +667,8 @@ describe("CashierPage", () => {
 				return undefined
 			},
 		})
+		expect(allowed.wrapper.find("[data-manual-discount-section]").exists()).toBe(false)
+		await allowed.wrapper.find("[data-tool-promo]").trigger("click")
 		expect(allowed.wrapper.find("[data-manual-discount-section]").exists()).toBe(true)
 
 		await allowed.wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
@@ -694,6 +677,7 @@ describe("CashierPage", () => {
 		expect(allowed.wrapper.find("[data-auto-promo-pill]").text()).toContain("Promo Pagi")
 
 		// Apply coupon clears manual discount
+		await allowed.wrapper.find("[data-tool-coupon]").trigger("click")
 		await allowed.wrapper.find("[data-coupon-input]").setValue("hemat10")
 		await allowed.wrapper.find("[data-coupon-apply]").trigger("click")
 		await flushPromises()
@@ -701,6 +685,7 @@ describe("CashierPage", () => {
 		expect(allowed.cart.couponCode).toBe("HEMAT10")
 
 		// Apply manual discount clears coupon
+		await allowed.wrapper.find("[data-tool-promo]").trigger("click")
 		await allowed.wrapper.find("[data-manual-type-amount]").trigger("click")
 		await allowed.wrapper.find("[data-manual-value-input]").setValue("2.000")
 		await allowed.wrapper.find("[data-manual-apply]").trigger("click")
@@ -718,6 +703,7 @@ describe("CashierPage", () => {
 
 		// Manager sees manual discount even when cashier flag is 0
 		const manager = await mountCashier({ role: "POS 2 Manager" })
+		await manager.wrapper.find("[data-tool-promo]").trigger("click")
 		expect(manager.wrapper.find("[data-manual-discount-section]").exists()).toBe(true)
 	})
 
@@ -750,6 +736,7 @@ describe("CashierPage", () => {
 		expect(wrapper.text()).toContain("Rp 40")
 
 		// Invalid coupon shows previewError notice
+		await wrapper.find("[data-tool-coupon]").trigger("click")
 		await wrapper.find("[data-coupon-input]").setValue("BAD")
 		await wrapper.find("[data-coupon-apply]").trigger("click")
 		await flushPromises()
@@ -1006,75 +993,6 @@ describe("CashierPage", () => {
 		w2.unmount()
 	})
 
-	test("handles customer picker search-to-create race, mid-save outlet switch, and missing created.name", async () => {
-		vi.useFakeTimers()
-		const saveDef = makeDeferred()
-		let saveMode = "ok"
-		const { wrapper, auth, cart } = await mountCashier({
-			handler: (url, args) => {
-				if (url === "/api/method/ropi_pos_2.api.catalog.list_customers") {
-					return jsonResponse({ message: [] })
-				}
-				if (url === "/api/method/ropi_pos_2.api.catalog.save_customer") {
-					if (saveMode === "missing-name") {
-						return jsonResponse({ message: { customer_name: "Tanpa ID" } })
-					}
-					if (saveMode === "deferred") {
-						return saveDef.promise
-					}
-					return jsonResponse({
-						message: {
-							name: "CUST-FAST",
-							customer_name: args.data.customer_name,
-						},
-					})
-				}
-				return undefined
-			},
-		})
-
-		// Search then switch to create form and save within 180ms: debounced search must not fire.
-		await wrapper.find("[data-open-customer-picker]").trigger("click")
-		await flushPromises()
-		await wrapper.find("[data-customer-search-input]").setValue("Sari")
-		await wrapper.find("[data-toggle-create-customer]").trigger("click")
-		await wrapper.find("[data-save-new-customer]").trigger("click")
-		await vi.advanceTimersByTimeAsync(250)
-		await flushPromises()
-
-		expect(methodCalls("ropi_pos_2.api.catalog.list_customers")).toHaveLength(1)
-		expect(cart.customer).toBe("CUST-FAST")
-		expect(cart.customerName).toBe("Sari")
-
-		// Missing created.name keeps dialog open and displays error without overwriting existing customer.
-		saveMode = "missing-name"
-		await wrapper.find("[data-open-customer-picker]").trigger("click")
-		await flushPromises()
-		await wrapper.find("[data-toggle-create-customer]").trigger("click")
-		await wrapper.find("[data-new-customer-name]").setValue("Tanpa ID")
-		await wrapper.find("[data-save-new-customer]").trigger("click")
-		await flushPromises()
-
-		expect(wrapper.find("[data-save-new-customer]").exists()).toBe(true)
-		expect(wrapper.find('[role="alert"]').exists()).toBe(true)
-		expect(cart.customer).toBe("CUST-FAST")
-
-		// Outlet switch mid-save_customer resets saving state and drops stale response.
-		saveMode = "deferred"
-		await wrapper.find("[data-save-new-customer]").trigger("click")
-		await nextTick()
-		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Cabang" }
-		await flushPromises()
-		saveDef.resolve(jsonResponse({ message: { name: "CUST-STALE", customer_name: "Stale" } }))
-		await flushPromises()
-
-		expect(cart.customer).toBeNull()
-		await wrapper.find("[data-open-customer-picker]").trigger("click")
-		await flushPromises()
-		await wrapper.find("[data-toggle-create-customer]").trigger("click")
-		expect(wrapper.find("[data-save-new-customer]").attributes("disabled")).toBeUndefined()
-	})
-
 	test("ignores Escape on mobile cart sheet when a nested aria-modal dialog is open", async () => {
 		const { wrapper } = await mountCashier()
 		await wrapper.find("[data-mobile-cart-bar]").trigger("click")
@@ -1174,5 +1092,138 @@ describe("CashierPage", () => {
 		expect(wrapper.find('[data-product-card="PROD-FRAC"]').attributes("disabled")).toBeDefined()
 		expect(wrapper.find(`[data-cart-inc="${cart.items[0].lineKey}"]`).attributes("disabled")).toBeDefined()
 		expect(wrapper.text()).toContain("-Rp 40")
+	})
+
+	test("renders empty-cart quick shortcuts by role/shift and deduplicates empty Paket category pill", async () => {
+		const cashier = await mountCashier({
+			role: "POS 2 Cashier",
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							categories: [
+								{ name: "CAT-ROTI", outlet: "OUT-1", category_name: "Roti Manis", is_active: 1 },
+								{ name: "CAT-PAKET", outlet: "OUT-1", category_name: "Paket", is_active: 1 },
+							],
+							active_shift: null,
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+
+		// Empty "Paket" category pill is suppressed because built-in PACKAGE pill is shown.
+		const paketPills = cashier.wrapper
+			.findAll("[data-category-pill]")
+			.filter((btn) => btn.text().trim() === "Paket")
+		expect(paketPills).toHaveLength(1)
+		expect(cashier.wrapper.find("[data-shortcut-shift]").text()).toContain("Buka Shift")
+		expect(cashier.wrapper.find("[data-shortcut-transactions]").exists()).toBe(true)
+		expect(cashier.wrapper.find("[data-shortcut-shifts]").exists()).toBe(false)
+		cashier.wrapper.unmount()
+
+		const manager = await mountCashier({
+			role: "POS 2 Manager",
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							active_shift: { name: "SHIFT-1", shift_label: "Pagi", status: "Open" },
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+		expect(manager.wrapper.find("[data-shortcut-shift]").text()).toContain("Tutup Shift")
+		expect(manager.wrapper.find("[data-shortcut-shifts]").exists()).toBe(true)
+	})
+
+	test("does not render active price list badge in cashier toolbar even when active_price_list is set", async () => {
+		const base = await mountCashier()
+		expect(base.wrapper.find("[data-cashier-price-list-badge]").exists()).toBe(false)
+		base.wrapper.unmount()
+
+		const custom = await mountCashier({
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							active_price_list: { name: "PL-WEEKEND", price_list_name: "Harga Akhir Pekan" },
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+		expect(custom.wrapper.find("[data-cashier-price-list-badge]").exists()).toBe(false)
+		expect(custom.wrapper.text()).not.toContain("Harga Akhir Pekan")
+		custom.wrapper.unmount()
+	})
+
+	test("hides unpriced items while allowing Rp 0, and distinguishes no-active-PL vs no-priced-items empty states", async () => {
+		const mixed = await mountCashier({
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							active_price_list: { name: "PL-1", price_list_name: "Harga Normal" },
+							products: [
+								{ name: "PROD-FREE", product_name: "Air Gratis", price: 0, track_stock: 0, is_active: 1 },
+								{ name: "PROD-NULL", product_name: "Tanpa Harga", price: null, track_stock: 0, is_active: 1 },
+							],
+							packages: [
+								{ name: "PKG-NULL", package_name: "Paket Tanpa Harga", base_price: null, is_active: 1, items: [], groups: [], options: [] },
+							],
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+		expect(mixed.wrapper.find('[data-product-card="PROD-FREE"]').exists()).toBe(true)
+		expect(mixed.wrapper.find('[data-product-card="PROD-FREE"]').text()).toContain("Rp 0")
+		expect(mixed.wrapper.find('[data-product-card="PROD-NULL"]').exists()).toBe(false)
+		expect(mixed.wrapper.find('[data-package-card="PKG-NULL"]').exists()).toBe(false)
+		mixed.wrapper.unmount()
+
+		const noPl = await mountCashier({
+			role: "POS 2 Manager",
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							active_price_list: null,
+							products: [],
+							packages: [],
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+		expect(noPl.wrapper.text()).toContain("Belum ada Price List aktif di Kasir")
+		expect(noPl.wrapper.find("[data-open-price-lists-shortcut]").exists()).toBe(true)
+		noPl.wrapper.unmount()
+
+		const emptyPl = await mountCashier({
+			role: "POS 2 Cashier",
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							active_price_list: { name: "PL-EMPTY", price_list_name: "Harga Kosong" },
+							products: [],
+							packages: [],
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+		expect(emptyPl.wrapper.text()).toContain("Belum ada produk atau paket yang diberi harga pada Price List aktif")
+		expect(emptyPl.wrapper.find("[data-open-price-lists-shortcut]").exists()).toBe(false)
+		emptyPl.wrapper.unmount()
 	})
 })

@@ -32,9 +32,9 @@
 		</div>
 
 		<template v-else>
-			<div class="page-toolbar">
+			<div class="promo-mode-bar">
 				<div
-					class="page-tabs"
+					class="promo-mode-tabs"
 					role="tablist"
 					:aria-label="t('promo.tabsLabel')"
 				>
@@ -43,30 +43,30 @@
 						type="button"
 						role="tab"
 						data-tab="promos"
-						class="tab-btn"
-						:class="{ active: activeTab === 'promos' }"
+						class="promo-mode-tab"
+						:class="{ 'is-active': activeTab === 'promos' }"
 						:aria-selected="String(activeTab === 'promos')"
 						aria-controls="panel-promos"
-						@click="activeTab = 'promos'"
+						@click="switchTab('promos')"
 					>
-						<span class="ms" aria-hidden="true">local_offer</span>
+						<span class="ms promo-mode-ico" aria-hidden="true">local_offer</span>
 						<span>{{ t("promo.tabPromos") }}</span>
-						<span class="badge badge-gray">{{ promos.length }}</span>
+						<span class="promo-mode-count tabular-nums">{{ filteredPromos.length }}</span>
 					</button>
 					<button
 						id="tab-coupons"
 						type="button"
 						role="tab"
 						data-tab="coupons"
-						class="tab-btn"
-						:class="{ active: activeTab === 'coupons' }"
+						class="promo-mode-tab"
+						:class="{ 'is-active': activeTab === 'coupons' }"
 						:aria-selected="String(activeTab === 'coupons')"
 						aria-controls="panel-coupons"
-						@click="activeTab = 'coupons'"
+						@click="switchTab('coupons')"
 					>
-						<span class="ms" aria-hidden="true">confirmation_number</span>
+						<span class="ms promo-mode-ico" aria-hidden="true">confirmation_number</span>
 						<span>{{ t("promo.tabCoupons") }}</span>
-						<span class="badge badge-gray">{{ coupons.length }}</span>
+						<span class="promo-mode-count tabular-nums">{{ filteredCoupons.length }}</span>
 					</button>
 				</div>
 
@@ -92,6 +92,20 @@
 				</div>
 			</div>
 
+			<PeriodBar
+				v-model:preset="periodPreset"
+				v-model:date-from="dateFrom"
+				v-model:date-to="dateTo"
+				:aria-label="t('promo.title')"
+			/>
+
+			<ErpFilterPopover
+				v-model:search="searchQuery"
+				v-model:conditions="filterConditions"
+				:fields="activeFilterFields"
+				:placeholder="t('promo.searchPlaceholder')"
+			/>
+
 			<div
 				id="panel-promos"
 				v-show="activeTab === 'promos'"
@@ -100,7 +114,7 @@
 				class="panel-card table-card"
 			>
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="promos" :columns="promoColumns" row-key="name">
+				<DataTable v-else :rows="filteredPromos" :columns="promoColumns" row-key="name">
 					<template #cell-promo_name="{ row }">
 						<div class="cell-stack">
 							<strong class="cell-primary">{{ row.promo_name }}</strong>
@@ -171,7 +185,7 @@
 				class="panel-card table-card"
 			>
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="coupons" :columns="couponColumns" row-key="name">
+				<DataTable v-else :rows="filteredCoupons" :columns="couponColumns" row-key="name">
 					<template #cell-coupon_code="{ row }">
 						<div class="cell-meta">
 							<strong class="coupon-code">{{ row.coupon_code }}</strong>
@@ -234,360 +248,63 @@
 			</div>
 		</template>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="dialogOpen"
-			form-sheet
-			size="medium"
+			data-promo-sheet
+			max-width="860px"
 			:title="dialogTitle"
 			:busy="saving"
 			@close="closeDialog"
 		>
-			<form
-				v-if="dialogType === 'promo'"
-				id="promo-form"
-				data-promo-form
-				class="dialog-form"
-				@submit.prevent="submitPromo"
-			>
-				<NoticeBanner
-					v-if="formError"
-					type="error"
-					:inline="true"
-					:message="formError"
-					@close="formError = ''"
-				/>
-
-				<div class="form-field">
-					<label for="promo-name" class="form-label">
-						{{ t("promo.promoNameLabel") }} <span class="required">*</span>
-					</label>
-					<input
-						id="promo-name"
-						v-model="promoForm.promo_name"
-						type="text"
-						class="form-input field-control"
-						data-promo-name
-						:placeholder="t('promo.promoNamePlaceholder')"
-					/>
+			<template #title-meta>
+				<div
+					v-if="!isEditing"
+					class="promo-mode-tabs is-compact"
+					role="tablist"
+					:aria-label="t('promo.formTypeLabel')"
+				>
+					<button
+						type="button"
+						role="tab"
+						data-form-type="promo"
+						class="promo-mode-tab"
+						:class="{ 'is-active': dialogType === 'promo' }"
+						:aria-selected="String(dialogType === 'promo')"
+						:disabled="saving"
+						@click="switchFormType('promo')"
+					>
+						<span class="ms promo-mode-ico" aria-hidden="true">local_offer</span>
+						<span>{{ t("promo.tabPromos") }}</span>
+					</button>
+					<button
+						type="button"
+						role="tab"
+						data-form-type="coupon"
+						class="promo-mode-tab"
+						:class="{ 'is-active': dialogType === 'coupon' }"
+						:aria-selected="String(dialogType === 'coupon')"
+						:disabled="saving"
+						@click="switchFormType('coupon')"
+					>
+						<span class="ms promo-mode-ico" aria-hidden="true">confirmation_number</span>
+						<span>{{ t("promo.tabCoupons") }}</span>
+					</button>
 				</div>
+				<span v-else class="promo-type-badge" data-form-type-badge>
+					<span class="ms promo-mode-ico" aria-hidden="true">
+						{{ dialogType === "promo" ? "local_offer" : "confirmation_number" }}
+					</span>
+					<span>
+						{{ dialogType === "promo" ? t("promo.tabPromos") : t("promo.tabCoupons") }}
+					</span>
+				</span>
+			</template>
 
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="promo-scope" class="form-label">
-							{{ t("promo.scopeLabel") }} <span class="required">*</span>
-						</label>
-						<select
-							id="promo-scope"
-							:value="promoForm.scope"
-							class="form-input form-select field-control"
-							data-promo-scope
-							@change="handlePromoScopeChange($event.target.value)"
-						>
-							<option value="Order">{{ t("promo.scopeOrder") }}</option>
-							<option value="Category">{{ t("promo.scopeCategory") }}</option>
-							<option value="Product">{{ t("promo.scopeProduct") }}</option>
-						</select>
-					</div>
-
-					<div v-if="promoForm.scope === 'Category'" class="form-field">
-						<label for="promo-target-category" class="form-label">
-							{{ t("promo.targetCategoryLabel") }} <span class="required">*</span>
-						</label>
-						<select
-							id="promo-target-category"
-							v-model="promoForm.target_category"
-							class="form-input form-select field-control"
-							data-promo-target-category
-						>
-							<option value="">{{ t("common.noneOption") }}</option>
-							<option v-for="cat in categories" :key="cat.name" :value="cat.name">
-								{{ formatOptionLabel(cat.category_name, cat.is_active) }}
-							</option>
-						</select>
-					</div>
-
-					<div v-else-if="promoForm.scope === 'Product'" class="form-field">
-						<label for="promo-target-product" class="form-label">
-							{{ t("promo.targetProductLabel") }} <span class="required">*</span>
-						</label>
-						<select
-							id="promo-target-product"
-							v-model="promoForm.target_product"
-							class="form-input form-select field-control"
-							data-promo-target-product
-						>
-							<option value="">{{ t("common.noneOption") }}</option>
-							<option v-for="prod in products" :key="prod.name" :value="prod.name">
-								{{ formatOptionLabel(prod.product_name, prod.is_active) }}
-							</option>
-						</select>
-					</div>
-				</div>
-
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="promo-discount-type" class="form-label">
-							{{ t("promo.discountTypeLabel") }}
-						</label>
-						<select
-							id="promo-discount-type"
-							v-model="promoForm.discount_type"
-							class="form-input form-select field-control"
-							data-promo-discount-type
-						>
-							<option value="Percentage">{{ t("promo.discountTypePercent") }}</option>
-							<option value="Amount">{{ t("promo.discountTypeAmount") }}</option>
-						</select>
-					</div>
-
-					<div class="form-field">
-						<label for="promo-discount-value" class="form-label">
-							{{
-								promoForm.discount_type === "Percentage"
-									? t("promo.discountValuePercentLabel")
-									: t("promo.discountValueAmountLabel")
-							}}
-							<span class="required">*</span>
-						</label>
-						<input
-							v-if="promoForm.discount_type === 'Percentage'"
-							id="promo-discount-value"
-							v-model="promoForm.discount_value"
-							type="number"
-							step="any"
-							min="0"
-							max="100"
-							class="form-input field-control tabular-nums"
-							data-promo-discount-value
-						/>
-						<IndonesianNumberInput
-							v-else
-							id="promo-discount-value"
-							v-model="promoForm.discount_value"
-							data-promo-discount-value
-						/>
-					</div>
-
-					<div v-if="promoForm.discount_type === 'Percentage'" class="form-field">
-						<label for="promo-max-discount" class="form-label">
-							{{ t("promo.maxDiscountLabel") }}
-						</label>
-						<IndonesianNumberInput
-							id="promo-max-discount"
-							v-model="promoForm.max_discount_amount"
-							data-promo-max-discount
-						/>
-					</div>
-
-					<div class="form-field">
-						<label for="promo-min-order" class="form-label">
-							{{ t("promo.minOrderLabel") }}
-						</label>
-						<IndonesianNumberInput
-							id="promo-min-order"
-							v-model="promoForm.min_order_amount"
-							data-promo-min-order
-						/>
-					</div>
-
-					<div class="form-field">
-						<label for="promo-valid-from" class="form-label">
-							{{ t("promo.validFromLabel") }}
-						</label>
-						<input
-							id="promo-valid-from"
-							v-model="promoForm.valid_from"
-							type="date"
-							class="form-input field-control"
-						/>
-					</div>
-
-					<div class="form-field">
-						<label for="promo-valid-upto" class="form-label">
-							{{ t("promo.validUptoLabel") }}
-						</label>
-						<input
-							id="promo-valid-upto"
-							v-model="promoForm.valid_upto"
-							type="date"
-							class="form-input field-control"
-						/>
-					</div>
-				</div>
-
-				<div class="form-grid-2">
-					<label class="checkbox-control">
-						<input v-model="promoForm.auto_apply" type="checkbox" />
-						<span>{{ t("promo.autoApplyLabel") }}</span>
-					</label>
-					<label class="checkbox-control">
-						<input v-model="promoForm.is_active" type="checkbox" />
-						<span>{{ t("common.active") }}</span>
-					</label>
-				</div>
-			</form>
-
-			<form
-				v-else
-				id="coupon-form"
-				data-coupon-form
-				class="dialog-form"
-				@submit.prevent="submitCoupon"
-			>
-				<NoticeBanner
-					v-if="formError"
-					type="error"
-					:inline="true"
-					:message="formError"
-					@close="formError = ''"
-				/>
-
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="coupon-code" class="form-label">
-							{{ t("promo.couponCodeLabel") }} <span class="required">*</span>
-						</label>
-						<input
-							id="coupon-code"
-							:value="couponForm.coupon_code"
-							type="text"
-							class="form-input field-control coupon-input"
-							data-coupon-code
-							:placeholder="t('promo.couponCodePlaceholder')"
-							@input="handleCouponCodeInput"
-						/>
-					</div>
-
-					<div class="form-field">
-						<label for="coupon-max-uses" class="form-label">
-							{{ t("promo.maxUsesLabel") }}
-						</label>
-						<input
-							id="coupon-max-uses"
-							v-model="couponForm.max_uses"
-							type="number"
-							step="1"
-							min="0"
-							class="form-input field-control tabular-nums"
-							data-coupon-max-uses
-						/>
-					</div>
-				</div>
-
-				<div class="form-field">
-					<label for="coupon-desc" class="form-label">
-						{{ t("promo.couponDescLabel") }}
-					</label>
-					<textarea
-						id="coupon-desc"
-						v-model="couponForm.description"
-						rows="2"
-						class="form-input form-textarea"
-						:placeholder="t('promo.couponDescPlaceholder')"
-					/>
-				</div>
-
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="coupon-discount-type" class="form-label">
-							{{ t("promo.discountTypeLabel") }}
-						</label>
-						<select
-							id="coupon-discount-type"
-							v-model="couponForm.discount_type"
-							class="form-input form-select field-control"
-							data-coupon-discount-type
-						>
-							<option value="Percentage">{{ t("promo.discountTypePercent") }}</option>
-							<option value="Amount">{{ t("promo.discountTypeAmount") }}</option>
-						</select>
-					</div>
-
-					<div class="form-field">
-						<label for="coupon-discount-value" class="form-label">
-							{{
-								couponForm.discount_type === "Percentage"
-									? t("promo.discountValuePercentLabel")
-									: t("promo.discountValueAmountLabel")
-							}}
-							<span class="required">*</span>
-						</label>
-						<input
-							v-if="couponForm.discount_type === 'Percentage'"
-							id="coupon-discount-value"
-							v-model="couponForm.discount_value"
-							type="number"
-							step="any"
-							min="0"
-							max="100"
-							class="form-input field-control tabular-nums"
-							data-coupon-discount-value
-						/>
-						<IndonesianNumberInput
-							v-else
-							id="coupon-discount-value"
-							v-model="couponForm.discount_value"
-							data-coupon-discount-value
-						/>
-					</div>
-
-					<div v-if="couponForm.discount_type === 'Percentage'" class="form-field">
-						<label for="coupon-max-discount" class="form-label">
-							{{ t("promo.maxDiscountLabel") }}
-						</label>
-						<IndonesianNumberInput
-							id="coupon-max-discount"
-							v-model="couponForm.max_discount_amount"
-							data-coupon-max-discount
-						/>
-					</div>
-
-					<div class="form-field">
-						<label for="coupon-min-order" class="form-label">
-							{{ t("promo.minOrderLabel") }}
-						</label>
-						<IndonesianNumberInput
-							id="coupon-min-order"
-							v-model="couponForm.min_order_amount"
-							data-coupon-min-order
-						/>
-					</div>
-
-					<div class="form-field">
-						<label for="coupon-valid-from" class="form-label">
-							{{ t("promo.validFromLabel") }}
-						</label>
-						<input
-							id="coupon-valid-from"
-							v-model="couponForm.valid_from"
-							type="date"
-							class="form-input field-control"
-						/>
-					</div>
-
-					<div class="form-field">
-						<label for="coupon-valid-upto" class="form-label">
-							{{ t("promo.validUptoLabel") }}
-						</label>
-						<input
-							id="coupon-valid-upto"
-							v-model="couponForm.valid_upto"
-							type="date"
-							class="form-input field-control"
-						/>
-					</div>
-				</div>
-
-				<label class="checkbox-control">
-					<input v-model="couponForm.is_active" type="checkbox" />
-					<span>{{ t("common.active") }}</span>
-				</label>
-			</form>
-
-			<template #footer>
+			<template #actions>
 				<button
 					type="button"
 					class="btn btn-secondary action-btn"
+					data-close-promo-sheet
 					:disabled="saving"
 					@click="closeDialog"
 				>
@@ -599,10 +316,371 @@
 					class="btn btn-primary action-btn"
 					:disabled="saving"
 				>
-					{{ saving ? t("common.saving") : t("common.save") }}
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
 				</button>
 			</template>
-		</CashierDialog>
+
+			<form
+				v-if="dialogType === 'promo'"
+				id="promo-form"
+				data-promo-form
+				class="dialog-form"
+				@submit.prevent="submitPromo"
+			>
+						<NoticeBanner
+							v-if="formError"
+							type="error"
+							:inline="true"
+							:message="formError"
+							@close="formError = ''"
+						/>
+
+						<section class="form-section">
+							<h3 class="form-section-title">{{ t("promo.sectionInfo") }}</h3>
+							<div class="form-field">
+								<label for="promo-name" class="form-label">
+									{{ t("promo.promoNameLabel") }} <span class="required">*</span>
+								</label>
+								<input
+									id="promo-name"
+									v-model="promoForm.promo_name"
+									type="text"
+									class="form-input field-control"
+									data-promo-name
+									:placeholder="t('promo.promoNamePlaceholder')"
+								/>
+							</div>
+
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="promo-scope" class="form-label">
+										{{ t("promo.scopeLabel") }} <span class="required">*</span>
+									</label>
+									<select
+										id="promo-scope"
+										:value="promoForm.scope"
+										class="form-input form-select field-control"
+										data-promo-scope
+										@change="handlePromoScopeChange($event.target.value)"
+									>
+										<option value="Order">{{ t("promo.scopeOrder") }}</option>
+										<option value="Category">{{ t("promo.scopeCategory") }}</option>
+										<option value="Product">{{ t("promo.scopeProduct") }}</option>
+									</select>
+								</div>
+
+								<div v-if="promoForm.scope === 'Category'" class="form-field">
+									<label for="promo-target-category" class="form-label">
+										{{ t("promo.targetCategoryLabel") }} <span class="required">*</span>
+									</label>
+									<select
+										id="promo-target-category"
+										v-model="promoForm.target_category"
+										class="form-input form-select field-control"
+										data-promo-target-category
+									>
+										<option value="">{{ t("common.noneOption") }}</option>
+										<option v-for="cat in categories" :key="cat.name" :value="cat.name">
+											{{ formatOptionLabel(cat.category_name, cat.is_active) }}
+										</option>
+									</select>
+								</div>
+
+								<div v-else-if="promoForm.scope === 'Product'" class="form-field">
+									<label for="promo-target-product" class="form-label">
+										{{ t("promo.targetProductLabel") }} <span class="required">*</span>
+									</label>
+									<SearchableSelect
+										id="promo-target-product"
+										v-model="promoForm.target_product"
+										:options="productOptions"
+										:placeholder="t('common.noneOption')"
+										data-promo-target-product
+									/>
+								</div>
+							</div>
+						</section>
+
+						<section class="form-section">
+							<h3 class="form-section-title">{{ t("promo.sectionDiscount") }}</h3>
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="promo-discount-type" class="form-label">
+										{{ t("promo.discountTypeLabel") }}
+									</label>
+									<select
+										id="promo-discount-type"
+										v-model="promoForm.discount_type"
+										class="form-input form-select field-control"
+										data-promo-discount-type
+									>
+										<option value="Percentage">{{ t("promo.discountTypePercent") }}</option>
+										<option value="Amount">{{ t("promo.discountTypeAmount") }}</option>
+									</select>
+								</div>
+
+								<div class="form-field">
+									<label for="promo-discount-value" class="form-label">
+										{{
+											promoForm.discount_type === "Percentage"
+												? t("promo.discountValuePercentLabel")
+												: t("promo.discountValueAmountLabel")
+										}}
+										<span class="required">*</span>
+									</label>
+									<input
+										v-if="promoForm.discount_type === 'Percentage'"
+										id="promo-discount-value"
+										v-model="promoForm.discount_value"
+										type="number"
+										step="any"
+										min="0"
+										max="100"
+										class="form-input field-control tabular-nums"
+										data-promo-discount-value
+									/>
+									<IndonesianNumberInput
+										v-else
+										id="promo-discount-value"
+										v-model="promoForm.discount_value"
+										data-promo-discount-value
+									/>
+								</div>
+
+								<div v-if="promoForm.discount_type === 'Percentage'" class="form-field">
+									<label for="promo-max-discount" class="form-label">
+										{{ t("promo.maxDiscountLabel") }}
+									</label>
+									<IndonesianNumberInput
+										id="promo-max-discount"
+										v-model="promoForm.max_discount_amount"
+										data-promo-max-discount
+									/>
+								</div>
+
+								<div class="form-field">
+									<label for="promo-min-order" class="form-label">
+										{{ t("promo.minOrderLabel") }}
+									</label>
+									<IndonesianNumberInput
+										id="promo-min-order"
+										v-model="promoForm.min_order_amount"
+										data-promo-min-order
+									/>
+								</div>
+							</div>
+						</section>
+
+						<section class="form-section">
+							<h3 class="form-section-title">{{ t("promo.sectionValidity") }}</h3>
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="promo-valid-from" class="form-label">
+										{{ t("promo.validFromLabel") }}
+									</label>
+									<input
+										id="promo-valid-from"
+										v-model="promoForm.valid_from"
+										type="date"
+										class="form-input field-control"
+									/>
+								</div>
+
+								<div class="form-field">
+									<label for="promo-valid-upto" class="form-label">
+										{{ t("promo.validUptoLabel") }}
+									</label>
+									<input
+										id="promo-valid-upto"
+										v-model="promoForm.valid_upto"
+										type="date"
+										class="form-input field-control"
+									/>
+								</div>
+							</div>
+
+							<div class="form-grid-2">
+								<label class="checkbox-control">
+									<input v-model="promoForm.auto_apply" type="checkbox" />
+									<span>{{ t("promo.autoApplyLabel") }}</span>
+								</label>
+								<label class="checkbox-control">
+									<input v-model="promoForm.is_active" type="checkbox" />
+									<span>{{ t("common.active") }}</span>
+								</label>
+							</div>
+						</section>
+					</form>
+
+					<form
+						v-else
+						id="coupon-form"
+						data-coupon-form
+						class="dialog-form"
+						@submit.prevent="submitCoupon"
+					>
+						<NoticeBanner
+							v-if="formError"
+							type="error"
+							:inline="true"
+							:message="formError"
+							@close="formError = ''"
+						/>
+
+						<section class="form-section">
+							<h3 class="form-section-title">{{ t("promo.sectionCouponInfo") }}</h3>
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="coupon-code" class="form-label">
+										{{ t("promo.couponCodeLabel") }} <span class="required">*</span>
+									</label>
+									<input
+										id="coupon-code"
+										:value="couponForm.coupon_code"
+										type="text"
+										class="form-input field-control coupon-input"
+										data-coupon-code
+										:placeholder="t('promo.couponCodePlaceholder')"
+										@input="handleCouponCodeInput"
+									/>
+								</div>
+
+								<div class="form-field">
+									<label for="coupon-max-uses" class="form-label">
+										{{ t("promo.maxUsesLabel") }}
+									</label>
+									<input
+										id="coupon-max-uses"
+										v-model="couponForm.max_uses"
+										type="number"
+										step="1"
+										min="0"
+										class="form-input field-control tabular-nums"
+										data-coupon-max-uses
+									/>
+								</div>
+							</div>
+
+							<div class="form-field">
+								<label for="coupon-desc" class="form-label">
+									{{ t("promo.couponDescLabel") }}
+								</label>
+								<textarea
+									id="coupon-desc"
+									v-model="couponForm.description"
+									rows="2"
+									class="form-input form-textarea"
+									:placeholder="t('promo.couponDescPlaceholder')"
+								/>
+							</div>
+						</section>
+
+						<section class="form-section">
+							<h3 class="form-section-title">{{ t("promo.sectionDiscount") }}</h3>
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="coupon-discount-type" class="form-label">
+										{{ t("promo.discountTypeLabel") }}
+									</label>
+									<select
+										id="coupon-discount-type"
+										v-model="couponForm.discount_type"
+										class="form-input form-select field-control"
+										data-coupon-discount-type
+									>
+										<option value="Percentage">{{ t("promo.discountTypePercent") }}</option>
+										<option value="Amount">{{ t("promo.discountTypeAmount") }}</option>
+									</select>
+								</div>
+
+								<div class="form-field">
+									<label for="coupon-discount-value" class="form-label">
+										{{
+											couponForm.discount_type === "Percentage"
+												? t("promo.discountValuePercentLabel")
+												: t("promo.discountValueAmountLabel")
+										}}
+										<span class="required">*</span>
+									</label>
+									<input
+										v-if="couponForm.discount_type === 'Percentage'"
+										id="coupon-discount-value"
+										v-model="couponForm.discount_value"
+										type="number"
+										step="any"
+										min="0"
+										max="100"
+										class="form-input field-control tabular-nums"
+										data-coupon-discount-value
+									/>
+									<IndonesianNumberInput
+										v-else
+										id="coupon-discount-value"
+										v-model="couponForm.discount_value"
+										data-coupon-discount-value
+									/>
+								</div>
+
+								<div v-if="couponForm.discount_type === 'Percentage'" class="form-field">
+									<label for="coupon-max-discount" class="form-label">
+										{{ t("promo.maxDiscountLabel") }}
+									</label>
+									<IndonesianNumberInput
+										id="coupon-max-discount"
+										v-model="couponForm.max_discount_amount"
+										data-coupon-max-discount
+									/>
+								</div>
+
+								<div class="form-field">
+									<label for="coupon-min-order" class="form-label">
+										{{ t("promo.minOrderLabel") }}
+									</label>
+									<IndonesianNumberInput
+										id="coupon-min-order"
+										v-model="couponForm.min_order_amount"
+										data-coupon-min-order
+									/>
+								</div>
+							</div>
+						</section>
+
+						<section class="form-section">
+							<h3 class="form-section-title">{{ t("promo.sectionValidity") }}</h3>
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="coupon-valid-from" class="form-label">
+										{{ t("promo.validFromLabel") }}
+									</label>
+									<input
+										id="coupon-valid-from"
+										v-model="couponForm.valid_from"
+										type="date"
+										class="form-input field-control"
+									/>
+								</div>
+
+								<div class="form-field">
+									<label for="coupon-valid-upto" class="form-label">
+										{{ t("promo.validUptoLabel") }}
+									</label>
+									<input
+										id="coupon-valid-upto"
+										v-model="couponForm.valid_upto"
+										type="date"
+										class="form-input field-control"
+									/>
+								</div>
+							</div>
+
+							<label class="checkbox-control">
+								<input v-model="couponForm.is_active" type="checkbox" />
+								<span>{{ t("common.active") }}</span>
+							</label>
+						</section>
+					</form>
+		</FormPageSheet>
 
 		<ConfirmDialog
 			v-if="pendingDelete"
@@ -628,15 +706,19 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
+import PeriodBar from "@/components/ui/PeriodBar.vue"
+import SearchableSelect from "@/components/ui/SearchableSelect.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
+import { applyErpFilters } from "@/utils/erpFilters"
 import { formatRupiah, t } from "@/utils/i18n"
 import {
 	assignOptionalField,
@@ -647,9 +729,17 @@ import {
 	parseStrictNonNegative,
 	toFiniteNumber,
 } from "@/utils/masterHelpers"
+import { dateRangeOverlaps, resolvePresetRange } from "@/utils/periodPresets"
 
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
+
+const initialRange = resolvePresetRange("30d")
+const periodPreset = ref("30d")
+const dateFrom = ref(initialRange.dateFrom)
+const dateTo = ref(initialRange.dateTo)
+const searchQuery = ref("")
+const filterConditions = ref([])
 
 const activeTab = ref("promos")
 const includeInactive = ref(false)
@@ -679,6 +769,125 @@ const categoriesById = computed(() =>
 const productsById = computed(() =>
 	Object.fromEntries(products.value.map((row) => [row.name, row])),
 )
+const productOptions = computed(() =>
+	products.value.map((prod) => ({
+		value: prod.name,
+		label: formatOptionLabel(prod.product_name, prod.is_active),
+		searchText: [prod.sku, prod.barcode, prod.product_name].filter(Boolean).join(" "),
+	})),
+)
+
+const promoFilterFields = computed(() => [
+	{
+		key: "is_active",
+		label: t("common.status"),
+		type: "select",
+		getValue: (row) => String(Number(row.is_active) ? 1 : 0),
+		options: [
+			{ value: "1", label: t("common.active") },
+			{ value: "0", label: t("common.inactive") },
+		],
+	},
+	{
+		key: "discount_type",
+		label: t("promo.discountTypeLabel"),
+		type: "select",
+		options: [
+			{ value: "Percentage", label: t("promo.discountTypePercent") },
+			{ value: "Amount", label: t("promo.discountTypeAmount") },
+		],
+	},
+	{
+		key: "scope",
+		label: t("promo.colScope"),
+		type: "select",
+		options: [
+			{ value: "Order", label: t("promo.scopeOrder") },
+			{ value: "Category", label: t("promo.scopeCategory") },
+			{ value: "Product", label: t("promo.scopeProduct") },
+		],
+	},
+	{ key: "min_order_amount", label: t("promo.colMinOrder"), type: "number" },
+	{ key: "promo_name", label: t("promo.colPromo"), type: "text" },
+])
+
+const couponFilterFields = computed(() => [
+	{
+		key: "is_active",
+		label: t("common.status"),
+		type: "select",
+		getValue: (row) => String(Number(row.is_active) ? 1 : 0),
+		options: [
+			{ value: "1", label: t("common.active") },
+			{ value: "0", label: t("common.inactive") },
+		],
+	},
+	{
+		key: "discount_type",
+		label: t("promo.discountTypeLabel"),
+		type: "select",
+		options: [
+			{ value: "Percentage", label: t("promo.discountTypePercent") },
+			{ value: "Amount", label: t("promo.discountTypeAmount") },
+		],
+	},
+	{ key: "min_order_amount", label: t("promo.colMinOrder"), type: "number" },
+	{ key: "coupon_code", label: t("promo.colCoupon"), type: "text" },
+])
+
+const activeFilterFields = computed(() =>
+	activeTab.value === "promos" ? promoFilterFields.value : couponFilterFields.value,
+)
+
+function matchesPromoSearch(row, needle) {
+	if (!needle) {
+		return true
+	}
+	const hay = `${row.promo_name || ""} ${scopeLabel(row)}`.toLowerCase()
+	return hay.includes(needle)
+}
+
+function matchesCouponSearch(row, needle) {
+	if (!needle) {
+		return true
+	}
+	const hay = `${row.coupon_code || ""} ${row.description || ""}`.toLowerCase()
+	return hay.includes(needle)
+}
+
+const filteredPromos = computed(() => {
+	const needle = searchQuery.value.trim().toLowerCase()
+	const base = promos.value.filter(
+		(row) =>
+			dateRangeOverlaps(row.valid_from, row.valid_upto, dateFrom.value, dateTo.value) &&
+			matchesPromoSearch(row, needle),
+	)
+	if (activeTab.value !== "promos") {
+		return base
+	}
+	return applyErpFilters(base, filterConditions.value, promoFilterFields.value)
+})
+
+const filteredCoupons = computed(() => {
+	const needle = searchQuery.value.trim().toLowerCase()
+	const base = coupons.value.filter(
+		(row) =>
+			dateRangeOverlaps(row.valid_from, row.valid_upto, dateFrom.value, dateTo.value) &&
+			matchesCouponSearch(row, needle),
+	)
+	if (activeTab.value !== "coupons") {
+		return base
+	}
+	return applyErpFilters(base, filterConditions.value, couponFilterFields.value)
+})
+
+function switchTab(nextTab) {
+	if (activeTab.value === nextTab) {
+		return
+	}
+	activeTab.value = nextTab
+	filterConditions.value = []
+}
 
 const promoColumns = computed(() => [
 	{ key: "promo_name", label: t("promo.colPromo") },
@@ -700,12 +909,32 @@ const couponColumns = computed(() => [
 	{ key: "actions", label: t("common.actions"), class: "text-right", width: "110px" },
 ])
 
+const isEditing = computed(() =>
+	dialogType.value === "promo" ? Boolean(promoForm.name) : Boolean(couponForm.name),
+)
+
 const dialogTitle = computed(() => {
 	if (dialogType.value === "promo") {
 		return promoForm.name ? t("promo.editPromo") : t("promo.addPromo")
 	}
 	return couponForm.name ? t("promo.editCoupon") : t("promo.addCoupon")
 })
+
+function switchFormType(nextType) {
+	if (saving.value || isEditing.value || dialogType.value === nextType) {
+		return
+	}
+	formError.value = ""
+	editingOriginalDates = { valid_from: "", valid_upto: "" }
+	dialogType.value = nextType
+	if (nextType === "promo") {
+		Object.assign(promoForm, emptyPromoForm())
+		activeTab.value = "promos"
+	} else {
+		Object.assign(couponForm, emptyCouponForm())
+		activeTab.value = "coupons"
+	}
+}
 
 function emptyPromoForm() {
 	return {
@@ -1166,6 +1395,12 @@ watch(
 		dialogOpen.value = false
 		pendingDelete.value = null
 		formError.value = ""
+		searchQuery.value = ""
+		filterConditions.value = []
+		const nextRange = resolvePresetRange("30d")
+		periodPreset.value = "30d"
+		dateFrom.value = nextRange.dateFrom
+		dateTo.value = nextRange.dateTo
 		clearNotice()
 		loadAll()
 	},
@@ -1175,37 +1410,42 @@ watch(
 
 <style scoped>
 .master-page {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
 	width: 100%;
-	max-width: 1180px;
-	margin: 0 auto;
+	max-width: 1440px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
-.page-toolbar {
+.promo-mode-bar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
 	flex-wrap: wrap;
-	margin-bottom: 14px;
 }
-.page-tabs {
+.promo-mode-tabs {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
 	padding: 4px;
-	border-radius: 12px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 13px;
+	background: #e9eef5;
+	border: 1px solid #dbe4ef;
 }
-.tab-btn {
+.promo-mode-tabs.is-compact {
+	padding: 3px;
+	border-radius: 11px;
+}
+.promo-mode-tab {
 	min-height: 40px;
-	padding: 0 14px;
+	padding: 0 16px;
 	border: 0;
 	border-radius: 9px;
 	background: transparent;
-	color: var(--v2-muted, #64748b);
+	color: #334155;
 	font: inherit;
 	font-size: 13.5px;
 	font-weight: 600;
@@ -1213,19 +1453,156 @@ watch(
 	align-items: center;
 	gap: 8px;
 	cursor: pointer;
+	white-space: nowrap;
+	transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
 }
-.tab-btn.active {
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+.promo-mode-tabs.is-compact .promo-mode-tab {
+	min-height: 36px;
+	padding: 0 12px;
+	font-size: 13px;
+	border-radius: 8px;
 }
-.tab-btn:focus-visible {
+.promo-mode-tab:hover:not(.is-active):not(:disabled) {
+	background: rgba(255, 255, 255, 0.72);
+	color: var(--v2-ink, #0f172a);
+}
+.promo-mode-tab.is-active {
+	background: var(--primary, #0070cc);
+	color: #ffffff;
+	font-weight: 700;
+	box-shadow: 0 2px 6px rgba(0, 112, 204, 0.22);
+}
+.promo-mode-tab:focus-visible {
 	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 1px;
+	outline-offset: 2px;
+}
+.promo-mode-ico {
+	font-size: 18px;
+	line-height: 1;
+	flex-shrink: 0;
+}
+.promo-mode-count {
+	min-width: 22px;
+	height: 22px;
+	padding: 0 7px;
+	border-radius: 999px;
+	background: #ffffff;
+	color: #475569;
+	font-size: 12px;
+	font-weight: 700;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.promo-mode-tab.is-active .promo-mode-count {
+	background: rgba(255, 255, 255, 0.22);
+	color: #ffffff;
 }
 .toolbar-controls {
 	display: flex;
 	align-items: center;
 	gap: 10px;
+}
+/* Full content-body sheet: fills main body flush without covering sidebar or top header. */
+.promo-sheet-overlay {
+	position: fixed;
+	top: var(--header-height, 64px);
+	right: 0;
+	bottom: 0;
+	left: var(--sidebar-width, 260px);
+	z-index: 25;
+	background: var(--v2-surface, #ffffff);
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+.promo-sheet-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	flex-wrap: wrap;
+	padding: 16px 28px;
+	background: var(--v2-surface, #ffffff);
+	border-bottom: 1px solid var(--v2-border, #e8eef6);
+	flex-shrink: 0;
+}
+.promo-sheet-header-left,
+.promo-sheet-header-right {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+}
+.promo-sheet-back,
+.promo-sheet-close {
+	min-width: 40px;
+	min-height: 40px;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.promo-sheet-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 700;
+	line-height: 1.25;
+	color: var(--v2-ink, #0f172a);
+}
+.promo-type-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 34px;
+	padding: 0 12px;
+	border-radius: 999px;
+	background: var(--primary-light, #eaf2fb);
+	color: var(--primary, #0070cc);
+	font-size: 13px;
+	font-weight: 700;
+	white-space: nowrap;
+}
+.promo-sheet-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 24px 28px 32px;
+}
+.promo-sheet-card {
+	width: 100%;
+	max-width: 1120px;
+}
+.promo-sheet-footer {
+	padding: 14px 28px;
+	background: var(--v2-surface, #ffffff);
+	border-top: 1px solid var(--v2-border, #e8eef6);
+	flex-shrink: 0;
+}
+.promo-sheet-footer-inner {
+	width: 100%;
+	max-width: 1120px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.form-section {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding-top: 18px;
+	border-top: 1px solid var(--v2-border, #e8eef6);
+}
+.form-section:first-of-type {
+	padding-top: 0;
+	border-top: none;
+}
+.form-section-title {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	color: var(--v2-muted, #64748b);
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
@@ -1329,11 +1706,35 @@ watch(
 	height: 18px;
 	accent-color: var(--primary, #0070cc);
 }
+@media (max-width: 1023px) {
+	.promo-sheet-overlay {
+		top: calc(var(--header-height, 64px) + env(safe-area-inset-top, 0px));
+		left: 0;
+	}
+}
 @media (max-width: 767px) {
+	.promo-mode-tabs {
+		width: 100%;
+	}
+	.promo-mode-tab {
+		flex: 1;
+		justify-content: center;
+		min-height: 44px;
+	}
+	.promo-sheet-header,
+	.promo-sheet-footer {
+		padding: 12px 16px;
+	}
+	.promo-sheet-body {
+		padding: 16px;
+	}
+	.promo-sheet-header-right {
+		width: 100%;
+		justify-content: space-between;
+	}
 	.action-btn,
 	.control-btn,
 	.row-action-btn,
-	.tab-btn,
 	.checkbox-control,
 	.field-control {
 		min-height: 44px;

@@ -99,6 +99,9 @@
 					:rows="categories"
 					:columns="categoryColumns"
 					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-category-row': row.name })"
+					@row-click="openEditCategory"
 				>
 					<template #cell-preview="{ row }">
 						<span
@@ -112,36 +115,11 @@
 					<template #cell-category_name="{ row }">
 						<span class="cell-primary">{{ row.category_name }}</span>
 					</template>
-					<template #cell-sort_order="{ row }">
-						<span class="tabular-nums">{{ row.sort_order ?? 0 }}</span>
-					</template>
 					<template #cell-status="{ row }">
 						<StatusBadge
 							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
 							:tone="Number(row.is_active) ? 'success' : 'gray'"
 						/>
-					</template>
-					<template #cell-actions="{ row }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary btn-icon row-action-btn"
-								:data-edit-category="row.name"
-								:aria-label="`${t('common.edit')} ${row.category_name}`"
-								@click="openEditCategory(row)"
-							>
-								<span class="ms" aria-hidden="true">edit</span>
-							</button>
-							<button
-								type="button"
-								class="btn btn-outline btn-icon row-action-btn danger-outline"
-								:data-delete-category="row.name"
-								:aria-label="`${t('common.delete')} ${row.category_name}`"
-								@click="requestDelete('category', row)"
-							>
-								<span class="ms" aria-hidden="true">delete</span>
-							</button>
-						</div>
 					</template>
 					<template #empty>
 						<EmptyState
@@ -157,40 +135,18 @@
 					:rows="units"
 					:columns="unitColumns"
 					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-unit-row': row.name })"
+					@row-click="openEditUnit"
 				>
 					<template #cell-unit_name="{ row }">
 						<span class="cell-primary">{{ row.unit_name }}</span>
-					</template>
-					<template #cell-sort_order="{ row }">
-						<span class="tabular-nums">{{ row.sort_order ?? 0 }}</span>
 					</template>
 					<template #cell-status="{ row }">
 						<StatusBadge
 							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
 							:tone="Number(row.is_active) ? 'success' : 'gray'"
 						/>
-					</template>
-					<template #cell-actions="{ row }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary btn-icon row-action-btn"
-								:data-edit-unit="row.name"
-								:aria-label="`${t('common.edit')} ${row.unit_name}`"
-								@click="openEditUnit(row)"
-							>
-								<span class="ms" aria-hidden="true">edit</span>
-							</button>
-							<button
-								type="button"
-								class="btn btn-outline btn-icon row-action-btn danger-outline"
-								:data-delete-unit="row.name"
-								:aria-label="`${t('common.delete')} ${row.unit_name}`"
-								@click="requestDelete('unit', row)"
-							>
-								<span class="ms" aria-hidden="true">delete</span>
-							</button>
-						</div>
 					</template>
 					<template #empty>
 						<EmptyState
@@ -203,14 +159,57 @@
 			</div>
 		</template>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="dialogOpen"
-			form-sheet
-			size="medium"
+			data-taxonomy-sheet
+			max-width="760px"
 			:title="dialogTitle"
 			:busy="saving"
 			@close="closeDialog"
 		>
+			<template #actions>
+				<button
+					v-if="dialogType === 'category' && categoryForm.name"
+					type="button"
+					class="btn btn-outline action-btn danger-outline"
+					:data-delete-category="categoryForm.name"
+					:disabled="saving || deleting"
+					@click="requestDelete('category', { name: categoryForm.name, category_name: categoryForm.category_name })"
+				>
+					<span class="ms" aria-hidden="true">delete</span>
+					<span>{{ t("common.delete") }}</span>
+				</button>
+				<button
+					v-else-if="dialogType === 'unit' && unitForm.name"
+					type="button"
+					class="btn btn-outline action-btn danger-outline"
+					:data-delete-unit="unitForm.name"
+					:disabled="saving || deleting"
+					@click="requestDelete('unit', { name: unitForm.name, unit_name: unitForm.unit_name })"
+				>
+					<span class="ms" aria-hidden="true">delete</span>
+					<span>{{ t("common.delete") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="saving || deleting"
+					@click="closeDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="taxonomy-form"
+					class="btn btn-primary action-btn"
+					data-save-taxonomy
+					:disabled="saving"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
+				</button>
+			</template>
+
 			<form
 				id="taxonomy-form"
 				data-taxonomy-form
@@ -292,26 +291,11 @@
 						</div>
 					</div>
 
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label for="cat-sort" class="form-label">
-								{{ t("common.sortOrder") }}
-							</label>
-							<input
-								id="cat-sort"
-								v-model="categoryForm.sort_order"
-								type="number"
-								step="1"
-								class="form-input field-control tabular-nums"
-								data-category-sort
-							/>
-						</div>
-						<div class="form-field checkbox-field">
-							<label class="checkbox-control">
-								<input v-model="categoryForm.is_active" type="checkbox" />
-								<span>{{ t("common.active") }}</span>
-							</label>
-						</div>
+					<div class="form-field">
+						<label class="checkbox-control">
+							<input v-model="categoryForm.is_active" type="checkbox" />
+							<span>{{ t("common.active") }}</span>
+						</label>
 					</div>
 				</template>
 
@@ -330,49 +314,15 @@
 						/>
 					</div>
 
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label for="unit-sort" class="form-label">
-								{{ t("common.sortOrder") }}
-							</label>
-							<input
-								id="unit-sort"
-								v-model="unitForm.sort_order"
-								type="number"
-								step="1"
-								class="form-input field-control tabular-nums"
-								data-unit-sort
-							/>
-						</div>
-						<div class="form-field checkbox-field">
-							<label class="checkbox-control">
-								<input v-model="unitForm.is_active" type="checkbox" />
-								<span>{{ t("common.active") }}</span>
-							</label>
-						</div>
+					<div class="form-field">
+						<label class="checkbox-control">
+							<input v-model="unitForm.is_active" type="checkbox" />
+							<span>{{ t("common.active") }}</span>
+						</label>
 					</div>
 				</template>
 			</form>
-
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="saving"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="taxonomy-form"
-					class="btn btn-primary action-btn"
-					:disabled="saving"
-				>
-					{{ saving ? t("common.saving") : t("common.save") }}
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 
 		<ConfirmDialog
 			v-if="pendingDelete"
@@ -398,10 +348,10 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
@@ -438,16 +388,12 @@ let deleteSeq = 0
 const categoryColumns = computed(() => [
 	{ key: "preview", label: t("taxonomy.categoryPreview"), width: "72px" },
 	{ key: "category_name", label: t("taxonomy.categoryName") },
-	{ key: "sort_order", label: t("common.sortOrder"), class: "text-right", width: "100px" },
 	{ key: "status", label: t("common.status"), width: "120px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "120px" },
 ])
 
 const unitColumns = computed(() => [
 	{ key: "unit_name", label: t("taxonomy.unitName") },
-	{ key: "sort_order", label: t("common.sortOrder"), class: "text-right", width: "100px" },
 	{ key: "status", label: t("common.status"), width: "120px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "120px" },
 ])
 
 const dialogTitle = computed(() => {
@@ -463,7 +409,6 @@ function emptyCategoryForm() {
 		category_name: "",
 		color: DEFAULT_COLOR,
 		icon: DEFAULT_ICON,
-		sort_order: 0,
 		is_active: true,
 	}
 }
@@ -472,7 +417,6 @@ function emptyUnitForm() {
 	return {
 		name: "",
 		unit_name: "",
-		sort_order: 0,
 		is_active: true,
 	}
 }
@@ -480,17 +424,6 @@ function emptyUnitForm() {
 function normalizeColor(value) {
 	const cleaned = String(value || "").trim().toLowerCase()
 	return cleaned || DEFAULT_COLOR
-}
-
-function parseCleanInteger(value) {
-	if (value === "" || value === null || value === undefined) {
-		return 0
-	}
-	const numeric = Number(value)
-	if (!Number.isInteger(numeric)) {
-		return null
-	}
-	return numeric
 }
 
 function setNotice(type, message) {
@@ -564,7 +497,6 @@ function openEditCategory(row) {
 		category_name: row.category_name || "",
 		color: row.color || DEFAULT_COLOR,
 		icon: row.icon || DEFAULT_ICON,
-		sort_order: Number(row.sort_order ?? 0),
 		is_active: Boolean(Number(row.is_active ?? 1)),
 	})
 	dialogOpen.value = true
@@ -577,7 +509,6 @@ function openEditUnit(row) {
 	Object.assign(unitForm, {
 		name: row.name,
 		unit_name: row.unit_name || "",
-		sort_order: Number(row.sort_order ?? 0),
 		is_active: Boolean(Number(row.is_active ?? 1)),
 	})
 	dialogOpen.value = true
@@ -605,17 +536,11 @@ async function submitForm() {
 			formError.value = t("taxonomy.categoryNameRequired")
 			return
 		}
-		const sortOrder = parseCleanInteger(categoryForm.sort_order)
-		if (sortOrder === null) {
-			formError.value = t("taxonomy.invalidSortOrder")
-			return
-		}
 		const data = {
 			...(categoryForm.name ? { name: categoryForm.name } : {}),
 			category_name: categoryName,
 			color: String(categoryForm.color || "").trim(),
 			icon: String(categoryForm.icon || "").trim(),
-			sort_order: sortOrder,
 			is_active: categoryForm.is_active ? 1 : 0,
 		}
 		await saveRecord(
@@ -632,15 +557,9 @@ async function submitForm() {
 		formError.value = t("taxonomy.unitNameRequired")
 		return
 	}
-	const sortOrder = parseCleanInteger(unitForm.sort_order)
-	if (sortOrder === null) {
-		formError.value = t("taxonomy.invalidSortOrder")
-		return
-	}
 	const data = {
 		...(unitForm.name ? { name: unitForm.name } : {}),
 		unit_name: unitName,
-		sort_order: sortOrder,
 		is_active: unitForm.is_active ? 1 : 0,
 	}
 	await saveRecord(
@@ -722,6 +641,12 @@ async function confirmDelete() {
 		deleting.value = false
 		deleteSeq += 1
 		pendingDelete.value = null
+		const activeId = dialogType.value === "category" ? categoryForm.name : unitForm.name
+		if (dialogOpen.value && dialogType.value === target.type && activeId === target.name) {
+			dialogSeq += 1
+			dialogOpen.value = false
+			formError.value = ""
+		}
 		if (result?.action === "archived") {
 			setNotice("warning", t("common.archivedNotice", { name: target.label }))
 		} else {
@@ -897,14 +822,6 @@ watch(
 	flex-direction: column;
 	gap: 6px;
 }
-.form-grid-2 {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 14px;
-}
-.checkbox-field {
-	justify-content: flex-end;
-}
 .field-control {
 	min-height: 40px;
 }
@@ -974,9 +891,6 @@ watch(
 	.color-swatch,
 	.icon-option {
 		min-width: 44px;
-	}
-	.form-grid-2 {
-		grid-template-columns: minmax(0, 1fr);
 	}
 	.icon-grid {
 		grid-template-columns: repeat(5, minmax(0, 1fr));

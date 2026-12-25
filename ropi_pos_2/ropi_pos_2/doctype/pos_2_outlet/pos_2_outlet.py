@@ -26,6 +26,7 @@ class POS2Outlet(Document):
 		validate_pct(self.tax_pct, "Pajak (%)")
 		validate_pct(self.service_charge_pct, "Service charge (%)")
 		self._validate_hq_bridge()
+		self._validate_active_price_list()
 
 	def _validate_global_admin_fields(self):
 		if self.is_new() or (
@@ -90,6 +91,34 @@ class POS2Outlet(Document):
 				"HQ Customer Name wajib diisi untuk mode Same-Site.",
 				frappe.ValidationError,
 			)
+
+	def _validate_active_price_list(self):
+		pl_name = (self.active_price_list or "").strip()
+		if not pl_name:
+			self.active_price_list = None
+			return
+		pl_row = frappe.db.get_value(
+			"POS 2 Price List",
+			pl_name,
+			["name", "outlet", "is_active"],
+			as_dict=True,
+		)
+		if not pl_row:
+			frappe.throw(
+				f"Price list '{pl_name}' tidak ditemukan.",
+				frappe.ValidationError,
+			)
+		if pl_row.outlet != self.name:
+			frappe.throw(
+				f"Price list '{pl_name}' bukan milik outlet {self.name}.",
+				frappe.ValidationError,
+			)
+		if not cint(pl_row.is_active):
+			frappe.throw(
+				"Price list yang nonaktif tidak dapat digunakan sebagai harga aktif kasir.",
+				frappe.ValidationError,
+			)
+		self.active_price_list = pl_row.name
 
 	def on_trash(self):
 		if cint(frappe.db.get_value(self.doctype, self.name, "is_training") or 0):

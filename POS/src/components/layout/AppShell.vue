@@ -1,9 +1,11 @@
 <template>
 	<div
-		class="shell-root"
+		class="shell-root has-bottom-nav"
 		:class="{
 			'template-application': route.name === 'Cashier',
 			'is-cashier-route': route.name === 'Cashier',
+			'is-sidebar-collapsed': sidebarCollapsed,
+			'is-keyboard-open': isKeyboardOpen,
 		}"
 	>
 		<div
@@ -16,12 +18,13 @@
 		<aside
 			id="sidebar"
 			class="shell-sidebar"
-			:class="{ open: drawerOpen }"
+			:class="{ open: drawerOpen, collapsed: sidebarCollapsed }"
 			:inert="isMobileDrawerClosed || undefined"
 			:aria-label="t('shell.mainNav')"
 		>
+			<div class="shell-sheet-handle" aria-hidden="true" />
 			<div class="shell-brand">
-				<router-link to="/" class="shell-brand-link" @click="closeDrawer">
+				<router-link to="/" class="shell-brand-link" :title="appName" @click="closeDrawer">
 					<img
 						v-if="auth.settings.app_logo"
 						:src="auth.settings.app_logo"
@@ -31,7 +34,7 @@
 					<div v-else class="shell-brand-fallback" aria-hidden="true">
 						<span class="ms">point_of_sale</span>
 					</div>
-					<div class="shell-brand-copy">
+					<div class="shell-brand-copy sidebar-label">
 						<strong class="shell-brand-name">{{ appName }}</strong>
 						<span class="shell-brand-sub">{{ t("shell.brandSubtitle") }}</span>
 					</div>
@@ -53,38 +56,133 @@
 					class="shell-nav-group"
 				>
 					<div class="sidebar-section-label">{{ group.label }}</div>
-					<router-link
-						v-for="item in group.items"
-						:key="item.path"
-						:to="item.path"
-						class="nav-item shell-nav-link"
-						:class="{ active: isActivePath(item.path) }"
-						@click="closeDrawer"
-					>
-						<span class="ms nav-ico" aria-hidden="true">{{ item.icon }}</span>
-						<span class="shell-nav-text">{{ item.title }}</span>
-					</router-link>
+					<template v-for="entry in group.items" :key="entry.key">
+						<router-link
+							v-if="entry.type === 'link'"
+							:to="entry.path"
+							class="nav-item shell-nav-link"
+							:class="{ active: isActivePath(entry.path) }"
+							:title="entry.title"
+							@click="closeDrawer"
+						>
+							<span class="ms nav-ico" aria-hidden="true">{{ entry.icon }}</span>
+							<span class="shell-nav-text sidebar-label">{{ entry.title }}</span>
+						</router-link>
+
+						<div v-else class="shell-nav-tree">
+							<button
+								type="button"
+								class="nav-item shell-nav-link shell-nav-parent-btn"
+								:class="{ 'is-parent-active': isParentActive(entry) }"
+								:data-nav-parent="entry.key"
+								:title="entry.title"
+								:aria-expanded="String(isParentExpanded(entry))"
+								:aria-controls="`submenu-${entry.key}`"
+								@click="toggleNavParent(entry.key)"
+							>
+								<span class="ms nav-ico" aria-hidden="true">{{ entry.icon }}</span>
+								<span class="shell-nav-text sidebar-label">{{ entry.title }}</span>
+								<span class="nav-toggle-icon" aria-hidden="true">
+									<span class="ms">{{ isParentExpanded(entry) ? "remove" : "add" }}</span>
+								</span>
+							</button>
+							<div
+								:id="`submenu-${entry.key}`"
+								class="submenu shell-submenu"
+								:class="{ open: isParentExpanded(entry) }"
+								:data-nav-submenu="entry.key"
+							>
+								<router-link
+									v-for="child in entry.children"
+									:key="child.path"
+									:to="child.path"
+									class="submenu-item shell-submenu-item"
+									:class="{ active: isActivePath(child.path) }"
+									:title="child.title"
+									@click="closeDrawer"
+								>
+									<span class="ms shell-submenu-ico" aria-hidden="true">{{ child.icon }}</span>
+									<span class="shell-nav-text sidebar-label">{{ child.title }}</span>
+								</router-link>
+							</div>
+						</div>
+					</template>
 				</div>
 			</nav>
+
+			<div class="shell-sidebar-footer">
+				<button
+					type="button"
+					class="shell-sidebar-shift"
+					:class="auth.activeShift ? 'is-open' : 'is-closed'"
+					data-shift-pill
+					:disabled="!auth.activeOutlet"
+					:aria-label="shiftPillAriaLabel"
+					:title="shiftPillText"
+					@click="openShiftDialog"
+				>
+					<template v-if="auth.activeShift">
+						<span
+							v-if="shiftElapsedText"
+							class="shell-shift-clock tabular-nums"
+							data-shift-clock
+						>
+							{{ shiftElapsedText }}
+						</span>
+						<span class="shell-shift-meta">
+							<span class="shell-shift-dot" aria-hidden="true" />
+							<span class="shell-shift-sub">{{ shiftPillText }}</span>
+						</span>
+					</template>
+					<template v-else>
+						<span class="ms" aria-hidden="true">schedule</span>
+						<span class="shell-shift-closed-text">{{ shiftPillText }}</span>
+					</template>
+				</button>
+			</div>
 		</aside>
 
-		<div id="main-wrapper" class="shell-main-wrapper">
+		<div
+			id="main-wrapper"
+			class="shell-main-wrapper"
+			:class="{ 'sidebar-collapsed': sidebarCollapsed }"
+		>
 			<header id="app-header" class="shell-header">
 				<div class="shell-header-left">
 					<button
 						type="button"
 						class="btn btn-ghost btn-icon shell-menu-btn"
-						data-mobile-menu-toggle
-						:aria-expanded="String(drawerOpen)"
+						data-sidebar-toggle
+						:aria-expanded="String(!sidebarCollapsed)"
 						aria-controls="sidebar"
-						:aria-label="drawerOpen ? t('shell.closeMenu') : t('shell.openMenu')"
-						@click="toggleDrawer"
+						:aria-label="sidebarToggleLabel"
+						:title="sidebarToggleLabel"
+						@click="toggleSidebar"
 					>
 						<span class="ms" aria-hidden="true">menu</span>
 					</button>
 
+					<router-link
+						to="/"
+						class="shell-mobile-brand"
+						:class="{ 'has-switcher': showOutletSwitcher }"
+						:title="appName"
+						@click="closeDrawer"
+					>
+						<img
+							v-if="auth.settings.app_logo"
+							:src="auth.settings.app_logo"
+							:alt="appName"
+							class="shell-mobile-brand-logo"
+						/>
+						<span v-else class="shell-mobile-brand-fallback" aria-hidden="true">
+							<span class="ms">point_of_sale</span>
+						</span>
+						<strong class="shell-mobile-brand-name">{{ appName }}</strong>
+					</router-link>
+
 					<select
-						v-if="auth.outlets.length"
+						v-if="showOutletSwitcher"
 						class="form-input form-select shell-outlet-select"
 						data-outlet-switcher
 						:value="selectedOutlet"
@@ -117,20 +215,6 @@
 				</div>
 
 				<div class="shell-header-right">
-					<button
-						type="button"
-						class="shell-shift-pill"
-						:class="auth.activeShift ? 'is-open' : 'is-closed'"
-						data-shift-pill
-						:disabled="!auth.activeOutlet"
-						:aria-label="shiftPillAriaLabel"
-						@click="openShiftDialog"
-					>
-						<span class="ms" aria-hidden="true">schedule</span>
-						<span class="shell-shift-label-full">{{ shiftPillText }}</span>
-						<span class="shell-shift-label-short">{{ shiftPillShortText }}</span>
-					</button>
-
 					<div ref="userMenuWrap" class="shell-user-wrap">
 						<button
 							type="button"
@@ -139,6 +223,7 @@
 							:aria-expanded="String(userMenuOpen)"
 							aria-haspopup="menu"
 							:aria-label="t('shell.userMenu')"
+							:title="userDisplayName"
 							@click="userMenuOpen = !userMenuOpen"
 						>
 							<img
@@ -149,13 +234,6 @@
 							/>
 							<span v-else class="shell-user-avatar" aria-hidden="true">
 								{{ userInitials }}
-							</span>
-							<span class="shell-user-meta">
-								<strong>{{ userDisplayName }}</strong>
-								<small>{{ roleLabel }}</small>
-							</span>
-							<span class="ms shell-user-chevron" aria-hidden="true">
-								expand_more
 							</span>
 						</button>
 
@@ -202,6 +280,42 @@
 			</main>
 		</div>
 
+		<nav
+			class="pn-bottom-nav shell-bottom-nav"
+			data-bottom-nav
+			:aria-label="t('shell.bottomNav')"
+		>
+			<div class="shell-bottom-nav-inner">
+				<router-link
+					v-for="item in bottomNavItems"
+					:key="item.key"
+					:to="item.path"
+					class="pn-bottom-nav-item"
+					:class="{ active: !drawerOpen && isBottomNavItemActive(item) }"
+					:data-bottom-nav-item="item.key"
+					@click="closeDrawer"
+				>
+					<span class="ms" aria-hidden="true">{{ item.icon }}</span>
+					<span>{{ item.label }}</span>
+				</router-link>
+
+				<button
+					type="button"
+					class="pn-bottom-nav-item"
+					:class="{ active: drawerOpen || isMoreMenuActive }"
+					data-mobile-menu-toggle
+					data-bottom-nav-item="menu"
+					:aria-expanded="String(drawerOpen)"
+					aria-controls="sidebar"
+					:aria-label="drawerOpen ? t('shell.closeMenu') : t('shell.openMenu')"
+					@click="toggleMobileDrawer"
+				>
+					<span class="ms" aria-hidden="true">{{ drawerOpen ? "close" : "menu" }}</span>
+					<span>{{ t("shell.navMenu") }}</span>
+				</button>
+			</div>
+		</nav>
+
 		<ShiftActionDialogs
 			v-model:open="shiftDialogOpen"
 			:mode="shiftDialogMode"
@@ -216,23 +330,20 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
-import { appRoutes } from "@/router"
+import { ROLE_ADMIN, ROLE_MANAGER, appRoutes } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, t } from "@/utils/i18n"
 
-const NAV_GROUP_ORDER = [
-	"TRANSAKSI",
-	"STOK & BELANJA",
-	"KEUANGAN & LAPORAN",
-	"KATALOG",
-	"ADMIN",
-]
+const NAV_GROUP_ORDER = ["TRANSAKSI", "MANAJEMEN"]
 
 const ROUTE_ICONS = {
 	Cashier: "point_of_sale",
+	DailyStock: "inventory_2",
 	Transactions: "receipt_long",
-	Customers: "people",
-	InventoryStock: "inventory_2",
+	RefundCodes: "key",
+	InventoryStock: "inventory",
+	InventoryProduction: "bakery_dining",
+	InventoryLedger: "receipt_long",
 	InventoryEntries: "swap_horiz",
 	PurchasingOrders: "assignment",
 	PurchasingReceipts: "local_shipping",
@@ -240,18 +351,30 @@ const ROUTE_ICONS = {
 	PurchasingSuppliers: "store",
 	FinanceExpenses: "account_balance_wallet",
 	ReportsSales: "monitoring",
-	ReportsStock: "analytics",
+	ReportsProfitLoss: "account_balance_wallet",
+	ReportsStock: "trending_up",
 	ReportsShifts: "history",
-	ReportsOutlets: "dashboard",
 	CatalogProducts: "inventory",
+	CatalogPriceLists: "sell",
 	CatalogTaxonomy: "category",
 	CatalogPackages: "shopping_bag",
 	CatalogPayments: "credit_card",
 	Promotions: "sell",
 	Outlets: "storefront",
 	Users: "group",
+	PrinterSettings: "print",
 	Settings: "settings",
 }
+const PARENT_ICONS = {
+	Penjualan: "receipt_long",
+	"Manajemen Stok": "inventory_2",
+	Belanja: "shopping_cart",
+	Laporan: "analytics",
+	Katalog: "category",
+	Admin: "settings",
+}
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "ropi_pos2_sidebar_collapsed"
 
 const route = useRoute()
 const router = useRouter()
@@ -263,6 +386,11 @@ const isMobileDrawerClosed = computed(
 	() => isMobileViewport.value && !drawerOpen.value,
 )
 const drawerOpen = ref(false)
+const isKeyboardOpen = ref(false)
+const sidebarCollapsed = ref(readSidebarCollapsed())
+const sidebarToggleLabel = computed(() =>
+	sidebarCollapsed.value ? t("shell.openMenu") : t("shell.closeMenu"),
+)
 const userMenuOpen = ref(false)
 const shiftDialogOpen = ref(false)
 const shiftDialogMode = ref("open")
@@ -271,9 +399,17 @@ const switchingOutlet = ref(false)
 const loggingOut = ref(false)
 const shellError = ref("")
 const userMenuWrap = ref(null)
+const expandedParents = ref({})
+const nowMs = ref(Date.now())
+let shiftClockTimer = null
 
 const appName = computed(() => auth.settings.app_name || t("app.defaultName"))
 const selectedOutlet = computed(() => auth.activeOutlet?.name || "")
+const showOutletSwitcher = computed(
+	() =>
+		auth.outlets.length > 0 &&
+		(auth.isGlobalAdmin || auth.roleLevel === "POS 2 Admin"),
+)
 const isTrainingOutlet = computed(() =>
 	Boolean(Number(auth.activeOutlet?.is_training)),
 )
@@ -310,9 +446,17 @@ const shiftPillText = computed(() => {
 		? t("shell.shiftOpenWithTime", { label, time: openedAt })
 		: t("shell.shiftOpen", { label })
 })
-const shiftPillShortText = computed(() =>
-	auth.activeShift ? t("shell.shiftActiveShort") : t("shell.shiftOpenShort"),
-)
+const shiftElapsedText = computed(() => {
+	const openedMs = parseShiftTimestamp(auth.activeShift?.opened_at)
+	if (openedMs === null) {
+		return ""
+	}
+	const totalSec = Math.max(0, Math.floor((nowMs.value - openedMs) / 1000))
+	const hours = String(Math.floor(totalSec / 3600)).padStart(2, "0")
+	const mins = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0")
+	const secs = String(totalSec % 60).padStart(2, "0")
+	return `${hours}:${mins}:${secs}`
+})
 const shiftPillAriaLabel = computed(() => {
 	if (!auth.activeShift) {
 		return t("shell.shiftOpenActionAria")
@@ -324,18 +468,43 @@ const shiftPillAriaLabel = computed(() => {
 // Derive navigation directly from router definitions to keep paths, labels, and role gates in sync.
 const visibleNavGroups = computed(() =>
 	NAV_GROUP_ORDER.map((groupKey) => {
-		const items = appRoutes
-			.filter(
-				(entry) =>
-					!entry.meta?.public &&
-					entry.meta?.group === groupKey &&
-					auth.canAccess(entry.meta?.roles),
-			)
-			.map((entry) => ({
+		const entries = appRoutes.filter(
+			(entry) =>
+				!entry.meta?.public &&
+				entry.meta?.group === groupKey &&
+				auth.canAccess(entry.meta?.roles) &&
+				(!entry.meta?.requiresInventory || auth.isInventoryEnabled) &&
+				(!entry.meta?.requiresSimpleMode || !auth.isInventoryEnabled),
+		)
+		const items = []
+		const parentBuckets = new Map()
+		for (const entry of entries) {
+			const childItem = {
+				type: "link",
+				key: entry.path,
 				path: entry.path,
 				title: entry.meta.title,
 				icon: ROUTE_ICONS[entry.name] || "dashboard",
-			}))
+			}
+			const parentKey = entry.meta?.parent
+			if (!parentKey) {
+				items.push(childItem)
+				continue
+			}
+			let bucket = parentBuckets.get(parentKey)
+			if (!bucket) {
+				bucket = {
+					type: "group",
+					key: parentKey,
+					title: parentKey,
+					icon: PARENT_ICONS[parentKey] || "folder",
+					children: [],
+				}
+				parentBuckets.set(parentKey, bucket)
+				items.push(bucket)
+			}
+			bucket.children.push(childItem)
+		}
 		return { key: groupKey, label: groupKey, items }
 	}).filter((group) => group.items.length > 0),
 )
@@ -345,7 +514,9 @@ watch(
 	() => {
 		drawerOpen.value = false
 		userMenuOpen.value = false
+		syncActiveParentExpansion()
 	},
+	{ immediate: true },
 )
 
 watch(shiftDialogOpen, (isOpen) => {
@@ -357,6 +528,39 @@ watch(shiftDialogOpen, (isOpen) => {
 watch(selectedOutlet, () => {
 	closeShiftDialog()
 })
+
+watch(
+	() => auth.activeShift?.opened_at,
+	() => {
+		syncShiftClock()
+	},
+)
+
+function parseShiftTimestamp(raw) {
+	if (!raw) {
+		return null
+	}
+	const parsed = new Date(String(raw).trim().replace(" ", "T")).getTime()
+	return Number.isFinite(parsed) ? parsed : null
+}
+
+function stopShiftClock() {
+	if (shiftClockTimer !== null) {
+		clearInterval(shiftClockTimer)
+		shiftClockTimer = null
+	}
+}
+
+function syncShiftClock() {
+	stopShiftClock()
+	if (parseShiftTimestamp(auth.activeShift?.opened_at) === null) {
+		return
+	}
+	nowMs.value = Date.now()
+	shiftClockTimer = setInterval(() => {
+		nowMs.value = Date.now()
+	}, 1000)
+}
 
 function openShiftDialog() {
 	if (!auth.activeOutlet) {
@@ -380,6 +584,50 @@ function isActivePath(path) {
 	return route.path === path || route.path.startsWith(`${path}/`)
 }
 
+function isParentActive(entry) {
+	return entry.children.some((child) => isActivePath(child.path))
+}
+
+function isParentExpanded(entry) {
+	if (Object.hasOwn(expandedParents.value, entry.key)) {
+		return Boolean(expandedParents.value[entry.key])
+	}
+	return isParentActive(entry)
+}
+
+function toggleNavParent(parentKey) {
+	if (!isMobileViewport.value && sidebarCollapsed.value) {
+		setSidebarCollapsed(false)
+		expandedParents.value = {
+			...expandedParents.value,
+			[parentKey]: true,
+		}
+		return
+	}
+	const current = Object.hasOwn(expandedParents.value, parentKey)
+		? Boolean(expandedParents.value[parentKey])
+		: visibleNavGroups.value
+				.flatMap((group) => group.items)
+				.some((item) => item.type === "group" && item.key === parentKey && isParentActive(item))
+	expandedParents.value = {
+		...expandedParents.value,
+		[parentKey]: !current,
+	}
+}
+
+function syncActiveParentExpansion() {
+	for (const group of visibleNavGroups.value) {
+		for (const item of group.items) {
+			if (item.type === "group" && isParentActive(item)) {
+				expandedParents.value = {
+					...expandedParents.value,
+					[item.key]: true,
+				}
+			}
+		}
+	}
+}
+
 function formatOutletLabel(outlet) {
 	const base = outlet.outlet_name || outlet.name
 	return Number(outlet.is_training)
@@ -387,13 +635,127 @@ function formatOutletLabel(outlet) {
 		: base
 }
 
-function toggleDrawer() {
+const bottomNavItems = computed(() => {
+	const items = [
+		{
+			key: "cashier",
+			path: "/",
+			label: t("shell.navCashier"),
+			icon: "point_of_sale",
+			matchPrefixes: ["/"],
+		},
+		{
+			key: "sales",
+			path: "/transactions",
+			label: t("shell.navSales"),
+			icon: "receipt_long",
+			matchPrefixes: ["/transactions", "/sales", "/promotions"],
+		},
+	]
+	const canManage = auth.canAccess([ROLE_MANAGER, ROLE_ADMIN])
+	if (!auth.isInventoryEnabled) {
+		items.push({
+			key: "daily-stock",
+			path: "/daily-stock",
+			label: t("shell.navDailyStock"),
+			icon: "inventory_2",
+			matchPrefixes: ["/daily-stock"],
+		})
+	} else if (canManage) {
+		items.push({
+			key: "stock",
+			path: "/inventory/stock",
+			label: t("shell.navStock"),
+			icon: "inventory_2",
+			matchPrefixes: ["/inventory"],
+		})
+	}
+	if (canManage) {
+		items.push({
+			key: "reports",
+			path: "/reports/sales",
+			label: t("shell.navReports"),
+			icon: "analytics",
+			matchPrefixes: ["/reports"],
+		})
+	} else if (auth.isInventoryEnabled) {
+		items.push({
+			key: "printer",
+			path: "/printer",
+			label: t("shell.navPrinter"),
+			icon: "print",
+			matchPrefixes: ["/printer"],
+		})
+	}
+	return items
+})
+
+const isMoreMenuActive = computed(
+	() => !bottomNavItems.value.some((item) => isBottomNavItemActive(item)),
+)
+
+function isBottomNavItemActive(item) {
+	return item.matchPrefixes.some((prefix) => isActivePath(prefix))
+}
+
+function toggleMobileDrawer() {
 	drawerOpen.value = !drawerOpen.value
+}
+
+function syncKeyboardState() {
+	if (!isMobileViewport.value || !globalThis.visualViewport) {
+		isKeyboardOpen.value = false
+		return
+	}
+	const heightDiff = globalThis.innerHeight - globalThis.visualViewport.height
+	isKeyboardOpen.value = heightDiff > 150
+}
+
+function readSidebarCollapsed() {
+	try {
+		return globalThis.localStorage?.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "1"
+	} catch {
+		return false
+	}
+}
+
+function setSidebarCollapsed(nextValue) {
+	sidebarCollapsed.value = Boolean(nextValue)
+	try {
+		globalThis.localStorage?.setItem(
+			SIDEBAR_COLLAPSED_STORAGE_KEY,
+			sidebarCollapsed.value ? "1" : "0",
+		)
+	} catch {
+		// Ignore storage failures in private browsing or restricted WebViews.
+	}
+}
+
+function syncSidebarOffset() {
+	const rootEl = globalThis.document?.documentElement
+	if (!rootEl) {
+		return
+	}
+	if (!isMobileViewport.value && sidebarCollapsed.value) {
+		rootEl.style.setProperty("--shell-sidebar-offset", "var(--sidebar-collapsed-width, 72px)")
+	} else {
+		rootEl.style.removeProperty("--shell-sidebar-offset")
+	}
+}
+
+function toggleSidebar() {
+	if (isMobileViewport.value) {
+		drawerOpen.value = !drawerOpen.value
+		return
+	}
+	setSidebarCollapsed(!sidebarCollapsed.value)
 }
 
 function closeDrawer() {
 	drawerOpen.value = false
 }
+
+watch([sidebarCollapsed, isMobileViewport], syncSidebarOffset, { immediate: true })
 
 async function handleOutletChange(event) {
 	const nextOutlet = event.target.value
@@ -404,6 +766,12 @@ async function handleOutletChange(event) {
 	shellError.value = ""
 	try {
 		await auth.switchOutlet(nextOutlet)
+		if (
+			(route.meta?.requiresInventory && !auth.isInventoryEnabled) ||
+			(route.meta?.requiresSimpleMode && auth.isInventoryEnabled)
+		) {
+			await router.replace("/")
+		}
 	} catch (error) {
 		shellError.value = error?.message || t("shell.switchOutletError")
 		event.target.value = selectedOutlet.value
@@ -454,16 +822,25 @@ function onKeydown(event) {
 
 function onDrawerViewportChange(event) {
 	isMobileViewport.value = event.matches
+	if (!event.matches) {
+		drawerOpen.value = false
+		isKeyboardOpen.value = false
+	}
 }
 
 onMounted(() => {
+	syncShiftClock()
 	drawerMedia?.addEventListener?.("change", onDrawerViewportChange)
+	globalThis.visualViewport?.addEventListener?.("resize", syncKeyboardState)
 	document.addEventListener("pointerdown", onPointerDown)
 	document.addEventListener("keydown", onKeydown)
 })
 
 onBeforeUnmount(() => {
+	stopShiftClock()
+	globalThis.document?.documentElement?.style.removeProperty("--shell-sidebar-offset")
 	drawerMedia?.removeEventListener?.("change", onDrawerViewportChange)
+	globalThis.visualViewport?.removeEventListener?.("resize", syncKeyboardState)
 	document.removeEventListener("pointerdown", onPointerDown)
 	document.removeEventListener("keydown", onKeydown)
 })
@@ -543,22 +920,128 @@ onBeforeUnmount(() => {
 	color: var(--primary, #0070cc);
 	white-space: nowrap;
 }
-/* Match #app-header button specificity in posnext.css so desktop hides the drawer toggle. */
-#sidebar .shell-drawer-close,
-#app-header .shell-menu-btn {
+#sidebar .shell-drawer-close {
 	display: none;
 	min-width: 44px;
 	min-height: 44px;
 	justify-content: center;
 }
+#app-header .shell-menu-btn {
+	display: inline-flex;
+	min-width: 40px;
+	min-height: 40px;
+	justify-content: center;
+	flex-shrink: 0;
+}
 .shell-nav {
 	flex: 1;
+	min-height: 0;
 	overflow-y: auto;
-	padding: 8px 12px 24px;
+	padding: 8px 12px 16px;
+}
+.shell-sidebar-footer {
+	flex-shrink: 0;
+	padding: 10px 12px;
+	border-top: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+}
+.shell-sidebar-shift {
+	width: 100%;
+	padding: 8px 10px;
+	border-radius: 12px;
+	border: 1px solid transparent;
+	background: transparent;
+	color: var(--v2-ink, #0f172a);
+	font: inherit;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	cursor: pointer;
+	transition: background 120ms ease, border-color 120ms ease;
+}
+.shell-sidebar-shift:hover:not(:disabled) {
+	background: #f4f7fb;
+	border-color: var(--v2-border, #e8eef6);
+}
+.shell-sidebar-shift:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.shell-sidebar-shift.is-closed {
+	flex-direction: row;
+	gap: 6px;
+	padding: 9px 10px;
+	background: #f4f7fb;
+	border-color: var(--v2-border, #e8eef6);
+	color: var(--v2-muted, #64748b);
+	font-size: 12px;
+	font-weight: 600;
+}
+.shell-sidebar-shift.is-closed .ms {
+	font-size: 16px;
+}
+.shell-shift-clock {
+	font-size: 20px;
+	font-weight: 800;
+	line-height: 1.15;
+	letter-spacing: 0.04em;
+	color: var(--v2-ink, #0f172a);
+}
+.shell-shift-meta {
+	max-width: 100%;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	font-weight: 600;
+	color: #15803d;
+}
+.shell-shift-dot {
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+	background: #16a34a;
+	flex-shrink: 0;
+}
+.shell-shift-sub {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .shell-nav-link {
 	min-height: 40px;
 	margin-bottom: 2px;
+}
+.shell-nav-parent-btn {
+	width: 100%;
+	border: 0;
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+	font: inherit;
+}
+.shell-nav-parent-btn.is-parent-active {
+	color: var(--v2-ink, #0f172a);
+	font-weight: 600;
+}
+.shell-nav-parent-btn .nav-toggle-icon .ms {
+	font-size: 18px;
+	color: var(--v2-muted, #64748b);
+}
+.shell-submenu {
+	margin-bottom: 4px;
+}
+.shell-submenu-item {
+	min-height: 38px;
+	margin-top: 2px;
+	font-size: 13px;
+}
+.shell-submenu-ico {
+	font-size: 18px;
+	flex-shrink: 0;
 }
 .shell-nav-text {
 	min-width: 0;
@@ -616,53 +1099,21 @@ onBeforeUnmount(() => {
 .shell-training-text-short {
 	display: none;
 }
-.shell-shift-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	min-height: 40px;
-	padding: 0 12px;
-	border-radius: 999px;
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	white-space: nowrap;
-	font-variant-numeric: tabular-nums;
-	cursor: pointer;
-}
-.shell-shift-pill:disabled {
-	opacity: 0.6;
-	cursor: not-allowed;
-}
-.shell-shift-label-short {
-	display: none;
-}
-.shell-shift-pill .ms {
-	font-size: 16px;
-}
-.shell-shift-pill.is-open {
-	background: #ecfdf3;
-	border: 1px solid #bbf7d0;
-	color: #15803d;
-}
-.shell-shift-pill.is-closed {
-	background: #f1f5f9;
-	border: 1px solid var(--v2-border, #e8eef6);
-	color: var(--v2-muted, #64748b);
-}
 .shell-user-wrap {
 	position: relative;
 }
 .shell-user-btn {
+	min-width: 40px;
 	min-height: 40px;
-	padding: 4px 10px 4px 6px;
-	gap: 8px;
+	padding: 4px;
+	border-radius: 999px;
+	justify-content: center;
 	color: var(--v2-ink, #0f172a);
 }
 .shell-user-avatar,
 .shell-user-avatar-img {
-	width: 32px;
-	height: 32px;
+	width: 34px;
+	height: 34px;
 	border-radius: 999px;
 	flex-shrink: 0;
 }
@@ -726,6 +1177,56 @@ onBeforeUnmount(() => {
 	color: var(--v2-muted, #64748b);
 	overflow-wrap: anywhere;
 }
+.shell-profile-shift {
+	display: none;
+	width: 100%;
+	min-height: 44px;
+	padding: 8px 10px;
+	margin-bottom: 6px;
+	border-radius: 10px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: #f8fafc;
+	color: var(--v2-muted, #64748b);
+	font: inherit;
+	font-size: 12px;
+	text-align: left;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+}
+.shell-profile-shift.is-open {
+	background: #ecfdf3;
+	border-color: #bbf7d0;
+	color: #15803d;
+}
+.shell-profile-shift:disabled {
+	opacity: 0.6;
+	cursor: not-allowed;
+}
+.shell-profile-shift .ms {
+	font-size: 18px;
+	flex-shrink: 0;
+}
+.shell-profile-shift-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+.shell-profile-shift-copy strong {
+	font-size: 14px;
+	font-weight: 800;
+	line-height: 1.2;
+}
+.shell-profile-shift-copy span {
+	font-size: 11.5px;
+	font-weight: 600;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+.tabular-nums {
+	font-variant-numeric: tabular-nums;
+}
 .shell-logout-btn {
 	width: 100%;
 	min-height: 40px;
@@ -753,48 +1254,189 @@ onBeforeUnmount(() => {
 	min-width: 0;
 	padding: 20px;
 }
+.shell-sheet-handle,
+.shell-mobile-brand,
+.shell-bottom-nav {
+	display: none;
+}
+.shell-mobile-brand {
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	text-decoration: none;
+	color: var(--v2-ink, #0f172a);
+	flex-shrink: 0;
+}
+.shell-mobile-brand-logo,
+.shell-mobile-brand-fallback {
+	width: 34px;
+	height: 34px;
+	border-radius: 9px;
+	flex-shrink: 0;
+}
+.shell-mobile-brand-logo {
+	object-fit: contain;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-surface, #ffffff);
+	padding: 2px;
+}
+.shell-mobile-brand-fallback {
+	background: var(--primary-light, #eaf2fb);
+	color: var(--primary, #0070cc);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.shell-mobile-brand-fallback .ms {
+	font-size: 20px;
+}
+.shell-mobile-brand-name {
+	font-size: 14.5px;
+	font-weight: 800;
+	letter-spacing: -0.01em;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.shell-bottom-nav-inner {
+	display: flex;
+	align-items: stretch;
+	width: 100%;
+	max-width: 720px;
+	margin: 0 auto;
+	gap: 2px;
+}
+@media (min-width: 1024px) {
+	#sidebar.collapsed .shell-brand {
+		justify-content: center;
+		padding: 0 10px;
+	}
+	#sidebar.collapsed .shell-brand-link {
+		gap: 0;
+	}
+	#sidebar.collapsed .shell-nav {
+		padding: 8px 8px 16px;
+	}
+	#sidebar.collapsed .shell-sidebar-footer {
+		padding: 10px 8px;
+	}
+	#sidebar.collapsed .shell-sidebar-shift {
+		padding: 8px 4px;
+		min-height: 44px;
+	}
+	#sidebar.collapsed .shell-shift-clock {
+		font-size: 10.5px;
+		letter-spacing: 0;
+	}
+	#sidebar.collapsed .shell-shift-sub,
+	#sidebar.collapsed .shell-shift-closed-text {
+		display: none;
+	}
+}
 @media (max-width: 1023px) {
+	.shell-root.has-bottom-nav {
+		--bottom-nav-space: calc(68px + env(safe-area-inset-bottom, 0px));
+	}
+	/* Transform sidebar into a bottom sheet triggered from the mobile/tablet bottom navbar. */
 	#sidebar.shell-sidebar {
-		top: 0;
-		height: 100vh;
-		height: 100dvh;
+		position: fixed;
+		top: auto;
+		right: 0;
+		bottom: 0;
+		left: 0;
+		width: 100% !important;
+		height: auto;
+		max-height: 82dvh;
 		z-index: 100;
-		transform: translateX(-100%);
+		border-right: 0;
+		border-top: 1px solid var(--v2-border, #e8eef6);
+		border-radius: 20px 20px 0 0;
+		box-shadow: 0 -12px 36px rgba(15, 23, 42, 0.18);
+		transform: translateY(100%);
 		visibility: hidden;
+		transition: transform 0.24s cubic-bezier(0.32, 0.72, 0, 1), visibility 0.24s ease;
 	}
 	#sidebar.shell-sidebar.open {
-		transform: translateX(0);
+		transform: translateY(0);
 		visibility: visible;
+	}
+	#sidebar.shell-sidebar::after {
+		display: none;
+	}
+	.shell-sheet-handle {
+		display: block;
+		width: 36px;
+		height: 4px;
+		border-radius: 999px;
+		background: #cbd5e1;
+		margin: 10px auto 2px;
+		flex-shrink: 0;
+	}
+	#sidebar.shell-sidebar .shell-brand {
+		height: auto;
+		padding: 8px 16px 12px;
+	}
+	#sidebar.shell-sidebar .shell-nav {
+		padding: 8px 14px 12px;
+		max-height: calc(82dvh - 156px);
+	}
+	#sidebar.shell-sidebar .shell-sidebar-footer {
+		display: block;
+		padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
 	}
 	.shell-main-wrapper {
 		margin-left: 0;
+		padding-top: calc(var(--header-height, 64px) + env(safe-area-inset-top, 0px));
 	}
-	#app-header .shell-menu-btn,
+	#app-header.shell-header {
+		position: fixed;
+		top: 0;
+		left: 0;
+		right: 0;
+		z-index: 90;
+		height: calc(var(--header-height, 64px) + env(safe-area-inset-top, 0px));
+		padding: env(safe-area-inset-top, 0px) 12px 0;
+	}
+	#app-header .shell-menu-btn {
+		display: none;
+	}
+	.shell-mobile-brand {
+		display: inline-flex;
+	}
 	#sidebar .shell-drawer-close {
 		display: inline-flex;
 	}
-	.shell-header {
-		padding: 0 12px;
+	.shell-bottom-nav {
+		display: flex;
 	}
-	.shell-shift-pill {
-		padding: 0 10px;
-	}
-	.shell-shift-label-full {
+	.shell-root.is-keyboard-open .shell-bottom-nav,
+	.shell-root:has(.form-page-sheet, .form-sheet-backdrop, .entry-sheet-overlay, .promo-sheet-overlay) .shell-bottom-nav {
 		display: none;
 	}
-	.shell-shift-label-short {
-		display: inline;
+	.shell-root.has-bottom-nav:not(.is-cashier-route) #main-wrapper > .shell-content {
+		padding: 16px 16px calc(24px + var(--bottom-nav-space)) !important;
+	}
+	.shell-root.is-cashier-route #main-wrapper > .shell-content {
+		padding: 0 !important;
+	}
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+	#sidebar.shell-sidebar {
+		left: 50%;
+		right: auto;
+		width: min(640px, calc(100% - 32px)) !important;
+		transform: translate(-50%, 100%);
+	}
+	#sidebar.shell-sidebar.open {
+		transform: translate(-50%, 0);
 	}
 }
 @media (max-width: 767px) {
-	.shell-shift-pill {
-		min-height: 44px;
-	}
 	.shell-outlet-select {
 		min-width: 0;
-		max-width: 170px;
-		height: 44px;
-		min-height: 44px;
+		max-width: 180px;
+		height: 40px;
+		min-height: 40px;
 	}
 	.shell-user-meta,
 	.shell-user-chevron {
@@ -810,8 +1452,13 @@ onBeforeUnmount(() => {
 	.shell-logout-btn {
 		min-height: 44px;
 	}
-	.shell-content {
-		padding: 14px;
+	.shell-root.has-bottom-nav:not(.is-cashier-route) #main-wrapper > .shell-content {
+		padding: 12px 12px calc(20px + var(--bottom-nav-space)) !important;
+	}
+}
+@media (max-width: 520px) {
+	.shell-mobile-brand.has-switcher .shell-mobile-brand-name {
+		display: none;
 	}
 }
 @media (max-width: 480px) {

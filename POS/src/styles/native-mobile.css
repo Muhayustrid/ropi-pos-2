@@ -513,7 +513,7 @@
 	.pn-bottom-nav-item .ms {
 		position: relative;
 		z-index: 1;
-		font-size: 24px;
+		font-size: 22px;
 	}
 
 	.pn-bottom-nav-item > span:last-child {
@@ -526,6 +526,7 @@
 	.pn-bottom-nav-item.active {
 		color: var(--primary);
 		background: var(--primary-light);
+		font-weight: 700;
 	}
 
 	.pn-bottom-nav-item:active {

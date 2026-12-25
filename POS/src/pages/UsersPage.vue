@@ -79,7 +79,15 @@
 
 		<div class="panel-card table-card">
 			<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-			<DataTable v-else :rows="filteredUsers" :columns="columns" row-key="user">
+			<DataTable
+				v-else
+				:rows="filteredUsers"
+				:columns="columns"
+				row-key="user"
+				clickable
+				:row-attributes="userRowAttributes"
+				@row-click="openDetailDrawer"
+			>
 				<template #cell-user="{ row }">
 					<div class="user-cell">
 						<div class="user-name-row">
@@ -112,29 +120,6 @@
 						:tone="row.is_active ? 'success' : 'gray'"
 					/>
 				</template>
-				<template #cell-actions="{ row }">
-					<div v-if="canManageRow(row)" class="row-actions">
-						<button
-							type="button"
-							class="btn btn-secondary btn-icon row-action-btn"
-							:data-reset-user="row.user"
-							:aria-label="`${t('users.resetPasswordAction')} ${row.full_name || row.user}`"
-							@click="openResetPasswordDialog(row)"
-						>
-							<span class="ms" aria-hidden="true">key</span>
-						</button>
-						<button
-							type="button"
-							class="btn btn-secondary btn-icon row-action-btn"
-							:data-edit-user="row.user"
-							:aria-label="`${t('common.edit')} ${row.full_name || row.user}`"
-							@click="openEditDialog(row)"
-						>
-							<span class="ms" aria-hidden="true">edit</span>
-						</button>
-					</div>
-					<span v-else class="cell-meta">-</span>
-				</template>
 				<template #empty>
 					<EmptyState
 						icon="people"
@@ -145,9 +130,90 @@
 			</DataTable>
 		</div>
 
-		<CashierDialog
+		<SlideOverDrawer
+			v-if="detailUser"
+			data-user-detail-drawer
+			size="medium"
+			:title="t('users.detailTitle')"
+			@close="closeDetailDrawer"
+		>
+			<div class="info-card">
+				<div class="info-row">
+					<span class="info-label">{{ t("common.status") }}</span>
+					<span
+						class="info-val info-status"
+						:class="detailUser.is_active ? 'tone-success' : 'tone-muted'"
+					>
+						{{ detailUser.is_active ? t("common.active") : t("common.inactive") }}
+					</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">{{ t("users.fullNameLabel") }}</span>
+					<span class="info-val info-val-inline">
+						<span>{{ detailUser.full_name || detailUser.user }}</span>
+						<StatusBadge
+							v-if="detailUser.is_self"
+							:label="t('users.selfBadge')"
+							tone="primary"
+						/>
+					</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">{{ t("users.emailLabel") }}</span>
+					<span class="info-val">{{ detailUser.email || detailUser.user }}</span>
+				</div>
+				<div class="info-row">
+					<span class="info-label">{{ t("users.roleLabel") }}</span>
+					<span class="info-val">{{ roleLabel(detailUser.role_level) }}</span>
+				</div>
+			</div>
+
+			<div class="detail-section">
+				<h3 class="detail-section-label">{{ t("users.colOutlets") }}</h3>
+				<div v-if="detailUser.all_outlets">
+					<StatusBadge :label="t('users.allOutletsBadge')" tone="primary" />
+				</div>
+				<ul v-else-if="(detailUser.outlets || []).length" class="outlet-chip-list">
+					<li
+						v-for="code in detailUser.outlets"
+						:key="code"
+						class="outlet-chip"
+					>
+						{{ formatOutletDisplay(code) }}
+					</li>
+				</ul>
+				<p v-else class="field-hint">-</p>
+			</div>
+
+			<p v-if="!canManageRow(detailUser)" class="field-hint" data-user-readonly-hint>
+				{{ t("users.readOnlyHint") }}
+			</p>
+
+			<template v-if="canManageRow(detailUser)" #footer>
+				<button
+					type="button"
+					class="btn btn-primary drawer-action-btn"
+					:data-edit-user="detailUser.user"
+					@click="openEditDialog(detailUser)"
+				>
+					<span class="ms" aria-hidden="true">edit</span>
+					<span>{{ t("users.edit") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-secondary drawer-action-btn"
+					:data-reset-user="detailUser.user"
+					@click="openResetPasswordDialog(detailUser)"
+				>
+					<span class="ms" aria-hidden="true">key</span>
+					<span>{{ t("users.resetPasswordAction") }}</span>
+				</button>
+			</template>
+		</SlideOverDrawer>
+
+		<SlideOverDrawer
 			v-if="dialogOpen"
-			form-sheet
+			data-user-form-drawer
 			size="medium"
 			:title="isEditing ? t('users.edit') : t('users.add')"
 			:busy="saving"
@@ -167,35 +233,34 @@
 					@close="formError = ''"
 				/>
 
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="user-email" class="form-label">
-							{{ t("users.emailLabel") }} <span class="required">*</span>
-						</label>
-						<input
-							id="user-email"
-							v-model="form.email"
-							type="email"
-							autocomplete="off"
-							class="form-input field-control"
-							data-user-email
-							:disabled="isEditing"
-							:placeholder="t('users.emailPlaceholder')"
-						/>
-					</div>
-					<div class="form-field">
-						<label for="user-full-name" class="form-label">
-							{{ t("users.fullNameLabel") }} <span class="required">*</span>
-						</label>
-						<input
-							id="user-full-name"
-							v-model="form.full_name"
-							type="text"
-							class="form-input field-control"
-							data-user-full-name
-							:placeholder="t('users.fullNamePlaceholder')"
-						/>
-					</div>
+				<div class="form-field">
+					<label for="user-email" class="form-label">
+						{{ t("users.emailLabel") }} <span class="required">*</span>
+					</label>
+					<input
+						id="user-email"
+						v-model="form.email"
+						type="email"
+						autocomplete="off"
+						class="form-input field-control"
+						data-user-email
+						:disabled="isEditing"
+						:placeholder="t('users.emailPlaceholder')"
+					/>
+				</div>
+
+				<div class="form-field">
+					<label for="user-full-name" class="form-label">
+						{{ t("users.fullNameLabel") }} <span class="required">*</span>
+					</label>
+					<input
+						id="user-full-name"
+						v-model="form.full_name"
+						type="text"
+						class="form-input field-control"
+						data-user-full-name
+						:placeholder="t('users.fullNamePlaceholder')"
+					/>
 				</div>
 
 				<div v-if="!isEditing" class="form-field">
@@ -213,43 +278,42 @@
 					/>
 				</div>
 
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="user-role" class="form-label">
-							{{ t("users.roleLabel") }} <span class="required">*</span>
-						</label>
-						<select
-							id="user-role"
-							v-model="form.role_level"
-							class="form-input form-select field-control"
-							data-user-role
-							@change="handleRoleChange"
+				<div class="form-field">
+					<label for="user-role" class="form-label">
+						{{ t("users.roleLabel") }} <span class="required">*</span>
+					</label>
+					<select
+						id="user-role"
+						v-model="form.role_level"
+						class="form-input form-select field-control"
+						data-user-role
+						@change="handleRoleChange"
+					>
+						<option
+							v-for="role in allowedRoleOptions"
+							:key="role"
+							:value="role"
 						>
-							<option
-								v-for="role in allowedRoleOptions"
-								:key="role"
-								:value="role"
-							>
-								{{ roleLabel(role) }}
-							</option>
-						</select>
-					</div>
-					<div v-if="isEditing" class="form-field checkbox-field">
-						<label
-							for="user-is-active"
-							class="checkbox-control"
-							:class="{ 'is-disabled': cannotDeactivateSelf }"
-						>
-							<input
-								id="user-is-active"
-								v-model="form.is_active"
-								type="checkbox"
-								data-user-is-active
-								:disabled="cannotDeactivateSelf"
-							/>
-							<span>{{ t("common.active") }}</span>
-						</label>
-					</div>
+							{{ roleLabel(role) }}
+						</option>
+					</select>
+				</div>
+
+				<div v-if="isEditing" class="form-field">
+					<label
+						for="user-is-active"
+						class="checkbox-control"
+						:class="{ 'is-disabled': cannotDeactivateSelf }"
+					>
+						<input
+							id="user-is-active"
+							v-model="form.is_active"
+							type="checkbox"
+							data-user-is-active
+							:disabled="cannotDeactivateSelf"
+						/>
+						<span>{{ t("common.active") }}</span>
+					</label>
 				</div>
 
 				<div
@@ -271,7 +335,7 @@
 					<legend class="form-label">
 						{{ t("users.outletsLabel") }} <span class="required">*</span>
 					</legend>
-					<div v-if="availableOutlets.length" class="outlet-checkbox-grid">
+					<div v-if="availableOutlets.length" class="outlet-checkbox-list">
 						<label
 							v-for="opt in availableOutlets"
 							:key="opt.name"
@@ -293,31 +357,34 @@
 			</form>
 
 			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-cancel-user
-					:disabled="saving"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="user-form"
-					class="btn btn-primary action-btn"
-					data-save-user
-					:disabled="saving"
-				>
-					{{ saving ? t("common.saving") : t("common.save") }}
-				</button>
+				<div class="drawer-footer-row">
+					<button
+						type="button"
+						class="btn btn-secondary drawer-action-btn"
+						data-cancel-user
+						:disabled="saving"
+						@click="closeDialog"
+					>
+						{{ t("common.cancel") }}
+					</button>
+					<button
+						type="submit"
+						form="user-form"
+						class="btn btn-primary drawer-action-btn"
+						data-save-user
+						:disabled="saving"
+					>
+						<span class="ms" aria-hidden="true">save</span>
+						<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
+					</button>
+				</div>
 			</template>
-		</CashierDialog>
+		</SlideOverDrawer>
 
-		<CashierDialog
+		<SlideOverDrawer
 			v-if="resetTarget"
-			form-sheet
-			size="compact"
+			data-reset-password-drawer
+			size="medium"
 			:title="t('users.resetPasswordTitle', { name: resetTarget.full_name || resetTarget.user })"
 			:busy="resetting"
 			@close="closeResetPasswordDialog"
@@ -374,37 +441,40 @@
 			</form>
 
 			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="resetting"
-					@click="closeResetPasswordDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="reset-password-form"
-					class="btn btn-primary action-btn"
-					data-submit-reset-password
-					:disabled="resetting"
-				>
-					{{ resetting ? t("common.saving") : t("users.resetPasswordSubmit") }}
-				</button>
+				<div class="drawer-footer-row">
+					<button
+						type="button"
+						class="btn btn-secondary drawer-action-btn"
+						:disabled="resetting"
+						@click="closeResetPasswordDialog"
+					>
+						{{ t("common.cancel") }}
+					</button>
+					<button
+						type="submit"
+						form="reset-password-form"
+						class="btn btn-primary drawer-action-btn"
+						data-submit-reset-password
+						:disabled="resetting"
+					>
+						<span class="ms" aria-hidden="true">save</span>
+						<span>{{ resetting ? t("common.saving") : t("users.resetPasswordSubmit") }}</span>
+					</button>
+				</div>
 			</template>
-		</CashierDialog>
+		</SlideOverDrawer>
 	</section>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
 import { callMethod } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
+import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER } from "@/router"
 import { useAuthStore } from "@/stores/auth"
@@ -441,6 +511,7 @@ const saving = ref(false)
 const resetting = ref(false)
 const dialogOpen = ref(false)
 const formError = ref("")
+const detailUser = ref(null)
 const resetTarget = ref(null)
 const resetError = ref("")
 const notice = reactive({ type: "info", message: "" })
@@ -482,10 +553,34 @@ const filteredUsers = computed(() => {
 const columns = computed(() => [
 	{ key: "user", label: t("users.colUser") },
 	{ key: "role_level", label: t("users.colRole"), width: "140px" },
-	{ key: "outlets", label: t("users.colOutlets"), width: "210px" },
+	{ key: "outlets", label: t("users.colOutlets"), width: "240px" },
 	{ key: "status", label: t("common.status"), width: "110px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "110px" },
 ])
+
+function userRowAttributes(row) {
+	return { "data-user-row": row.user }
+}
+
+function formatOutletDisplay(code) {
+	const match = availableOutlets.value.find(
+		(opt) => opt.name === code || opt.outlet_code === code,
+	)
+	if (!match) {
+		return code
+	}
+	return `${match.outlet_name} (${match.outlet_code || match.name})`
+}
+
+function openDetailDrawer(row) {
+	if (!row) {
+		return
+	}
+	detailUser.value = row
+}
+
+function closeDetailDrawer() {
+	detailUser.value = null
+}
 
 function emptyForm() {
 	return {
@@ -592,6 +687,10 @@ async function loadUsers() {
 			return
 		}
 		users.value = Array.isArray(rows) ? rows : []
+		if (detailUser.value) {
+			detailUser.value =
+				users.value.find((row) => row.user === detailUser.value.user) || null
+		}
 	} catch (error) {
 		if (!isMounted || seq !== loadSeq) {
 			return
@@ -606,6 +705,8 @@ async function loadUsers() {
 
 function openCreateDialog() {
 	dialogSeq += 1
+	detailUser.value = null
+	resetTarget.value = null
 	formError.value = ""
 	Object.assign(form, emptyForm())
 	form.role_level = allowedRoleOptions.value[0] || ROLE_CASHIER
@@ -620,6 +721,8 @@ function openEditDialog(row) {
 		return
 	}
 	dialogSeq += 1
+	detailUser.value = null
+	resetTarget.value = null
 	formError.value = ""
 	Object.assign(form, {
 		editingUser: row.user,
@@ -747,6 +850,8 @@ function openResetPasswordDialog(row) {
 		return
 	}
 	resetSeq += 1
+	detailUser.value = null
+	dialogOpen.value = false
 	clearResetPasswords()
 	resetError.value = ""
 	resetTarget.value = row
@@ -882,41 +987,109 @@ onBeforeUnmount(() => {
 	font-size: 13px;
 	color: var(--v2-ink, #0f172a);
 }
-.row-actions {
-	display: inline-flex;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 6px;
-}
 .action-btn,
 .control-btn,
-.row-action-btn,
 .checkbox-control,
 .field-control {
 	min-height: 40px;
 }
-.control-btn,
-.row-action-btn {
+.control-btn {
 	min-width: 40px;
 	justify-content: center;
+}
+.info-card {
+	background: #f8fafc;
+	border-radius: 14px;
+	padding: 14px 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.info-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 13.5px;
+}
+.info-label {
+	color: #64748b;
+	flex-shrink: 0;
+}
+.info-val {
+	color: #0f172a;
+	font-weight: 600;
+	text-align: right;
+	word-break: break-word;
+}
+.info-val-inline {
+	display: inline-flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.info-status.tone-success {
+	color: #16a34a;
+}
+.info-status.tone-muted {
+	color: #64748b;
+}
+.detail-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.detail-section-label {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: #64748b;
+}
+.outlet-chip-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.outlet-chip {
+	padding: 5px 10px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #0f172a;
+	font-size: 12.5px;
+	font-weight: 600;
+}
+.drawer-action-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
+	font-size: 14px;
+	font-weight: 600;
+	border-radius: 10px;
+}
+.drawer-action-btn .ms {
+	font-size: 18px;
+}
+.drawer-footer-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.drawer-footer-row > .drawer-action-btn {
+	flex: 1 1 0;
 }
 .dialog-form {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
-}
-.form-grid-2 {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 14px;
 }
 .form-field {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-}
-.checkbox-field {
-	justify-content: flex-end;
 }
 .checkbox-control {
 	display: inline-flex;
@@ -943,12 +1116,12 @@ onBeforeUnmount(() => {
 	border-radius: 12px;
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
 }
-.outlet-checkbox-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 6px 14px;
+.outlet-checkbox-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 }
 .outlet-checkbox-item {
 	min-width: 0;
@@ -961,18 +1134,12 @@ onBeforeUnmount(() => {
 @media (max-width: 767px) {
 	.action-btn,
 	.control-btn,
-	.row-action-btn,
 	.checkbox-control,
 	.field-control {
 		min-height: 44px;
 	}
-	.control-btn,
-	.row-action-btn {
+	.control-btn {
 		min-width: 44px;
-	}
-	.form-grid-2,
-	.outlet-checkbox-grid {
-		grid-template-columns: minmax(0, 1fr);
 	}
 }
 </style>

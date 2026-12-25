@@ -29,8 +29,8 @@ class TestInventoryApi(IntegrationTestCase):
 		self.orig_user = frappe.session.user
 		frappe.set_user("Administrator")
 
-		self.outlet_a = make_outlet("INVA-A", "Inventory API Outlet A", allow_negative_stock=0)
-		self.outlet_b = make_outlet("INVA-B", "Inventory API Outlet B", allow_negative_stock=1)
+		self.outlet_a = make_outlet("INVA-A", "Inventory API Outlet A", enable_inventory=1, allow_negative_stock=0)
+		self.outlet_b = make_outlet("INVA-B", "Inventory API Outlet B", enable_inventory=1, allow_negative_stock=1)
 
 		self.cashier_a = make_user("pos2-inva-cashier-a@example.com")
 		self.manager_a = make_user("pos2-inva-manager-a@example.com")
@@ -135,12 +135,13 @@ class TestInventoryApi(IntegrationTestCase):
 		expected = {
 			inventory.get_stock_balance: ({"GET", "POST", "QUERY"}, dict),
 			inventory.get_stock_ledger: ({"GET", "POST", "QUERY"}, list),
+			inventory.get_stock_movement_summary: ({"GET", "POST", "QUERY"}, dict),
 			inventory.list_stock_entries: ({"GET", "POST", "QUERY"}, list),
 			inventory.get_stock_entry: ({"GET", "POST", "QUERY"}, dict),
 			inventory.create_stock_entry: ({"POST"}, dict),
 			inventory.get_hpp_history: ({"GET", "POST", "QUERY"}, list),
 		}
-		self.assertEqual(len(expected), 6)
+		self.assertEqual(len(expected), 7)
 		for fn, (methods, return_type) in expected.items():
 			self.assertIn(fn, frappe.whitelisted)
 			self.assertNotIn(fn, frappe.guest_methods)
@@ -166,6 +167,7 @@ class TestInventoryApi(IntegrationTestCase):
 		for call in (
 			lambda: inventory.get_stock_balance(self.outlet_a.name),
 			lambda: inventory.get_stock_ledger(self.outlet_a.name),
+			lambda: inventory.get_stock_movement_summary(self.outlet_a.name),
 			lambda: inventory.list_stock_entries(self.outlet_a.name),
 			lambda: inventory.get_stock_entry(self.outlet_a.name, entry_a["name"]),
 			lambda: inventory.create_stock_entry(
@@ -182,6 +184,8 @@ class TestInventoryApi(IntegrationTestCase):
 		for call in (
 			lambda: inventory.get_stock_balance(self.outlet_a.name),
 			lambda: inventory.get_stock_ledger(self.outlet_a.name),
+			lambda: inventory.get_stock_movement_summary(self.outlet_a.name),
+			lambda: inventory.get_stock_movement_summary(self.outlet_b.name, product=self.prod_a1.name),
 			lambda: inventory.list_stock_entries(self.outlet_a.name),
 			lambda: inventory.get_stock_entry(self.outlet_a.name, entry_a["name"]),
 			lambda: inventory.get_stock_entry(self.outlet_b.name, entry_a["name"]),
@@ -572,7 +576,12 @@ class TestInventoryApi(IntegrationTestCase):
 		ledger_all = inventory.get_stock_ledger(self.outlet_a.name)
 		self.assertEqual([r["voucher_no"] for r in ledger_all], [e2["name"], e1["name"]])
 		self.assertEqual(ledger_all[0]["product_name"], "Roti Keju 100%_Special")
+		self.assertEqual(ledger_all[0]["unit_name"], "Box")
+		self.assertEqual(ledger_all[1]["unit_name"], "Pcs")
 		self.assertEqual(ledger_all[0]["created_by_name"], "Manajer Inventori A")
+		self.assertIsNotNone(ledger_all[0]["creation"])
+		self.assertIsNotNone(ledger_all[0]["modified"])
+		self.assertEqual(ledger_all[0]["modified_by_name"], "Manajer Inventori A")
 
 		ledger_filtered = inventory.get_stock_ledger(
 			self.outlet_a.name,
@@ -701,3 +710,80 @@ class TestInventoryApi(IntegrationTestCase):
 					voucher_type="POS 2 Stock Entry",
 					voucher_no="SE-TEST-GUARD",
 				)
+
+	def test_get_stock_movement_summary_aggregates_in_out_and_deep_link(self):
+		frappe.set_user(self.manager_a.name)
+		inventory.create_stock_entry(
+			self.outlet_a.name,
+			{
+				"entry_type": "Stock In",
+				"posting_datetime": "2026-12-20 08:00:00",
+				"reason": "Restok",
+				"items": [{"product": self.prod_a1.name, "qty": 10, "unit_cost": 4000}],
+			},
+		)
+		inventory.create_stock_entry(
+			self.outlet_a.name,
+			{
+				"entry_type": "Stock Out",
+				"posting_datetime": "2026-12-20 11:00:00",
+				"reason": "Sample",
+				"items": [{"product": self.prod_a1.name, "qty": 3}],
+			},
+		)
+
+		res = inventory.get_stock_movement_summary(self.outlet_a.name)
+		self.assertEqual(res["summary"]["product_count"], 1)
+		self.assertEqual(res["summary"]["total_qty_in"], 10.0)
+		self.assertEqual(res["summary"]["total_qty_out"], 3.0)
+		self.assertEqual(res["summary"]["total_movements"], 2)
+		row = res["items"][0]
+		self.assertEqual(row["product"], self.prod_a1.name)
+		self.assertEqual(row["unit_name"], "Pcs")
+		self.assertEqual(row["qty_in"], 10.0)
+		self.assertEqual(row["qty_out"], 3.0)
+		self.assertEqual(row["net_change"], 7.0)
+		self.assertEqual(row["ending_qty"], row["current_stock"])
+		self.assertEqual(row["beginning_qty"], row["ending_qty"] - row["net_change"])
+		self.assertGreater(row["value_in"], 0.0)
+		self.assertGreater(row["value_out"], 0.0)
+		self.assertGreaterEqual(res["summary"]["total_ending_value"], 0.0)
+		self.assertEqual(row["in_count"], 1)
+		self.assertEqual(row["out_count"], 1)
+		self.assertEqual(row["movement_count"], 2)
+
+		# Deep-link for product with 0 movements still returns 1 row with zeroed totals.
+		zero_res = inventory.get_stock_movement_summary(self.outlet_a.name, product=self.prod_a2.name)
+		self.assertEqual(len(zero_res["items"]), 1)
+		self.assertEqual(zero_res["items"][0]["product"], self.prod_a2.name)
+		self.assertEqual(zero_res["items"][0]["movement_count"], 0)
+
+	def test_stock_balance_marks_component_products_and_blocks_direct_stock_entry(self):
+		from ropi_pos_2.api import catalog
+
+		frappe.set_user(self.manager_a.name)
+		menu_comp = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Roti Komposit",
+				"track_stock": 1,
+				"show_in_pos": 1,
+				"components": [{"ingredient": self.prod_a1.name, "qty": 2}],
+			},
+		)
+		# prod_a1 has current_stock = 10 -> menu_comp available_from_components = 5.
+		bal = inventory.get_stock_balance(self.outlet_a.name)
+		by_id = {row["name"]: row for row in bal["items"]}
+		self.assertEqual(by_id[menu_comp["name"]]["has_components"], 1)
+		self.assertEqual(by_id[menu_comp["name"]]["available_from_components"], 5.0)
+		self.assertEqual(by_id[self.prod_a1.name]["has_components"], 0)
+
+		# Direct manual stock entry on a component-backed product is rejected (Review Focus #5).
+		with self.assertRaises(frappe.ValidationError):
+			inventory.create_stock_entry(
+				self.outlet_a.name,
+				{
+					"entry_type": "Stock In",
+					"items": [{"product": menu_comp["name"], "qty": 5, "unit_cost": 4000}],
+				},
+			)

@@ -1,5 +1,7 @@
 import csv
 import io
+import json
+import math
 import re
 from collections import defaultdict
 from datetime import date as date_type
@@ -9,7 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 import frappe
 from frappe.utils import cint, now_datetime, nowdate
 
-from ropi_pos_2.api.common import escape_spreadsheet_cell, parse_flag
+from ropi_pos_2.api.common import escape_spreadsheet_cell, optional_str, parse_flag, parse_optional_int
 from ropi_pos_2.api.finance import (
 	_datetime_bounds,
 	_fetch_outlet_label_map,
@@ -176,6 +178,55 @@ def get_stock_report(
 
 
 @frappe.whitelist(methods=["GET", "POST"])
+def get_stock_prediction(
+	outlet: str,
+	# Include bool so Frappe's Pydantic layer does not coerce True/False before parse_optional_int.
+	lookback_days: bool | int | str = 7,
+	target_days: bool | int | str = 14,
+	lead_time_days: bool | int | str = 5,
+	category: str | None = None,
+	search: str | None = None,
+) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_category = _validate_optional_outlet_doc(clean_outlet, "POS 2 Category", category, "Kategori")
+	clean_search = optional_str(search, "Pencarian")
+	lookback = max(1, min(90, parse_optional_int(lookback_days, "Periode analisis", default=7)))
+	target = max(1, min(90, parse_optional_int(target_days, "Target hari stok", default=14)))
+	lead_time = max(0, min(60, parse_optional_int(lead_time_days, "Lead time pemesanan", default=5)))
+
+	now_dt = now_datetime()
+	today_date = date_type.fromisoformat(nowdate())
+	parsed_from = today_date - timedelta(days=lookback - 1)
+	dt_start, dt_end = _datetime_bounds(parsed_from, today_date)
+
+	outlet_name = frappe.db.get_value("POS 2 Outlet", clean_outlet, "outlet_name") or clean_outlet
+	items, summary = _build_stock_prediction_items(
+		clean_outlet,
+		dt_start,
+		dt_end,
+		today_date=today_date,
+		lookback_days=lookback,
+		target_days=target,
+		lead_time_days=lead_time,
+		category=clean_category,
+		search=clean_search,
+	)
+	return {
+		"outlet": clean_outlet,
+		"outlet_name": outlet_name,
+		"lookback_days": lookback,
+		"target_days": target,
+		"lead_time_days": lead_time,
+		"date_from": parsed_from.isoformat(),
+		"date_to": today_date.isoformat(),
+		"generated_at": now_dt.strftime("%H.%M"),
+		"category": clean_category,
+		"summary": summary,
+		"items": items,
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
 def get_multi_outlet_summary(
 	date_from: str,
 	date_to: str,
@@ -230,6 +281,7 @@ def _build_sales_report_payload(
 	outlet_name = frappe.db.get_value("POS 2 Outlet", clean_outlet, "outlet_name") or clean_outlet
 	pnl = build_pnl_report(clean_outlet, parsed_from, parsed_to, include_expenses=include_expenses)
 	cashflow = build_cashflow_summary(clean_outlet, parsed_from, parsed_to)
+	all_items = _fetch_top_items(clean_outlet, dt_start, dt_end, limit=500)
 	return {
 		"outlet": clean_outlet,
 		"outlet_name": outlet_name,
@@ -241,8 +293,13 @@ def _build_sales_report_payload(
 		"payment_breakdown": _merge_payment_breakdown(
 			cashflow["cash_in_by_method"], cashflow["returns_by_method"]
 		),
-		"top_items": _fetch_top_items(clean_outlet, dt_start, dt_end, limit=_TOP_ITEMS_SALES_LIMIT),
+		"top_items": all_items[:_TOP_ITEMS_SALES_LIMIT],
+		"item_sales": all_items,
 		"category_breakdown": _fetch_category_breakdown(clean_outlet, dt_start, dt_end),
+		"category_items": _fetch_category_items(clean_outlet, dt_start, dt_end),
+		"hourly_series": _fetch_hourly_series(clean_outlet, dt_start, dt_end),
+		"refund_summary": _fetch_status_item_summary(clean_outlet, dt_start, dt_end, status="Returned"),
+		"void_summary": _fetch_status_item_summary(clean_outlet, dt_start, dt_end, status="Voided"),
 		"daily_series": pnl["daily_series"],
 	}
 
@@ -382,6 +439,241 @@ def _fetch_category_breakdown(clean_outlet: str, dt_start: str, dt_end: str) -> 
 	for item in items:
 		item.pop("_sort_revenue", None)
 	return items
+
+
+def _fetch_hourly_series(clean_outlet: str, dt_start: str, dt_end: str) -> list[dict]:
+	rows = frappe.db.sql(
+		"SELECT HOUR(order_datetime) AS hr, status, is_return, COUNT(*) AS order_count, "
+		"COALESCE(SUM(subtotal), 0) AS subtotal, "
+		"COALESCE(SUM(discount_amount), 0) AS discount_amount, "
+		"COALESCE(SUM(grand_total), 0) AS grand_total "
+		"FROM `tabPOS 2 Order` "
+		"WHERE outlet = %s "
+		"AND ((status = 'Paid' AND is_return = 0) OR status = 'Returned') "
+		"AND order_datetime >= %s AND order_datetime <= %s "
+		"GROUP BY HOUR(order_datetime), status, is_return",
+		(clean_outlet, dt_start, dt_end),
+		as_dict=True,
+	)
+	buckets = {
+		hr: {"order_count": 0, "net_excl": _ZERO, "net_incl": _ZERO}
+		for hr in range(24)
+	}
+	for row in rows:
+		hr = int(row.hr or 0)
+		if hr not in buckets:
+			continue
+		bucket = buckets[hr]
+		after_disc = _to_decimal(row.subtotal) - _to_decimal(row.discount_amount)
+		grand = _to_decimal(row.grand_total)
+		if row.status == "Paid" and not cint(row.is_return):
+			bucket["order_count"] += int(row.order_count or 0)
+			bucket["net_excl"] += after_disc
+			bucket["net_incl"] += grand
+		elif row.status == "Returned":
+			bucket["net_excl"] -= abs(after_disc)
+			bucket["net_incl"] -= abs(grand)
+
+	return [
+		{
+			"hour": hr,
+			"label": f"{hr:02d}:00",
+			"order_count": buckets[hr]["order_count"],
+			"net_sales_excl_tax": _money(buckets[hr]["net_excl"]),
+			"net_sales_incl_tax": _money(buckets[hr]["net_incl"]),
+		}
+		for hr in range(24)
+	]
+
+
+def _parse_pkg_selections_safe(raw_json: str | None) -> list[dict]:
+	if not raw_json:
+		return []
+	try:
+		parsed = json.loads(raw_json)
+	except (ValueError, TypeError):
+		return []
+	return parsed if isinstance(parsed, list) else []
+
+
+def _fetch_category_items(clean_outlet: str, dt_start: str, dt_end: str) -> list[dict]:
+	rows = frappe.db.sql(
+		"SELECT "
+		"COALESCE(c.name, '') AS category, "
+		"COALESCE(NULLIF(c.category_name, ''), '') AS category_name, "
+		"COALESCE(oi.is_package, 0) AS is_package, "
+		"COALESCE(oi.product, '') AS product, "
+		"COALESCE(oi.package, '') AS package, "
+		"COALESCE(oi.item_name_snapshot, '') AS item_name, "
+		"COALESCE(oi.package_selections_json, '') AS package_selections_json, "
+		"o.status AS order_status, "
+		"COALESCE(oi.qty, 0) AS qty, "
+		"COALESCE(oi.line_total, 0) - COALESCE(oi.line_discount, 0) AS line_net "
+		"FROM `tabPOS 2 Order Item` oi "
+		"INNER JOIN `tabPOS 2 Order` o ON o.name = oi.parent "
+		"LEFT JOIN `tabPOS 2 Product` p "
+		"ON p.name = oi.product AND p.outlet = o.outlet AND COALESCE(oi.is_package, 0) = 0 "
+		"LEFT JOIN `tabPOS 2 Package` pkg "
+		"ON pkg.name = oi.package AND pkg.outlet = o.outlet AND COALESCE(oi.is_package, 0) = 1 "
+		"LEFT JOIN `tabPOS 2 Category` c "
+		"ON c.name = CASE WHEN COALESCE(oi.is_package, 0) = 1 THEN pkg.category ELSE p.category END "
+		"AND c.outlet = o.outlet "
+		"WHERE o.outlet = %s "
+		"AND ((o.status = 'Paid' AND o.is_return = 0) OR o.status = 'Returned') "
+		"AND o.order_datetime >= %s AND o.order_datetime <= %s "
+		"AND oi.parenttype = 'POS 2 Order' AND oi.parentfield = 'items'",
+		(clean_outlet, dt_start, dt_end),
+		as_dict=True,
+	)
+	if not rows:
+		return []
+
+	pkg_ids = sorted({r.package for r in rows if cint(r.is_package) and r.package})
+	pkg_fixed: dict[str, list] = defaultdict(list)
+	if pkg_ids:
+		for frow in frappe.get_all(
+			"POS 2 Package Item",
+			filters={"parent": ["in", pkg_ids], "parenttype": "POS 2 Package"},
+			fields=["parent", "product", "qty"],
+			limit=0,
+		):
+			pkg_fixed[frow.parent].append(frow)
+
+	cat_buckets: dict[tuple[str, str], dict] = {}
+	comp_prod_ids: set[str] = set()
+
+	for row in rows:
+		is_pkg = cint(row.is_package)
+		sign = Decimal("-1") if row.order_status == "Returned" else Decimal("1")
+		qty = abs(_to_decimal(row.qty)) * sign
+		rev = abs(_to_decimal(row.line_net)) * sign
+		cat_id = row.category or ""
+		cat_label = row.category_name or ("Paket" if is_pkg else _UNCATEGORIZED_LABEL)
+		cat_key = (cat_id, cat_label)
+		cat_bucket = cat_buckets.setdefault(
+			cat_key,
+			{"category": cat_id or None, "category_name": cat_label, "qty": _ZERO, "revenue": _ZERO, "items": {}},
+		)
+		cat_bucket["qty"] += qty
+		cat_bucket["revenue"] += rev
+
+		item_code = row.package if is_pkg else row.product
+		item_name = row.item_name or item_code or ""
+		item_key = (is_pkg, item_code or "", item_name)
+		item_bucket = cat_bucket["items"].setdefault(
+			item_key,
+			{
+				"is_package": is_pkg,
+				"item_code": item_code or "",
+				"item_name": item_name,
+				"qty": _ZERO,
+				"revenue": _ZERO,
+				"comp_map": defaultdict(lambda: _ZERO),
+			},
+		)
+		item_bucket["qty"] += qty
+		item_bucket["revenue"] += rev
+
+		if is_pkg and row.package:
+			for comp in pkg_fixed.get(row.package, []):
+				c_qty = _to_decimal(comp.qty)
+				if comp.product and c_qty > _ZERO:
+					item_bucket["comp_map"][comp.product] += c_qty * qty
+					comp_prod_ids.add(comp.product)
+			for sel in _parse_pkg_selections_safe(row.package_selections_json):
+				if isinstance(sel, dict) and isinstance(sel.get("product"), str) and sel["product"].strip():
+					pid = sel["product"].strip()
+					sel_qty = _to_decimal(sel.get("qty")) if sel.get("qty") is not None else Decimal("1")
+					item_bucket["comp_map"][pid] += sel_qty * qty
+					comp_prod_ids.add(pid)
+
+	prod_names = (
+		_fetch_outlet_label_map("POS 2 Product", clean_outlet, list(comp_prod_ids), "product_name")
+		if comp_prod_ids
+		else {}
+	)
+
+	result = []
+	for cat_bucket in cat_buckets.values():
+		item_list = []
+		for item in cat_bucket["items"].values():
+			components = [
+				{
+					"product": pid,
+					"product_name": prod_names.get(pid, pid),
+					"qty": float(cqty),
+				}
+				for pid, cqty in sorted(
+					item["comp_map"].items(), key=lambda pair: (-pair[1], prod_names.get(pair[0], pair[0]))
+				)
+				if cqty > _ZERO
+			]
+			item_list.append(
+				{
+					"is_package": item["is_package"],
+					"item_code": item["item_code"],
+					"item_name": item["item_name"],
+					"qty": float(item["qty"]),
+					"revenue": _money(item["revenue"]),
+					"components": components,
+					"_sort": item["revenue"],
+				}
+			)
+		item_list.sort(key=lambda r: (-r["_sort"], -r["qty"], r["item_name"]))
+		for it in item_list:
+			it.pop("_sort", None)
+		result.append(
+			{
+				"category": cat_bucket["category"],
+				"category_name": cat_bucket["category_name"],
+				"qty": float(cat_bucket["qty"]),
+				"revenue": _money(cat_bucket["revenue"]),
+				"items": item_list,
+				"_sort": cat_bucket["revenue"],
+			}
+		)
+	result.sort(key=lambda r: (-r["_sort"], r["category_name"]))
+	for row in result:
+		row.pop("_sort", None)
+	return result
+
+
+def _fetch_status_item_summary(
+	clean_outlet: str, dt_start: str, dt_end: str, *, status: str
+) -> dict:
+	order_agg = frappe.db.sql(
+		"SELECT COUNT(*) AS invoice_count, COALESCE(SUM(ABS(grand_total)), 0) AS total_amount "
+		"FROM `tabPOS 2 Order` "
+		"WHERE outlet = %s AND status = %s AND order_datetime >= %s AND order_datetime <= %s",
+		(clean_outlet, status, dt_start, dt_end),
+		as_dict=True,
+	)[0]
+	item_rows = frappe.db.sql(
+		"SELECT COALESCE(oi.item_name_snapshot, '') AS item_name, "
+		"COALESCE(SUM(ABS(oi.qty)), 0) AS qty, "
+		"COALESCE(SUM(ABS(COALESCE(oi.line_total, 0) - COALESCE(oi.line_discount, 0))), 0) AS amount "
+		"FROM `tabPOS 2 Order Item` oi "
+		"INNER JOIN `tabPOS 2 Order` o ON o.name = oi.parent "
+		"WHERE o.outlet = %s AND o.status = %s "
+		"AND o.order_datetime >= %s AND o.order_datetime <= %s "
+		"AND oi.parenttype = 'POS 2 Order' AND oi.parentfield = 'items' "
+		"GROUP BY COALESCE(oi.item_name_snapshot, '') "
+		"ORDER BY amount DESC, item_name ASC",
+		(clean_outlet, status, dt_start, dt_end),
+		as_dict=True,
+	)
+	return {
+		"invoice_count": int(order_agg.invoice_count or 0),
+		"total_amount": _money(_to_decimal(order_agg.total_amount)),
+		"items": [
+			{
+				"item_name": r.item_name or "-",
+				"qty": float(_to_decimal(r.qty)),
+				"amount": _money(_to_decimal(r.amount)),
+			}
+			for r in item_rows
+		],
+	}
 
 
 def _fetch_shift_day_summary(clean_outlet: str, dt_start: str, dt_end: str) -> dict:
@@ -766,6 +1058,199 @@ def _fetch_hpp_changes(
 		}
 		for row in rows
 	]
+
+
+def _build_stock_prediction_items(
+	clean_outlet: str,
+	dt_start: str,
+	dt_end: str,
+	*,
+	today_date: date_type,
+	lookback_days: int,
+	target_days: int,
+	lead_time_days: int,
+	category: str | None,
+	search: str | None,
+) -> tuple[list[dict], dict]:
+	prev_from = today_date - timedelta(days=lookback_days * 2 - 1)
+	prev_dt_start, _ = _datetime_bounds(prev_from, today_date)
+
+	conditions = ["p.outlet = %s", "p.track_stock = 1", "p.is_active = 1"]
+	params: list = [dt_start, dt_start, clean_outlet, prev_dt_start, dt_end, clean_outlet, clean_outlet]
+	if category:
+		conditions.append("p.category = %s")
+		params.append(category)
+	if search:
+		like = f"%{search}%"
+		conditions.append("(p.product_name LIKE %s OR p.sku LIKE %s OR p.barcode LIKE %s)")
+		params.extend([like, like, like])
+
+	rows = frappe.db.sql(
+		"SELECT "
+		"p.name, p.product_name, "
+		"COALESCE(p.sku, '') AS sku, "
+		"p.category, COALESCE(NULLIF(c.category_name, ''), '') AS category_name, "
+		"p.unit, COALESCE(NULLIF(u.unit_name, ''), '') AS unit_name, "
+		"COALESCE(p.hpp, 0) AS hpp, COALESCE(p.price, 0) AS price, "
+		"COALESCE(p.current_stock, 0) AS current_stock, "
+		"COALESCE(sl.net_sold_qty, 0) AS net_sold_qty, "
+		"COALESCE(sl.prev_sold_qty, 0) AS prev_sold_qty, "
+		"COALESCE(po_in.incoming_qty, 0) AS incoming_qty "
+		"FROM `tabPOS 2 Product` p "
+		"LEFT JOIN `tabPOS 2 Category` c ON c.name = p.category AND c.outlet = p.outlet "
+		"LEFT JOIN `tabPOS 2 Unit` u ON u.name = p.unit AND u.outlet = p.outlet "
+		"LEFT JOIN ("
+		"  SELECT product, "
+		"    COALESCE(SUM(CASE WHEN posting_datetime >= %s THEN -qty_change ELSE 0 END), 0) AS net_sold_qty, "
+		"    COALESCE(SUM(CASE WHEN posting_datetime < %s THEN -qty_change ELSE 0 END), 0) AS prev_sold_qty "
+		"  FROM `tabPOS 2 Stock Ledger` "
+		"  WHERE outlet = %s AND voucher_type = 'POS 2 Order' "
+		"    AND posting_datetime >= %s AND posting_datetime <= %s "
+		"  GROUP BY product"
+		") sl ON sl.product = p.name "
+		"LEFT JOIN ("
+		"  SELECT poi.product, COALESCE(SUM(GREATEST(COALESCE(poi.qty, 0) - COALESCE(poi.received_qty, 0), 0)), 0) AS incoming_qty "
+		"  FROM `tabPOS 2 Purchase Order Item` poi "
+		"  INNER JOIN `tabPOS 2 Purchase Order` po ON po.name = poi.parent "
+		"  WHERE po.outlet = %s AND po.status = 'Ordered' "
+		"    AND poi.parenttype = 'POS 2 Purchase Order' AND poi.parentfield = 'items' "
+		"  GROUP BY poi.product"
+		") po_in ON po_in.product = p.name "
+		f"WHERE {' AND '.join(conditions)} "
+		"ORDER BY p.product_name ASC, p.name ASC",
+		tuple(params),
+		as_dict=True,
+	)
+
+	urgency_rank = {"out": 0, "critical": 1, "reorder": 2, "safe": 3, "no_sales": 4}
+	counts = {"out": 0, "critical": 0, "reorder": 0, "safe": 0, "no_sales": 0}
+	order_today_count = 0
+	overdue_count = 0
+	order_within_3d_count = 0
+	stockout_within_7d_count = 0
+	total_restock_qty = 0
+	total_restock_cost = _ZERO
+	items: list[dict] = []
+	lookback_dec = Decimal(lookback_days)
+	target_dec = Decimal(target_days)
+	lead_dec = Decimal(lead_time_days)
+
+	for row in rows:
+		current_stock = _to_decimal(row.current_stock, "Stok saat ini")
+		incoming_qty = max(_ZERO, _to_decimal(row.incoming_qty, "Qty dipesan"))
+		hpp = _to_decimal(row.hpp, "HPP")
+		sold_qty = max(_ZERO, _to_decimal(row.net_sold_qty, "Qty terjual"))
+		prev_sold_qty = max(_ZERO, _to_decimal(row.prev_sold_qty, "Qty periode lalu"))
+		avg_daily = sold_qty / lookback_dec
+		avg_daily_rounded = float(avg_daily.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+		trend_ratio = None
+		trend_direction = "flat"
+		if prev_sold_qty > _ZERO and sold_qty > _ZERO:
+			ratio_dec = (sold_qty / prev_sold_qty).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+			trend_ratio = float(ratio_dec)
+			if trend_ratio >= 1.1:
+				trend_direction = "up"
+			elif trend_ratio <= 0.9:
+				trend_direction = "down"
+		elif sold_qty > _ZERO and prev_sold_qty <= _ZERO:
+			trend_direction = "up"
+
+		if current_stock <= _ZERO:
+			status = "out"
+			days_of_stock = 0.0
+			days_to_order = float(-lead_time_days)
+			stockout_date = today_date.isoformat()
+			order_by_date = today_date.isoformat()
+		elif avg_daily <= _ZERO:
+			status = "no_sales"
+			days_of_stock = None
+			days_to_order = None
+			stockout_date = None
+			order_by_date = None
+		else:
+			days_dec = current_stock / avg_daily
+			days_of_stock = float(days_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+			capped_days = min(3650, max(0, int(days_dec)))
+			stockout_dt = today_date + timedelta(days=capped_days)
+			stockout_date = stockout_dt.isoformat()
+			order_days_dec = days_dec - lead_dec
+			days_to_order = float(order_days_dec.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+			order_by_date = (stockout_dt - timedelta(days=lead_time_days)).isoformat()
+			if days_dec <= Decimal("3"):
+				status = "critical"
+			elif days_dec <= Decimal("7"):
+				status = "reorder"
+			else:
+				status = "safe"
+
+		if status == "out" or (days_to_order is not None and days_to_order <= 0):
+			order_today_count += 1
+			if status == "out" or (days_to_order is not None and days_to_order < 0):
+				overdue_count += 1
+		elif days_to_order is not None and days_to_order <= 3:
+			order_within_3d_count += 1
+
+		if status == "out" or (days_of_stock is not None and days_of_stock <= 7):
+			stockout_within_7d_count += 1
+
+		needed_dec = avg_daily * target_dec - max(_ZERO, current_stock)
+		restock_qty = int(math.ceil(float(needed_dec))) if needed_dec > _ZERO else 0
+		restock_cost = _round_idr(Decimal(restock_qty) * hpp) if restock_qty > 0 else _ZERO
+
+		counts[status] += 1
+		total_restock_qty += restock_qty
+		total_restock_cost += restock_cost
+
+		items.append(
+			{
+				"name": row.name,
+				"product_name": row.product_name,
+				"sku": row.sku or "",
+				"category": row.category,
+				"category_name": row.category_name or _UNCATEGORIZED_LABEL,
+				"unit": row.unit,
+				"unit_name": row.unit_name or None,
+				"hpp": _money(hpp),
+				"price": _money(_to_decimal(row.price, "Harga jual")),
+				"current_stock": float(current_stock),
+				"incoming_qty": float(incoming_qty),
+				"sold_qty": float(sold_qty),
+				"avg_daily_sales": avg_daily_rounded,
+				"trend_ratio": trend_ratio,
+				"trend_direction": trend_direction,
+				"days_of_stock": days_of_stock,
+				"days_to_order": days_to_order,
+				"predicted_stockout_date": stockout_date,
+				"order_by_date": order_by_date,
+				"recommended_restock_qty": restock_qty,
+				"estimated_restock_cost": float(restock_cost),
+				"status": status,
+				"_rank": urgency_rank[status],
+				"_sort_days": days_of_stock if days_of_stock is not None else 999999.0,
+			}
+		)
+
+	items.sort(key=lambda item: (item["_rank"], item["_sort_days"], -item["sold_qty"], item["product_name"]))
+	for item in items:
+		item.pop("_rank", None)
+		item.pop("_sort_days", None)
+
+	summary = {
+		"total_products": len(items),
+		"out_count": counts["out"],
+		"critical_count": counts["critical"],
+		"reorder_count": counts["reorder"],
+		"safe_count": counts["safe"],
+		"no_sales_count": counts["no_sales"],
+		"order_today_count": order_today_count,
+		"overdue_count": overdue_count,
+		"order_within_3d_count": order_within_3d_count,
+		"stockout_within_7d_count": stockout_within_7d_count,
+		"total_recommended_qty": total_restock_qty,
+		"total_estimated_restock_cost": float(total_restock_cost),
+	}
+	return items, summary
 
 
 def _fetch_scoped_outlets(access: dict, *, include_training: bool) -> list[dict]:

@@ -6,8 +6,14 @@ import frappe
 from frappe.utils import cint, getdate, now_datetime, today
 
 from ropi_pos_2.api.auth import OUTLET_OPERATIONAL_FIELDS
-from ropi_pos_2.api.catalog import _PACKAGE_CHILD_SPECS, _fetch_package_children
+from ropi_pos_2.api.catalog import (
+	_PACKAGE_CHILD_SPECS,
+	_fetch_package_children,
+	compute_component_availability,
+	load_product_components,
+)
 from ropi_pos_2.api.common import (
+	is_inventory_enabled,
 	optional_str,
 	parse_dict_arg,
 	parse_float,
@@ -169,8 +175,25 @@ def get_catalog(outlet: str) -> dict:
 		order_by="sort_order asc, category_name asc",
 		limit=0,
 	)
-	products = _fetch_catalog_products(clean_outlet)
-	packages = _fetch_catalog_packages(clean_outlet, today_str)
+	active_price_list, product_price_overrides, package_price_overrides = (
+		_load_active_price_list_overrides(outlet_doc)
+	)
+	if active_price_list is None:
+		products = []
+		packages = []
+	else:
+		products = []
+		for row in _fetch_catalog_products(clean_outlet):
+			override = product_price_overrides.get(row["name"])
+			if override is not None:
+				row["price"] = float(override)
+				products.append(row)
+		packages = []
+		for row in _fetch_catalog_packages(clean_outlet, today_str):
+			override = package_price_overrides.get(row["name"])
+			if override is not None:
+				row["base_price"] = float(override)
+				packages.append(row)
 	payment_methods = frappe.get_all(
 		"POS 2 Payment Method",
 		filters={"outlet": clean_outlet, "is_active": 1},
@@ -182,6 +205,7 @@ def get_catalog(outlet: str) -> dict:
 
 	return {
 		"outlet": dict(outlet_doc),
+		"active_price_list": active_price_list,
 		"categories": categories,
 		"products": products,
 		"packages": packages,
@@ -314,6 +338,14 @@ def _calculate_checkout(
 
 	raw_items = _validate_raw_items(payload.get("items"))
 	products_map, packages_map, pkg_children = _load_checkout_entities(outlet, raw_items)
+	active_price_list, product_price_overrides, package_price_overrides = (
+		_load_active_price_list_overrides(outlet_doc)
+	)
+	if active_price_list is None:
+		frappe.throw(
+			"Belum ada Price List aktif di Kasir. Aktifkan salah satu di Katalog → Daftar Harga Jual.",
+			frappe.ValidationError,
+		)
 	lines, tracked_deductions, subtotal, total_hpp = _price_checkout_lines(
 		outlet=outlet,
 		raw_items=raw_items,
@@ -321,6 +353,8 @@ def _calculate_checkout(
 		packages_map=packages_map,
 		pkg_children=pkg_children,
 		today_date=today_date,
+		product_price_overrides=product_price_overrides,
+		package_price_overrides=package_price_overrides,
 	)
 
 	discount = _resolve_discount(outlet_doc, payload, access, lines, subtotal, today_str, today_date)
@@ -395,7 +429,7 @@ def _calculate_checkout(
 def _fetch_catalog_products(outlet: str) -> list[dict]:
 	products = frappe.get_all(
 		"POS 2 Product",
-		filters={"outlet": outlet, "is_active": 1},
+		filters={"outlet": outlet, "is_active": 1, "show_in_pos": 1},
 		fields=list(PRODUCT_CATALOG_FIELDS),
 		order_by="sort_order asc, product_name asc",
 		limit=0,
@@ -412,6 +446,7 @@ def _fetch_catalog_products(outlet: str) -> list[dict]:
 		unit_map = {row.name: row.unit_name for row in units}
 	for row in products:
 		row["unit_name"] = unit_map.get(row.unit, "") if row.unit else ""
+	_apply_auto_recipe_catalog_stock(outlet, products)
 	return products
 
 
@@ -475,7 +510,27 @@ def _fetch_component_meta(outlet: str, product_ids: set[str]) -> dict[str, dict]
 		fields=list(COMPONENT_META_FIELDS),
 		limit=len(product_ids),
 	)
+	_apply_auto_recipe_catalog_stock(outlet, rows)
 	return {row.name: row for row in rows}
+
+
+def _apply_auto_recipe_catalog_stock(outlet: str, rows: list[dict]) -> None:
+	if not rows or not is_inventory_enabled(outlet):
+		return
+	comp_map = load_product_components(outlet, [row["name"] for row in rows], auto_only=True)
+	if not comp_map:
+		return
+	for row in rows:
+		comps = comp_map.get(row["name"])
+		if not comps:
+			continue
+		available, _ = compute_component_availability(comps)
+		if available is None:
+			row["track_stock"] = 0
+			row["current_stock"] = 0.0
+			continue
+		row["track_stock"] = 1
+		row["current_stock"] = available
 
 
 def _fetch_active_auto_promos(outlet: str, today_str: str, *, include_modified: bool) -> list[dict]:
@@ -577,6 +632,7 @@ def _load_checkout_entities(outlet: str, raw_items: list[dict]) -> tuple[dict, d
 				"price",
 				"hpp",
 				"track_stock",
+				"show_in_pos",
 				"current_stock",
 				"is_active",
 			],
@@ -594,22 +650,52 @@ def _price_checkout_lines(
 	packages_map: dict[str, dict],
 	pkg_children: dict[str, dict[str, list]],
 	today_date,
+	product_price_overrides: dict[str, Decimal] | None = None,
+	package_price_overrides: dict[str, Decimal] | None = None,
 ) -> tuple[list[dict], dict[str, Decimal], Decimal, Decimal]:
 	lines: list[dict] = []
 	tracked_deductions: dict[str, Decimal] = defaultdict(lambda: _ZERO)
 	subtotal = _ZERO
 	total_hpp = _ZERO
+	prod_overrides = product_price_overrides or {}
+	pkg_overrides = package_price_overrides or {}
+	auto_recipes = (
+		load_product_components(outlet, products_map.keys(), auto_only=True)
+		if is_inventory_enabled(outlet)
+		else {}
+	)
+	for comps in auto_recipes.values():
+		for ing in comps:
+			if ing["product"] not in products_map:
+				products_map[ing["product"]] = frappe._dict(
+					name=ing["product"],
+					product_name=ing["product_name"],
+					current_stock=float(ing["current_stock"]),
+					track_stock=ing["track_stock"],
+					hpp=float(ing["hpp"]),
+					is_active=ing["is_active"],
+				)
 
 	for row in raw_items:
 		qty = row["qty"]
 		if row["product"]:
 			prod = _require_active_outlet_product(products_map, row["product"], outlet)
-			unit_price = _to_decimal(prod.price)
-			unit_hpp = _to_decimal(prod.hpp)
+			if cint(prod.get("show_in_pos", 1)) != 1:
+				frappe.throw(
+					f"Produk '{prod.product_name}' tidak tersedia untuk dijual di kasir.",
+					frappe.ValidationError,
+				)
+			unit_price = prod_overrides.get(prod.name)
+			if unit_price is None:
+				frappe.throw(
+					f"Produk '{prod.product_name}' belum memiliki harga di Price List aktif.",
+					frappe.ValidationError,
+				)
+			unit_hpp, item_deductions, used_recipe = _expand_product_consumption(prod, qty, auto_recipes)
 			line_total = _round_idr(unit_price * qty)
 			line_hpp = _round_idr(unit_hpp * qty)
-			if cint(prod.track_stock):
-				tracked_deductions[prod.name] += qty
+			for pid, dqty in item_deductions:
+				tracked_deductions[pid] += dqty
 			lines.append(
 				{
 					"product": prod.name,
@@ -626,6 +712,7 @@ def _price_checkout_lines(
 					"item_note": row["item_note"],
 					"package_selections": [],
 					"package_selections_json": "",
+					"recipe_deductions_json": _serialize_recipe_deductions(item_deductions) if used_recipe else "",
 				}
 			)
 		else:
@@ -635,6 +722,12 @@ def _price_checkout_lines(
 			if not _is_date_valid(pkg.valid_from, pkg.valid_upto, today_date):
 				frappe.throw(f"Paket '{pkg.package_name}' sedang tidak berlaku.", frappe.ValidationError)
 
+			pkg_price = pkg_overrides.get(pkg.name)
+			if pkg_price is None:
+				frappe.throw(
+					f"Paket '{pkg.package_name}' belum memiliki harga di Price List aktif.",
+					frappe.ValidationError,
+				)
 			pkg_line = _build_package_line(
 				outlet=outlet,
 				pkg=pkg,
@@ -642,6 +735,8 @@ def _price_checkout_lines(
 				products_map=products_map,
 				pkg_children=pkg_children,
 				tracked_deductions=tracked_deductions,
+				auto_recipes=auto_recipes,
+				base_price_override=pkg_price,
 			)
 			line_total = pkg_line["line_total"]
 			line_hpp = pkg_line["total_hpp"]
@@ -653,6 +748,43 @@ def _price_checkout_lines(
 	return lines, dict(tracked_deductions), subtotal, total_hpp
 
 
+def _expand_product_consumption(
+	prod: dict,
+	qty: Decimal,
+	components_map: dict[str, list[dict]],
+) -> tuple[Decimal, list[tuple[str, Decimal]], bool]:
+	comps = components_map.get(prod.name)
+	if not comps:
+		unit_hpp = _to_decimal(prod.hpp)
+		deductions = [(prod.name, qty)] if cint(prod.track_stock) else []
+		return unit_hpp, deductions, False
+
+	qty_prec = Decimal("0.000001")
+	raw_unit_hpp = sum((ing["qty"] * ing["hpp"] for ing in comps), _ZERO)
+	unit_hpp = _round_idr(raw_unit_hpp)
+	deductions: list[tuple[str, Decimal]] = []
+	for ing in comps:
+		if not cint(ing["track_stock"]):
+			continue
+		deduct_qty = (qty * ing["qty"]).quantize(qty_prec, rounding=ROUND_HALF_UP)
+		if deduct_qty > _ZERO:
+			deductions.append((ing["product"], deduct_qty))
+	return unit_hpp, deductions, True
+
+
+def _serialize_recipe_deductions(entries) -> str:
+	grouped: dict[str, Decimal] = defaultdict(lambda: _ZERO)
+	for product_id, qty in entries:
+		if product_id and qty > _ZERO:
+			grouped[product_id] += qty
+	payload = [
+		{"product": pid, "qty": float(qty)}
+		for pid, qty in sorted(grouped.items())
+		if qty > _ZERO
+	]
+	return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
 def _build_package_line(
 	*,
 	outlet: str,
@@ -661,6 +793,8 @@ def _build_package_line(
 	products_map: dict[str, dict],
 	pkg_children: dict[str, dict[str, list]],
 	tracked_deductions: dict[str, Decimal],
+	auto_recipes: dict[str, dict] | None = None,
+	base_price_override: Decimal | None = None,
 ) -> dict:
 	pkg_name = pkg.name
 	fixed_items = pkg_children["items"].get(pkg_name, [])
@@ -668,14 +802,22 @@ def _build_package_line(
 	options = pkg_children["options"].get(pkg_name, [])
 	selected_opts = _resolve_package_options(pkg.package_name, groups, options, raw_row["selected_options"])
 	qty = raw_row["qty"]
+	recipes_map = auto_recipes or {}
+	line_deductions: list[tuple[str, Decimal]] = []
+	used_any_recipe = False
 
 	fixed_hpp = _ZERO
 	for item in fixed_items:
 		comp = _require_active_outlet_product(products_map, item["product"], outlet)
 		comp_qty = _to_decimal(item["qty"])
-		fixed_hpp += comp_qty * _to_decimal(comp.hpp)
-		if cint(comp.track_stock):
-			tracked_deductions[comp.name] += comp_qty * qty
+		comp_unit_hpp, comp_deductions, used_recipe = _expand_product_consumption(
+			comp, comp_qty * qty, recipes_map
+		)
+		fixed_hpp += comp_qty * comp_unit_hpp
+		used_any_recipe = used_any_recipe or used_recipe
+		for pid, dqty in comp_deductions:
+			tracked_deductions[pid] += dqty
+			line_deductions.append((pid, dqty))
 
 	extra_price = _ZERO
 	options_hpp = _ZERO
@@ -684,9 +826,14 @@ def _build_package_line(
 		comp = _require_active_outlet_product(products_map, opt["product"], outlet)
 		opt_extra = _to_decimal(opt.get("extra_price"))
 		extra_price += opt_extra
-		options_hpp += _to_decimal(comp.hpp)
-		if cint(comp.track_stock):
-			tracked_deductions[comp.name] += qty
+		comp_unit_hpp, comp_deductions, used_recipe = _expand_product_consumption(
+			comp, qty, recipes_map
+		)
+		options_hpp += comp_unit_hpp
+		used_any_recipe = used_any_recipe or used_recipe
+		for pid, dqty in comp_deductions:
+			tracked_deductions[pid] += dqty
+			line_deductions.append((pid, dqty))
 		selections.append(
 			{
 				"group_title": opt["group_title"],
@@ -696,7 +843,8 @@ def _build_package_line(
 			}
 		)
 
-	unit_price = _to_decimal(pkg.base_price) + extra_price
+	base_price = base_price_override if base_price_override is not None else _to_decimal(pkg.base_price)
+	unit_price = base_price + extra_price
 	unit_hpp = _round_idr(fixed_hpp + options_hpp)
 	return {
 		"product": None,
@@ -713,6 +861,7 @@ def _build_package_line(
 		"item_note": raw_row["item_note"],
 		"package_selections": selections,
 		"package_selections_json": json.dumps(selections, ensure_ascii=False, separators=(",", ":")),
+		"recipe_deductions_json": _serialize_recipe_deductions(line_deductions) if used_any_recipe else "",
 	}
 
 
@@ -1233,6 +1382,7 @@ def _insert_order_doc(
 					"line_total": float(line["line_total"]),
 					"item_note": line["item_note"],
 					"package_selections_json": line["package_selections_json"],
+					"recipe_deductions_json": line.get("recipe_deductions_json") or "",
 				}
 				for line in calc["lines"]
 			],
@@ -1449,12 +1599,49 @@ def _require_active_outlet_product(products_map: dict[str, dict], product_id: st
 
 
 def _load_outlet(outlet: str, *, require_active: bool):
-	row = frappe.db.get_value("POS 2 Outlet", outlet, list(OUTLET_OPERATIONAL_FIELDS), as_dict=True)
+	row = frappe.db.get_value(
+		"POS 2 Outlet",
+		outlet,
+		[*OUTLET_OPERATIONAL_FIELDS, "active_price_list"],
+		as_dict=True,
+	)
 	if not row:
 		frappe.throw(f"Outlet '{outlet}' tidak ditemukan.", frappe.DoesNotExistError)
 	if require_active and not cint(row.is_active):
 		frappe.throw(f"Outlet '{outlet}' tidak aktif.", frappe.ValidationError)
 	return row
+
+
+def _load_active_price_list_overrides(
+	outlet_doc,
+) -> tuple[dict | None, dict[str, Decimal], dict[str, Decimal]]:
+	pl_name = (outlet_doc.get("active_price_list") or "").strip() if outlet_doc else ""
+	if not pl_name:
+		return None, {}, {}
+	pl = frappe.db.get_value(
+		"POS 2 Price List",
+		pl_name,
+		["name", "outlet", "price_list_name", "is_active"],
+		as_dict=True,
+	)
+	if not pl or pl.outlet != outlet_doc.name or not cint(pl.is_active):
+		return None, {}, {}
+
+	rows = frappe.get_all(
+		"POS 2 Price List Item",
+		filters={"parent": pl.name, "parenttype": "POS 2 Price List"},
+		fields=["item_type", "product", "package", "price"],
+		limit=0,
+	)
+	product_prices: dict[str, Decimal] = {}
+	package_prices: dict[str, Decimal] = {}
+	for row in rows:
+		val = _to_decimal(row.price, "Harga price list")
+		if row.item_type == "Product" and row.product:
+			product_prices[row.product] = val
+		elif row.item_type == "Package" and row.package:
+			package_prices[row.package] = val
+	return {"name": pl.name, "price_list_name": pl.price_list_name}, product_prices, package_prices
 
 
 def _find_order_by_request_id(outlet: str, req_id: str) -> str | None:

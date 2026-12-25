@@ -4,7 +4,7 @@ from frappe.utils import now_datetime
 
 from ropi_pos_2.validation import validate_non_negative, validate_same_outlet
 
-VALID_HPP_SOURCES = ("Purchase Receipt", "Stock In", "Manual")
+VALID_HPP_SOURCES = ("Purchase Receipt", "Stock In", "Production", "Manual")
 
 
 def on_doctype_update():

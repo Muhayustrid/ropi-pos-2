@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import ipaddress
 import json
 import math
@@ -6,7 +7,7 @@ from urllib.parse import quote, urlparse
 
 import frappe
 import requests
-from frappe.utils import cint, now_datetime
+from frappe.utils import cint, flt, now_datetime, today
 
 ALLOWED_BRIDGE_MODES = ("Remote REST API", "Same-Site")
 _LOCAL_HTTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -16,6 +17,13 @@ _WHITESPACE_RE = re.compile(r"[\s\x00-\x1f\x7f]")
 _MAX_ERROR_LEN = 500
 _REQUEST_TIMEOUT_SECONDS = 15
 _SO_FIELDS = ["name", "docstatus", "status", "customer", "po_no", "per_delivered", "per_billed"]
+_ITEM_FIELDS = ["item_code", "item_name", "item_group", "stock_uom", "sales_uom", "standard_rate"]
+_ITEM_PRICE_FIELDS = ["item_code", "uom", "price_list_rate", "customer", "valid_from", "valid_upto"]
+_WAREHOUSE_FIELDS = ["name", "warehouse_name", "company"]
+_PREFERRED_HQ_WAREHOUSE_NAMES = frozenset({"gudang jakarta", "gudang barang jadi"})
+_PREFERRED_HQ_PRICE_LISTS = ("harga frc", "harga outlet")
+_LOCKED_SO_STATUSES = frozenset({"Closed", "Completed"})
+_MAX_CATALOG_LIMIT = 500
 
 
 class HQBridgeError(Exception):
@@ -36,8 +44,9 @@ class HQBridgeError(Exception):
 def sync_purchase_order_to_hq(outlet_doc, po_doc) -> dict:
 	mode = _validate_bridge_mode(outlet_doc)
 	customer, items = _validate_po_for_sync(outlet_doc, po_doc)
+	selling_price_list = resolve_hq_price_list(outlet_doc, mode=mode)
 	adapter = _build_adapter(outlet_doc, mode)
-	so_data, already_existed = adapter.sync(po_doc, customer, items)
+	so_data, already_existed = adapter.sync(po_doc, customer, items, selling_price_list=selling_price_list)
 	return {
 		"hq_sales_order": so_data["name"],
 		"hq_so_status": so_data.get("status") or "",
@@ -60,6 +69,137 @@ def pull_purchase_order_hq_status(outlet_doc, po_doc) -> dict:
 		"hq_invoice_status": _format_invoice_status(so_data.get("per_billed")),
 		"hq_last_synced_at": now_datetime(),
 	}
+
+
+def revise_purchase_order_in_hq(outlet_doc, po_doc) -> dict:
+	mode = _validate_bridge_mode(outlet_doc)
+	customer, items = _validate_po_for_sync(outlet_doc, po_doc)
+	so_name = _validate_hq_sales_order_name((po_doc.hq_sales_order or "").strip())
+	selling_price_list = resolve_hq_price_list(outlet_doc, mode=mode)
+	adapter = _build_adapter(outlet_doc, mode)
+	live_so = adapter.pull_status(so_name)
+	_validate_pulled_so_identity(so_name, live_so, outlet_doc, po_doc)
+	_assert_so_mutable(so_name, live_so, "direvisi")
+	updated = adapter.revise(
+		so_name,
+		live_so,
+		po_doc,
+		customer,
+		items,
+		selling_price_list=selling_price_list,
+	)
+	return {
+		"hq_sales_order": updated["name"],
+		"hq_so_status": updated.get("status") or "",
+		"hq_delivery_status": _format_delivery_status(updated.get("per_delivered")),
+		"hq_invoice_status": _format_invoice_status(updated.get("per_billed")),
+		"hq_last_synced_at": now_datetime(),
+	}
+
+
+def cancel_purchase_order_in_hq(outlet_doc, po_doc) -> dict:
+	mode = _validate_bridge_mode(outlet_doc)
+	so_name = _validate_hq_sales_order_name((po_doc.hq_sales_order or "").strip())
+	adapter = _build_adapter(outlet_doc, mode)
+	live_so = adapter.pull_status(so_name)
+	_validate_pulled_so_identity(so_name, live_so, outlet_doc, po_doc)
+	_assert_so_mutable(so_name, live_so, "dibatalkan")
+	so_status = adapter.cancel(so_name, live_so)
+	return {
+		"hq_so_status": so_status,
+		"hq_delivery_status": _format_delivery_status(0),
+		"hq_invoice_status": _format_invoice_status(0),
+		"hq_last_synced_at": now_datetime(),
+	}
+
+
+def list_hq_warehouses(outlet_doc) -> list[dict]:
+	"""Read-only ERPNext Warehouse query for HQ PO fulfillment selection."""
+	mode = _validate_bridge_mode(outlet_doc)
+	adapter = _build_adapter(outlet_doc, mode)
+	return adapter.list_warehouses()
+
+
+def list_hq_catalog_items(outlet_doc, search: str | None = None, limit: int = 50) -> list[dict]:
+	"""Read-only ERPNext Item catalog query for an outlet's configured HQ bridge."""
+	mode = _validate_bridge_mode(outlet_doc)
+	adapter = _build_adapter(outlet_doc, mode)
+	item_groups = _parse_hq_item_groups(getattr(outlet_doc, "hq_item_groups", None))
+	price_list = resolve_hq_price_list(outlet_doc, mode=mode)
+	customer = (getattr(outlet_doc, "hq_customer_name", None) or "").strip()
+	clean_search = (search or "").strip()
+	clean_limit = _clamp_catalog_limit(limit)
+	return adapter.list_catalog_items(
+		item_groups=item_groups,
+		price_list=price_list,
+		customer=customer,
+		search=clean_search,
+		limit=clean_limit,
+	)
+
+
+def fetch_hq_items_by_codes(outlet_doc, item_codes: list[str]) -> dict[str, dict]:
+	"""Read-only batch lookup of ERPNext HQ Items keyed by lowercase item_code."""
+	clean_codes = list(dict.fromkeys((code or "").strip() for code in item_codes if (code or "").strip()))
+	if not clean_codes:
+		return {}
+	mode = _validate_bridge_mode(outlet_doc)
+	adapter = _build_adapter(outlet_doc, mode)
+	price_list = resolve_hq_price_list(outlet_doc, mode=mode)
+	customer = (getattr(outlet_doc, "hq_customer_name", None) or "").strip()
+	rows = adapter.fetch_items_by_codes(item_codes=clean_codes, price_list=price_list, customer=customer)
+	return {row["hq_item_code"].lower(): row for row in rows if row.get("hq_item_code")}
+
+
+def list_samesite_price_lists() -> list[str]:
+	"""Return enabled selling Price List names on a Same-Site ERPNext instance."""
+	if not frappe.db.exists("DocType", "Price List"):
+		return []
+	rows = frappe.get_all(
+		"Price List",
+		filters={"enabled": 1, "selling": 1},
+		fields=["name"],
+		order_by="name asc",
+		limit=200,
+	)
+	return [row.name for row in rows if (row.get("name") or "").strip()]
+
+
+def detect_default_hq_price_list(customer_name: str | None = None) -> str:
+	"""Pick the best selling Price List for an FRC outlet on Same-Site ERPNext."""
+	if not frappe.db.exists("DocType", "Price List"):
+		return ""
+	enabled_lists = list_samesite_price_lists()
+	if not enabled_lists:
+		return ""
+	by_lower = {name.lower(): name for name in enabled_lists}
+
+	clean_customer = (customer_name or "").strip()
+	if clean_customer and frappe.db.exists("DocType", "Customer"):
+		cust_pl = (frappe.db.get_value("Customer", clean_customer, "default_price_list") or "").strip()
+		if cust_pl and cust_pl.lower() in by_lower:
+			return by_lower[cust_pl.lower()]
+
+	for preferred in _PREFERRED_HQ_PRICE_LISTS:
+		if preferred in by_lower:
+			return by_lower[preferred]
+
+	if frappe.db.exists("DocType", "Selling Settings"):
+		default_pl = (frappe.db.get_single_value("Selling Settings", "selling_price_list") or "").strip()
+		if default_pl and default_pl.lower() in by_lower:
+			return by_lower[default_pl.lower()]
+
+	return enabled_lists[0]
+
+
+def resolve_hq_price_list(outlet_doc, *, mode: str | None = None) -> str:
+	configured = (getattr(outlet_doc, "hq_price_list", None) or "").strip()
+	if configured:
+		return configured
+	effective_mode = mode or (getattr(outlet_doc, "hq_bridge_mode", None) or "Off").strip()
+	if effective_mode == "Same-Site":
+		return detect_default_hq_price_list(getattr(outlet_doc, "hq_customer_name", None))
+	return ""
 
 
 def scrub_hq_error(message: str, secrets: tuple[str, ...] = ()) -> str:
@@ -87,7 +227,14 @@ class _RemoteRestAdapter:
 		self.auto_submit = auto_submit
 		self.secrets = (f"{api_key}:{api_secret}", api_key, api_secret)
 
-	def sync(self, po_doc, customer: str, items: list[dict]) -> tuple[dict, bool]:
+	def sync(
+		self,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> tuple[dict, bool]:
 		existing = self._find_existing_so(po_doc.po_no, customer)
 		if existing:
 			so_name = _require_safe_remote_so_name(existing.get("name"))
@@ -105,7 +252,7 @@ class _RemoteRestAdapter:
 					) from exc
 			return existing, True
 
-		created = self._create_so(po_doc, customer, items)
+		created = self._create_so(po_doc, customer, items, selling_price_list=selling_price_list)
 		so_name = _require_safe_remote_so_name(created.get("name"))
 
 		if self.auto_submit and cint(created.get("docstatus", 0)) == 0:
@@ -130,6 +277,183 @@ class _RemoteRestAdapter:
 			raise HQBridgeError(f"Data Sales Order HQ '{safe_name}' tidak valid.")
 		return data
 
+	def revise(
+		self,
+		so_name: str,
+		live_so: dict,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> dict:
+		safe_name = _require_safe_remote_so_name(so_name)
+		docstatus = cint(live_so.get("docstatus", 0))
+		if docstatus == 0:
+			updated = self._update_draft_so(
+				safe_name, po_doc, customer, items, selling_price_list=selling_price_list
+			)
+			if self.auto_submit and cint(updated.get("docstatus", 0)) == 0:
+				try:
+					updated = self._submit_so(safe_name)
+				except HQBridgeError as exc:
+					raise HQBridgeError(
+						scrub_hq_error(
+							f"Sales Order HQ '{safe_name}' diperbarui sebagai Draft namun gagal di-submit: {exc}",
+							self.secrets,
+						),
+						hq_sales_order=safe_name,
+						hq_so_status=updated.get("status") or "Draft",
+					) from exc
+			return updated
+
+		if docstatus == 1:
+			self._cancel_so(safe_name)
+
+		amended = self._create_so(
+			po_doc, customer, items, selling_price_list=selling_price_list, amended_from=safe_name
+		)
+		new_name = _require_safe_remote_so_name(amended.get("name"))
+		if self.auto_submit and cint(amended.get("docstatus", 0)) == 0:
+			try:
+				amended = self._submit_so(new_name)
+			except HQBridgeError as exc:
+				raise HQBridgeError(
+					scrub_hq_error(
+						f"Sales Order HQ revisi '{new_name}' dibuat sebagai Draft namun gagal di-submit: {exc}",
+						self.secrets,
+					),
+					hq_sales_order=new_name,
+					hq_so_status=amended.get("status") or "Draft",
+				) from exc
+		return amended
+
+	def cancel(self, so_name: str, live_so: dict) -> str:
+		safe_name = _require_safe_remote_so_name(so_name)
+		docstatus = cint(live_so.get("docstatus", 0))
+		if docstatus == 2:
+			return "Cancelled"
+		if docstatus == 0:
+			self._request("DELETE", f"/api/resource/Sales Order/{quote(safe_name, safe='')}")
+			return "Dihapus (Draft)"
+		self._cancel_so(safe_name)
+		return "Cancelled"
+
+	def list_warehouses(self) -> list[dict]:
+		payload = self._request(
+			"GET",
+			"/api/resource/Warehouse",
+			params={
+				"filters": json.dumps([["is_group", "=", 0], ["disabled", "=", 0]]),
+				"fields": json.dumps(_WAREHOUSE_FIELDS),
+				"order_by": "warehouse_name asc",
+				"limit_page_length": 200,
+			},
+		)
+		rows = payload.get("data")
+		if not isinstance(rows, list):
+			raise HQBridgeError("Respons daftar gudang HQ tidak valid.")
+		return _select_hq_warehouses(rows)
+
+	def list_catalog_items(
+		self,
+		*,
+		item_groups: list[str],
+		price_list: str,
+		customer: str = "",
+		search: str,
+		limit: int,
+	) -> list[dict]:
+		filters: list = [["disabled", "=", 0], ["is_sales_item", "=", 1]]
+		if item_groups:
+			filters.append(["item_group", "in", item_groups])
+		params = {
+			"filters": json.dumps(filters),
+			"fields": json.dumps(_ITEM_FIELDS),
+			"order_by": "item_name asc",
+			"limit_page_length": limit,
+		}
+		if search:
+			pattern = f"%{search}%"
+			params["or_filters"] = json.dumps(
+				[["item_code", "like", pattern], ["item_name", "like", pattern]]
+			)
+		payload = self._request("GET", "/api/resource/Item", params=params)
+		rows = payload.get("data")
+		if not isinstance(rows, list):
+			raise HQBridgeError("Respons katalog item HQ tidak valid.")
+		hydrated = self._hydrate_item_prices(rows, price_list, customer=customer)
+		if price_list and any(item["hq_rate"] > 0 for item in hydrated):
+			return [item for item in hydrated if item["hq_rate"] > 0]
+		return hydrated
+
+	def fetch_items_by_codes(
+		self, *, item_codes: list[str], price_list: str, customer: str = ""
+	) -> list[dict]:
+		filters: list = [["disabled", "=", 0], ["item_code", "in", item_codes]]
+		payload = self._request(
+			"GET",
+			"/api/resource/Item",
+			params={
+				"filters": json.dumps(filters),
+				"fields": json.dumps(_ITEM_FIELDS),
+				"limit_page_length": len(item_codes),
+			},
+		)
+		rows = payload.get("data")
+		if not isinstance(rows, list):
+			raise HQBridgeError("Respons detail item HQ tidak valid.")
+		return self._hydrate_item_prices(rows, price_list, customer=customer)
+
+	def _hydrate_item_prices(
+		self, raw_items: list, price_list: str, *, customer: str = ""
+	) -> list[dict]:
+		items = [row for row in raw_items if isinstance(row, dict) and (row.get("item_code") or "").strip()]
+		if not items:
+			return []
+		price_entries: dict[str, list[dict]] = {}
+		if price_list:
+			codes = list(dict.fromkeys((row.get("item_code") or "").strip() for row in items))
+			price_payload = self._request(
+				"GET",
+				"/api/resource/Item Price",
+				params={
+					"filters": json.dumps(
+						[
+							["price_list", "=", price_list],
+							["selling", "=", 1],
+							["item_code", "in", codes],
+						]
+					),
+					"fields": json.dumps(_ITEM_PRICE_FIELDS),
+					"limit_page_length": max(len(codes) * 3, 50),
+				},
+			)
+			price_rows = price_payload.get("data")
+			if isinstance(price_rows, list):
+				price_entries = _resolve_item_price_entries(price_rows, today(), customer=customer)
+
+		uom_cf_map: dict[str, dict[str, float]] = {}
+		need_cf_codes = _items_needing_uom_conversion(items, price_entries)
+		if need_cf_codes:
+			try:
+				cf_payload = self._request(
+					"GET",
+					"/api/resource/UOM Conversion Detail",
+					params={
+						"filters": json.dumps([["parent", "in", need_cf_codes]]),
+						"fields": json.dumps(["parent", "uom", "conversion_factor"]),
+						"limit_page_length": max(len(need_cf_codes) * 5, 50),
+					},
+				)
+				cf_rows = cf_payload.get("data")
+				if isinstance(cf_rows, list):
+					uom_cf_map = _build_uom_conversion_map(cf_rows)
+			except HQBridgeError:
+				uom_cf_map = {}
+
+		return [_normalize_catalog_item(row, price_entries, uom_cf_map) for row in items]
+
 	def _find_existing_so(self, po_no: str, customer: str) -> dict | None:
 		filters = [["po_no", "=", po_no], ["customer", "=", customer], ["docstatus", "<", 2]]
 		payload = self._request(
@@ -146,15 +470,50 @@ class _RemoteRestAdapter:
 			return rows[0]
 		return None
 
-	def _create_so(self, po_doc, customer: str, items: list[dict]) -> dict:
+	def _create_so(
+		self,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+		amended_from: str | None = None,
+	) -> dict:
 		payload = self._request(
 			"POST",
 			"/api/resource/Sales Order",
-			json_body=_build_so_payload(po_doc, customer, items),
+			json_body=_build_so_payload(
+				po_doc,
+				customer,
+				items,
+				selling_price_list=selling_price_list,
+				amended_from=amended_from,
+			),
 		)
 		data = payload.get("data")
 		if not isinstance(data, dict):
 			raise HQBridgeError("Respons pembuatan Sales Order HQ tidak valid.")
+		return data
+
+	def _update_draft_so(
+		self,
+		so_name: str,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> dict:
+		payload = self._request(
+			"PUT",
+			f"/api/resource/Sales Order/{quote(so_name, safe='')}",
+			json_body=_build_so_payload(
+				po_doc, customer, items, selling_price_list=selling_price_list
+			),
+		)
+		data = payload.get("data")
+		if not isinstance(data, dict):
+			raise HQBridgeError(f"Respons pembaruan Sales Order HQ '{so_name}' tidak valid.")
 		return data
 
 	def _submit_so(self, so_name: str) -> dict:
@@ -166,6 +525,17 @@ class _RemoteRestAdapter:
 		data = payload.get("data")
 		if not isinstance(data, dict):
 			raise HQBridgeError(f"Respons submit Sales Order HQ '{so_name}' tidak valid.")
+		return data
+
+	def _cancel_so(self, so_name: str) -> dict:
+		payload = self._request(
+			"PUT",
+			f"/api/resource/Sales Order/{quote(so_name, safe='')}",
+			json_body={"docstatus": 2},
+		)
+		data = payload.get("data")
+		if not isinstance(data, dict):
+			raise HQBridgeError(f"Respons pembatalan Sales Order HQ '{so_name}' tidak valid.")
 		return data
 
 	def _request(
@@ -220,7 +590,14 @@ class _SameSiteAdapter:
 	def __init__(self, auto_submit: bool):
 		self.auto_submit = auto_submit
 
-	def sync(self, po_doc, customer: str, items: list[dict]) -> tuple[dict, bool]:
+	def sync(
+		self,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> tuple[dict, bool]:
 		_require_samesite_sales_order()
 		existing = frappe.get_all(
 			"Sales Order",
@@ -231,31 +608,42 @@ class _SameSiteAdapter:
 		if existing:
 			so_dict = _row_to_so_dict(existing[0])
 			if self.auto_submit and cint(so_dict.get("docstatus", 0)) == 0:
+				actor = _resolve_samesite_actor(po_doc)
 				savepoint = "pos2_samesite_so"
 				frappe.db.savepoint(savepoint)
 				try:
-					so_doc = frappe.get_doc("Sales Order", so_dict["name"])
-					so_doc.submit()
-					so_dict = _row_to_so_dict(so_doc)
+					with _samesite_bridge_user():
+						so_doc = frappe.get_doc("Sales Order", so_dict["name"])
+						so_doc.flags.ignore_permissions = True
+						so_doc.submit()
+						_stamp_samesite_so_actor(so_doc.name, actor, set_owner=False)
+						so_dict = _row_to_so_dict(so_doc)
 				except Exception as exc:
 					frappe.db.rollback(save_point=savepoint)
 					raise HQBridgeError(
-						scrub_hq_error(str(exc)),
+						scrub_hq_error(_format_samesite_exception(exc)),
 						hq_sales_order=so_dict["name"],
 						hq_so_status=so_dict.get("status") or "Draft",
 					) from exc
 			return so_dict, True
 
-		payload = {"doctype": "Sales Order", **_build_so_payload(po_doc, customer, items)}
+		actor = _resolve_samesite_actor(po_doc)
+		payload = {
+			"doctype": "Sales Order",
+			**_build_so_payload(po_doc, customer, items, selling_price_list=selling_price_list),
+		}
 		savepoint = "pos2_samesite_so"
 		frappe.db.savepoint(savepoint)
 		try:
-			so = frappe.get_doc(payload).insert(ignore_permissions=True)
-			if self.auto_submit:
-				so.submit()
+			with _samesite_bridge_user():
+				so = frappe.get_doc(payload).insert(ignore_permissions=True)
+				if self.auto_submit:
+					so.flags.ignore_permissions = True
+					so.submit()
+				_stamp_samesite_so_actor(so.name, actor, set_owner=True)
 		except Exception as exc:
 			frappe.db.rollback(save_point=savepoint)
-			raise HQBridgeError(scrub_hq_error(str(exc))) from exc
+			raise HQBridgeError(scrub_hq_error(_format_samesite_exception(exc))) from exc
 		return _row_to_so_dict(so), False
 
 	def pull_status(self, so_name: str) -> dict:
@@ -263,12 +651,226 @@ class _SameSiteAdapter:
 		row = frappe.db.get_value(
 			"Sales Order",
 			so_name,
-			["customer", "po_no", "status", "per_delivered", "per_billed"],
+			_SO_FIELDS,
 			as_dict=True,
 		)
 		if not row:
 			raise HQBridgeError(f"Sales Order HQ '{so_name}' tidak ditemukan.")
 		return _row_to_so_dict(row)
+
+	def revise(
+		self,
+		so_name: str,
+		live_so: dict,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> dict:
+		_require_samesite_sales_order()
+		docstatus = cint(live_so.get("docstatus", 0))
+		actor = _resolve_samesite_actor(po_doc)
+		savepoint = "pos2_samesite_so_revise"
+		frappe.db.savepoint(savepoint)
+		try:
+			with _samesite_bridge_user():
+				if docstatus == 0:
+					so_doc = frappe.get_doc("Sales Order", so_name)
+					so_payload = _build_so_payload(
+						po_doc, customer, items, selling_price_list=selling_price_list
+					)
+					so_doc.po_date = so_payload["po_date"]
+					so_doc.transaction_date = so_payload["transaction_date"]
+					so_doc.delivery_date = so_payload["delivery_date"]
+					if so_payload.get("selling_price_list"):
+						so_doc.selling_price_list = so_payload["selling_price_list"]
+					if so_payload.get("set_warehouse"):
+						so_doc.set_warehouse = so_payload["set_warehouse"]
+					so_doc.set("items", so_payload["items"])
+					so_doc.flags.ignore_permissions = True
+					so_doc.save(ignore_permissions=True)
+					if self.auto_submit:
+						so_doc.submit()
+					_stamp_samesite_so_actor(so_doc.name, actor, set_owner=False)
+					return _row_to_so_dict(so_doc)
+
+				if docstatus == 1:
+					old_so = frappe.get_doc("Sales Order", so_name)
+					if _to_safe_pct(old_so.per_delivered) > 0 or _to_safe_pct(old_so.per_billed) > 0:
+						raise HQBridgeError(
+							f"Purchase Order tidak dapat direvisi karena Sales Order HQ '{so_name}' sudah memiliki pengiriman atau tagihan."
+						)
+					old_so.flags.ignore_permissions = True
+					old_so.cancel()
+					_stamp_samesite_so_actor(old_so.name, actor, set_owner=False)
+
+				amended_payload = {
+					"doctype": "Sales Order",
+					**_build_so_payload(
+						po_doc,
+						customer,
+						items,
+						selling_price_list=selling_price_list,
+						amended_from=so_name,
+					),
+				}
+				new_so = frappe.get_doc(amended_payload).insert(ignore_permissions=True)
+				if self.auto_submit:
+					new_so.flags.ignore_permissions = True
+					new_so.submit()
+				_stamp_samesite_so_actor(new_so.name, actor, set_owner=True)
+				return _row_to_so_dict(new_so)
+		except HQBridgeError:
+			frappe.db.rollback(save_point=savepoint)
+			raise
+		except Exception as exc:
+			frappe.db.rollback(save_point=savepoint)
+			raise HQBridgeError(scrub_hq_error(_format_samesite_exception(exc))) from exc
+
+	def cancel(self, so_name: str, live_so: dict) -> str:
+		_require_samesite_sales_order()
+		docstatus = cint(live_so.get("docstatus", 0))
+		if docstatus == 2:
+			return "Cancelled"
+		actor = _resolve_samesite_actor()
+		savepoint = "pos2_samesite_so_cancel"
+		frappe.db.savepoint(savepoint)
+		try:
+			with _samesite_bridge_user():
+				if docstatus == 0:
+					frappe.delete_doc("Sales Order", so_name, ignore_permissions=True)
+					return "Dihapus (Draft)"
+				so_doc = frappe.get_doc("Sales Order", so_name)
+				if _to_safe_pct(so_doc.per_delivered) > 0 or _to_safe_pct(so_doc.per_billed) > 0:
+					raise HQBridgeError(
+						f"Purchase Order tidak dapat dibatalkan karena Sales Order HQ '{so_name}' sudah memiliki pengiriman atau tagihan."
+					)
+				so_doc.flags.ignore_permissions = True
+				so_doc.cancel()
+				_stamp_samesite_so_actor(so_doc.name, actor, set_owner=False)
+				return "Cancelled"
+		except HQBridgeError:
+			frappe.db.rollback(save_point=savepoint)
+			raise
+		except Exception as exc:
+			frappe.db.rollback(save_point=savepoint)
+			raise HQBridgeError(scrub_hq_error(_format_samesite_exception(exc))) from exc
+
+	def list_warehouses(self) -> list[dict]:
+		_require_samesite_warehouse()
+		filters: dict = {"is_group": 0, "disabled": 0}
+		default_company = (frappe.db.get_single_value("Global Defaults", "default_company") or "").strip()
+		if default_company:
+			filters["company"] = default_company
+		rows = frappe.get_all(
+			"Warehouse",
+			filters=filters,
+			fields=_WAREHOUSE_FIELDS,
+			order_by="warehouse_name asc, name asc",
+			limit=200,
+		)
+		return _select_hq_warehouses(rows)
+
+	def list_catalog_items(
+		self,
+		*,
+		item_groups: list[str],
+		price_list: str,
+		customer: str = "",
+		search: str,
+		limit: int,
+	) -> list[dict]:
+		_require_samesite_item()
+		preloaded_prices: dict[str, list[dict]] | None = None
+		filters: dict = {"disabled": 0, "is_sales_item": 1}
+		if price_list and frappe.db.exists("DocType", "Item Price"):
+			price_rows = frappe.get_all(
+				"Item Price",
+				filters={"price_list": price_list, "selling": 1},
+				fields=_ITEM_PRICE_FIELDS,
+				limit=0,
+			)
+			preloaded_prices = _resolve_item_price_entries(price_rows, today(), customer=customer)
+			if preloaded_prices:
+				priced_codes = list(
+					dict.fromkeys(
+						(row.get("item_code") or "").strip()
+						for row in price_rows
+						if (row.get("item_code") or "").strip().lower() in preloaded_prices
+					)
+				)
+				filters["item_code"] = ["in", priced_codes]
+		if item_groups:
+			filters["item_group"] = ["in", item_groups]
+		or_filters = None
+		if search:
+			pattern = f"%{search}%"
+			or_filters = [["Item", "item_code", "like", pattern], ["Item", "item_name", "like", pattern]]
+		rows = frappe.get_all(
+			"Item",
+			filters=filters,
+			or_filters=or_filters,
+			fields=_ITEM_FIELDS,
+			order_by="item_name asc",
+			limit=limit,
+		)
+		return self._hydrate_item_prices(
+			rows,
+			price_list,
+			customer=customer,
+			preloaded_prices=preloaded_prices,
+		)
+
+	def fetch_items_by_codes(
+		self, *, item_codes: list[str], price_list: str, customer: str = ""
+	) -> list[dict]:
+		_require_samesite_item()
+		rows = frappe.get_all(
+			"Item",
+			filters={"disabled": 0, "item_code": ["in", item_codes]},
+			fields=_ITEM_FIELDS,
+			limit=len(item_codes),
+		)
+		return self._hydrate_item_prices(rows, price_list, customer=customer)
+
+	def _hydrate_item_prices(
+		self,
+		rows: list,
+		price_list: str,
+		*,
+		customer: str = "",
+		preloaded_prices: dict[str, list[dict]] | None = None,
+	) -> list[dict]:
+		valid_rows = [row for row in rows if (row.get("item_code") or "").strip()]
+		if not valid_rows:
+			return []
+		if preloaded_prices is not None:
+			price_entries = preloaded_prices
+		else:
+			price_entries = {}
+			if price_list and frappe.db.exists("DocType", "Item Price"):
+				codes = list(dict.fromkeys((row.get("item_code") or "").strip() for row in valid_rows))
+				price_rows = frappe.get_all(
+					"Item Price",
+					filters={"price_list": price_list, "selling": 1, "item_code": ["in", codes]},
+					fields=_ITEM_PRICE_FIELDS,
+					limit=max(len(codes) * 3, 50),
+				)
+				price_entries = _resolve_item_price_entries(price_rows, today(), customer=customer)
+
+		uom_cf_map: dict[str, dict[str, float]] = {}
+		need_cf_codes = _items_needing_uom_conversion(valid_rows, price_entries)
+		if need_cf_codes and frappe.db.exists("DocType", "UOM Conversion Detail"):
+			cf_rows = frappe.get_all(
+				"UOM Conversion Detail",
+				filters={"parent": ["in", need_cf_codes]},
+				fields=["parent", "uom", "conversion_factor"],
+				limit=0,
+			)
+			uom_cf_map = _build_uom_conversion_map(cf_rows)
+
+		return [_normalize_catalog_item(row, price_entries, uom_cf_map) for row in valid_rows]
 
 
 def _build_adapter(outlet_doc, mode: str):
@@ -318,18 +920,26 @@ def _validate_po_for_sync(outlet_doc, po_doc) -> tuple[str, list[dict]]:
 	if not rows:
 		frappe.throw("Purchase Order tidak memiliki item untuk disinkronkan.", frappe.ValidationError)
 
-	missing_ids = list(
-		dict.fromkeys(row.product for row in rows if row.product and not (row.hq_item_code or "").strip())
-	)
+	product_ids = list(dict.fromkeys(row.product for row in rows if row.product))
 	products_by_id = {}
-	if missing_ids:
+	unit_names_by_id: dict[str, str] = {}
+	if product_ids:
 		product_rows = frappe.get_all(
 			"POS 2 Product",
-			filters={"outlet": po_doc.outlet, "name": ["in", missing_ids]},
-			fields=["name", "product_name", "hq_item_code"],
-			limit=len(missing_ids),
+			filters={"outlet": po_doc.outlet, "name": ["in", product_ids]},
+			fields=["name", "product_name", "hq_item_code", "unit", "purchase_uom"],
+			limit=len(product_ids),
 		)
 		products_by_id = {row.name: row for row in product_rows}
+		unit_ids = list(dict.fromkeys(row.unit for row in product_rows if row.unit))
+		if unit_ids:
+			unit_rows = frappe.get_all(
+				"POS 2 Unit",
+				filters={"outlet": po_doc.outlet, "name": ["in", unit_ids]},
+				fields=["name", "unit_name"],
+				limit=len(unit_ids),
+			)
+			unit_names_by_id = {row.name: (row.unit_name or "").strip() for row in unit_rows}
 
 	resolved_codes: list[str] = []
 	missing_labels: list[str] = []
@@ -353,13 +963,19 @@ def _validate_po_for_sync(outlet_doc, po_doc) -> tuple[str, list[dict]]:
 	items = []
 	for row, code in zip(rows, resolved_codes):
 		row.hq_item_code = code
-		items.append(
-			{
-				"item_code": code,
-				"qty": float(row.qty),
-				"rate": float(row.unit_cost),
-			}
+		product_meta = products_by_id.get(row.product)
+		uom_name = (
+			((product_meta.get("purchase_uom") or "").strip() if product_meta else "")
+			or (unit_names_by_id.get(product_meta.unit, "") if product_meta and product_meta.unit else "")
 		)
+		item_entry = {
+			"item_code": code,
+			"qty": float(row.qty),
+			"rate": float(row.unit_cost),
+		}
+		if uom_name:
+			item_entry["uom"] = uom_name
+		items.append(item_entry)
 	return customer, items
 
 
@@ -438,10 +1054,286 @@ def _require_samesite_sales_order() -> None:
 		)
 
 
-def _build_so_payload(po_doc, customer: str, items: list[dict]) -> dict:
+def _require_samesite_item() -> None:
+	if not frappe.db.exists("DocType", "Item"):
+		frappe.throw(
+			"Mode Same-Site membutuhkan DocType Item (ERPNext) pada site ini.",
+			frappe.ValidationError,
+		)
+
+
+def _parse_hq_item_groups(raw: str | None) -> list[str]:
+	if not raw:
+		return []
+	return list(dict.fromkeys(part.strip() for part in str(raw).split(",") if part.strip()))
+
+
+def _clamp_catalog_limit(limit: int) -> int:
+	parsed = cint(limit)
+	if parsed <= 0:
+		return 50
+	return min(parsed, _MAX_CATALOG_LIMIT)
+
+
+def _resolve_item_price_entries(
+	price_rows: list, today_str: str, *, customer: str = ""
+) -> dict[str, list[dict]]:
+	customer_key = (customer or "").strip().lower()
+	resolved: dict[str, list[dict]] = {}
+	for row in price_rows:
+		if not isinstance(row, dict):
+			continue
+		code = (row.get("item_code") or "").strip()
+		if not code:
+			continue
+		row_customer = (row.get("customer") or "").strip()
+		if row_customer and row_customer.lower() != customer_key:
+			continue
+		valid_from = str(row.get("valid_from") or "").strip()
+		valid_upto = str(row.get("valid_upto") or "").strip()
+		if valid_from and valid_from > today_str:
+			continue
+		if valid_upto and valid_upto < today_str:
+			continue
+		rate = flt(row.get("price_list_rate"))
+		if rate < 0:
+			continue
+		resolved.setdefault(code.lower(), []).append(
+			{
+				"uom": (row.get("uom") or "").strip(),
+				"rate": float(rate),
+				"is_customer_specific": bool(row_customer),
+			}
+		)
+	return resolved
+
+
+def _items_needing_uom_conversion(items: list[dict], price_entries: dict[str, list[dict]]) -> list[str]:
+	need_codes: list[str] = []
+	seen: set[str] = set()
+	for row in items:
+		code = (row.get("item_code") or "").strip()
+		if not code:
+			continue
+		code_key = code.lower()
+		if code_key in seen:
+			continue
+		stock_uom = (row.get("stock_uom") or "").strip().lower()
+		sales_uom = (row.get("sales_uom") or "").strip().lower()
+		entries = price_entries.get(code_key) or []
+		target_uom = _pick_target_uom(stock_uom, sales_uom, entries).lower()
+		if not target_uom:
+			continue
+		if (stock_uom and target_uom != stock_uom) or any(
+			e["uom"] and e["uom"].lower() != stock_uom for e in entries
+		):
+			seen.add(code_key)
+			need_codes.append(code)
+	return need_codes
+
+
+def _build_uom_conversion_map(cf_rows: list) -> dict[str, dict[str, float]]:
+	result: dict[str, dict[str, float]] = {}
+	for row in cf_rows:
+		if not isinstance(row, dict):
+			continue
+		parent = (row.get("parent") or "").strip().lower()
+		uom = (row.get("uom") or "").strip().lower()
+		factor = flt(row.get("conversion_factor"))
+		if parent and uom and factor > 0:
+			result.setdefault(parent, {})[uom] = float(factor)
+	return result
+
+
+def _pick_target_uom(stock_uom: str, sales_uom: str, entries: list[dict]) -> str:
+	if sales_uom:
+		return sales_uom
+	for prefer_customer in (True, False):
+		for entry in entries:
+			if entry["is_customer_specific"] == prefer_customer and entry["uom"]:
+				return entry["uom"]
+	return stock_uom
+
+
+def _resolve_converted_rate(
+	*,
+	stock_uom: str,
+	target_uom: str,
+	entries: list[dict],
+	cf_map: dict[str, float],
+	fallback_rate: float,
+) -> float:
+	if not entries:
+		return fallback_rate
+
+	target_key = target_uom.lower()
+	stock_key = stock_uom.lower()
+	ordered = sorted(entries, key=lambda e: not e["is_customer_specific"])
+
+	# 1. Exact UOM match on Item Price (no conversion needed).
+	for entry in ordered:
+		if entry["uom"].lower() == target_key:
+			return round(entry["rate"], 2)
+
+	# 2. Convert from stock_uom/generic price first, then any UOM with a known conversion factor.
+	target_cf = 1.0 if (not target_key or target_key == stock_key) else cf_map.get(target_key, 0.0)
+	base_first = sorted(
+		ordered,
+		key=lambda e: (not e["is_customer_specific"], bool(e["uom"] and e["uom"].lower() != stock_key)),
+	)
+	for entry in base_first:
+		price_key = entry["uom"].lower()
+		price_cf = 1.0 if (not price_key or price_key == stock_key) else cf_map.get(price_key, 0.0)
+		if price_cf > 0 and target_cf > 0:
+			return round(entry["rate"] * (target_cf / price_cf), 2)
+
+	return round(base_first[0]["rate"], 2)
+
+
+def _normalize_catalog_item(
+	row: dict,
+	price_entries: dict[str, list[dict]],
+	uom_cf_map: dict[str, dict[str, float]] | None = None,
+) -> dict:
+	code = (row.get("item_code") or "").strip()
+	code_key = code.lower()
+	stock_uom = (row.get("stock_uom") or "").strip()
+	sales_uom = (row.get("sales_uom") or "").strip()
+	entries = price_entries.get(code_key) or []
+	# Keep the existing stock_uom response key populated with the ERPNext purchasing/sales UOM.
+	target_uom = _pick_target_uom(stock_uom, sales_uom, entries)
+	fallback_rate = max(flt(row.get("standard_rate")), 0.0)
+	cf_map = (uom_cf_map or {}).get(code_key) or {}
+	hq_rate = _resolve_converted_rate(
+		stock_uom=stock_uom,
+		target_uom=target_uom,
+		entries=entries,
+		cf_map=cf_map,
+		fallback_rate=fallback_rate,
+	)
+	base_stock_uom = stock_uom or target_uom
+	if target_uom and base_stock_uom and target_uom.lower() != base_stock_uom.lower():
+		raw_cf = flt(cf_map.get(target_uom.lower()))
+		conversion_factor = float(raw_cf) if raw_cf > 0 else 1.0
+	else:
+		conversion_factor = 1.0
+	return {
+		"hq_item_code": code,
+		"item_name": (row.get("item_name") or code).strip(),
+		"item_group": (row.get("item_group") or "").strip(),
+		"stock_uom": target_uom,
+		"base_stock_uom": base_stock_uom,
+		"conversion_factor": conversion_factor,
+		"hq_rate": float(hq_rate),
+	}
+
+
+def _resolve_samesite_actor(po_doc=None) -> str | None:
+	"""Return the real POS 2 user performing the Same-Site SO action for audit attribution."""
+	session_user = (getattr(getattr(frappe, "session", None), "user", None) or "").strip()
+	po_creator = (getattr(po_doc, "created_by", None) or "").strip() if po_doc is not None else ""
+	for candidate in (session_user, po_creator):
+		if candidate and candidate not in ("Guest", "Administrator") and frappe.db.exists("User", candidate):
+			return candidate
+	return None
+
+
+def _stamp_samesite_so_actor(so_name: str, actor: str | None, *, set_owner: bool) -> None:
+	"""Preserve the real FRC user as owner/modified_by after elevated Same-Site SO writes."""
+	if not so_name or not actor:
+		return
+	so_table = frappe.qb.DocType("Sales Order")
+	so_query = frappe.qb.update(so_table).set(so_table.modified_by, actor)
+	if set_owner:
+		so_query = so_query.set(so_table.owner, actor)
+	so_query.where(so_table.name == so_name).run()
+
+	item_table = frappe.qb.DocType("Sales Order Item")
+	item_query = frappe.qb.update(item_table).set(item_table.modified_by, actor)
+	if set_owner:
+		item_query = item_query.set(item_table.owner, actor)
+	item_query.where(item_table.parent == so_name).run()
+
+
+@contextmanager
+def _samesite_bridge_user():
+	"""Run Same-Site ERPNext Sales Order writes with system privileges after POS 2 auth checks."""
+	orig_user = getattr(getattr(frappe, "session", None), "user", None)
+	if not orig_user or orig_user == "Administrator":
+		yield
+		return
+	frappe.set_user("Administrator")
+	try:
+		yield
+	finally:
+		frappe.set_user(orig_user)
+
+
+def _format_samesite_exception(exc: Exception) -> str:
+	text = str(exc or "").strip()
+	if text:
+		return text
+	msg_log = getattr(getattr(frappe, "local", None), "message_log", None) or []
+	if msg_log:
+		last = msg_log.pop()
+		if isinstance(last, dict):
+			return str(last.get("message") or "").strip() or exc.__class__.__name__
+		return str(last).strip() or exc.__class__.__name__
+	return exc.__class__.__name__
+
+
+def _assert_so_mutable(so_name: str, so_data: dict, action_label: str) -> None:
+	per_delivered = _to_safe_pct(so_data.get("per_delivered"))
+	per_billed = _to_safe_pct(so_data.get("per_billed"))
+	if per_delivered > 0 or per_billed > 0:
+		raise HQBridgeError(
+			f"Purchase Order tidak dapat {action_label} karena Sales Order HQ '{so_name}' sudah memiliki pengiriman atau tagihan."
+		)
+	status = (so_data.get("status") or "").strip()
+	if status in _LOCKED_SO_STATUSES:
+		raise HQBridgeError(
+			f"Purchase Order tidak dapat {action_label} karena Sales Order HQ '{so_name}' berstatus {status}."
+		)
+
+
+def _require_samesite_warehouse() -> None:
+	if not frappe.db.exists("DocType", "Warehouse"):
+		frappe.throw(
+			"Mode Same-Site membutuhkan DocType Warehouse (ERPNext) pada site ini.",
+			frappe.ValidationError,
+		)
+
+
+def _select_hq_warehouses(rows: list) -> list[dict]:
+	normalized: list[dict] = []
+	for row in rows:
+		if not isinstance(row, dict):
+			continue
+		name = (row.get("name") or "").strip()
+		if not name:
+			continue
+		warehouse_name = (row.get("warehouse_name") or name).strip()
+		normalized.append({"name": name, "warehouse_name": warehouse_name})
+
+	preferred = [
+		row for row in normalized if row["warehouse_name"].lower() in _PREFERRED_HQ_WAREHOUSE_NAMES
+	]
+	chosen = preferred if preferred else normalized
+	return sorted(chosen, key=lambda row: (row["warehouse_name"].lower(), row["name"].lower()))
+
+
+def _build_so_payload(
+	po_doc,
+	customer: str,
+	items: list[dict],
+	*,
+	selling_price_list: str | None = None,
+	amended_from: str | None = None,
+) -> dict:
 	order_date = str(po_doc.order_date)
 	delivery_date = str(po_doc.expected_date or po_doc.order_date)
-	return {
+	warehouse = (getattr(po_doc, "hq_warehouse", None) or "").strip()
+	payload = {
 		"customer": customer,
 		"po_no": po_doc.po_no,
 		"po_date": order_date,
@@ -453,10 +1345,19 @@ def _build_so_payload(po_doc, customer: str, items: list[dict]) -> dict:
 				"qty": item["qty"],
 				"rate": item["rate"],
 				"delivery_date": delivery_date,
+				**({"uom": item["uom"]} if item.get("uom") else {}),
+				**({"warehouse": warehouse} if warehouse else {}),
 			}
 			for item in items
 		],
 	}
+	if selling_price_list:
+		payload["selling_price_list"] = selling_price_list
+	if warehouse:
+		payload["set_warehouse"] = warehouse
+	if amended_from:
+		payload["amended_from"] = amended_from
+	return payload
 
 
 def _extract_http_error_detail(resp) -> str:

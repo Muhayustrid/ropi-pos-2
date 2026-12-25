@@ -21,6 +21,7 @@ from ropi_pos_2.api.common import (
 	pos2_api_context,
 	require_str,
 )
+from ropi_pos_2.api.refund_codes import validate_and_consume_refund_code
 from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_order.pos_2_order import VALID_ORDER_STATUSES
 from ropi_pos_2.security import ROLE_CASHIER, ROLE_MANAGER, require_outlet_access
@@ -61,6 +62,7 @@ ORDER_BASE_FIELDS = (
 	"voided_by",
 	"voided_at",
 	"return_reason",
+	"refund_code_used",
 )
 ORDER_HPP_FIELDS = ("total_hpp", "gross_profit")
 ORDER_MONEY_FIELDS = (
@@ -85,6 +87,7 @@ ORDER_ITEM_BASE_FIELDS = (
 	"line_total",
 	"item_note",
 	"package_selections_json",
+	"recipe_deductions_json",
 	"source_order_item",
 )
 ORDER_ITEM_HPP_FIELDS = ("unit_hpp_snapshot", "total_hpp")
@@ -98,7 +101,13 @@ REVERSIBLE_TOTAL_FIELDS = (
 	"total_hpp",
 	"gross_profit",
 )
-_OUTLET_POLICY_FIELDS = ("name", "allow_cashier_void", "require_shift", "is_training")
+_OUTLET_POLICY_FIELDS = (
+	"name",
+	"allow_cashier_void",
+	"require_cashier_refund_code",
+	"require_shift",
+	"is_training",
+)
 _LOCKED_ORDER_FIELDS = (
 	*ORDER_BASE_FIELDS,
 	*ORDER_HPP_FIELDS,
@@ -157,7 +166,12 @@ def get_order_detail(outlet: str, order: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def void_order(outlet: str, order: str, void_reason: str) -> dict:
+def void_order(
+	outlet: str,
+	order: str,
+	void_reason: str,
+	refund_code: str | None = None,
+) -> dict:
 	clean_outlet, access, _ = _require_outlet(outlet, min_role=ROLE_CASHIER)
 	clean_order = require_str(order, "Order")
 	clean_reason = require_str(void_reason, "Alasan void")
@@ -176,7 +190,7 @@ def void_order(outlet: str, order: str, void_reason: str) -> dict:
 		if peek.outlet != clean_outlet:
 			frappe.throw(f"Order '{clean_order}' bukan milik outlet {clean_outlet}.", frappe.PermissionError)
 
-		# Global lock order: Outlet -> Shift -> Order -> Coupon -> Product.
+		# Global lock order: Outlet -> Shift -> Order -> Coupon -> Refund Code -> Product.
 		locked_outlet = _lock_outlet(clean_outlet)
 		if access["role_level"] == ROLE_CASHIER and not cint(locked_outlet.allow_cashier_void):
 			frappe.throw("Kasir tidak diizinkan melakukan void order.", frappe.PermissionError)
@@ -187,8 +201,18 @@ def void_order(outlet: str, order: str, void_reason: str) -> dict:
 		if locked_order.coupon:
 			_lock_and_decrement_coupon(clean_outlet, locked_order.coupon)
 
-		movements = _build_restore_movements(locked_items)
 		void_dt = now_datetime()
+		consumed_refund_code = ""
+		if access["role_level"] == ROLE_CASHIER and cint(locked_outlet.require_cashier_refund_code):
+			consumed_refund_code = validate_and_consume_refund_code(
+				clean_outlet,
+				refund_code,
+				order_name=locked_order.name,
+				actor=frappe.session.user,
+				now_dt=void_dt,
+			)
+
+		movements = _build_restore_movements(locked_items)
 		if movements:
 			apply_stock_movements(
 				clean_outlet,
@@ -206,6 +230,7 @@ def void_order(outlet: str, order: str, void_reason: str) -> dict:
 			"void_reason": clean_reason,
 			"voided_by": frappe.session.user,
 			"voided_at": void_dt,
+			"refund_code_used": consumed_refund_code,
 		}
 		if assigned_shift:
 			updates["shift"] = assigned_shift
@@ -225,6 +250,7 @@ def create_return(
 	return_reason: str,
 	restore_stock_on_return: bool | int | str = 1,
 	payment_method: str | None = None,
+	refund_code: str | None = None,
 ) -> dict:
 	clean_outlet, access, _ = _require_outlet(outlet, min_role=ROLE_CASHIER)
 	clean_order = require_str(order, "Order")
@@ -273,6 +299,15 @@ def create_return(
 			restore_flag=restore_flag,
 			calc=calc,
 		)
+		if access["role_level"] == ROLE_CASHIER and cint(locked_outlet.require_cashier_refund_code):
+			consumed_refund_code = validate_and_consume_refund_code(
+				clean_outlet,
+				refund_code,
+				order_name=ret_doc.name,
+				actor=frappe.session.user,
+				now_dt=return_dt,
+			)
+			frappe.db.set_value("POS 2 Order", ret_doc.name, "refund_code_used", consumed_refund_code)
 
 		if restore_flag:
 			restore_items = [line["orig_item_with_ret_qty"] for line in calc["lines"]]
@@ -406,12 +441,16 @@ def _serialize_order_list(
 		shift_statuses = _fetch_outlet_label_map(
 			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "status"
 		)
+		shift_labels = _fetch_outlet_label_map(
+			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "shift_label"
+		)
 		user_ids: list[str | None] = []
 		for row in rows:
 			user_ids.extend((row.cashier, row.voided_by))
 		orders_with_returns = _fetch_orders_with_returns(clean_outlet, [r.name for r in rows])
 	else:
 		shift_statuses = {}
+		shift_labels = {}
 		user_ids = [r.cashier for r in rows]
 		orders_with_returns = set()
 	user_names = _fetch_user_full_names(user_ids)
@@ -422,6 +461,7 @@ def _serialize_order_list(
 			include_hpp=include_hpp,
 			customer_names=customer_names,
 			shift_statuses=shift_statuses,
+			shift_labels=shift_labels,
 			user_names=user_names,
 			has_returns=row.name in orders_with_returns,
 		)
@@ -458,6 +498,7 @@ def _build_order_detail(clean_outlet: str, order_name: str, access: dict, outlet
 
 	customer_names = _fetch_outlet_label_map("POS 2 Customer", clean_outlet, [header.customer], "customer_name")
 	shift_statuses = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "status")
+	shift_labels = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "shift_label")
 	user_ids = [header.cashier, header.voided_by, *(r.cashier for r in linked_returns)]
 	user_names = _fetch_user_full_names(user_ids)
 
@@ -466,6 +507,7 @@ def _build_order_detail(clean_outlet: str, order_name: str, access: dict, outlet
 		include_hpp=include_hpp,
 		customer_names=customer_names,
 		shift_statuses=shift_statuses,
+		shift_labels=shift_labels,
 		user_names=user_names,
 		has_returns=bool(linked_returns),
 	)
@@ -519,6 +561,7 @@ def _serialize_order_header(
 	include_hpp: bool,
 	customer_names: dict[str, str],
 	shift_statuses: dict[str, str],
+	shift_labels: dict[str, str] | None = None,
 	user_names: dict[str, str],
 	has_returns: bool,
 ) -> dict:
@@ -536,12 +579,14 @@ def _serialize_order_header(
 	data["order_note"] = data["order_note"] or ""
 	data["void_reason"] = data["void_reason"] or ""
 	data["return_reason"] = data["return_reason"] or ""
+	data["refund_code_used"] = data["refund_code_used"] or ""
 	data["customer_name"] = customer_names.get(data["customer"], "") if data["customer"] else ""
 	data["cashier_name"] = user_names.get(data["cashier"], data["cashier"]) if data["cashier"] else ""
 	data["voided_by_name"] = (
 		user_names.get(data["voided_by"], data["voided_by"]) if data["voided_by"] else None
 	)
 	data["shift_status"] = shift_statuses.get(data["shift"]) if data["shift"] else None
+	data["shift_label"] = (shift_labels or {}).get(data["shift"], "") if data["shift"] else ""
 	data["has_returns"] = bool(has_returns)
 	return data
 
@@ -860,7 +905,7 @@ def _calculate_return_amounts(
 		lines.append(
 			{
 				"orig_item": orig_item,
-				"orig_item_with_ret_qty": {**orig_item, "qty": ret_qty},
+				"orig_item_with_ret_qty": {**orig_item, "qty": ret_qty, "orig_qty": orig_qty},
 				"qty": ret_qty,
 				"unit_price": unit_price,
 				"unit_hpp_snapshot": unit_hpp,
@@ -1025,9 +1070,26 @@ def _build_restore_movements(items: list[dict]) -> list[dict]:
 			pkg_fixed[frow.parent].append(frow)
 
 	restore_map: dict[str, Decimal] = defaultdict(lambda: _ZERO)
+	qty_prec = Decimal("0.000001")
 	for row in items:
 		qty = abs(_to_decimal(row.get("qty")))
 		if qty <= _ZERO:
+			continue
+		raw_deductions = row.get("recipe_deductions_json")
+		if isinstance(raw_deductions, str) and raw_deductions.strip():
+			parsed_deductions = _parse_recipe_deductions(raw_deductions)
+			orig_qty_raw = row.get("orig_qty")
+			if orig_qty_raw is not None:
+				orig_qty_dec = abs(_to_decimal(orig_qty_raw))
+				scale = (qty / orig_qty_dec) if orig_qty_dec > _ZERO else _ZERO
+			else:
+				scale = _ONE
+			for entry in parsed_deductions:
+				prod_id = entry.get("product")
+				base_qty = abs(_to_decimal(entry.get("qty")))
+				scaled_qty = (base_qty * scale).quantize(qty_prec, rounding=ROUND_HALF_UP)
+				if prod_id and scaled_qty > _ZERO:
+					restore_map[prod_id] += scaled_qty
 			continue
 		if cint(row.get("is_package")) and row.get("package"):
 			for comp in pkg_fixed.get(row.get("package"), []):
@@ -1359,6 +1421,18 @@ def _parse_package_selections(raw_json: str) -> list:
 	except ValueError:
 		return []
 	return parsed if isinstance(parsed, list) else []
+
+
+def _parse_recipe_deductions(raw_json: str) -> list[dict]:
+	if not raw_json:
+		return []
+	try:
+		parsed = json.loads(raw_json)
+	except ValueError:
+		return []
+	if not isinstance(parsed, list):
+		return []
+	return [entry for entry in parsed if isinstance(entry, dict) and isinstance(entry.get("product"), str)]
 
 
 def _parse_date_range(date_from: str | None, date_to: str | None) -> tuple[date | None, date | None]:

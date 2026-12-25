@@ -1,6 +1,6 @@
 <template>
 	<section class="master-page">
-		<PageHeader title="settings.title" />
+		<PageHeader :title="pageTitle" />
 
 		<NoticeBanner
 			v-if="notice.message"
@@ -11,13 +11,14 @@
 			@close="clearNotice"
 		/>
 
-		<div class="page-toolbar">
+		<div v-if="props.mode !== 'device'" class="page-toolbar">
 			<div
 				class="page-tabs"
 				role="tablist"
 				:aria-label="t('settings.tabsLabel')"
 			>
 				<button
+					v-if="showDeviceTab"
 					id="tab-settings-device"
 					ref="tabDeviceRef"
 					type="button"
@@ -35,7 +36,7 @@
 					<span>{{ t("settings.tabDevice") }}</span>
 				</button>
 				<button
-					v-if="isGlobalAdmin"
+					v-if="showAdminTabs"
 					id="tab-settings-branding"
 					ref="tabBrandingRef"
 					type="button"
@@ -53,7 +54,7 @@
 					<span>{{ t("settings.tabBranding") }}</span>
 				</button>
 				<button
-					v-if="isGlobalAdmin"
+					v-if="showAdminTabs"
 					id="tab-settings-apk"
 					ref="tabApkRef"
 					type="button"
@@ -74,6 +75,7 @@
 		</div>
 
 		<div
+			v-if="showDeviceTab"
 			id="panel-settings-device"
 			v-show="activeTab === 'device'"
 			role="tabpanel"
@@ -349,7 +351,7 @@
 		</div>
 
 		<div
-			v-if="isGlobalAdmin"
+			v-if="showAdminTabs"
 			id="panel-settings-branding"
 			v-show="activeTab === 'branding'"
 			role="tabpanel"
@@ -456,7 +458,7 @@
 		</div>
 
 		<div
-			v-if="isGlobalAdmin"
+			v-if="showAdminTabs"
 			id="panel-settings-apk"
 			v-show="activeTab === 'apk'"
 			role="tabpanel"
@@ -496,8 +498,23 @@ const VALID_ADAPTERS = new Set([
 const VALID_PAPERS = new Set(["58mm", "80mm"])
 const MAC_ADDRESS_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i
 
+const props = defineProps({
+	mode: { type: String, default: "all" },
+})
+
 const auth = useAuthStore()
 const isGlobalAdmin = computed(() => Boolean(auth.isGlobalAdmin))
+const showDeviceTab = computed(() => props.mode !== "admin")
+const showAdminTabs = computed(() => props.mode !== "device" && isGlobalAdmin.value)
+const pageTitle = computed(() =>
+	props.mode === "device" ? "settings.printerTitle" : "settings.title",
+)
+const visibleTabs = computed(() => {
+	const tabs = []
+	if (showDeviceTab.value) tabs.push("device")
+	if (showAdminTabs.value) tabs.push("branding", "apk")
+	return tabs
+})
 const isNative = ref(isNativeAndroid())
 const printerPlugin = computed(() => getCapacitorPlugin("Printer"))
 const canScanBt = computed(() => typeof printerPlugin.value?.listDevices === "function")
@@ -506,7 +523,7 @@ const canRequestUsbPermission = computed(
 	() => typeof printerPlugin.value?.requestUsbPermission === "function",
 )
 
-const activeTab = ref("device")
+const activeTab = ref(props.mode === "admin" ? "branding" : "device")
 const tabDeviceRef = ref(null)
 const tabBrandingRef = ref(null)
 const tabApkRef = ref(null)
@@ -583,7 +600,7 @@ function loadDeviceSettings() {
 }
 
 function onTabKeydown(event) {
-	const tabs = isGlobalAdmin.value ? ["device", "branding", "apk"] : ["device"]
+	const tabs = visibleTabs.value
 	const idx = tabs.indexOf(activeTab.value)
 	if (idx === -1 || tabs.length <= 1) {
 		return
@@ -899,14 +916,16 @@ async function saveSiteSettings() {
 }
 
 watch(
-	isGlobalAdmin,
-	(allowed) => {
-		if (allowed) {
+	[() => props.mode, isGlobalAdmin],
+	([mode, allowed]) => {
+		if (!visibleTabs.value.includes(activeTab.value)) {
+			activeTab.value = visibleTabs.value[0] || "device"
+		}
+		if (allowed && mode !== "device") {
 			loadSiteSettings()
 		} else {
 			siteSeq += 1
 			siteLoaded.value = false
-			activeTab.value = "device"
 		}
 	},
 	{ immediate: true },

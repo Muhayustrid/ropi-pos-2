@@ -1,56 +1,14 @@
 <template>
-	<section class="reports-page">
-		<PageHeader title="reports.salesTitle" class="no-print">
-			<template #actions>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-export-xlsx
-					:disabled="!activeOutlet || exportingXlsx || exportingCsv || loading"
-					@click="handleExportXlsx"
-				>
-					<span class="ms" aria-hidden="true">download</span>
-					<span>{{ exportingXlsx ? t("reports.exporting") : t("reports.exportXlsx") }}</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-export-csv
-					:disabled="!activeOutlet || exportingCsv || exportingXlsx || loading"
-					@click="handleExportCsv"
-				>
-					<span class="ms" aria-hidden="true">download</span>
-					<span>{{ exportingCsv ? t("reports.exporting") : t("reports.exportCsv") }}</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-print-a4
-					:disabled="!activeOutlet || loading"
-					@click="handlePrintA4"
-				>
-					<span class="ms" aria-hidden="true">print</span>
-					<span>{{ t("reports.printA4") }}</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary btn-icon control-btn"
-					data-refresh-report
-					:aria-label="t('common.refresh')"
-					:disabled="!activeOutlet || loading"
-					@click="loadReport"
-				>
-					<span class="ms" aria-hidden="true">refresh</span>
-				</button>
-			</template>
-		</PageHeader>
+	<section class="report-page">
+		<div class="report-header no-print">
+			<h1 class="report-title">{{ t("reports.salesTitle") }}</h1>
+		</div>
 
 		<div class="print-only-header">
 			<h1>{{ t("reports.salesTitle") }}</h1>
 			<p class="print-meta">
 				<strong>{{ report.outlet_name || auth.activeOutlet?.outlet_name || activeOutlet }}</strong>
-				<span> · {{ t("reports.periodLabel", { from: report.date_from || dateFrom, to: report.date_to || dateTo }) }}</span>
-				<span> · {{ report.include_expenses ? t("reports.expensesIncluded") : t("reports.expensesExcluded") }}</span>
+				<span v-if="isoRangeBadge"> · {{ isoRangeBadge }}</span>
 			</p>
 		</div>
 
@@ -68,941 +26,471 @@
 		</div>
 
 		<template v-else>
-			<div class="panel-card controls-card no-print">
-				<div class="controls-row">
-					<div class="preset-group" role="group" :aria-label="t('reports.salesTitle')">
-						<button
-							v-for="preset in presetOptions"
-							:key="preset.key"
-							type="button"
-							class="preset-btn"
-							:class="{ active: activePreset === preset.key }"
-							:data-preset="preset.key"
-							:aria-pressed="String(activePreset === preset.key)"
-							@click="selectPreset(preset.key)"
-						>
-							{{ preset.label }}
-						</button>
-					</div>
-
-					<label class="checkbox-control">
-						<input
-							v-model="includeExpenses"
-							type="checkbox"
-							data-include-expenses
-							@change="handleIncludeExpensesChange"
-						/>
-						<span>{{ t("reports.includeExpenses") }}</span>
-					</label>
+			<div class="period-action-row no-print">
+				<div class="period-flex">
+					<PeriodBar
+						v-model:preset="periodPreset"
+						v-model:date-from="dateFrom"
+						v-model:date-to="dateTo"
+						:aria-label="t('reports.salesTitle')"
+						@change="handlePeriodChange"
+					/>
 				</div>
 
-				<div class="controls-subrow">
-					<form class="date-range-form" @submit.prevent="applyDateRange">
-						<div class="form-field inline-field">
-							<label :for="`${uid}-date-from`" class="form-label">{{ t("reports.dateFrom") }}</label>
-							<input
-								:id="`${uid}-date-from`"
-								v-model="dateFrom"
-								type="date"
-								class="form-input field-control"
-								data-date-from
-								@input="onDateInput"
-							/>
-						</div>
-						<div class="form-field inline-field">
-							<label :for="`${uid}-date-to`" class="form-label">{{ t("reports.dateTo") }}</label>
-							<input
-								:id="`${uid}-date-to`"
-								v-model="dateTo"
-								type="date"
-								class="form-input field-control"
-								data-date-to
-								@input="onDateInput"
-							/>
-						</div>
-						<button
-							type="submit"
-							class="btn btn-primary action-btn"
-							data-apply-period
-							:disabled="loading"
-						>
-							{{ t("common.apply") }}
-						</button>
-					</form>
+				<div class="header-actions">
+					<ReportActionMenu
+						size="lg"
+						:items="actionMenuItems"
+						:disabled="loading || exporting || thermalPrinting"
+					/>
+				</div>
+			</div>
 
-					<div class="thermal-group">
-						<div class="form-field inline-field">
-							<label :for="`${uid}-thermal-date`" class="form-label">
-								{{ t("reports.thermalDateLabel") }}
-							</label>
-							<input
-								:id="`${uid}-thermal-date`"
-								v-model="thermalDate"
-								type="date"
-								class="form-input field-control"
-								data-thermal-date
-							/>
-						</div>
+			<div class="kpi-grid-4">
+				<ReportKpiCard
+					data-stat-net-sales
+					icon="payments"
+					tone="cyan"
+					label="PENJUALAN BERSIH"
+					:value="formatRupiah(pnl.net_sales_excl_tax)"
+					sub="Setelah diskon dan retur, sebelum pajak"
+				/>
+				<ReportKpiCard
+					data-stat-order-count
+					icon="receipt_long"
+					tone="blue"
+					label="JUMLAH FAKTUR"
+					:value="Number(pnl.order_count || 0).toLocaleString('id-ID')"
+					:sub="isoRangeBadge"
+				/>
+				<ReportKpiCard
+					data-stat-avg-order
+					icon="monitoring"
+					tone="indigo"
+					label="RATA-RATA / FAKTUR"
+					:value="formatRupiah(avgOrderValue)"
+					sub="Per faktur"
+				/>
+				<ReportKpiCard
+					data-stat-returns
+					icon="replay"
+					tone="red"
+					label="RETURN PENJUALAN"
+					:value="formatRupiah(pnl.total_returns)"
+					:sub="isoRangeBadge"
+				/>
+			</div>
+
+			<ReportLineChart
+				title="Tren Penjualan"
+				:badge="isoRangeBadge"
+				:items="trendItems"
+			>
+				<template #controls>
+					<div class="granularity-group no-print" role="group" aria-label="Granularitas tren">
 						<button
+							v-for="opt in GRANULARITY_OPTIONS"
+							:key="opt.key"
 							type="button"
-							class="btn btn-secondary action-btn"
-							data-print-thermal
-							:disabled="thermalPrinting"
-							@click="handlePrintThermal"
+							class="gran-btn"
+							:class="{ 'is-active': trendGranularity === opt.key }"
+							:disabled="opt.key === 'hour' && !isSingleDay"
+							:data-granularity="opt.key"
+							@click="trendGranularity = opt.key"
 						>
-							<span class="ms" aria-hidden="true">print</span>
-							<span>{{ thermalPrinting ? t("reports.thermalPrinting") : t("reports.printThermal") }}</span>
+							{{ opt.label }}
 						</button>
+					</div>
+				</template>
+			</ReportLineChart>
+
+			<ReportBarChart
+				title="Jam Sibuk"
+				:badge="peakHourBadge"
+				:items="busyHourItems"
+				value-format="count"
+				count-suffix="faktur"
+				:rotate-labels="false"
+				empty-title="Belum ada data jam sibuk"
+				empty-message="Distribusi faktur per jam akan tampil saat ada transaksi."
+			/>
+
+			<div class="payment-grid">
+				<ReportDonutChart
+					title="Metode Pembayaran"
+					:items="paymentChartItems"
+					:show-legend="false"
+					:ring-size="200"
+				/>
+
+				<div class="panel-card payment-detail-card">
+					<h2 class="card-heading">Rincian Metode Pembayaran</h2>
+					<EmptyState
+						v-if="!paymentRows.length"
+						icon="payments"
+						message="Belum ada penerimaan pada periode ini."
+					/>
+					<div v-else class="payment-table-wrap">
+						<table class="clean-table" data-payment-table>
+							<thead>
+								<tr>
+									<th>Metode</th>
+									<th class="text-right">Transaksi</th>
+									<th class="text-right">Jumlah</th>
+								</tr>
+							</thead>
+							<tbody>
+								<tr v-for="row in paymentRows" :key="row.key">
+									<td>
+										<span class="method-label">
+											<span class="method-dot" :style="{ background: row.color }" aria-hidden="true" />
+											<span>{{ row.label }}</span>
+										</span>
+									</td>
+									<td class="text-right tabular-nums">{{ row.count.toLocaleString("id-ID") }}</td>
+									<td class="text-right tabular-nums">{{ formatRupiah(row.amount) }}</td>
+								</tr>
+							</tbody>
+							<tfoot>
+								<tr class="total-row">
+									<td colspan="2">Total</td>
+									<td class="text-right tabular-nums">{{ formatRupiah(paymentTotal) }}</td>
+								</tr>
+							</tfoot>
+						</table>
 					</div>
 				</div>
 			</div>
 
-			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
-
-			<template v-else>
-				<div class="stats-grid">
-					<StatCard
-						data-stat-net-sales
-						icon="payments"
-						tone="primary"
-						:label="t('reports.statNetSales')"
-						:value="formatRupiah(pnl.net_sales_excl_tax)"
-						:sub="ordersSubtext"
-					/>
-					<StatCard
-						data-stat-hpp
-						icon="inventory_2"
-						tone="warning"
-						:label="t('reports.statTotalHpp')"
-						:value="formatRupiah(pnl.total_hpp)"
-					/>
-					<StatCard
-						data-stat-gross-profit
-						icon="receipt_long"
-						tone="success"
-						:label="t('reports.statGrossProfit')"
-						:value="formatRupiah(pnl.gross_profit)"
-						:sub="t('reports.statMarginSub', { pct: formatMarginPct(pnl.gross_margin_pct) })"
-					/>
-					<StatCard
-						data-stat-expenses
-						icon="local_offer"
-						:tone="reportIncludesExpenses ? 'danger' : 'gray'"
-						:label="t('reports.statExpenses')"
-						:value="formatRupiah(pnl.applied_expenses)"
-						:sub="expensesSubtext"
-					/>
-					<StatCard
-						data-stat-net-profit
-						icon="account_balance_wallet"
-						:tone="toFiniteNumber(pnl.net_profit) < 0 ? 'danger' : 'success'"
-						:label="t('reports.statNetProfit')"
-						:value="formatRupiah(pnl.net_profit)"
-						:sub="t('reports.statMarginSub', { pct: formatMarginPct(pnl.net_margin_pct) })"
-					/>
-					<StatCard
-						data-stat-cashflow
-						icon="swap_horiz"
-						:tone="toFiniteNumber(cashflow.net_cashflow) < 0 ? 'danger' : 'primary'"
-						:label="t('reports.statNetCashflow')"
-						:value="formatRupiah(cashflow.net_cashflow)"
-						:sub="t('reports.statCashInSub', { amount: formatRupiah(cashflow.cash_in_total) })"
-					/>
-				</div>
-
-				<div class="panel-card chart-card">
-					<div class="section-header">
-						<h2 class="section-title">
-							{{ reportIncludesExpenses ? t("reports.chartTitle") : t("reports.chartTitleNoExpenses") }}
-						</h2>
-						<div class="chart-legend" aria-hidden="true">
-							<span class="legend-item">
-								<span class="legend-swatch swatch-sales" />
-								<span>{{ t("reports.chartLegendSales") }}</span>
-							</span>
-							<span v-if="reportIncludesExpenses" class="legend-item">
-								<span class="legend-swatch swatch-expenses" />
-								<span>{{ t("reports.chartLegendExpenses") }}</span>
-							</span>
-							<span class="legend-item">
-								<span class="legend-swatch swatch-profit" />
-								<span>{{ t("reports.chartLegendProfit") }}</span>
-							</span>
-							<span class="legend-item">
-								<span class="legend-swatch swatch-loss" />
-								<span>{{ t("reports.chartLegendLoss") }}</span>
-							</span>
-						</div>
-					</div>
-
+			<div class="breakdown-grid">
+				<div class="panel-card breakdown-card" data-category-sales-card>
+					<h2 class="card-heading">Penjualan per Kategori</h2>
+					<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
 					<EmptyState
-						v-if="!chart.hasData || !chart.hasNonZero"
-						icon="history"
-						:title="t('reports.chartEmptyTitle')"
-						:message="t('reports.chartEmptyBody')"
+						v-else-if="!categoryGroups.length"
+						icon="category"
+						:message="t('reports.categoryEmpty')"
 					/>
-					<div v-else class="chart-scroll">
-						<svg
-							class="daily-chart-svg"
-							:viewBox="`0 0 ${chart.width} ${chart.height}`"
-							:style="chart.width > 760 ? { minWidth: `${chart.width}px` } : undefined"
-							role="img"
-							:aria-label="chart.summaryText"
-							preserveAspectRatio="xMidYMid meet"
-							data-daily-chart
-						>
-							<title>{{ chart.summaryText }}</title>
-							<g class="chart-grid">
-								<template v-for="tick in chart.yTicks" :key="`tick-${tick.value}`">
-									<line
-										:x1="chart.paddingLeft"
-										:x2="chart.width - chart.paddingRight"
-										:y1="tick.y"
-										:y2="tick.y"
-										:class="tick.value === 0 ? 'axis-zero-line' : 'axis-grid-line'"
-									/>
-									<text
-										:x="chart.paddingLeft - 8"
-										:y="tick.y + 4"
-										text-anchor="end"
-										class="axis-label tabular-nums"
-									>
-										{{ tick.label }}
-									</text>
-								</template>
-							</g>
-							<g class="chart-bars">
-								<g v-for="bar in chart.bars" :key="bar.key">
-									<rect
-										:x="bar.salesRect.x"
-										:y="bar.salesRect.y"
-										:width="bar.salesRect.width"
-										:height="bar.salesRect.height"
-										:fill="bar.salesRect.color"
-										rx="1.5"
-									>
-										<title>{{ bar.tooltip }}</title>
-									</rect>
-									<rect
-										v-if="bar.expenseRect"
-										:x="bar.expenseRect.x"
-										:y="bar.expenseRect.y"
-										:width="bar.expenseRect.width"
-										:height="bar.expenseRect.height"
-										:fill="bar.expenseRect.color"
-										rx="1.5"
-									>
-										<title>{{ bar.tooltip }}</title>
-									</rect>
-									<rect
-										:x="bar.profitRect.x"
-										:y="bar.profitRect.y"
-										:width="bar.profitRect.width"
-										:height="bar.profitRect.height"
-										:fill="bar.profitRect.color"
-										rx="1.5"
-									>
-										<title>{{ bar.tooltip }}</title>
-									</rect>
-								</g>
-							</g>
-							<g class="chart-x-labels">
-								<text
-									v-for="bar in chart.bars"
-									v-show="bar.showLabel"
-									:key="`lbl-${bar.key}`"
-									:x="bar.labelX"
-									:y="chart.height - 12"
-									text-anchor="middle"
-									class="axis-label tabular-nums"
-								>
-									{{ bar.shortDate }}
-								</text>
-							</g>
-						</svg>
-					</div>
-				</div>
-
-				<div class="page-tabs no-print" role="tablist" :aria-label="t('reports.salesTabsLabel')">
-					<button
-						:id="`${uid}-tab-pnl`"
-						ref="pnlTabBtn"
-						type="button"
-						role="tab"
-						data-tab="pnl"
-						class="tab-btn"
-						:class="{ active: activeTab === 'pnl' }"
-						:aria-selected="String(activeTab === 'pnl')"
-						:tabindex="activeTab === 'pnl' ? 0 : -1"
-						:aria-controls="`${uid}-panel-pnl`"
-						@click="activeTab = 'pnl'"
-						@keydown="onTabKeydown"
-					>
-						<span class="ms" aria-hidden="true">receipt_long</span>
-						<span>{{ t("reports.tabPnl") }}</span>
-					</button>
-					<button
-						:id="`${uid}-tab-cashflow`"
-						ref="cashflowTabBtn"
-						type="button"
-						role="tab"
-						data-tab="cashflow"
-						class="tab-btn"
-						:class="{ active: activeTab === 'cashflow' }"
-						:aria-selected="String(activeTab === 'cashflow')"
-						:tabindex="activeTab === 'cashflow' ? 0 : -1"
-						:aria-controls="`${uid}-panel-cashflow`"
-						@click="activeTab = 'cashflow'"
-						@keydown="onTabKeydown"
-					>
-						<span class="ms" aria-hidden="true">account_balance_wallet</span>
-						<span>{{ t("reports.tabCashflow") }}</span>
-					</button>
-				</div>
-
-				<div
-					v-show="activeTab === 'pnl'"
-					:id="`${uid}-panel-pnl`"
-					role="tabpanel"
-					:aria-labelledby="`${uid}-tab-pnl`"
-					class="report-section-stack print-panel"
-				>
-					<div class="panel-card table-card">
-						<div class="card-head">
-							<h2 class="section-title">{{ t("reports.pnlHeading") }}</h2>
-							<p class="section-note">{{ t("reports.pnlReconcileNote") }}</p>
-						</div>
-						<DataTable :rows="pnlRows" :columns="statementColumns" row-key="key" :mobile-cards="false">
-							<template #cell-label="{ row }">
-								<span :class="{ 'row-strong': row.highlight }">{{ row.label }}</span>
-							</template>
-							<template #cell-note="{ row }">
-								<span class="muted-note">{{ row.note || "-" }}</span>
-							</template>
-							<template #cell-amount="{ row }">
-								<span
-									class="tabular-nums"
-									:class="[row.highlight ? 'row-strong' : '', row.toneClass]"
-								>
-									{{ row.display }}
-								</span>
-							</template>
-						</DataTable>
-					</div>
-
-					<div class="panel-card table-card">
-						<div class="card-head">
-							<h2 class="section-title">{{ t("reports.paymentHeading") }}</h2>
-						</div>
-						<DataTable :rows="paymentBreakdown" :columns="paymentColumns" row-key="_key">
-							<template #cell-payment_method_name="{ row }">
-								<strong class="cell-primary">{{ row.payment_method_name || "-" }}</strong>
-							</template>
-							<template #cell-payment_category="{ row }">
-								<span>{{ row.payment_category || "-" }}</span>
-							</template>
-							<template #cell-order_count="{ row }">
-								<span class="tabular-nums">{{ formatQuantity(row.order_count) }}</span>
-							</template>
-							<template #cell-return_count="{ row }">
-								<span class="tabular-nums">{{ formatQuantity(row.return_count) }}</span>
-							</template>
-							<template #cell-gross_amount="{ row }">
-								<span class="tabular-nums">{{ formatRupiah(row.gross_amount) }}</span>
-							</template>
-							<template #cell-return_amount="{ row }">
-								<span class="tabular-nums">{{ formatRupiah(row.return_amount) }}</span>
-							</template>
-							<template #cell-net_amount="{ row }">
-								<strong class="cell-primary tabular-nums">{{ formatRupiah(row.net_amount) }}</strong>
-							</template>
-							<template #empty>
-								<EmptyState icon="payments" :message="t('reports.paymentEmpty')" />
-							</template>
-						</DataTable>
-					</div>
-
-					<div class="panel-card table-card">
-						<div class="card-head">
-							<h2 class="section-title">{{ t("reports.topItemsHeading") }}</h2>
-							<p class="section-note">{{ t("reports.topItemsNote") }}</p>
-						</div>
-						<DataTable :rows="topItems" :columns="topItemColumns" row-key="_key">
-							<template #cell-item_name="{ row }">
-								<div class="name-with-badge">
-									<strong class="cell-primary">{{ row.item_name || row.item_code || "-" }}</strong>
-									<StatusBadge
-										v-if="Number(row.is_package) === 1"
-										:label="t('reports.packageBadge')"
-										tone="primary"
-									/>
+					<div v-else class="cat-list">
+						<div v-for="cat in categoryGroups" :key="cat.category || cat.category_name" class="cat-block">
+							<div class="cat-head-row">
+								<strong class="cat-name">{{ cat.category_name }}</strong>
+								<strong class="cat-amt tabular-nums">{{ formatRupiah(cat.revenue) }}</strong>
+							</div>
+							<div
+								v-for="item in cat.items"
+								:key="`${item.is_package}-${item.item_code}-${item.item_name}`"
+								class="cat-item-wrap"
+							>
+								<div class="cat-item-row">
+									<span class="cat-item-name">
+										<span class="qty-prefix tabular-nums">{{ formatQuantity(item.qty) }}×</span>
+										{{ item.item_name }}
+									</span>
+									<span class="cat-item-amt tabular-nums">{{ formatRupiah(item.revenue) }}</span>
 								</div>
-							</template>
-							<template #cell-qty="{ row }">
-								<span class="tabular-nums">{{ formatQuantity(row.qty) }}</span>
-							</template>
-							<template #cell-revenue="{ row }">
-								<span class="tabular-nums">{{ formatRupiah(row.revenue) }}</span>
-							</template>
-							<template #cell-hpp="{ row }">
-								<span class="tabular-nums">{{ formatRupiah(row.hpp) }}</span>
-							</template>
-							<template #cell-gross_profit="{ row }">
-								<span class="tabular-nums cell-primary">{{ formatRupiah(row.gross_profit) }}</span>
-							</template>
-							<template #empty>
-								<EmptyState icon="shopping_bag" :message="t('reports.topItemsEmpty')" />
-							</template>
-						</DataTable>
-					</div>
-
-					<div class="panel-card table-card">
-						<div class="card-head">
-							<h2 class="section-title">{{ t("reports.categoryHeading") }}</h2>
-							<p class="section-note">{{ t("reports.categoryNote") }}</p>
-						</div>
-						<DataTable :rows="categoryBreakdown" :columns="categoryColumns" row-key="_key">
-							<template #cell-category_name="{ row }">
-								<strong class="cell-primary">{{ row.category_name || "-" }}</strong>
-							</template>
-							<template #cell-qty="{ row }">
-								<span class="tabular-nums">{{ formatQuantity(row.qty) }}</span>
-							</template>
-							<template #cell-revenue="{ row }">
-								<span class="tabular-nums">{{ formatRupiah(row.revenue) }}</span>
-							</template>
-							<template #cell-hpp="{ row }">
-								<span class="tabular-nums">{{ formatRupiah(row.hpp) }}</span>
-							</template>
-							<template #cell-gross_profit="{ row }">
-								<span class="tabular-nums cell-primary">{{ formatRupiah(row.gross_profit) }}</span>
-							</template>
-							<template #empty>
-								<EmptyState icon="category" :message="t('reports.categoryEmpty')" />
-							</template>
-						</DataTable>
-					</div>
-
-					<div class="panel-card table-card">
-						<div class="card-head">
-							<h2 class="section-title">{{ t("reports.expenseBreakdownHeading") }}</h2>
-							<p v-if="!reportIncludesExpenses" class="section-note">
-								{{ t("reports.expenseExcludedNote") }}
-							</p>
-						</div>
-						<DataTable :rows="expenseBreakdown" :columns="expenseColumns" row-key="category">
-							<template #cell-category_name="{ row }">
-								<strong class="cell-primary">{{ row.category_name || row.category || "-" }}</strong>
-							</template>
-							<template #cell-count="{ row }">
-								<span class="tabular-nums">{{ formatQuantity(row.count) }}</span>
-							</template>
-							<template #cell-total_amount="{ row }">
-								<span class="tabular-nums cell-primary">{{ formatRupiah(row.total_amount) }}</span>
-							</template>
-							<template #empty>
-								<EmptyState icon="local_offer" :message="t('reports.expenseEmpty')" />
-							</template>
-						</DataTable>
-					</div>
-				</div>
-
-				<div
-					v-show="activeTab === 'cashflow'"
-					:id="`${uid}-panel-cashflow`"
-					role="tabpanel"
-					:aria-labelledby="`${uid}-tab-cashflow`"
-					class="report-section-stack print-panel"
-				>
-					<div class="panel-card table-card">
-						<div class="card-head">
-							<h2 class="section-title">{{ t("reports.cashflowHeading") }}</h2>
-							<p class="section-note">{{ t("reports.payablesSnapshotNote") }}</p>
-						</div>
-						<DataTable :rows="cashflowRows" :columns="statementColumns" row-key="key" :mobile-cards="false">
-							<template #cell-label="{ row }">
-								<span :class="{ 'row-strong': row.highlight }">{{ row.label }}</span>
-							</template>
-							<template #cell-note="{ row }">
-								<span class="muted-note">{{ row.note || "-" }}</span>
-							</template>
-							<template #cell-amount="{ row }">
-								<span
-									class="tabular-nums"
-									:class="[row.highlight ? 'row-strong' : '', row.toneClass]"
+								<div
+									v-for="comp in item.components || []"
+									:key="`${item.item_code}-${comp.product}`"
+									class="pkg-comp-row"
 								>
-									{{ row.display }}
-								</span>
-							</template>
-						</DataTable>
-					</div>
-
-					<div class="split-tables">
-						<div class="panel-card table-card">
-							<div class="card-head">
-								<h2 class="section-title">{{ t("reports.cashInByMethodHeading") }}</h2>
+									<span class="tabular-nums">{{ formatQuantity(comp.qty) }}× {{ comp.product_name }}</span>
+								</div>
 							</div>
-							<DataTable :rows="cashInByMethod" :columns="methodSummaryColumns" row-key="_key">
-								<template #cell-payment_method_name="{ row }">
-									<strong class="cell-primary">{{ row.payment_method_name || "-" }}</strong>
-								</template>
-								<template #cell-payment_category="{ row }">
-									<span>{{ row.payment_category || "-" }}</span>
-								</template>
-								<template #cell-order_count="{ row }">
-									<span class="tabular-nums">{{ formatQuantity(row.order_count) }}</span>
-								</template>
-								<template #cell-amount="{ row }">
-									<span class="tabular-nums cell-primary">{{ formatRupiah(row.amount) }}</span>
-								</template>
-								<template #empty>
-									<EmptyState icon="payments" :message="t('reports.noCashInMethods')" />
-								</template>
-							</DataTable>
 						</div>
 
-						<div class="panel-card table-card">
-							<div class="card-head">
-								<h2 class="section-title">{{ t("reports.returnsByMethodHeading") }}</h2>
-							</div>
-							<DataTable :rows="returnsByMethod" :columns="methodSummaryColumns" row-key="_key">
-								<template #cell-payment_method_name="{ row }">
-									<strong class="cell-primary">{{ row.payment_method_name || "-" }}</strong>
-								</template>
-								<template #cell-payment_category="{ row }">
-									<span>{{ row.payment_category || "-" }}</span>
-								</template>
-								<template #cell-order_count="{ row }">
-									<span class="tabular-nums">{{ formatQuantity(row.order_count) }}</span>
-								</template>
-								<template #cell-amount="{ row }">
-									<span class="tabular-nums cell-primary">{{ formatRupiah(row.amount) }}</span>
-								</template>
-								<template #empty>
-									<EmptyState icon="assignment_return" :message="t('reports.noReturnMethods')" />
-								</template>
-							</DataTable>
+						<div class="breakdown-total-row">
+							<strong>Total Kategori</strong>
+							<strong class="tabular-nums">{{ formatRupiah(categoryTotal) }}</strong>
 						</div>
 					</div>
 				</div>
-			</template>
+
+				<div class="panel-card breakdown-card" data-item-sales-card>
+					<h2 class="card-heading">Penjualan per Item</h2>
+					<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+					<EmptyState
+						v-else-if="!itemSalesRows.length"
+						icon="inventory_2"
+						:message="t('reports.topItemsEmpty')"
+					/>
+					<div v-else class="item-list">
+						<div
+							v-for="(item, idx) in itemSalesRows"
+							:key="`${item.item_code || idx}-${idx}`"
+							class="flat-item-row"
+						>
+							<span class="flat-item-name">
+								<span class="qty-prefix tabular-nums">{{ formatQuantity(item.qty) }}×</span>
+								{{ item.item_name }}
+							</span>
+							<span class="flat-item-amt tabular-nums">{{ formatRupiah(item.revenue) }}</span>
+						</div>
+
+						<div class="breakdown-total-row">
+							<strong>Total Item</strong>
+							<strong class="tabular-nums">{{ formatRupiah(itemSalesTotal) }}</strong>
+						</div>
+
+						<p class="breakdown-note">
+							Nilai sudah bersih setelah refund. Kategori dan item adalah tampilan alternatif — jangan dijumlahkan dengan kartu refund.
+						</p>
+					</div>
+				</div>
+			</div>
+
+			<div class="breakdown-grid">
+				<div class="panel-card status-card" data-refund-card>
+					<h2 class="card-heading">Refund</h2>
+					<div v-if="!refundSummary.invoice_count" class="status-empty">
+						Tidak ada refund pada periode ini.
+					</div>
+					<div v-else class="status-body">
+						<div class="status-row">
+							<span>Jumlah refund</span>
+							<span class="tabular-nums">{{ refundSummary.invoice_count }} invoice</span>
+						</div>
+						<div v-for="(item, idx) in refundSummary.items" :key="`ref-${idx}`" class="status-row">
+							<span>-{{ formatQuantity(item.qty) }}× {{ item.item_name }}</span>
+							<span class="tabular-nums">-{{ formatRupiah(item.amount) }}</span>
+						</div>
+						<div class="status-total-row">
+							<strong>Total refund</strong>
+							<strong class="tabular-nums">{{ formatRupiah(refundSummary.total_amount) }}</strong>
+						</div>
+						<p class="breakdown-note">Refund sudah mengurangi nilai kategori dan item di atas.</p>
+					</div>
+				</div>
+
+				<div class="panel-card status-card" data-canceled-card>
+					<h2 class="card-heading">Canceled</h2>
+					<div v-if="!voidSummary.invoice_count" class="status-empty">
+						Tidak ada pembatalan pada periode ini.
+					</div>
+					<div v-else class="status-body">
+						<div class="status-row">
+							<span>Jumlah pembatalan</span>
+							<span class="tabular-nums">{{ voidSummary.invoice_count }} invoice</span>
+						</div>
+						<div v-for="(item, idx) in voidSummary.items" :key="`void-${idx}`" class="status-row">
+							<span>{{ formatQuantity(item.qty) }}× {{ item.item_name }}</span>
+							<span class="tabular-nums">{{ formatRupiah(item.amount) }}</span>
+						</div>
+						<div class="status-total-row">
+							<strong>Total pembatalan</strong>
+							<strong class="tabular-nums">{{ formatRupiah(voidSummary.total_amount) }}</strong>
+						</div>
+					</div>
+				</div>
+			</div>
 		</template>
 	</section>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue"
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod, downloadMethodFile } from "@/api/client"
-import DataTable from "@/components/ui/DataTable.vue"
+import ReportActionMenu from "@/components/reports/ReportActionMenu.vue"
+import ReportBarChart from "@/components/reports/ReportBarChart.vue"
+import ReportDonutChart from "@/components/reports/ReportDonutChart.vue"
+import ReportKpiCard from "@/components/reports/ReportKpiCard.vue"
+import ReportLineChart from "@/components/reports/ReportLineChart.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
-import PageHeader from "@/components/ui/PageHeader.vue"
-import StatCard from "@/components/ui/StatCard.vue"
-import StatusBadge from "@/components/ui/StatusBadge.vue"
+import PeriodBar from "@/components/ui/PeriodBar.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
-import { formatQuantity, formatSignedRupiah, toFiniteNumber } from "@/utils/inventoryHelpers"
+import { formatQuantity } from "@/utils/inventoryHelpers"
+import { resolvePresetRange } from "@/utils/periodPresets"
 import { printDailyThermalSummary } from "@/utils/print/printService"
-import {
-	buildDailyChartGeometry,
-	computePresetDates,
-	formatMarginPct,
-	isValidIsoDate,
-	safeFilenameSegment,
-	validateRequiredDateRange,
-} from "@/utils/reportHelpers"
+import { formatIsoRangeBadge, formatShortDayMonth } from "@/utils/reportFormat"
 
-const uid = useId()
+const PAYMENT_PALETTE = ["#0070cc", "#059669", "#f59e0b", "#6366f1", "#ef4444", "#06b6d4", "#8b5cf6"]
+const MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
+const GRANULARITY_OPTIONS = [
+	{ key: "hour", label: "Jam" },
+	{ key: "day", label: "Hari" },
+	{ key: "week", label: "Minggu" },
+	{ key: "month", label: "Bulan" },
+]
+
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 
-const initialRange = computePresetDates("last30")
-const activePreset = ref("last30")
+const initialRange = resolvePresetRange("today")
+const periodPreset = ref("today")
 const dateFrom = ref(initialRange.dateFrom)
 const dateTo = ref(initialRange.dateTo)
-const thermalDate = ref(initialRange.dateTo)
-const includeExpenses = ref(true)
-
-const activeTab = ref("pnl")
-const pnlTabBtn = ref(null)
-const cashflowTabBtn = ref(null)
+const trendGranularity = ref("hour")
 
 const loading = ref(false)
-const exportingXlsx = ref(false)
-const exportingCsv = ref(false)
+const exporting = ref(false)
 const thermalPrinting = ref(false)
-const report = ref(emptyReport())
+const report = ref({})
 const notice = reactive({ type: "info", message: "" })
 
 let loadSeq = 0
-let exportSeq = 0
-let thermalSeq = 0
-let alive = true
+let unmounted = false
 
-const presetOptions = computed(() => [
-	{ key: "today", label: t("reports.presetToday") },
-	{ key: "last7", label: t("reports.presetLast7") },
-	{ key: "last30", label: t("reports.presetLast30") },
-	{ key: "month", label: t("reports.presetMonth") },
-	{ key: "custom", label: t("reports.presetCustom") },
-])
+const pnl = computed(() => report.value.pnl || {})
+const effectiveFrom = computed(() => report.value.date_from || dateFrom.value)
+const effectiveTo = computed(() => report.value.date_to || dateTo.value)
+const isoRangeBadge = computed(() => formatIsoRangeBadge(effectiveFrom.value, effectiveTo.value))
+const isSingleDay = computed(() => Boolean(effectiveFrom.value && effectiveFrom.value === effectiveTo.value))
 
-const reportIncludesExpenses = computed(() => Boolean(Number(report.value?.include_expenses)))
-const pnl = computed(() => ({ ...emptyPnl(), ...(report.value?.pnl || {}) }))
-const cashflow = computed(() => ({ ...emptyCashflow(), ...(report.value?.cashflow || {}) }))
+const avgOrderValue = computed(() => {
+	const orders = Number(pnl.value.order_count || 0)
+	if (orders <= 0) return 0
+	return Math.round(Number(pnl.value.net_sales_excl_tax || 0) / orders)
+})
 
-const ordersSubtext = computed(() => {
-	const orders = toFiniteNumber(pnl.value.order_count, 0)
-	const returns = toFiniteNumber(pnl.value.return_count, 0)
-	const voids = toFiniteNumber(pnl.value.void_count, 0)
-	if (returns > 0 || voids > 0) {
-		return t("reports.statOrdersDetailSub", {
-			orders: formatQuantity(orders),
-			returns: formatQuantity(returns),
-			voids: formatQuantity(voids),
+const hourlySeries = computed(() => {
+	const raw = report.value.hourly_series
+	if (Array.isArray(raw) && raw.length) return raw
+	return Array.from({ length: 24 }, (_, hr) => ({
+		hour: hr,
+		label: `${String(hr).padStart(2, "0")}:00`,
+		order_count: 0,
+		net_sales_excl_tax: 0,
+	}))
+})
+
+const trendItems = computed(() => {
+	if (trendGranularity.value === "hour" && isSingleDay.value) {
+		return hourlySeries.value.map((row) => ({
+			key: `hr-${row.hour}`,
+			label: row.label,
+			value: Number(row.net_sales_excl_tax || 0),
+			sub: `${row.order_count || 0} faktur`,
+		}))
+	}
+	const daily = report.value.daily_series || []
+	if (trendGranularity.value === "week") {
+		const buckets = []
+		for (let i = 0; i < daily.length; i += 7) {
+			const chunk = daily.slice(i, i + 7)
+			const val = chunk.reduce((acc, r) => acc + Number(r.net_sales_excl_tax || 0), 0)
+			const ord = chunk.reduce((acc, r) => acc + Number(r.order_count || 0), 0)
+			const first = chunk[0]?.date || ""
+			const last = chunk[chunk.length - 1]?.date || ""
+			const label = first === last ? formatShortDayMonth(first) : `${formatShortDayMonth(first)}–${formatShortDayMonth(last)}`
+			buckets.push({ key: `wk-${i}`, label, value: val, sub: `${ord} faktur` })
+		}
+		return buckets
+	}
+	if (trendGranularity.value === "month") {
+		const byMonth = new Map()
+		for (const row of daily) {
+			const mk = String(row.date || "").slice(0, 7)
+			if (!mk) continue
+			const prev = byMonth.get(mk) || { value: 0, orders: 0 }
+			prev.value += Number(row.net_sales_excl_tax || 0)
+			prev.orders += Number(row.order_count || 0)
+			byMonth.set(mk, prev)
+		}
+		return [...byMonth.entries()].map(([mk, data]) => {
+			const [y, m] = mk.split("-")
+			const label = `${MONTHS_ID[Number(m) - 1] || m} ${y}`
+			return { key: mk, label, value: data.value, sub: `${data.orders} faktur` }
 		})
 	}
-	return t("reports.statOrdersSub", { count: formatQuantity(orders) })
+	return daily.map((row) => ({
+		key: row.date,
+		label: formatShortDayMonth(row.date),
+		value: Number(row.net_sales_excl_tax || 0),
+		sub: `${row.order_count || 0} faktur`,
+	}))
 })
 
-const expensesSubtext = computed(() =>
-	reportIncludesExpenses.value
-		? t("reports.statExpensesIncludedSub")
-		: t("reports.statExpensesExcludedSub", { amount: formatRupiah(pnl.value.total_expenses) }),
-)
-
-const chart = computed(() =>
-	buildDailyChartGeometry(report.value?.daily_series || [], {
-		includeExpenses: reportIncludesExpenses.value,
-	}),
-)
-
-const statementColumns = computed(() => [
-	{ key: "label", label: t("reports.colMetric") },
-	{ key: "note", label: t("reports.colNote") },
-	{ key: "amount", label: t("reports.colAmount"), class: "text-right", width: "180px" },
-])
-
-const paymentColumns = computed(() => [
-	{ key: "payment_method_name", label: t("reports.colMethod") },
-	{ key: "payment_category", label: t("reports.colPayCategory") },
-	{ key: "order_count", label: t("reports.colOrderCount"), class: "text-right" },
-	{ key: "return_count", label: t("reports.colReturnCount"), class: "text-right" },
-	{ key: "gross_amount", label: t("reports.colGross"), class: "text-right" },
-	{ key: "return_amount", label: t("reports.colReturnAmount"), class: "text-right" },
-	{ key: "net_amount", label: t("reports.colNet"), class: "text-right" },
-])
-
-const topItemColumns = computed(() => [
-	{ key: "item_name", label: t("reports.colItem") },
-	{ key: "qty", label: t("reports.colQtyNet"), class: "text-right" },
-	{ key: "revenue", label: t("reports.colItemRevenue"), class: "text-right" },
-	{ key: "hpp", label: t("reports.colHpp"), class: "text-right" },
-	{ key: "gross_profit", label: t("reports.statGrossProfit"), class: "text-right" },
-])
-
-const categoryColumns = computed(() => [
-	{ key: "category_name", label: t("reports.colCategory") },
-	{ key: "qty", label: t("reports.colQtyNet"), class: "text-right" },
-	{ key: "revenue", label: t("reports.colItemRevenue"), class: "text-right" },
-	{ key: "hpp", label: t("reports.colHpp"), class: "text-right" },
-	{ key: "gross_profit", label: t("reports.statGrossProfit"), class: "text-right" },
-])
-
-const expenseColumns = computed(() => [
-	{ key: "category_name", label: t("reports.colCategory") },
-	{ key: "count", label: t("reports.colExpenseCount"), class: "text-right", width: "120px" },
-	{ key: "total_amount", label: t("reports.colAmount"), class: "text-right", width: "180px" },
-])
-
-const methodSummaryColumns = computed(() => [
-	{ key: "payment_method_name", label: t("reports.colMethod") },
-	{ key: "payment_category", label: t("reports.colPayCategory") },
-	{ key: "order_count", label: t("reports.colOrderCount"), class: "text-right" },
-	{ key: "amount", label: t("reports.colAmount"), class: "text-right" },
-])
-
-const paymentBreakdown = computed(() =>
-	(report.value?.payment_breakdown || []).map((row, idx) => ({
-		...row,
-		_key: `${row.payment_method_name || ""}-${row.payment_category || ""}-${idx}`,
+const busyHourItems = computed(() =>
+	hourlySeries.value.map((row) => ({
+		key: `bh-${row.hour}`,
+		shortLabel: row.label,
+		value: Number(row.order_count || 0),
+		sub: formatRupiah(row.net_sales_excl_tax || 0),
 	})),
 )
 
-const topItems = computed(() =>
-	(report.value?.top_items || []).map((row, idx) => ({
-		...row,
-		_key: `${row.is_package ? "pkg" : "prd"}-${row.item_code || idx}-${idx}`,
-	})),
-)
-
-const categoryBreakdown = computed(() =>
-	(report.value?.category_breakdown || []).map((row, idx) => ({
-		...row,
-		_key: `${row.category || "none"}-${idx}`,
-	})),
-)
-
-const expenseBreakdown = computed(() => pnl.value.expense_breakdown || [])
-
-const cashInByMethod = computed(() =>
-	(cashflow.value.cash_in_by_method || []).map((row, idx) => ({
-		...row,
-		_key: `in-${row.payment_method_name || ""}-${row.payment_category || ""}-${idx}`,
-	})),
-)
-
-const returnsByMethod = computed(() =>
-	(cashflow.value.returns_by_method || []).map((row, idx) => ({
-		...row,
-		_key: `ret-${row.payment_method_name || ""}-${row.payment_category || ""}-${idx}`,
-	})),
-)
-
-const pnlRows = computed(() => {
-	const data = pnl.value
-	const grossProfitNum = toFiniteNumber(data.gross_profit, 0)
-	const netProfitNum = toFiniteNumber(data.net_profit, 0)
-	return [
-		{
-			key: "gross_sales",
-			label: t("reports.metricGrossSales"),
-			note: t("reports.statOrdersSub", { count: formatQuantity(data.order_count) }),
-			display: formatRupiah(data.gross_sales),
-			highlight: false,
-			toneClass: "",
-		},
-		{
-			key: "discounts",
-			label: t("reports.metricDiscounts"),
-			note: "",
-			display: formatNegativeOrZero(data.total_discounts),
-			highlight: false,
-			toneClass: toFiniteNumber(data.total_discounts) > 0 ? "amount-negative" : "",
-		},
-		{
-			key: "voids",
-			label: t("reports.metricVoidsInfo"),
-			note: t("reports.pnlNoteVoids", { count: formatQuantity(data.void_count) }),
-			display: formatRupiah(data.total_voids),
-			highlight: false,
-			toneClass: "muted-note",
-		},
-		{
-			key: "returns",
-			label: t("reports.metricReturnsGross"),
-			note: t("reports.pnlNoteReturns", { count: formatQuantity(data.return_count) }),
-			display: formatNegativeOrZero(data.total_returns),
-			highlight: false,
-			toneClass: toFiniteNumber(data.total_returns) > 0 ? "amount-negative" : "",
-		},
-		{
-			key: "net_sales_excl",
-			label: t("reports.metricNetSalesExcl"),
-			note: t("reports.pnlNoteExcl"),
-			display: formatRupiah(data.net_sales_excl_tax),
-			highlight: true,
-			toneClass: "",
-		},
-		{
-			key: "service_charge",
-			label: t("reports.metricServiceCharge"),
-			note: "",
-			display: formatRupiah(data.total_service_charge),
-			highlight: false,
-			toneClass: "",
-		},
-		{
-			key: "tax",
-			label: t("reports.metricTax"),
-			note: "",
-			display: formatRupiah(data.total_tax),
-			highlight: false,
-			toneClass: "",
-		},
-		{
-			key: "rounding",
-			label: t("reports.metricRounding"),
-			note: "",
-			display: formatSignedRupiah(data.total_rounding),
-			highlight: false,
-			toneClass: "",
-		},
-		{
-			key: "net_sales_incl",
-			label: t("reports.metricNetSalesIncl"),
-			note: t("reports.pnlNoteIncl"),
-			display: formatRupiah(data.net_sales_incl_tax),
-			highlight: true,
-			toneClass: "",
-		},
-		{
-			key: "total_hpp",
-			label: t("reports.metricTotalHpp"),
-			note: "",
-			display: formatHppDeduction(data.total_hpp),
-			highlight: false,
-			toneClass:
-				toFiniteNumber(data.total_hpp) > 0
-					? "amount-negative"
-					: toFiniteNumber(data.total_hpp) < 0
-						? "amount-positive"
-						: "",
-		},
-		{
-			key: "gross_profit",
-			label: t("reports.metricGrossProfit"),
-			note: t("reports.statMarginSub", { pct: formatMarginPct(data.gross_margin_pct) }),
-			display: formatRupiah(data.gross_profit),
-			highlight: true,
-			toneClass: grossProfitNum < 0 ? "amount-negative" : "amount-positive",
-		},
-		{
-			key: "expenses",
-			label: t("reports.metricExpenses"),
-			note: expensesSubtext.value,
-			display: formatNegativeOrZero(data.applied_expenses),
-			highlight: false,
-			toneClass: toFiniteNumber(data.applied_expenses) > 0 ? "amount-negative" : "muted-note",
-		},
-		{
-			key: "net_profit",
-			label: t("reports.metricNetProfit"),
-			note: t("reports.statMarginSub", { pct: formatMarginPct(data.net_margin_pct) }),
-			display: formatRupiah(data.net_profit),
-			highlight: true,
-			toneClass: netProfitNum < 0 ? "amount-negative" : "amount-positive",
-		},
-	]
+const peakHourBadge = computed(() => {
+	let peak = null
+	for (const row of hourlySeries.value) {
+		const cnt = Number(row.order_count || 0)
+		if (cnt > 0 && (!peak || cnt > peak.order_count)) {
+			peak = { label: row.label, order_count: cnt }
+		}
+	}
+	return peak ? `Puncak ${peak.label} · ${peak.order_count.toLocaleString("id-ID")} faktur` : "Belum ada transaksi"
 })
 
-const cashflowRows = computed(() => {
-	const data = cashflow.value
-	const netNum = toFiniteNumber(data.net_cashflow, 0)
-	return [
-		{
-			key: "cash_in_total",
-			label: t("reports.cashInTotal"),
-			note: "",
-			display: formatRupiah(data.cash_in_total),
-			highlight: true,
-			toneClass: "amount-positive",
-		},
-		{
-			key: "cash_out_returns",
-			label: t("reports.cashOutReturns"),
-			note: "",
-			display: formatNegativeOrZero(data.cash_out_returns),
-			highlight: false,
-			toneClass: toFiniteNumber(data.cash_out_returns) > 0 ? "amount-negative" : "",
-		},
-		{
-			key: "cash_out_purchases",
-			label: t("reports.cashOutPurchases"),
-			note: "",
-			display: formatNegativeOrZero(data.cash_out_purchases),
-			highlight: false,
-			toneClass: toFiniteNumber(data.cash_out_purchases) > 0 ? "amount-negative" : "",
-		},
-		{
-			key: "cash_out_expenses",
-			label: t("reports.cashOutExpenses"),
-			note: "",
-			display: formatNegativeOrZero(data.cash_out_expenses),
-			highlight: false,
-			toneClass: toFiniteNumber(data.cash_out_expenses) > 0 ? "amount-negative" : "",
-		},
-		{
-			key: "cash_out_total",
-			label: t("reports.cashOutTotal"),
-			note: "",
-			display: formatNegativeOrZero(data.cash_out_total),
-			highlight: true,
-			toneClass: toFiniteNumber(data.cash_out_total) > 0 ? "amount-negative" : "",
-		},
-		{
-			key: "net_cashflow",
-			label: t("reports.netCashflow"),
-			note: "",
-			display: formatRupiah(data.net_cashflow),
-			highlight: true,
-			toneClass: netNum < 0 ? "amount-negative" : "amount-positive",
-		},
-		{
-			key: "outstanding_payables",
-			label: t("reports.outstandingPayables"),
-			note: t("reports.payablesSnapshotNote"),
-			display: formatRupiah(data.total_outstanding_payables),
-			highlight: true,
-			toneClass: toFiniteNumber(data.total_outstanding_payables) > 0 ? "amount-warning" : "",
-		},
-	]
+const paymentRows = computed(() =>
+	(report.value.payment_breakdown || [])
+		.map((row, idx) => ({
+			key: `${row.payment_method_name}-${row.payment_category}-${idx}`,
+			label: row.payment_method_name || row.payment_category || "-",
+			count: Number(row.order_count || 0),
+			amount: Number(row.net_amount || 0),
+			color: PAYMENT_PALETTE[idx % PAYMENT_PALETTE.length],
+		}))
+		.filter((row) => row.count > 0 || row.amount !== 0),
+)
+
+const paymentChartItems = computed(() =>
+	paymentRows.value
+		.filter((row) => row.amount > 0)
+		.map((row) => ({ key: row.key, label: row.label, value: row.amount, color: row.color })),
+)
+
+const paymentTotal = computed(() =>
+	paymentRows.value.reduce((acc, row) => acc + row.amount, 0),
+)
+
+const categoryGroups = computed(() => {
+	if (Array.isArray(report.value.category_items) && report.value.category_items.length) {
+		return report.value.category_items
+	}
+	return (report.value.category_breakdown || []).map((cat) => ({
+		category: cat.category,
+		category_name: cat.category_name,
+		qty: cat.qty,
+		revenue: cat.revenue,
+		items: [],
+	}))
 })
 
-function emptyPnl() {
-	return {
-		order_count: 0,
-		void_count: 0,
-		return_count: 0,
-		gross_sales: 0,
-		total_discounts: 0,
-		total_service_charge: 0,
-		total_tax: 0,
-		total_rounding: 0,
-		total_voids: 0,
-		total_returns: 0,
-		net_sales_excl_tax: 0,
-		net_sales_incl_tax: 0,
-		total_hpp: 0,
-		gross_profit: 0,
-		total_expenses: 0,
-		applied_expenses: 0,
-		net_profit: 0,
-		gross_margin_pct: 0,
-		net_margin_pct: 0,
-		expense_breakdown: [],
+const categoryTotal = computed(() =>
+	categoryGroups.value.reduce((acc, cat) => acc + Number(cat.revenue || 0), 0),
+)
+
+const itemSalesRows = computed(() => {
+	if (Array.isArray(report.value.item_sales) && report.value.item_sales.length) {
+		return report.value.item_sales
 	}
-}
+	return report.value.top_items || []
+})
 
-function emptyCashflow() {
+const itemSalesTotal = computed(() =>
+	itemSalesRows.value.reduce((acc, item) => acc + Number(item.revenue || 0), 0),
+)
+
+const refundSummary = computed(() => {
+	const raw = report.value.refund_summary
+	if (raw) return raw
 	return {
-		cash_in_by_method: [],
-		cash_in_total: 0,
-		returns_by_method: [],
-		cash_out_returns: 0,
-		cash_out_purchases: 0,
-		cash_out_expenses: 0,
-		cash_out_total: 0,
-		net_cashflow: 0,
-		total_outstanding_payables: 0,
+		invoice_count: Number(pnl.value.return_count || 0),
+		total_amount: Number(pnl.value.total_returns || 0),
+		items: [],
 	}
-}
+})
 
-function emptyReport() {
+const voidSummary = computed(() => {
+	const raw = report.value.void_summary
+	if (raw) return raw
 	return {
-		outlet: "",
-		outlet_name: "",
-		date_from: "",
-		date_to: "",
-		include_expenses: 1,
-		pnl: emptyPnl(),
-		cashflow: emptyCashflow(),
-		payment_breakdown: [],
-		top_items: [],
-		category_breakdown: [],
-		daily_series: [],
+		invoice_count: Number(pnl.value.void_count || 0),
+		total_amount: Number(pnl.value.total_voids || 0),
+		items: [],
 	}
-}
-
-function formatNegativeOrZero(value) {
-	const numeric = toFiniteNumber(value, 0)
-	return numeric > 0 ? formatRupiah(-numeric) : formatRupiah(0)
-}
-
-function formatHppDeduction(value) {
-	const numeric = toFiniteNumber(value, 0)
-	return numeric === 0 ? formatRupiah(0) : formatSignedRupiah(-numeric)
-}
+})
 
 function setNotice(type, message) {
 	notice.type = type
@@ -1013,206 +501,143 @@ function clearNotice() {
 	notice.message = ""
 }
 
-function selectPreset(preset) {
-	activePreset.value = preset
-	if (preset === "custom") {
-		return
-	}
-	const range = computePresetDates(preset)
-	if (!range) {
-		return
-	}
-	dateFrom.value = range.dateFrom
-	dateTo.value = range.dateTo
-	thermalDate.value = range.dateTo
+function handlePeriodChange() {
+	trendGranularity.value = dateFrom.value && dateFrom.value === dateTo.value ? "hour" : "day"
 	loadReport()
 }
 
-function onDateInput() {
-	activePreset.value = "custom"
-}
-
-function applyDateRange() {
-	if (!validateRequiredDateRange(dateFrom.value, dateTo.value)) {
-		thermalDate.value = dateTo.value
-	}
-	loadReport()
-}
-
-function handleIncludeExpensesChange() {
-	loadReport()
-}
-
-function onTabKeydown(event) {
-	const tabs = ["pnl", "cashflow"]
-	const idx = tabs.indexOf(activeTab.value)
-	let next = -1
-	if (event.key === "ArrowRight") next = (idx + 1) % tabs.length
-	else if (event.key === "ArrowLeft") next = (idx - 1 + tabs.length) % tabs.length
-	else if (event.key === "Home") next = 0
-	else if (event.key === "End") next = tabs.length - 1
-	if (next < 0) return
-	event.preventDefault()
-	const targetTab = tabs[next]
-	activeTab.value = targetTab
-	const btn = targetTab === "pnl" ? pnlTabBtn.value : cashflowTabBtn.value
-	btn?.focus()
-}
+const actionMenuItems = computed(() => [
+	{
+		key: "print-a4",
+		label: t("reports.printReport"),
+		icon: "print",
+		disabled: loading.value,
+		attrs: { "data-print-a4": "" },
+		onClick: handlePrintA4,
+	},
+	{
+		key: "print-thermal",
+		label: thermalPrinting.value ? t("reports.thermalPrinting") : "Cetak Rekap Thermal",
+		icon: "receipt_long",
+		disabled: loading.value || thermalPrinting.value,
+		attrs: { "data-print-thermal": "" },
+		onClick: handlePrintThermal,
+	},
+	{
+		key: "xlsx",
+		label: "Export Excel (.xlsx)",
+		icon: "download",
+		dividerBefore: true,
+		disabled: loading.value || exporting.value,
+		attrs: { "data-export-xlsx": "" },
+		onClick: handleExportXlsx,
+	},
+	{
+		key: "csv",
+		label: "Export CSV",
+		icon: "download",
+		disabled: loading.value || exporting.value,
+		attrs: { "data-export-csv": "" },
+		onClick: handleExportCsv,
+	},
+])
 
 async function loadReport() {
 	const outlet = activeOutlet.value
-	if (!outlet) {
+	if (!outlet || !dateFrom.value || !dateTo.value) {
 		loadSeq += 1
-		report.value = emptyReport()
+		report.value = {}
 		loading.value = false
-		return
-	}
-	const rangeError = validateRequiredDateRange(dateFrom.value, dateTo.value)
-	if (rangeError) {
-		loadSeq += 1
-		loading.value = false
-		setNotice("error", rangeError)
 		return
 	}
 	const seq = ++loadSeq
 	loading.value = true
-	if (notice.type === "error") {
-		clearNotice()
-	}
 	try {
-		const payload = await callMethod("ropi_pos_2.api.reports.get_sales_report", {
+		const data = await callMethod("ropi_pos_2.api.reports.get_sales_report", {
 			outlet,
 			date_from: dateFrom.value,
 			date_to: dateTo.value,
-			include_expenses: includeExpenses.value ? 1 : 0,
+			include_expenses: 1,
 		})
-		if (!alive || seq !== loadSeq || activeOutlet.value !== outlet) {
-			return
+		if (seq !== loadSeq || activeOutlet.value !== outlet) return
+		report.value = data || {}
+		if (trendGranularity.value === "hour" && !isSingleDay.value) {
+			trendGranularity.value = "day"
 		}
-		report.value = payload && typeof payload === "object" ? { ...emptyReport(), ...payload } : emptyReport()
 	} catch (error) {
-		if (!alive || seq !== loadSeq || activeOutlet.value !== outlet) {
-			return
-		}
+		if (seq !== loadSeq || activeOutlet.value !== outlet) return
 		setNotice("error", error?.message || t("reports.salesLoadFailed"))
 	} finally {
-		if (alive && seq === loadSeq) {
-			loading.value = false
-		}
+		if (seq === loadSeq) loading.value = false
 	}
 }
 
 async function handleExportXlsx() {
-	const outlet = activeOutlet.value
-	if (!outlet || exportingXlsx.value || exportingCsv.value) {
-		return
-	}
-	const rangeError = validateRequiredDateRange(dateFrom.value, dateTo.value)
-	if (rangeError) {
-		setNotice("error", rangeError)
-		return
-	}
-	const seq = ++exportSeq
-	exportingXlsx.value = true
-	if (notice.type === "error") {
-		clearNotice()
-	}
+	if (!activeOutlet.value || exporting.value) return
+	exporting.value = true
 	try {
-		const safeOutlet = safeFilenameSegment(outlet)
 		await downloadMethodFile(
 			"ropi_pos_2.api.finance.export_report_xlsx",
 			{
-				outlet,
+				outlet: activeOutlet.value,
 				date_from: dateFrom.value,
 				date_to: dateTo.value,
-				include_expenses: includeExpenses.value ? 1 : 0,
+				include_expenses: 1,
 			},
-			`laporan-${safeOutlet}-${dateFrom.value}-${dateTo.value}.xlsx`,
+			`laporan-penjualan-${activeOutlet.value}-${dateFrom.value}-${dateTo.value}.xlsx`,
 		)
 	} catch (error) {
-		if (!alive || seq !== exportSeq || activeOutlet.value !== outlet) {
-			return
-		}
 		setNotice("error", error?.message || t("reports.exportXlsxFailed"))
 	} finally {
-		if (alive && seq === exportSeq) {
-			exportingXlsx.value = false
-		}
+		exporting.value = false
 	}
 }
 
 async function handleExportCsv() {
-	const outlet = activeOutlet.value
-	if (!outlet || exportingCsv.value || exportingXlsx.value) {
-		return
-	}
-	const rangeError = validateRequiredDateRange(dateFrom.value, dateTo.value)
-	if (rangeError) {
-		setNotice("error", rangeError)
-		return
-	}
-	const seq = ++exportSeq
-	exportingCsv.value = true
-	if (notice.type === "error") {
-		clearNotice()
-	}
+	if (!activeOutlet.value || exporting.value) return
+	exporting.value = true
 	try {
-		const safeOutlet = safeFilenameSegment(outlet)
 		await downloadMethodFile(
 			"ropi_pos_2.api.reports.export_sales_csv",
 			{
-				outlet,
+				outlet: activeOutlet.value,
 				date_from: dateFrom.value,
 				date_to: dateTo.value,
-				include_expenses: includeExpenses.value ? 1 : 0,
+				include_expenses: 1,
 			},
-			`laporan-penjualan-${safeOutlet}-${dateFrom.value}-${dateTo.value}.csv`,
+			`laporan-penjualan-${activeOutlet.value}-${dateFrom.value}-${dateTo.value}.csv`,
 		)
 	} catch (error) {
-		if (!alive || seq !== exportSeq || activeOutlet.value !== outlet) {
-			return
-		}
 		setNotice("error", error?.message || t("reports.exportCsvFailed"))
 	} finally {
-		if (alive && seq === exportSeq) {
-			exportingCsv.value = false
-		}
+		exporting.value = false
 	}
 }
 
 async function handlePrintThermal() {
+	if (!activeOutlet.value || thermalPrinting.value) return
 	const outlet = activeOutlet.value
-	if (!outlet || thermalPrinting.value) {
-		return
-	}
-	if (!isValidIsoDate(thermalDate.value)) {
-		setNotice("error", t("reports.thermalInvalidDate"))
-		return
-	}
-	const seq = ++thermalSeq
+	const targetDate = dateTo.value || dateFrom.value
+	if (!targetDate) return
 	thermalPrinting.value = true
 	try {
-		const summary = await callMethod("ropi_pos_2.api.reports.get_daily_thermal_summary", {
+		const payload = await callMethod("ropi_pos_2.api.reports.get_daily_thermal_summary", {
 			outlet,
-			date: thermalDate.value,
+			date: targetDate,
 		})
-		if (!alive || seq !== thermalSeq || activeOutlet.value !== outlet) {
-			return
+		if (unmounted || activeOutlet.value !== outlet) return
+		const result = await printDailyThermalSummary(payload, auth.activeOutlet)
+		if (result?.ok) {
+			setNotice("success", t("reports.thermalSuccess", { date: targetDate }))
+		} else {
+			setNotice("error", t("reports.thermalFailed", { reason: result?.error || "-" }))
 		}
-		await printDailyThermalSummary(summary, auth.activeOutlet)
-		if (!alive || seq !== thermalSeq || activeOutlet.value !== outlet) {
-			return
-		}
-		setNotice("success", t("reports.thermalSuccess", { date: thermalDate.value }))
 	} catch (error) {
-		if (!alive || seq !== thermalSeq || activeOutlet.value !== outlet) {
-			return
+		if (!unmounted) {
+			setNotice("error", t("reports.thermalFailed", { reason: error?.message || "-" }))
 		}
-		setNotice("error", t("reports.thermalFailed", { reason: error?.message || "-" }))
 	} finally {
-		if (alive && seq === thermalSeq) {
-			thermalPrinting.value = false
-		}
+		thermalPrinting.value = false
 	}
 }
 
@@ -1222,318 +647,306 @@ function handlePrintA4() {
 	}
 }
 
-function resetOutletState() {
-	loadSeq += 1
-	exportSeq += 1
-	thermalSeq += 1
-	loading.value = false
-	exportingXlsx.value = false
-	exportingCsv.value = false
-	thermalPrinting.value = false
-	report.value = emptyReport()
-	clearNotice()
-}
+onBeforeUnmount(() => {
+	unmounted = true
+})
 
 watch(
 	activeOutlet,
 	() => {
-		resetOutletState()
+		clearNotice()
 		loadReport()
 	},
 	{ immediate: true },
 )
-
-onBeforeUnmount(() => {
-	alive = false
-	loadSeq += 1
-	exportSeq += 1
-	thermalSeq += 1
-})
 </script>
 
 <style scoped>
-.reports-page {
-	width: 100%;
-	max-width: 1280px;
-	margin: 0 auto;
+.report-page {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+.report-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+.report-title {
+	margin: 0;
+	font-size: 22px;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: var(--v2-ink, #0f172a);
 }
 .print-only-header {
 	display: none;
 }
-.page-notice {
-	margin-bottom: 14px;
+.period-action-row {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+}
+.period-flex {
+	flex: 1;
+	min-width: 0;
+}
+.header-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+.kpi-grid-4 {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 14px;
+}
+
+.granularity-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.gran-btn {
+	height: 36px;
+	padding: 0 14px;
+	border-radius: 10px;
+	border: 1px solid #e2e8f0;
+	background: #ffffff;
+	color: #334155;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.gran-btn:hover:not(:disabled):not(.is-active) {
+	background: #f8fafc;
+}
+.gran-btn.is-active {
+	background: #0070cc;
+	border-color: #0070cc;
+	color: #ffffff;
+}
+.gran-btn:disabled {
+	opacity: 0.42;
+	cursor: not-allowed;
+	background: #f8fafc;
+}
+
+.payment-grid {
+	display: grid;
+	grid-template-columns: minmax(260px, 1fr) minmax(0, 1.55fr);
+	gap: 16px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 16px;
-	padding: 20px;
+	padding: 20px 22px;
+	min-width: 0;
 }
-.controls-card {
-	margin-bottom: 16px;
-	padding: 16px;
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-}
-.controls-row,
-.controls-subrow {
-	display: flex;
-	align-items: flex-end;
-	justify-content: space-between;
-	gap: 12px;
-	flex-wrap: wrap;
-}
-.controls-row {
-	align-items: center;
-}
-.preset-group {
-	display: inline-flex;
-	flex-wrap: wrap;
-	gap: 6px;
-}
-.preset-btn {
-	min-height: 40px;
-	padding: 0 12px;
-	border-radius: 10px;
-	border: 1px solid var(--v2-border, #e2e8f0);
-	background: var(--v2-surface, #ffffff);
-	color: var(--v2-ink, #0f172a);
-	font: inherit;
-	font-size: 13px;
-	font-weight: 600;
-	cursor: pointer;
-}
-.preset-btn.active {
-	background: var(--primary-light, #eaf2fb);
-	border-color: var(--primary, #0070cc);
-	color: var(--primary, #0070cc);
-}
-.preset-btn:focus-visible {
-	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 1px;
-}
-.date-range-form,
-.thermal-group {
-	display: flex;
-	align-items: flex-end;
-	gap: 10px;
-	flex-wrap: wrap;
-}
-.inline-field {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-.checkbox-control {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	min-height: 40px;
-	font-size: 13.5px;
-	font-weight: 600;
-	cursor: pointer;
-}
-.stats-grid {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 14px;
-	margin-bottom: 16px;
-}
-.stats-grid :deep(.stat-value) {
-	font-variant-numeric: tabular-nums;
-	font-size: 21px;
-}
-.chart-card {
-	margin-bottom: 16px;
-}
-.section-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	flex-wrap: wrap;
-	margin-bottom: 14px;
-}
-.section-title {
-	margin: 0;
-	font-size: 15px;
+.card-heading {
+	margin: 0 0 14px;
+	font-size: 16px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
-.section-note {
-	margin: 4px 0 0;
-	font-size: 12.5px;
-	color: var(--v2-muted, #64748b);
-}
-.chart-legend {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	flex-wrap: wrap;
-	font-size: 12.5px;
-	color: var(--v2-muted, #64748b);
-}
-.legend-item {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-}
-.legend-swatch {
-	width: 10px;
-	height: 10px;
-	border-radius: 3px;
-}
-.swatch-sales {
-	background: #0070cc;
-}
-.swatch-expenses {
-	background: #d97706;
-}
-.swatch-profit {
-	background: #059669;
-}
-.swatch-loss {
-	background: #dc2626;
-}
-.chart-scroll {
+.payment-table-wrap {
 	width: 100%;
 	overflow-x: auto;
 }
-.daily-chart-svg {
-	display: block;
+.clean-table {
 	width: 100%;
-	min-width: 480px;
-	height: auto;
+	border-collapse: collapse;
+	font-size: 14px;
 }
-.axis-grid-line {
-	stroke: #e2e8f0;
-	stroke-width: 1;
-	stroke-dasharray: 3 3;
-}
-.axis-zero-line {
-	stroke: #64748b;
-	stroke-width: 1.25;
-}
-.axis-label {
-	fill: #64748b;
-	font-size: 11px;
-}
-.page-tabs {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 4px;
-	margin-bottom: 14px;
-	border-radius: 12px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-}
-.tab-btn {
-	min-height: 40px;
-	padding: 0 14px;
-	border: 0;
-	border-radius: 9px;
-	background: transparent;
-	color: var(--v2-muted, #64748b);
-	font: inherit;
-	font-size: 13.5px;
+.clean-table thead th {
+	background: #f8fafc;
+	color: #64748b;
+	font-size: 12.5px;
 	font-weight: 600;
+	padding: 10px 14px;
+	text-align: left;
+	border-bottom: 1px solid #edf2f7;
+}
+.clean-table tbody td {
+	padding: 13px 14px;
+	border-bottom: 1px solid #f1f5f9;
+	color: var(--v2-ink, #0f172a);
+}
+.clean-table tfoot .total-row td {
+	padding: 14px;
+	font-weight: 800;
+	color: var(--v2-ink, #0f172a);
+	border-top: 1px solid #e2e8f0;
+}
+.text-right {
+	text-align: right;
+}
+.method-label {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	cursor: pointer;
+	gap: 9px;
+	font-weight: 600;
 }
-.tab-btn.active {
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+.method-dot {
+	width: 9px;
+	height: 9px;
+	border-radius: 999px;
+	flex-shrink: 0;
 }
-.tab-btn:focus-visible {
-	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 1px;
-}
-.report-section-stack {
-	display: flex;
-	flex-direction: column;
-	gap: 16px;
-}
-.split-tables {
+
+.breakdown-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 16px;
+	align-items: start;
 }
-.table-card {
-	padding: 0;
-	overflow: hidden;
+.cat-list,
+.item-list {
+	display: flex;
+	flex-direction: column;
 }
-.card-head {
-	padding: 16px 20px 12px;
-	border-bottom: 1px solid var(--v2-border, #e8eef6);
+.cat-block {
+	padding: 14px 0;
+	border-bottom: 1px solid #edf2f7;
 }
-.loading-box {
-	padding: 32px;
-	text-align: center;
-	color: var(--v2-muted, #64748b);
-	font-size: 14px;
+.cat-block:first-child {
+	padding-top: 4px;
 }
-.cell-primary,
-.row-strong {
-	font-weight: 700;
+.cat-head-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	margin-bottom: 8px;
+	font-size: 14.5px;
 	color: var(--v2-ink, #0f172a);
 }
-.name-with-badge {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
+.cat-item-wrap {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	margin-bottom: 6px;
 }
-.muted-note {
-	color: var(--v2-muted, #64748b);
+.cat-item-wrap:last-child {
+	margin-bottom: 0;
+}
+.cat-item-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 13.5px;
+	color: #334155;
+}
+.qty-prefix {
+	font-weight: 600;
+	color: #475569;
+	margin-right: 4px;
+}
+.pkg-comp-row {
+	padding-left: 16px;
 	font-size: 12.5px;
+	color: #64748b;
+	line-height: 1.4;
 }
-.amount-positive {
-	color: #047857;
+.flat-item-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 8px 0;
+	border-bottom: 1px solid #f1f5f9;
+	font-size: 13.5px;
+	color: #1e293b;
 }
-.amount-negative {
-	color: #b91c1c;
+.breakdown-total-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 14px;
+	margin-top: 4px;
+	font-size: 14.5px;
+	color: var(--v2-ink, #0f172a);
 }
-.amount-warning {
-	color: #b45309;
+.breakdown-note {
+	margin: 14px 0 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: #64748b;
 }
-.tabular-nums {
-	font-variant-numeric: tabular-nums;
+
+.status-card {
+	min-height: 148px;
+	display: flex;
+	flex-direction: column;
 }
-.action-btn,
-.control-btn,
-.field-control {
-	min-height: 40px;
-}
-.control-btn {
-	min-width: 40px;
+.status-empty {
+	flex: 1;
+	display: flex;
+	align-items: center;
 	justify-content: center;
+	text-align: center;
+	color: #64748b;
+	font-size: 14px;
+	padding: 20px 10px;
 }
-@media (max-width: 1023px) {
-	.stats-grid {
+.status-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.status-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 13.5px;
+	color: #334155;
+	padding-bottom: 8px;
+	border-bottom: 1px solid #f1f5f9;
+}
+.status-total-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 4px;
+	font-size: 14.5px;
+	color: var(--v2-ink, #0f172a);
+}
+.loading-box {
+	padding: 28px 16px;
+	text-align: center;
+	color: #64748b;
+	font-size: 13.5px;
+}
+
+@media (max-width: 1120px) {
+	.kpi-grid-4 {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	.split-tables {
-		grid-template-columns: minmax(0, 1fr);
+	.payment-grid,
+	.breakdown-grid {
+		grid-template-columns: 1fr;
 	}
 }
-@media (max-width: 767px) {
-	.stats-grid {
-		grid-template-columns: minmax(0, 1fr);
+@media (max-width: 760px) {
+	.period-action-row {
+		flex-direction: column;
 	}
-	.action-btn,
-	.control-btn,
-	.field-control,
-	.preset-btn,
-	.checkbox-control,
-	.tab-btn {
-		min-height: 44px;
+	.header-actions {
+		width: 100%;
+		justify-content: flex-end;
 	}
-	.control-btn {
-		min-width: 44px;
+}
+@media (max-width: 600px) {
+	.kpi-grid-4 {
+		grid-template-columns: 1fr;
 	}
 }
 @media print {
@@ -1543,100 +956,15 @@ onBeforeUnmount(() => {
 	.print-only-header {
 		display: block;
 		margin-bottom: 12px;
-		padding-bottom: 8px;
-		border-bottom: 1px solid #cbd5e1;
 	}
 	.print-only-header h1 {
 		margin: 0 0 4px;
 		font-size: 18px;
-		color: #0f172a;
 	}
 	.print-meta {
 		margin: 0;
 		font-size: 12px;
-		color: #334155;
-	}
-	.print-panel {
-		display: flex !important;
-		margin-top: 12px;
-	}
-	.panel-card {
-		border: 1px solid #cbd5e1;
-		border-radius: 6px;
-	}
-	.table-card {
-		overflow: visible;
-		break-inside: auto;
-	}
-	.stats-grid {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 8px;
-		break-inside: avoid;
-	}
-	.chart-card {
-		break-inside: avoid;
-	}
-	.daily-chart-svg {
-		min-width: 0 !important;
-		width: 100% !important;
-	}
-	:deep(.pn-mobile-sort) {
-		display: none !important;
-	}
-	:deep(.pn-table-cards) {
-		overflow: visible !important;
-		padding: 0 !important;
-		background: transparent !important;
-	}
-	:deep(.pn-table-cards table) {
-		display: table !important;
-		width: 100% !important;
-		min-width: 0 !important;
-	}
-	:deep(.pn-table-cards thead) {
-		display: table-header-group !important;
-	}
-	:deep(.pn-table-cards tbody) {
-		display: table-row-group !important;
-		width: auto !important;
-		min-width: 0 !important;
-	}
-	:deep(.pn-table-cards tr) {
-		display: table-row !important;
-		margin: 0 !important;
-		padding: 0 !important;
-		border: 0 !important;
-		border-radius: 0 !important;
-		background: transparent !important;
-		break-inside: avoid;
-	}
-	:deep(.pn-table-cards td),
-	:deep(.pn-table-cards td:first-child:not(.col-index)),
-	:deep(.pn-table-cards td.col-index + td) {
-		display: table-cell !important;
-		width: auto !important;
-		margin: 0 !important;
-		padding: 6px 8px !important;
-		border: 0 !important;
-		border-bottom: 1px solid #e2e8f0 !important;
-		font-size: inherit !important;
-		font-weight: inherit !important;
-		text-align: left;
-	}
-	:deep(.pn-table-cards td.text-right) {
-		text-align: right !important;
-	}
-	:deep(.pn-table-cards td::before),
-	:deep(.pn-table-cards td:first-child:not(.col-index)::before),
-	:deep(.pn-table-cards td.col-index + td::before) {
-		display: none !important;
-		content: none !important;
-	}
-	:deep(.pn-table-cards td:empty) {
-		display: table-cell !important;
-	}
-	:deep(.data-table tr) {
-		break-inside: avoid;
+		color: #475569;
 	}
 }
 </style>

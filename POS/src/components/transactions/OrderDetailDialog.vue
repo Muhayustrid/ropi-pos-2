@@ -1,9 +1,9 @@
 <template>
-	<CashierDialog
-		size="large"
-		data-order-detail-dialog
+	<SlideOverDrawer
+		data-order-detail-drawer
+		size="medium"
+		:title="t('transactions.detailHeading')"
 		:busy="busy || Boolean(printingKind)"
-		:title="t('transactions.detailTitle', { no: titleNo })"
 		@close="handleClose"
 	>
 		<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
@@ -14,7 +14,7 @@
 			:dismissible="false"
 			:message="error"
 		/>
-		<div v-else-if="detail" class="detail-stack">
+		<template v-else-if="detail">
 			<NoticeBanner
 				v-if="printError"
 				type="error"
@@ -23,271 +23,237 @@
 				@close="printError = ''"
 			/>
 
-			<div class="detail-badges">
-				<StatusBadge
-					:label="orderStatusMeta(detail.status).label"
-					:tone="orderStatusMeta(detail.status).tone"
-				/>
-				<StatusBadge
-					v-if="Number(detail.is_training_order) === 1"
-					:label="t('transactions.trainingBadge')"
-					tone="warning"
-				/>
-			</div>
+			<div class="info-card">
+							<div class="info-row">
+								<span class="info-label">{{ t("common.status") }}</span>
+								<span class="info-val info-status" :class="`tone-${statusInfo.tone}`">
+									{{ statusInfo.label }}
+								</span>
+							</div>
+							<div class="info-row">
+								<span class="info-label">{{ t("transactions.metaReceiptNo") }}</span>
+								<span class="info-val tabular-nums">{{ titleNo }}</span>
+							</div>
+							<div v-if="Number(detail.queue_number) > 0" class="info-row">
+								<span class="info-label">{{ t("transactions.metaQueue") }}</span>
+								<span class="info-val tabular-nums">
+									{{ String(detail.queue_number).padStart(3, "0") }}
+								</span>
+							</div>
+							<div class="info-row">
+								<span class="info-label">{{ t("transactions.colDateTime") }}</span>
+								<span class="info-val tabular-nums">{{ formatDateTime(detail.order_datetime) || "-" }}</span>
+							</div>
+							<div class="info-row">
+								<span class="info-label">{{ t("transactions.colPayment") }}</span>
+								<span class="info-val">{{ detail.payment_method_name || detail.payment_category || "-" }}</span>
+							</div>
+							<div class="info-row">
+								<span class="info-label">{{ t("transactions.metaCustomer") }}</span>
+								<span class="info-val">{{ customerLabel }}</span>
+							</div>
+							<div v-if="detail.cashier_name || detail.cashier" class="info-row">
+								<span class="info-label">{{ t("transactions.metaCashier") }}</span>
+								<span class="info-val">{{ detail.cashier_name || detail.cashier }}</span>
+							</div>
+							<div v-if="detail.shift_label || detail.shift" class="info-row">
+								<span class="info-label">{{ t("transactions.metaShift") }}</span>
+								<span class="info-val">{{ detail.shift_label || detail.shift }}</span>
+							</div>
+							<div v-if="Number(detail.is_training_order) === 1" class="info-row">
+								<span class="info-label">Mode</span>
+								<span class="info-val tone-warning">{{ t("transactions.trainingBadge") }}</span>
+							</div>
+							<div v-if="detail.refund_code_used" class="info-row" data-detail-refund-code>
+								<span class="info-label">{{ t("transactions.metaRefundCode") }}</span>
+								<span class="info-val tabular-nums code-inline">{{ detail.refund_code_used }}</span>
+							</div>
+							<div v-if="detail.status === 'Voided' && detail.void_reason" class="info-row">
+								<span class="info-label">{{ t("transactions.metaVoidReason") }}</span>
+								<span class="info-val">{{ detail.void_reason }}</span>
+							</div>
+							<div v-if="Number(detail.is_return) === 1 && detail.return_reason" class="info-row">
+								<span class="info-label">{{ t("transactions.metaReturnReason") }}</span>
+								<span class="info-val">{{ detail.return_reason }}</span>
+							</div>
+							<div v-if="Number(detail.is_return) === 1 && (detail.return_against_order_no || detail.return_against)" class="info-row">
+								<span class="info-label">{{ t("transactions.metaReturnAgainst") }}</span>
+								<span class="info-val tabular-nums">{{ detail.return_against_order_no || detail.return_against }}</span>
+							</div>
+							<div v-if="detail.order_note" class="info-row">
+								<span class="info-label">{{ t("transactions.orderNoteLabel") }}</span>
+								<span class="info-val">{{ detail.order_note }}</span>
+							</div>
+						</div>
 
-			<dl class="meta-grid">
-				<div>
-					<dt>{{ t("transactions.colDateTime") }}</dt>
-					<dd class="tabular-nums">{{ formatDateTime(detail.order_datetime) || "-" }}</dd>
-				</div>
-				<div>
-					<dt>{{ t("transactions.metaCashier") }}</dt>
-					<dd>{{ detail.cashier_name || detail.cashier || "-" }}</dd>
-				</div>
-				<div>
-					<dt>{{ t("transactions.colPayment") }}</dt>
-					<dd>{{ detail.payment_method_name || detail.payment_category || "-" }}</dd>
-				</div>
-				<div v-if="Number(detail.queue_number) > 0">
-					<dt>{{ t("transactions.metaQueue") }}</dt>
-					<dd class="tabular-nums">#{{ detail.queue_number }}</dd>
-				</div>
-				<div v-if="detail.shift">
-					<dt>{{ t("transactions.metaShift") }}</dt>
-					<dd class="tabular-nums">{{ detail.shift }}</dd>
-				</div>
-				<div v-if="detail.customer_name">
-					<dt>{{ t("transactions.metaCustomer") }}</dt>
-					<dd>{{ detail.customer_name }}</dd>
-				</div>
-				<div v-if="detail.buyer_name">
-					<dt>{{ t("transactions.metaBuyer") }}</dt>
-					<dd>{{ detail.buyer_name }}</dd>
-				</div>
-				<div v-if="Number(detail.is_return) === 1 && (detail.return_against_order_no || detail.return_against)">
-					<dt>{{ t("transactions.metaReturnAgainst") }}</dt>
-					<dd class="tabular-nums">{{ detail.return_against_order_no || detail.return_against }}</dd>
-				</div>
-				<div v-if="detail.status === 'Voided'">
-					<dt>{{ t("transactions.metaVoidedBy") }}</dt>
-					<dd>{{ detail.voided_by_name || detail.voided_by || "-" }}</dd>
-				</div>
-				<div v-if="detail.status === 'Voided' && detail.void_reason" class="meta-wide">
-					<dt>{{ t("transactions.metaVoidReason") }}</dt>
-					<dd>{{ detail.void_reason }}</dd>
-				</div>
-				<div v-if="Number(detail.is_return) === 1 && detail.return_reason" class="meta-wide">
-					<dt>{{ t("transactions.metaReturnReason") }}</dt>
-					<dd>{{ detail.return_reason }}</dd>
-				</div>
-				<div v-if="Number(detail.is_return) === 1">
-					<dt>{{ t("transactions.metaRestoreStock") }}</dt>
-					<dd>
-						{{
-							Number(detail.restore_stock_on_return) === 1
-								? t("transactions.restoreStockYes")
-								: t("transactions.restoreStockNo")
-						}}
-					</dd>
-				</div>
-				<div v-if="detail.order_note" class="meta-wide">
-					<dt>{{ t("transactions.orderNoteLabel") }}</dt>
-					<dd>{{ detail.order_note }}</dd>
-				</div>
-			</dl>
+						<div class="items-section">
+							<h3 class="section-label">{{ t("transactions.itemsHeading") }}</h3>
+							<ul class="item-card-list">
+								<li
+									v-for="item in detail.items || []"
+									:key="item.name || item.item_name_snapshot"
+									class="item-card"
+								>
+									<div class="item-card-left">
+										<div class="item-name">
+											{{ item.item_name_snapshot || item.product || item.package || "-" }}
+										</div>
+										<div class="item-calc tabular-nums">
+											{{ formatQuantity(item.qty) }} × {{ formatRupiah(item.unit_price) }}
+										</div>
+										<ul v-if="selectionsFor(item).length" class="selection-list">
+											<li v-for="(sel, idx) in selectionsFor(item)" :key="idx">
+												+ {{ sel.product_name || sel.product }}
+												<span v-if="Number(sel.extra_price) > 0" class="tabular-nums">
+													(+{{ formatRupiah(sel.extra_price) }})
+												</span>
+											</li>
+										</ul>
+										<p v-if="item.item_note" class="item-note">{{ item.item_note }}</p>
+										<span v-if="Number(item.returned_qty) > 0" class="returned-chip">
+											{{ t("transactions.returnedQtyBadge", { qty: formatQuantity(item.returned_qty) }) }}
+										</span>
+									</div>
+									<div class="item-card-right">
+										<strong class="item-total tabular-nums">{{ formatRupiah(item.line_total) }}</strong>
+										<small v-if="showItemHpp && hasNumber(item.total_hpp)" class="item-hpp tabular-nums">
+											HPP {{ formatRupiah(item.total_hpp) }}
+										</small>
+									</div>
+								</li>
+							</ul>
+						</div>
 
-			<div class="detail-section">
-				<h3 class="section-heading">{{ t("transactions.itemsHeading") }}</h3>
-				<div class="table-wrap">
-					<table class="data-table detail-table">
-						<thead>
-							<tr>
-								<th>{{ t("transactions.colItem") }}</th>
-								<th class="text-right">{{ t("transactions.colQty") }}</th>
-								<th class="text-right">{{ t("transactions.colUnitPrice") }}</th>
-								<th class="text-right">{{ t("transactions.colLineTotal") }}</th>
-								<th v-if="showItemHpp" class="text-right">{{ t("transactions.colHpp") }}</th>
-							</tr>
-						</thead>
-						<tbody>
-							<tr v-for="item in detail.items || []" :key="item.name || item.item_name_snapshot">
-								<td>
-									<div class="item-name">{{ item.item_name_snapshot || item.product || item.package || "-" }}</div>
-									<ul v-if="selectionsFor(item).length" class="selection-list">
-										<li v-for="(sel, idx) in selectionsFor(item)" :key="idx">
-											+ {{ sel.product_name || sel.product }}
-											<span v-if="Number(sel.extra_price) > 0" class="tabular-nums">
-												(+{{ formatRupiah(sel.extra_price) }})
-											</span>
-										</li>
-									</ul>
-									<p v-if="item.item_note" class="item-note">{{ item.item_note }}</p>
-									<span v-if="Number(item.returned_qty) > 0" class="badge badge-warning returned-chip">
-										{{ t("transactions.returnedQtyBadge", { qty: formatQuantity(item.returned_qty) }) }}
-									</span>
-								</td>
-								<td class="text-right tabular-nums">{{ formatQuantity(item.qty) }}</td>
-								<td class="text-right tabular-nums">{{ formatRupiah(item.unit_price) }}</td>
-								<td class="text-right tabular-nums">{{ formatRupiah(item.line_total) }}</td>
-								<td v-if="showItemHpp" class="text-right tabular-nums">
-									{{ hasNumber(item.total_hpp) ? formatRupiah(item.total_hpp) : "-" }}
-								</td>
-							</tr>
-						</tbody>
-					</table>
-				</div>
-			</div>
+						<div class="totals-block">
+							<div class="tot-row">
+								<span class="tot-label">{{ t("transactions.subtotal") }}</span>
+								<span class="tot-val tabular-nums">{{ formatRupiah(detail.subtotal) }}</span>
+							</div>
+							<div v-if="Number(detail.discount_amount) !== 0" class="tot-row">
+								<span class="tot-label">
+									{{ t("transactions.discount") }}
+									<template v-if="detail.discount_label">({{ detail.discount_label }})</template>
+								</span>
+								<span class="tot-val tabular-nums">{{ formatDiscountDisplay(detail) }}</span>
+							</div>
+							<div v-if="Number(detail.service_charge_amount) !== 0" class="tot-row">
+								<span class="tot-label">{{ t("transactions.serviceCharge") }}</span>
+								<span class="tot-val tabular-nums">{{ formatRupiah(detail.service_charge_amount) }}</span>
+							</div>
+							<div v-if="Number(detail.tax_amount) !== 0" class="tot-row">
+								<span class="tot-label">{{ t("transactions.tax") }}</span>
+								<span class="tot-val tabular-nums">{{ formatRupiah(detail.tax_amount) }}</span>
+							</div>
+							<div v-if="Number(detail.rounding_adjustment) !== 0" class="tot-row">
+								<span class="tot-label">{{ t("transactions.rounding") }}</span>
+								<span class="tot-val tabular-nums">{{ formatSignedRupiah(detail.rounding_adjustment) }}</span>
+							</div>
 
-			<div class="totals-card">
-				<div class="totals-row">
-					<span>{{ t("transactions.subtotal") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(detail.subtotal) }}</span>
-				</div>
-				<div v-if="Number(detail.discount_amount) !== 0" class="totals-row">
-					<span>
-						{{ t("transactions.discount") }}
-						<template v-if="detail.discount_label">({{ detail.discount_label }})</template>
-					</span>
-					<span class="tabular-nums">{{ formatDiscountDisplay(detail) }}</span>
-				</div>
-				<div v-if="Number(detail.service_charge_amount) !== 0" class="totals-row">
-					<span>{{ t("transactions.serviceCharge") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(detail.service_charge_amount) }}</span>
-				</div>
-				<div v-if="Number(detail.tax_amount) !== 0" class="totals-row">
-					<span>{{ t("transactions.tax") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(detail.tax_amount) }}</span>
-				</div>
-				<div v-if="Number(detail.rounding_adjustment) !== 0" class="totals-row">
-					<span>{{ t("transactions.rounding") }}</span>
-					<span class="tabular-nums">{{ formatSignedRupiah(detail.rounding_adjustment) }}</span>
-				</div>
-				<div class="totals-row totals-grand">
-					<span>{{ t("transactions.grandTotal") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(detail.grand_total) }}</span>
-				</div>
-				<template v-if="!Number(detail.is_return) && detail.payment_category === 'Tunai'">
-					<div class="totals-row">
-						<span>{{ t("transactions.tendered") }}</span>
-						<span class="tabular-nums">{{ formatRupiah(detail.tender_amount) }}</span>
-					</div>
-					<div class="totals-row">
-						<span>{{ t("transactions.change") }}</span>
-						<span class="tabular-nums">{{ formatRupiah(detail.change_amount) }}</span>
-					</div>
-				</template>
-			</div>
+							<div class="tot-row tot-grand">
+								<span class="tot-grand-label">{{ t("transactions.grandTotal") }}</span>
+								<span class="tot-grand-val tabular-nums">{{ formatRupiah(detail.grand_total) }}</span>
+							</div>
 
-			<div v-if="showOrderHpp" class="totals-card hpp-card" data-detail-hpp>
-				<h3 class="section-heading">{{ t("transactions.hppHeading") }}</h3>
-				<div class="totals-row">
-					<span>{{ t("transactions.colHpp") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(detail.total_hpp) }}</span>
-				</div>
-				<div class="totals-row totals-grand">
-					<span>{{ t("transactions.colGrossProfit") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(detail.gross_profit) }}</span>
-				</div>
-			</div>
+							<template v-if="!Number(detail.is_return) && detail.payment_category === 'Tunai'">
+								<div class="tot-row">
+									<span class="tot-label">{{ t("transactions.tendered") }}</span>
+									<span class="tot-val tabular-nums">{{ formatRupiah(detail.tender_amount) }}</span>
+								</div>
+								<div class="tot-row">
+									<span class="tot-label">{{ t("transactions.change") }}</span>
+									<span class="tot-val tot-change tabular-nums">{{ formatRupiah(detail.change_amount) }}</span>
+								</div>
+							</template>
+						</div>
 
-			<div v-if="detail.returns?.length" class="detail-section" data-detail-returns>
-				<h3 class="section-heading">{{ t("transactions.returnsHeading") }}</h3>
-				<div class="table-wrap">
-					<table class="data-table detail-table">
-						<thead>
-							<tr>
-								<th>{{ t("transactions.colOrderNo") }}</th>
-								<th>{{ t("transactions.colDateTime") }}</th>
-								<th>{{ t("transactions.colPayment") }}</th>
-								<th>{{ t("transactions.metaReturnReason") }}</th>
-								<th class="text-right">{{ t("transactions.colTotal") }}</th>
-							</tr>
-						</thead>
-						<tbody>
-							<tr v-for="ret in detail.returns" :key="ret.name">
-								<td class="tabular-nums"><strong>{{ ret.order_no || ret.name }}</strong></td>
-								<td class="tabular-nums">{{ formatDateTime(ret.order_datetime) || "-" }}</td>
-								<td>{{ ret.payment_method_name || ret.payment_category || "-" }}</td>
-								<td>{{ ret.return_reason || "-" }}</td>
-								<td class="text-right tabular-nums">{{ formatRupiah(ret.grand_total) }}</td>
-							</tr>
-						</tbody>
-					</table>
-				</div>
-			</div>
-		</div>
+						<div v-if="showOrderHpp" class="hpp-summary" data-detail-hpp>
+							<div class="tot-row">
+								<span class="tot-label">{{ t("transactions.colHpp") }}</span>
+								<span class="tot-val tabular-nums">{{ formatRupiah(detail.total_hpp) }}</span>
+							</div>
+							<div class="tot-row">
+								<span class="tot-label">{{ t("transactions.colGrossProfit") }}</span>
+								<strong class="tot-val tabular-nums">{{ formatRupiah(detail.gross_profit) }}</strong>
+							</div>
+						</div>
 
-		<template #footer>
-			<div class="footer-group">
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="Boolean(printingKind)"
-					@click="handleClose"
-				>
-					{{ t("common.close") }}
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-detail-print-receipt
-					:disabled="!detail || Boolean(printingKind)"
-					@click="handlePrint('receipt')"
-				>
-					<span class="ms" aria-hidden="true">print</span>
-					<span>
-						{{ printingKind === "receipt" ? t("transactions.printing") : t("transactions.printReceipt") }}
-					</span>
-				</button>
-				<button
-					v-if="detail && Number(detail.is_return) !== 1"
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-detail-print-kitchen
-					:disabled="Boolean(printingKind)"
-					@click="handlePrint('kitchen')"
-				>
-					<span class="ms" aria-hidden="true">receipt_long</span>
-					<span>
-						{{ printingKind === "kitchen" ? t("transactions.printing") : t("transactions.printKitchen") }}
-					</span>
-				</button>
-				<button
-					v-if="detail?.can_void"
-					type="button"
-					class="btn btn-outline action-btn danger-outline"
-					data-detail-void
-					:disabled="busy || Boolean(printingKind)"
-					@click="emit('request-void', detail)"
-				>
-					<span class="ms" aria-hidden="true">cancel</span>
-					<span>{{ t("transactions.actionVoid") }}</span>
-				</button>
-				<button
-					v-if="detail?.can_return"
-					type="button"
-					class="btn btn-primary action-btn"
-					data-detail-return
-					:disabled="busy || Boolean(printingKind)"
-					@click="emit('request-return', detail)"
-				>
-					<span class="ms" aria-hidden="true">assignment_return</span>
-					<span>{{ t("transactions.actionReturn") }}</span>
-				</button>
-			</div>
+						<div v-if="detail.returns?.length" class="returns-section" data-detail-returns>
+							<h3 class="section-label">{{ t("transactions.returnsHeading") }}</h3>
+							<ul class="item-card-list">
+								<li v-for="ret in detail.returns" :key="ret.name" class="item-card">
+									<div class="item-card-left">
+										<strong class="item-name tabular-nums">{{ ret.order_no || ret.name }}</strong>
+										<span class="item-calc">{{ ret.return_reason || "-" }}</span>
+									</div>
+									<strong class="item-total tabular-nums">{{ formatRupiah(ret.grand_total) }}</strong>
+								</li>
+							</ul>
+						</div>
+					</template>
+
+		<template v-if="detail" #footer>
+			<button
+				type="button"
+				class="btn btn-primary drawer-action-btn"
+				data-detail-print-receipt
+				:disabled="Boolean(printingKind)"
+				@click="handlePrint('receipt')"
+			>
+				<span class="ms" aria-hidden="true">print</span>
+				<span>
+					{{ printingKind === "receipt" ? t("transactions.printing") : t("transactions.printReceipt") }}
+				</span>
+			</button>
+
+			<button
+				v-if="Number(detail.is_return) !== 1"
+				type="button"
+				class="btn btn-secondary drawer-action-btn"
+				data-detail-print-kitchen
+				:disabled="Boolean(printingKind)"
+				@click="handlePrint('kitchen')"
+			>
+				<span class="ms" aria-hidden="true">receipt_long</span>
+				<span>
+					{{ printingKind === "kitchen" ? t("transactions.printing") : t("transactions.printKitchen") }}
+				</span>
+			</button>
+
+			<button
+				v-if="detail.can_return"
+				type="button"
+				class="btn btn-secondary drawer-action-btn"
+				data-detail-return
+				:disabled="busy || Boolean(printingKind)"
+				@click="emit('request-return', detail)"
+			>
+				<span class="ms" aria-hidden="true">replay</span>
+				<span>{{ t("transactions.actionReturn") }}</span>
+			</button>
+
+			<button
+				v-if="detail.can_void"
+				type="button"
+				class="btn btn-outline drawer-action-btn danger-outline"
+				data-detail-void
+				:disabled="busy || Boolean(printingKind)"
+				@click="emit('request-void', detail)"
+			>
+				<span class="ms" aria-hidden="true">cancel</span>
+				<span>{{ t("transactions.actionVoid") }}</span>
+			</button>
 		</template>
-	</CashierDialog>
+	</SlideOverDrawer>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from "vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
-import StatusBadge from "@/components/ui/StatusBadge.vue"
+import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
 import { formatQuantity, formatSignedRupiah } from "@/utils/inventoryHelpers"
 import { printCustomerReceipt, printKitchenSlip } from "@/utils/print/printService"
-import { orderStatusMeta, parsePackageSelections } from "@/utils/transactionHelpers"
+import { formatCustomerDisplay, orderStatusMeta, parsePackageSelections } from "@/utils/transactionHelpers"
 
 const props = defineProps({
 	orderNo: { type: String, default: "" },
@@ -307,6 +273,9 @@ let printSeq = 0
 let unmounted = false
 
 const titleNo = computed(() => props.detail?.order_no || props.detail?.name || props.orderNo || "-")
+const statusInfo = computed(() => orderStatusMeta(props.detail?.status))
+const customerLabel = computed(() => formatCustomerDisplay(props.detail) || "Walk-in Customer")
+
 const showOrderHpp = computed(
 	() =>
 		props.canViewHpp &&
@@ -387,135 +356,198 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.detail-stack {
+.loading-box {
+	padding: 36px 16px;
+	text-align: center;
+	color: var(--v2-muted, #64748b);
+}
+.info-card {
+	background: #f8fafc;
+	border-radius: 14px;
+	padding: 14px 16px;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 10px;
 }
-.detail-badges {
+.info-row {
 	display: flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
-}
-.meta-grid {
-	display: grid;
-	grid-template-columns: repeat(3, minmax(0, 1fr));
+	align-items: baseline;
+	justify-content: space-between;
 	gap: 12px;
-	padding: 14px;
-	background: var(--v2-bg, #f8fafc);
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
-	margin: 0;
-}
-.meta-grid dt {
-	font-size: 12px;
-	color: var(--v2-muted, #64748b);
-	margin-bottom: 2px;
-}
-.meta-grid dd {
-	margin: 0;
 	font-size: 13.5px;
-	font-weight: 500;
-	color: var(--v2-ink, #0f172a);
+}
+.info-label {
+	color: #64748b;
+	flex-shrink: 0;
+}
+.info-val {
+	color: #0f172a;
+	font-weight: 600;
+	text-align: right;
 	word-break: break-word;
 }
-.meta-wide {
-	grid-column: 1 / -1;
+.info-status.tone-success {
+	color: #16a34a;
 }
-.section-heading {
-	font-size: 14px;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
-	margin: 0 0 8px;
+.info-status.tone-danger {
+	color: #dc2626;
 }
-.table-wrap {
-	border: 1px solid var(--v2-border, #e8eef6);
+.info-status.tone-warning {
+	color: #d97706;
+}
+.code-inline {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	letter-spacing: 0.06em;
+	color: var(--primary, #0070cc);
+}
+.items-section,
+.returns-section {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.section-label {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: #64748b;
+}
+.item-card-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.item-card {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 14px;
+	background: #f8fafc;
 	border-radius: 12px;
-	overflow-x: auto;
 }
-.detail-table {
-	width: 100%;
-	border-collapse: collapse;
+.item-card-left {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
 }
 .item-name {
+	font-size: 14px;
 	font-weight: 600;
-	color: var(--v2-ink, #0f172a);
+	color: #0f172a;
+}
+.item-calc {
+	font-size: 12.5px;
+	color: #64748b;
 }
 .selection-list {
 	list-style: none;
 	margin: 4px 0 0;
-	padding-left: 10px;
-	font-size: 12.5px;
-	color: var(--v2-muted, #64748b);
+	padding: 0;
+	font-size: 12px;
+	color: #475569;
 }
 .item-note {
-	margin: 4px 0 0;
-	font-size: 12.5px;
+	margin: 3px 0 0;
+	font-size: 12px;
+	color: #64748b;
 	font-style: italic;
-	color: var(--v2-muted, #64748b);
 }
 .returned-chip {
-	margin-top: 6px;
+	align-self: flex-start;
+	margin-top: 4px;
+	padding: 2px 7px;
+	border-radius: 999px;
+	background: #fef3c7;
+	color: #b45309;
+	font-size: 11px;
+	font-weight: 600;
 }
-.totals-card {
+.item-card-right {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+	flex-shrink: 0;
+}
+.item-total {
+	font-size: 14px;
+	font-weight: 700;
+	color: #0f172a;
+	white-space: nowrap;
+}
+.item-hpp {
+	font-size: 11.5px;
+	color: #94a3b8;
+}
+.totals-block {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-	padding: 14px;
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
-	background: var(--v2-surface, #ffffff);
+	padding-top: 12px;
+	border-top: 1px solid #f1f5f9;
 }
-.hpp-card {
-	background: var(--v2-bg, #f8fafc);
-}
-.totals-row {
+.tot-row {
 	display: flex;
+	align-items: baseline;
 	justify-content: space-between;
-	align-items: center;
 	gap: 12px;
 	font-size: 13.5px;
-	color: var(--v2-ink, #0f172a);
 }
-.totals-grand {
-	padding-top: 8px;
-	border-top: 1px solid var(--v2-border, #e8eef6);
+.tot-label {
+	color: #64748b;
+}
+.tot-val {
+	color: #0f172a;
+	font-weight: 600;
+}
+.tot-grand {
+	padding: 4px 0;
+}
+.tot-grand-label {
 	font-size: 15px;
 	font-weight: 700;
+	color: #0f172a;
 }
-.loading-box {
-	padding: 28px;
-	text-align: center;
-	color: var(--v2-muted, #64748b);
+.tot-grand-val {
+	font-size: 17px;
+	font-weight: 800;
+	color: var(--primary, #0070cc);
 }
-.footer-group {
+.tot-change {
+	color: #16a34a;
+}
+.hpp-summary {
 	display: flex;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 8px;
-	flex-wrap: wrap;
-	width: 100%;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px 14px;
+	background: #f8fafc;
+	border-radius: 12px;
 }
-.action-btn {
-	min-height: 40px;
+.drawer-action-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
+	font-size: 14px;
+	font-weight: 600;
+	border-radius: 10px;
+}
+.drawer-action-btn .ms {
+	font-size: 18px;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
+.danger-outline:hover {
 	background: #fef2f2;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
-}
-@media (max-width: 767px) {
-	.meta-grid {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-	.action-btn {
-		min-height: 44px;
-	}
 }
 </style>

@@ -1067,3 +1067,111 @@ class TestReportsApi(IntegrationTestCase):
 			}
 			for prefix in required_prefixes:
 				self.assertIn(prefix, existing_cols, f"Missing index {prefix} on {doctype}")
+
+	def test_get_stock_prediction_computes_days_of_stock_and_restock(self):
+		from frappe.utils import now_datetime
+
+		from ropi_pos_2.api import reports
+
+		frappe.db.set_value("POS 2 Product", self.prod_a1.name, {"current_stock": 4, "hpp": 5000})
+		frappe.db.set_value("POS 2 Product", self.prod_a2.name, {"current_stock": 0, "hpp": 3000})
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 Stock Ledger",
+				"outlet": self.outlet_a.name,
+				"product": self.prod_a1.name,
+				"posting_datetime": now_datetime(),
+				"voucher_type": "POS 2 Order",
+				"voucher_no": "PRED-ORD-1",
+				"qty_change": -14,
+				"balance_after": 4,
+				"unit_cost": 5000,
+				"hpp_after": 5000,
+			}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user(self.manager_a.name)
+		pred = reports.get_stock_prediction(self.outlet_a.name, lookback_days=7, target_days=14)
+		by_name = {row["name"]: row for row in pred["items"]}
+		self.assertIn(self.prod_a1.name, by_name)
+		self.assertIn(self.prod_a2.name, by_name)
+		# prod_a1 sold 14 in 7 days => 2/day, current_stock=4 => 2 days (critical), target 14d => need 28 - 4 = 24
+		p1 = by_name[self.prod_a1.name]
+		self.assertEqual(p1["sold_qty"], 14.0)
+		self.assertEqual(p1["avg_daily_sales"], 2.0)
+		self.assertEqual(p1["days_of_stock"], 2.0)
+		self.assertEqual(p1["status"], "critical")
+		self.assertEqual(p1["recommended_restock_qty"], 24)
+		self.assertEqual(p1["estimated_restock_cost"], 120000.0)
+		# prod_a2 has 0 stock => out
+		self.assertEqual(by_name[self.prod_a2.name]["status"], "out")
+		self.assertGreaterEqual(pred["summary"]["critical_count"], 1)
+		self.assertGreaterEqual(pred["summary"]["out_count"], 1)
+		self.assertGreaterEqual(pred["summary"]["order_today_count"], 2)
+		self.assertGreaterEqual(pred["summary"]["stockout_within_7d_count"], 2)
+		self.assertEqual(p1["days_to_order"], -3.0)
+		self.assertEqual(p1["incoming_qty"], 0.0)
+		self.assertTrue(pred["generated_at"])
+
+	def test_get_sales_report_hourly_category_items_and_monthly_pnl(self):
+		from ropi_pos_2.api import reports
+
+		orig = self._make_order(
+			outlet=self.outlet_a.name,
+			order_no="HR-ORD-1",
+			order_datetime="2026-12-20 14:15:00",
+			status="Paid",
+			subtotal=20000,
+			grand_total=20000,
+			total_hpp=8000,
+			payment_method_name="Tunai",
+			payment_category="Tunai",
+			items=[
+				{
+					"is_package": 0,
+					"product": self.prod_a1.name,
+					"item_name_snapshot": "Roti Coklat",
+					"qty": 2,
+					"unit_price": 10000,
+					"line_total": 20000,
+					"total_hpp": 8000,
+				}
+			],
+		)
+		self._make_order(
+			outlet=self.outlet_a.name,
+			order_no="HR-RET-1",
+			order_datetime="2026-12-20 15:00:00",
+			status="Returned",
+			is_return=1,
+			return_against=orig.name,
+			subtotal=-10000,
+			grand_total=-10000,
+			total_hpp=-4000,
+			payment_method_name="Tunai",
+			payment_category="Tunai",
+			items=[
+				{
+					"is_package": 0,
+					"product": self.prod_a1.name,
+					"item_name_snapshot": "Roti Coklat",
+					"qty": -1,
+					"unit_price": 10000,
+					"line_total": -10000,
+					"total_hpp": -4000,
+				}
+			],
+		)
+		frappe.set_user(self.manager_a.name)
+		rep = reports.get_sales_report(self.outlet_a.name, "2026-12-20", "2026-12-20", include_expenses=1)
+		self.assertEqual(len(rep["hourly_series"]), 24)
+		hr14 = rep["hourly_series"][14]
+		self.assertEqual(hr14["order_count"], 1)
+		self.assertEqual(hr14["net_sales_excl_tax"], 20000.0)
+		self.assertEqual(rep["refund_summary"]["invoice_count"], 1)
+		self.assertEqual(rep["refund_summary"]["total_amount"], 10000.0)
+		self.assertEqual(rep["void_summary"]["invoice_count"], 0)
+		self.assertTrue(len(rep["category_items"]) >= 1)
+		self.assertEqual(len(rep["pnl"]["monthly_series"]), 1)
+		self.assertEqual(rep["pnl"]["monthly_series"][0]["month"], "2026-12")
+		self.assertEqual(rep["pnl"]["monthly_series"][0]["net_sales_excl_tax"], 10000.0)

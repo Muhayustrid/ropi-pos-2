@@ -1,6 +1,7 @@
 import frappe
 from frappe.model.document import Document
 
+from ropi_pos_2.suppliers import validate_supplier_for_outlet
 from ropi_pos_2.validation import validate_positive, validate_same_outlet
 
 
@@ -26,7 +27,12 @@ class POS2PurchasePayment(Document):
 				frappe.ValidationError,
 			)
 
-		validate_same_outlet(self.outlet, "POS 2 Supplier", self.supplier, "Supplier")
+		validate_supplier_for_outlet(
+			self.outlet,
+			self.supplier,
+			"Supplier",
+			allow_revoked_global=bool(self.purchase_order or self.purchase_receipt),
+		)
 		validate_same_outlet(self.outlet, "POS 2 Purchase Order", self.purchase_order, "Purchase Order")
 		validate_same_outlet(
 			self.outlet, "POS 2 Purchase Receipt", self.purchase_receipt, "Purchase Receipt"

@@ -44,6 +44,7 @@ export const useAuthStore = defineStore("auth", () => {
 	const roleLevel = computed(() => user.value?.role_level ?? null)
 	const allOutlets = computed(() => Boolean(user.value?.all_outlets))
 	const isGlobalAdmin = computed(() => Boolean(user.value?.is_global_admin))
+	const isInventoryEnabled = computed(() => Boolean(Number(activeOutlet.value?.enable_inventory)))
 
 	function applyContext(payload) {
 		contextSeq += 1
@@ -176,12 +177,24 @@ export const useAuthStore = defineStore("auth", () => {
 		return Boolean(roleLevel.value && roles.includes(roleLevel.value))
 	}
 
+	function patchActiveOutlet(patch) {
+		if (!activeOutlet.value || !patch || typeof patch !== "object") {
+			return
+		}
+		const targetName = activeOutlet.value.name
+		activeOutlet.value = { ...activeOutlet.value, ...patch }
+		outlets.value = outlets.value.map((item) =>
+			item?.name === targetName ? { ...item, ...patch } : item,
+		)
+	}
+
 	return {
 		initialized,
 		user,
 		roleLevel,
 		allOutlets,
 		isGlobalAdmin,
+		isInventoryEnabled,
 		outlets,
 		activeOutlet,
 		settings,
@@ -194,6 +207,7 @@ export const useAuthStore = defineStore("auth", () => {
 		login,
 		logout,
 		switchOutlet,
+		patchActiveOutlet,
 		canAccess,
 	}
 })

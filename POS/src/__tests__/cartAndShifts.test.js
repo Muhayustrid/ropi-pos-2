@@ -695,7 +695,29 @@ describe("ReportsShiftsPage", () => {
 		return { wrapper, auth }
 	}
 
-	test("loads shifts, applies filters, opens detail modal with print, and handles force-close", async () => {
+	function makeShiftReportPayload(shiftList) {
+		return {
+			outlet: "OUT-1",
+			outlet_name: "Outlet Utama",
+			date_from: "2026-11-23",
+			date_to: "2026-12-22",
+			summary: {
+				shift_count: shiftList.length,
+				open_count: shiftList.filter((s) => s.status === "Open").length,
+				closed_count: shiftList.filter((s) => s.status === "Closed").length,
+				total_orders: shiftList.reduce((acc, s) => acc + Number(s.total_orders || 0), 0),
+				total_net_sales: shiftList.reduce((acc, s) => acc + Number(s.total_net_sales || 0), 0),
+				total_opening_cash: shiftList.reduce((acc, s) => acc + Number(s.opening_cash || 0), 0),
+				total_cash_difference: shiftList.reduce((acc, s) => acc + Number(s.cash_difference || 0), 0),
+				diff_shift_count: shiftList.filter((s) => Number(s.cash_difference || 0) !== 0).length,
+			},
+			daily_sales: [{ date: "2026-12-20", net_sales: 250000 }],
+			payment_breakdown: [{ payment_method_name: "Tunai", payment_category: "Tunai", order_count: 2, net_amount: 250000 }],
+			shifts: shiftList,
+		}
+	}
+
+	test("loads shift report with KPIs & charts, applies filters, opens detail modal with print, and handles force-close", async () => {
 		const openShift = makeShiftSummary({ name: "SHIFT-OPEN", status: "Open" })
 		const closedShift = makeShiftSummary({
 			name: "SHIFT-CLOSED",
@@ -704,8 +726,8 @@ describe("ReportsShiftsPage", () => {
 			closing_cash: 360000,
 			cash_difference: 10000,
 		})
-		const detail = {
-			...closedShift,
+		const openDetail = {
+			...openShift,
 			orders: [
 				{
 					name: "ORD-1",
@@ -718,45 +740,35 @@ describe("ReportsShiftsPage", () => {
 			],
 		}
 		fetch
-			.mockResolvedValueOnce(jsonResponse({ message: [openShift, closedShift] }))
-			.mockResolvedValueOnce(jsonResponse({ message: [openShift] }))
-			.mockResolvedValueOnce(jsonResponse({ message: detail }))
+			.mockResolvedValueOnce(jsonResponse({ message: makeShiftReportPayload([openShift, closedShift]) }))
+			.mockResolvedValueOnce(jsonResponse({ message: makeShiftReportPayload([openShift]) }))
+			.mockResolvedValueOnce(jsonResponse({ message: openDetail }))
 			.mockResolvedValueOnce(jsonResponse({ message: openShift }))
 			.mockResolvedValueOnce(jsonResponse({ message: { ...openShift, status: "Closed" } }))
-			.mockResolvedValueOnce(jsonResponse({ message: [closedShift] }))
+			.mockResolvedValueOnce(jsonResponse({ message: makeShiftReportPayload([closedShift]) }))
 		printShiftClosing.mockResolvedValueOnce({ ok: true })
 
 		const { wrapper } = await mountPage()
 		expect(wrapper.text()).toContain("Siti Rahma")
-		expect(wrapper.find('[data-force-close="SHIFT-OPEN"]').exists()).toBe(true)
-		expect(wrapper.find('[data-force-close="SHIFT-CLOSED"]').exists()).toBe(false)
+		expect(wrapper.find("[data-shift-kpi-count]").text()).toContain("2")
+		expect(wrapper.find("[data-report-bar-chart]").exists()).toBe(true)
+		expect(wrapper.find("[data-report-donut-chart]").exists()).toBe(true)
 
-		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
-		await wrapper.find("[data-filter-status]").setValue("Open")
-		await wrapper.find("[data-filter-date-from]").setValue("2026-12-20")
-		await wrapper.find("[data-filter-date-to]").setValue("2026-12-21")
-		await wrapper.find("[data-pn-filter-apply]").trigger("click")
+		await wrapper.find('[data-period-preset="7d"]').trigger("click")
 		await flushPromises()
-
-		expect(lastCallArgs("ropi_pos_2.api.shifts.list_shifts")).toMatchObject({
+		expect(lastCallArgs("ropi_pos_2.api.shifts.get_shift_report")).toMatchObject({
 			outlet: "OUT-1",
-			status: "Open",
-			date_from: "2026-12-20",
-			date_to: "2026-12-21",
 		})
 
-		await wrapper.find('[data-shift-detail="SHIFT-OPEN"]').trigger("click")
+		await wrapper.find('[data-shift-row="SHIFT-OPEN"]').trigger("click")
 		await flushPromises()
 		expect(wrapper.find("[data-shift-detail-dialog]").text()).toContain("OUT-1-20261220-0001")
 
 		await wrapper.find("[data-detail-print]").trigger("click")
 		await flushPromises()
-		expect(printShiftClosing).toHaveBeenCalledWith(detail, detail.outlet_info)
+		expect(printShiftClosing).toHaveBeenCalledWith(openDetail, openDetail.outlet_info)
 
-		await wrapper.find('[data-shift-detail-dialog] .cashier-modal-close').trigger("click")
-		await flushPromises()
-
-		await wrapper.find('[data-force-close="SHIFT-OPEN"]').trigger("click")
+		await wrapper.find("[data-force-close-detail]").trigger("click")
 		await flushPromises()
 		await wrapper.find("[data-closing-notes]").setValue("Ditutup manajer")
 		await wrapper.find("[data-shift-form]").trigger("submit")
@@ -769,7 +781,7 @@ describe("ReportsShiftsPage", () => {
 		})
 	})
 
-	test("guards against stale list_shifts responses when switching outlet", async () => {
+	test("guards against stale get_shift_report responses when switching outlet", async () => {
 		const out1Deferred = makeDeferred()
 		const out2Deferred = makeDeferred()
 		fetch
@@ -789,23 +801,29 @@ describe("ReportsShiftsPage", () => {
 		await flushPromises()
 
 		out2Deferred.resolve(
-			jsonResponse({ message: [makeShiftSummary({ name: "SHIFT-OUT2", cashier_name: "Kasir Dua" })] }),
+			jsonResponse({
+				message: makeShiftReportPayload([makeShiftSummary({ name: "SHIFT-OUT2", cashier_name: "Kasir Dua" })]),
+			}),
 		)
 		await flushPromises()
 		expect(wrapper.text()).toContain("Kasir Dua")
 
 		out1Deferred.resolve(
-			jsonResponse({ message: [makeShiftSummary({ name: "SHIFT-OUT1", cashier_name: "Kasir Lama" })] }),
+			jsonResponse({
+				message: makeShiftReportPayload([makeShiftSummary({ name: "SHIFT-OUT1", cashier_name: "Kasir Lama" })]),
+			}),
 		)
 		await flushPromises()
 		expect(wrapper.text()).toContain("Kasir Dua")
 		expect(wrapper.text()).not.toContain("Kasir Lama")
 	})
 
-	test("clears previous outlet shifts immediately when switching to an outlet whose list_shifts fails", async () => {
+	test("clears previous outlet shifts immediately when switching to an outlet whose get_shift_report fails", async () => {
 		fetch
 			.mockResolvedValueOnce(
-				jsonResponse({ message: [makeShiftSummary({ name: "SHIFT-OUT1", cashier_name: "Kasir Satu" })] }),
+				jsonResponse({
+					message: makeShiftReportPayload([makeShiftSummary({ name: "SHIFT-OUT1", cashier_name: "Kasir Satu" })]),
+				}),
 			)
 			.mockRejectedValueOnce(new Error("Gagal memuat OUT-2."))
 

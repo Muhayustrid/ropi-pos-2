@@ -1,11 +1,40 @@
 <template>
-	<CashierDialog
-		form-sheet
-		size="medium"
+	<FormPageSheet
+		data-payment-sheet
+		max-width="820px"
 		:busy="submitting || uploadingProof"
 		:title="t('purchasing.paymentDialogTitle', { no: target.doc_no || target.name })"
 		@close="!(submitting || uploadingProof) && emit('close')"
 	>
+		<template #actions>
+			<button
+				type="button"
+				class="btn btn-secondary action-btn"
+				:disabled="submitting || uploadingProof"
+				@click="emit('close')"
+			>
+				{{ t("common.cancel") }}
+			</button>
+			<button
+				type="submit"
+				:form="`${uid}-payment-form`"
+				class="btn btn-primary action-btn"
+				data-payment-submit
+				:disabled="submitting || uploadingProof"
+			>
+				<span class="ms" aria-hidden="true">save</span>
+				<span>
+					{{
+						uploadingProof
+							? t("purchasing.proofUploading")
+							: submitting
+								? t("purchasing.savingPo")
+								: t("purchasing.submitPayment")
+					}}
+				</span>
+			</button>
+		</template>
+
 		<form
 			:id="`${uid}-payment-form`"
 			data-payment-form
@@ -45,6 +74,7 @@
 							:id="`${uid}-pay-date`"
 							v-model="paymentDate"
 							type="date"
+							:max="maxToday"
 							class="form-input field-control"
 							data-payment-date
 						/>
@@ -152,38 +182,12 @@
 				</div>
 			</fieldset>
 		</form>
-
-		<template #footer>
-			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				:disabled="submitting || uploadingProof"
-				@click="emit('close')"
-			>
-				{{ t("common.cancel") }}
-			</button>
-			<button
-				type="submit"
-				:form="`${uid}-payment-form`"
-				class="btn btn-primary action-btn"
-				data-payment-submit
-				:disabled="submitting || uploadingProof"
-			>
-				{{
-					uploadingProof
-						? t("purchasing.proofUploading")
-						: submitting
-							? t("purchasing.savingPo")
-							: t("purchasing.submitPayment")
-				}}
-			</button>
-		</template>
-	</CashierDialog>
+	</FormPageSheet>
 </template>
 
 <script setup>
 import { computed, ref, useId, watch } from "vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { formatRupiah, t } from "@/utils/i18n"
@@ -209,6 +213,7 @@ const props = defineProps({
 const emit = defineEmits(["upload-proof", "clear-proof", "submit", "close", "clear-error"])
 
 const uid = useId()
+const maxToday = computed(() => todayIsoDate())
 const localError = ref("")
 const paymentDate = ref(todayIsoDate())
 const amount = ref("")
@@ -266,6 +271,10 @@ function handleSubmit() {
 	localError.value = ""
 	if (!isIsoDate(paymentDate.value)) {
 		localError.value = t("purchasing.paymentDateRequired")
+		return
+	}
+	if (paymentDate.value > todayIsoDate()) {
+		localError.value = t("purchasing.paymentDateFutureError")
 		return
 	}
 	const numericAmount = parseStrictNumber(amount.value, { allowZero: false })

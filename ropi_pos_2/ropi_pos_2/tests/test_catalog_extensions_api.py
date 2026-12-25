@@ -601,7 +601,15 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			purchasing.delete_supplier(self.outlet_a.name, "ANY")
 
+		# Manager can list suppliers (read-only) but cannot create or delete suppliers.
 		frappe.set_user(self.manager_a.name)
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.save_supplier(self.outlet_a.name, {"supplier_name": "Nope Manager"})
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.delete_supplier(self.outlet_a.name, "ANY")
+
+		# Global Admin performs supplier CRUD.
+		frappe.set_user(self.global_admin.name)
 		sup1 = purchasing.save_supplier(
 			self.outlet_a.name,
 			{
@@ -632,6 +640,7 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 				{"name": sup1["name"], "is_hq_supplier": "abc"},
 			)
 
+		frappe.set_user(self.manager_a.name)
 		self.assertEqual([r["name"] for r in purchasing.list_suppliers(self.outlet_a.name)], [sup1["name"]])
 		self.assertEqual(len(purchasing.list_suppliers(self.outlet_a.name, include_inactive=1)), 2)
 		self.assertEqual(
@@ -650,8 +659,8 @@ class TestCatalogExtensionsApi(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			purchasing.delete_supplier(self.outlet_b.name, sup1["name"])
 
-		# Future Phase 4 reference tables trigger archive when present.
-		frappe.set_user(self.manager_a.name)
+		# Future Phase 4 reference tables trigger archive when present (Admin).
+		frappe.set_user(self.global_admin.name)
 		real_table_exists = frappe.db.table_exists
 		real_exists = frappe.db.exists
 		for ref_doctype in ("POS 2 Purchase Order", "POS 2 Purchase Receipt", "POS 2 Purchase Payment"):

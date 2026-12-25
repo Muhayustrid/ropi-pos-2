@@ -1,6 +1,29 @@
 <template>
-	<section class="transactions-page">
-		<PageHeader title="transactions.title" />
+	<section class="sales-page">
+		<div class="sales-head">
+			<h1 class="sales-title">{{ t("transactions.title") }}</h1>
+			<div v-if="activeOutlet" class="sales-head-actions">
+				<button
+					type="button"
+					class="btn btn-secondary btn-sm sales-head-btn"
+					data-export-csv
+					:disabled="exporting || loading"
+					@click="handleExportCsv"
+				>
+					<span class="ms" aria-hidden="true">download</span>
+					<span>{{ exporting ? t("transactions.exporting") : t("transactions.exportCsv") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-secondary btn-icon sales-icon-btn"
+					:aria-label="t('common.refresh')"
+					:disabled="loading"
+					@click="loadOrders"
+				>
+					<span class="ms" aria-hidden="true">refresh</span>
+				</button>
+			</div>
+		</div>
 
 		<NoticeBanner
 			v-if="notice.message"
@@ -16,39 +39,72 @@
 		</div>
 
 		<template v-else>
-			<div class="stats-grid">
-				<StatCard
-					data-stat-orders
-					icon="receipt_long"
-					tone="primary"
-					:label="t('transactions.statOrders')"
-					:value="formatQuantity(summary.count)"
-				/>
-				<StatCard
-					data-stat-sales
-					icon="payments"
-					tone="success"
-					:label="t('transactions.statSales')"
-					:value="formatRupiah(summary.totalSales)"
-				/>
-				<StatCard
-					data-stat-voids
-					icon="cancel"
-					tone="danger"
-					:label="t('transactions.statVoids')"
-					:value="formatQuantity(summary.voidCount)"
-				/>
-				<StatCard
-					data-stat-returns
-					icon="assignment_return"
-					tone="warning"
-					:label="t('transactions.statReturns')"
-					:value="formatQuantity(summary.returnCount)"
-				/>
+			<PeriodBar
+				v-model:preset="periodPreset"
+				v-model:date-from="dateFrom"
+				v-model:date-to="dateTo"
+				:aria-label="t('transactions.title')"
+				@change="loadOrders"
+			/>
+
+			<ErpFilterPopover
+				v-model:search="searchQuery"
+				v-model:conditions="filterConditions"
+				:fields="filterFields"
+				:placeholder="t('transactions.searchPlaceholder')"
+				@search-input="scheduleLoad"
+			/>
+
+			<div class="kpi-grid">
+				<div class="kpi-card" data-stat-orders>
+					<div class="kpi-icon kpi-icon-teal" aria-hidden="true">
+						<span class="ms">trending_up</span>
+					</div>
+					<div class="kpi-body">
+						<span class="kpi-label">{{ t("transactions.statOrders") }}</span>
+						<strong class="kpi-value tabular-nums">{{ formatQuantity(summary.count) }}</strong>
+						<span class="kpi-sub">
+							{{ t("transactions.statOrdersSub", { count: formatQuantity(summary.count) }) }}
+						</span>
+					</div>
+				</div>
+
+				<div class="kpi-card" data-stat-sales>
+					<div class="kpi-icon kpi-icon-blue" aria-hidden="true">
+						<span class="ms">payments</span>
+					</div>
+					<div class="kpi-body">
+						<span class="kpi-label">{{ t("transactions.statSales") }}</span>
+						<strong class="kpi-value tabular-nums">{{ formatRupiah(summary.totalSales) }}</strong>
+						<span class="kpi-sub">{{ t("transactions.statSalesSub") }}</span>
+					</div>
+				</div>
+
+				<div class="kpi-card" data-stat-voids>
+					<div class="kpi-icon kpi-icon-amber" aria-hidden="true">
+						<span class="ms">cancel</span>
+					</div>
+					<div class="kpi-body">
+						<span class="kpi-label">{{ t("transactions.statVoids") }}</span>
+						<strong class="kpi-value tabular-nums">{{ formatQuantity(summary.voidCount) }}</strong>
+						<span class="kpi-sub">{{ t("transactions.statVoidsSub") }}</span>
+					</div>
+				</div>
+
+				<div class="kpi-card" data-stat-returns>
+					<div class="kpi-icon kpi-icon-rose" aria-hidden="true">
+						<span class="ms">replay</span>
+					</div>
+					<div class="kpi-body">
+						<span class="kpi-label">{{ t("transactions.statReturns") }}</span>
+						<strong class="kpi-value tabular-nums">{{ formatQuantity(summary.returnCount) }}</strong>
+						<span class="kpi-sub">{{ t("transactions.statReturnsSub") }}</span>
+					</div>
+				</div>
 			</div>
 
 			<NoticeBanner
-				v-if="orders.length >= 100"
+				v-if="orders.length >= 200"
 				type="info"
 				:inline="true"
 				:dismissible="false"
@@ -57,110 +113,55 @@
 				data-kpi-limit-notice
 			/>
 
-			<FilterBar
-				v-model:search="searchQuery"
-				v-model:open="filterOpen"
-				:placeholder="t('transactions.searchPlaceholder')"
-				:filter-count="activeFilterCount"
-				@update:search="scheduleLoad"
-				@apply="applyFilters"
-				@reset="resetFilters"
-			>
-				<template #filters>
-					<div class="filter-fields">
-						<div class="form-field">
-							<label :for="`${uid}-date-from`" class="form-label">
-								{{ t("transactions.filterDateFrom") }}
-							</label>
-							<input
-								:id="`${uid}-date-from`"
-								v-model="dateFrom"
-								type="date"
-								class="form-input field-control"
-								data-filter-date-from
-							/>
-						</div>
-						<div class="form-field">
-							<label :for="`${uid}-date-to`" class="form-label">
-								{{ t("transactions.filterDateTo") }}
-							</label>
-							<input
-								:id="`${uid}-date-to`"
-								v-model="dateTo"
-								type="date"
-								class="form-input field-control"
-								data-filter-date-to
-							/>
-						</div>
-						<div class="form-field">
-							<label :for="`${uid}-status`" class="form-label">
-								{{ t("transactions.filterStatus") }}
-							</label>
-							<select
-								:id="`${uid}-status`"
-								v-model="statusFilter"
-								class="form-input form-select field-control"
-								data-filter-status
-							>
-								<option value="">{{ t("transactions.allStatuses") }}</option>
-								<option value="Paid">{{ t("transactions.statusPaid") }}</option>
-								<option value="Voided">{{ t("transactions.statusVoided") }}</option>
-								<option value="Returned">{{ t("transactions.statusReturned") }}</option>
-							</select>
-						</div>
-						<div class="form-field">
-							<label :for="`${uid}-payment`" class="form-label">
-								{{ t("transactions.filterPayment") }}
-							</label>
-							<select
-								:id="`${uid}-payment`"
-								v-model="paymentFilter"
-								class="form-input form-select field-control"
-								data-filter-payment
-							>
-								<option value="">{{ t("transactions.allPayments") }}</option>
-								<option v-for="pm in paymentMethods" :key="pm.name" :value="pm.name">
-									{{ formatOptionLabel(pm.method_name || pm.name, pm.is_active) }}
-								</option>
-							</select>
-						</div>
-					</div>
-				</template>
-
-				<template #actions>
-					<button
-						type="button"
-						class="btn btn-secondary action-btn"
-						data-export-csv
-						:disabled="exporting || loading"
-						@click="handleExportCsv"
-					>
-						<span class="ms" aria-hidden="true">download</span>
-						<span>{{ exporting ? t("transactions.exporting") : t("transactions.exportCsv") }}</span>
-					</button>
-					<button
-						type="button"
-						class="btn btn-secondary btn-icon control-btn"
-						:aria-label="t('common.refresh')"
-						:disabled="loading"
-						@click="loadOrders"
-					>
-						<span class="ms" aria-hidden="true">refresh</span>
-					</button>
-				</template>
-			</FilterBar>
+			<div class="status-tabs" role="tablist" :aria-label="t('transactions.filterStatus')">
+				<button
+					v-for="tab in statusTabs"
+					:key="tab.key"
+					type="button"
+					role="tab"
+					class="status-tab"
+					:class="{ 'is-active': activeStatusTab === tab.key }"
+					:data-status-tab="tab.key"
+					:aria-selected="String(activeStatusTab === tab.key)"
+					@click="activeStatusTab = tab.key"
+				>
+					<span>{{ tab.label }}</span>
+					<span class="status-tab-count tabular-nums">{{ tab.count }}</span>
+				</button>
+			</div>
 
 			<div class="panel-card table-card">
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="orders" :columns="columns" row-key="name">
+				<DataTable
+					v-else
+					v-model:sort="tableSort"
+					:rows="sortedOrders"
+					:columns="columns"
+					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-order-row': row.name })"
+					@row-click="openDetail"
+				>
 					<template #cell-order_no="{ row }">
 						<strong class="cell-primary tabular-nums">{{ row.order_no || row.name }}</strong>
 					</template>
-					<template #cell-order_datetime="{ row }">
-						<span class="tabular-nums">{{ formatDateTime(row.order_datetime) || "-" }}</span>
+					<template #cell-queue_number="{ row }">
+						<span class="tabular-nums cell-muted">{{ formatQueueNo(row.queue_number) }}</span>
 					</template>
 					<template #cell-customer_display="{ row }">
 						<span>{{ formatCustomerDisplay(row) }}</span>
+					</template>
+					<template #cell-order_datetime="{ row }">
+						<span class="tabular-nums cell-date">{{ formatCompactDate(row.order_datetime) }}</span>
+					</template>
+					<template #cell-shift_label="{ row }">
+						<span class="cell-shift">{{ row.shift_label || row.shift || "-" }}</span>
+					</template>
+					<template #cell-grand_total="{ row }">
+						<span class="tabular-nums cell-primary">{{ formatRupiah(row.grand_total) }}</span>
+					</template>
+					<template #cell-tender_amount="{ row }">
+						<span class="tabular-nums">{{ formatRupiah(row.tender_amount) }}</span>
 					</template>
 					<template #cell-payment_method_name="{ row }">
 						<span>{{ row.payment_method_name || row.payment_category || "-" }}</span>
@@ -171,9 +172,6 @@
 							:tone="orderStatusMeta(row.status).tone"
 						/>
 					</template>
-					<template #cell-grand_total="{ row }">
-						<span class="tabular-nums cell-primary">{{ formatRupiah(row.grand_total) }}</span>
-					</template>
 					<template v-if="canViewHpp" #cell-total_hpp="{ row }">
 						<span class="tabular-nums">
 							{{ hasMetric(row.total_hpp) ? formatRupiah(row.total_hpp) : "-" }}
@@ -183,44 +181,6 @@
 						<span class="tabular-nums">
 							{{ hasMetric(row.gross_profit) ? formatRupiah(row.gross_profit) : "-" }}
 						</span>
-					</template>
-					<template #cell-actions="{ row }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-order-detail="row.name"
-								:aria-label="`${t('transactions.actionDetail')} ${row.order_no || row.name}`"
-								@click="openDetail(row)"
-							>
-								<span class="ms" aria-hidden="true">visibility</span>
-								<span>{{ t("transactions.actionDetail") }}</span>
-							</button>
-							<button
-								v-if="canShowRowVoid(row)"
-								type="button"
-								class="btn btn-outline action-btn row-btn danger-outline"
-								:data-order-void="row.name"
-								:disabled="rowActionBusy || actionSubmitting"
-								:aria-label="`${t('transactions.actionVoid')} ${row.order_no || row.name}`"
-								@click="openVoidFromRow(row)"
-							>
-								<span class="ms" aria-hidden="true">cancel</span>
-								<span>{{ t("transactions.actionVoid") }}</span>
-							</button>
-							<button
-								v-if="canShowRowReturn(row)"
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-order-return="row.name"
-								:disabled="rowActionBusy || actionSubmitting"
-								:aria-label="`${t('transactions.actionReturn')} ${row.order_no || row.name}`"
-								@click="openReturnFromRow(row)"
-							>
-								<span class="ms" aria-hidden="true">assignment_return</span>
-								<span>{{ t("transactions.actionReturn") }}</span>
-							</button>
-						</div>
 					</template>
 					<template #empty>
 						<EmptyState
@@ -250,6 +210,7 @@
 		<OrderVoidDialog
 			v-if="voidTarget"
 			:order="voidTarget"
+			:require-refund-code="requireRefundCode"
 			:submitting="actionSubmitting"
 			:form-error="actionError"
 			@submit="handleVoidSubmit"
@@ -262,6 +223,7 @@
 			:order="returnTarget"
 			:payment-methods="paymentMethods"
 			:can-override-payment-method="canViewHpp"
+			:require-refund-code="requireRefundCode"
 			:submitting="actionSubmitting"
 			:form-error="actionError"
 			@submit="handleReturnSubmit"
@@ -272,42 +234,48 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue"
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod, downloadMethodFile } from "@/api/client"
 import OrderDetailDialog from "@/components/transactions/OrderDetailDialog.vue"
 import OrderReturnDialog from "@/components/transactions/OrderReturnDialog.vue"
 import OrderVoidDialog from "@/components/transactions/OrderVoidDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
-import FilterBar from "@/components/ui/FilterBar.vue"
+import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
-import PageHeader from "@/components/ui/PageHeader.vue"
-import StatCard from "@/components/ui/StatCard.vue"
+import PeriodBar from "@/components/ui/PeriodBar.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
+import { applyErpFilters } from "@/utils/erpFilters"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
 import { formatQuantity, validateDateRange } from "@/utils/inventoryHelpers"
 import { formatOptionLabel } from "@/utils/masterHelpers"
+import { resolvePresetRange } from "@/utils/periodPresets"
 import { formatCustomerDisplay, orderStatusMeta } from "@/utils/transactionHelpers"
 
 const MANAGER_ADMIN_ROLES = ["POS 2 Manager", "POS 2 Admin"]
 const SEARCH_DEBOUNCE_MS = 300
 
-const uid = useId()
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 const canViewHpp = computed(() => auth.canAccess(MANAGER_ADMIN_ROLES))
+const requireRefundCode = computed(
+	() => !canViewHpp.value && Number(auth.activeOutlet?.require_cashier_refund_code) === 1,
+)
+
+const initialRange = resolvePresetRange("30d")
+const periodPreset = ref("30d")
+const dateFrom = ref(initialRange.dateFrom)
+const dateTo = ref(initialRange.dateTo)
 
 const orders = ref([])
 const paymentMethods = ref([])
 const loading = ref(false)
 const exporting = ref(false)
-const filterOpen = ref(false)
 const searchQuery = ref("")
-const dateFrom = ref("")
-const dateTo = ref("")
-const statusFilter = ref("")
-const paymentFilter = ref("")
+const filterConditions = ref([])
+const activeStatusTab = ref("all")
+const tableSort = ref(null)
 const notice = reactive({ type: "info", message: "" })
 
 const detailOpen = ref(false)
@@ -318,52 +286,122 @@ const detailError = ref("")
 
 const voidTarget = ref(null)
 const returnTarget = ref(null)
-const rowActionBusy = ref(false)
 const actionSubmitting = ref(false)
 const actionError = ref("")
 
 let listSeq = 0
 let metaSeq = 0
 let detailSeq = 0
-let rowActionSeq = 0
 let actionSeq = 0
 let exportSeq = 0
 let searchTimer = null
 
+const filterFields = computed(() => [
+	{
+		key: "payment_method",
+		label: t("transactions.filterPayment"),
+		type: "select",
+		getValue: (row) => row.payment_method || row.payment_method_name || "",
+		options: paymentMethods.value.map((pm) => ({
+			value: pm.name,
+			label: formatOptionLabel(pm.method_name || pm.name, pm.is_active),
+		})),
+	},
+	{
+		key: "status",
+		label: t("common.status"),
+		type: "select",
+		options: [
+			{ value: "Paid", label: t("transactions.tabPaid") },
+			{ value: "Voided", label: t("transactions.tabVoided") },
+			{ value: "Returned", label: t("transactions.tabReturned") },
+		],
+	},
+	{ key: "grand_total", label: t("transactions.colTotal"), type: "number" },
+	{
+		key: "customer_display",
+		label: t("transactions.colCustomer"),
+		type: "text",
+		getValue: (row) => formatCustomerDisplay(row),
+	},
+	{
+		key: "cashier_name",
+		label: t("transactions.colCashier"),
+		type: "text",
+		getValue: (row) => row.cashier_name || row.cashier || "",
+	},
+])
+
+const erpFilteredOrders = computed(() =>
+	applyErpFilters(orders.value, filterConditions.value, filterFields.value),
+)
+
 const summary = computed(() => {
 	let totalSales = 0
+	let paidCount = 0
 	let voidCount = 0
 	let returnCount = 0
-	for (const row of orders.value) {
+	for (const row of erpFilteredOrders.value) {
 		if (row.status === "Voided") {
 			voidCount += 1
 		} else if (row.status === "Returned" || Number(row.is_return) === 1) {
 			returnCount += 1
 			totalSales += Number(row.grand_total || 0)
 		} else {
+			paidCount += 1
 			totalSales += Number(row.grand_total || 0)
 		}
 	}
 	return {
-		count: orders.value.length,
+		count: erpFilteredOrders.value.length,
+		paidCount,
 		totalSales,
 		voidCount,
 		returnCount,
 	}
 })
 
-const activeFilterCount = computed(
-	() => [dateFrom.value, dateTo.value, statusFilter.value, paymentFilter.value].filter(Boolean).length,
-)
+const statusTabs = computed(() => [
+	{ key: "all", label: t("transactions.tabAll"), count: summary.value.count },
+	{ key: "Paid", label: t("transactions.tabPaid"), count: summary.value.paidCount },
+	{ key: "Voided", label: t("transactions.tabVoided"), count: summary.value.voidCount },
+	{ key: "Returned", label: t("transactions.tabReturned"), count: summary.value.returnCount },
+])
+
+const filteredOrders = computed(() => {
+	const base = erpFilteredOrders.value
+	const tab = activeStatusTab.value
+	if (tab === "all") {
+		return base
+	}
+	if (tab === "Returned") {
+		return base.filter((row) => row.status === "Returned" || Number(row.is_return) === 1)
+	}
+	return base.filter((row) => row.status === tab)
+})
+
+const sortedOrders = computed(() => {
+	const rows = [...filteredOrders.value]
+	const sort = tableSort.value
+	if (!sort?.key) {
+		return rows
+	}
+	const dir = sort.direction === "desc" ? -1 : 1
+	rows.sort((a, b) => compareRows(a, b, sort.key) * dir)
+	return rows
+})
 
 const columns = computed(() => {
 	const cols = [
-		{ key: "order_no", label: t("transactions.colOrderNo") },
-		{ key: "order_datetime", label: t("transactions.colDateTime") },
-		{ key: "customer_display", label: t("transactions.colCustomer") },
+		{ key: "order_no", label: t("transactions.colOrderNo"), sortable: true },
+		{ key: "queue_number", label: t("transactions.colQueueNo") },
+		{ key: "customer_display", label: t("transactions.colCustomer"), sortable: true },
+		{ key: "order_datetime", label: t("transactions.colDateTime"), sortable: true },
+		{ key: "shift_label", label: t("transactions.colShift") },
+		{ key: "grand_total", label: t("transactions.colTotal"), class: "text-right", sortable: true },
+		{ key: "tender_amount", label: t("transactions.colPaid"), class: "text-right" },
 		{ key: "payment_method_name", label: t("transactions.colPayment") },
 		{ key: "status", label: t("common.status") },
-		{ key: "grand_total", label: t("transactions.colTotal"), class: "text-right" },
 	]
 	if (canViewHpp.value) {
 		cols.push(
@@ -371,9 +409,40 @@ const columns = computed(() => {
 			{ key: "gross_profit", label: t("transactions.colGrossProfit"), class: "text-right" },
 		)
 	}
-	cols.push({ key: "actions", label: t("common.actions"), class: "text-right" })
 	return cols
 })
+
+function compareRows(a, b, key) {
+	if (key === "grand_total") {
+		return Number(a.grand_total || 0) - Number(b.grand_total || 0)
+	}
+	if (key === "customer_display") {
+		return formatCustomerDisplay(a).localeCompare(formatCustomerDisplay(b), "id")
+	}
+	return String(a[key] || "").localeCompare(String(b[key] || ""), "id")
+}
+
+function formatQueueNo(value) {
+	const num = Number(value || 0)
+	return num > 0 ? String(num).padStart(3, "0") : "-"
+}
+
+const compactDateFmt = new Intl.DateTimeFormat("id-ID", {
+	day: "2-digit",
+	month: "short",
+	year: "numeric",
+})
+
+function formatCompactDate(raw) {
+	if (!raw) {
+		return "-"
+	}
+	const parsed = new Date(String(raw).trim().replace(" ", "T"))
+	if (Number.isNaN(parsed.getTime())) {
+		return formatDateTime(raw) || "-"
+	}
+	return compactDateFmt.format(parsed)
+}
 
 function hasMetric(value) {
 	return value !== undefined && value !== null && value !== "" && Number.isFinite(Number(value))
@@ -395,26 +464,11 @@ function clearSearchTimer() {
 	}
 }
 
-function canShowRowVoid(row) {
-	return (
-		row.status === "Paid" &&
-		!Number(row.is_return) &&
-		!row.has_returns &&
-		row.shift_status !== "Closed" &&
-		(canViewHpp.value || Number(auth.activeOutlet?.allow_cashier_void) === 1)
-	)
-}
-
-function canShowRowReturn(row) {
-	return row.status === "Paid" && !Number(row.is_return)
-}
-
-function buildFilterParams(outlet) {
+function buildFilterParams(outlet, { includeStatus = false } = {}) {
 	return {
 		outlet,
 		search: searchQuery.value.trim(),
-		status: statusFilter.value,
-		payment_method: paymentFilter.value,
+		status: includeStatus && activeStatusTab.value !== "all" ? activeStatusTab.value : "",
 		date_from: dateFrom.value,
 		date_to: dateTo.value,
 	}
@@ -426,23 +480,6 @@ function scheduleLoad() {
 		searchTimer = null
 		loadOrders()
 	}, SEARCH_DEBOUNCE_MS)
-}
-
-function applyFilters() {
-	clearSearchTimer()
-	filterOpen.value = false
-	loadOrders()
-}
-
-function resetFilters() {
-	clearSearchTimer()
-	searchQuery.value = ""
-	dateFrom.value = ""
-	dateTo.value = ""
-	statusFilter.value = ""
-	paymentFilter.value = ""
-	filterOpen.value = false
-	loadOrders()
 }
 
 async function loadPaymentMethods() {
@@ -494,9 +531,9 @@ async function loadOrders({ preserveNotice = false } = {}) {
 		clearNotice()
 	}
 	try {
-		const params = buildFilterParams(outlet)
-		const args = { outlet, limit: 100 }
-		for (const key of ["search", "status", "payment_method", "date_from", "date_to"]) {
+		const params = buildFilterParams(outlet, { includeStatus: false })
+		const args = { outlet, limit: 200 }
+		for (const key of ["search", "date_from", "date_to"]) {
 			if (params[key]) {
 				args[key] = params[key]
 			}
@@ -537,7 +574,7 @@ async function handleExportCsv() {
 			outlet.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "outlet"
 		await downloadMethodFile(
 			"ropi_pos_2.api.orders.export_orders_csv",
-			buildFilterParams(outlet),
+			buildFilterParams(outlet, { includeStatus: true }),
 			`transaksi-${safeOutlet}.csv`,
 		)
 	} catch (error) {
@@ -592,157 +629,74 @@ async function openDetail(row) {
 	}
 }
 
-function closeDetail({ force = false } = {}) {
-	if (!force && actionSubmitting.value) {
-		return
-	}
+function closeDetail() {
 	detailSeq += 1
 	detailOpen.value = false
 	detailOrderNo.value = ""
 	detailData.value = null
-	detailLoading.value = false
 	detailError.value = ""
-}
-
-async function fetchRowDetail(row) {
-	const outlet = activeOutlet.value
-	if (!outlet || !row?.name || rowActionBusy.value || actionSubmitting.value) {
-		return null
-	}
-	const seq = ++rowActionSeq
-	rowActionBusy.value = true
-	try {
-		const data = await callMethod("ropi_pos_2.api.orders.get_order_detail", {
-			outlet,
-			order: row.name,
-		})
-		if (seq !== rowActionSeq || activeOutlet.value !== outlet) {
-			return null
-		}
-		return { data, error: "" }
-	} catch (error) {
-		if (seq !== rowActionSeq || activeOutlet.value !== outlet) {
-			return null
-		}
-		return { data: null, error: error?.message || t("transactions.detailLoadFailed") }
-	} finally {
-		if (seq === rowActionSeq) {
-			rowActionBusy.value = false
-		}
-	}
-}
-
-async function openVoidFromRow(row) {
-	const result = await fetchRowDetail(row)
-	if (!result) {
-		return
-	}
-	if (result.error) {
-		setNotice("error", result.error)
-		return
-	}
-	if (!result.data?.can_void) {
-		setNotice("warning", t("transactions.voidNotAllowed"))
-		return
-	}
-	actionSeq += 1
-	actionError.value = ""
-	voidTarget.value = result.data
+	detailLoading.value = false
 }
 
 function openVoidFromDetail(detail) {
-	if (!detail?.can_void) {
-		return
-	}
-	closeDetail({ force: true })
-	actionSeq += 1
+	closeDetail()
 	actionError.value = ""
 	voidTarget.value = detail
 }
 
-function closeVoidDialog({ force = false } = {}) {
-	if (!force && actionSubmitting.value) {
-		return
-	}
-	actionSeq += 1
-	voidTarget.value = null
-	actionError.value = ""
-	actionSubmitting.value = false
-}
-
-async function openReturnFromRow(row) {
-	const result = await fetchRowDetail(row)
-	if (!result) {
-		return
-	}
-	if (result.error) {
-		setNotice("error", result.error)
-		return
-	}
-	if (!result.data?.can_return) {
-		setNotice("warning", t("transactions.returnNotAllowed"))
-		return
-	}
-	actionSeq += 1
-	actionError.value = ""
-	returnTarget.value = result.data
-}
-
 function openReturnFromDetail(detail) {
-	if (!detail?.can_return) {
-		return
-	}
-	closeDetail({ force: true })
-	actionSeq += 1
+	closeDetail()
 	actionError.value = ""
 	returnTarget.value = detail
 }
 
-function closeReturnDialog({ force = false } = {}) {
-	if (!force && actionSubmitting.value) {
-		return
-	}
-	actionSeq += 1
-	returnTarget.value = null
-	actionError.value = ""
-	actionSubmitting.value = false
-}
-
-async function refreshShiftIfOpen(outlet) {
-	if (activeOutlet.value === outlet && auth.activeShift) {
-		try {
-			await auth.loadContext(outlet)
-		} catch {
-			// Order mutation already committed; ignore passive shift refresh failure.
-		}
+function closeVoidDialog() {
+	if (!actionSubmitting.value) {
+		voidTarget.value = null
+		actionError.value = ""
 	}
 }
 
-async function handleVoidSubmit(voidReason) {
-	const target = voidTarget.value
+function closeReturnDialog() {
+	if (!actionSubmitting.value) {
+		returnTarget.value = null
+		actionError.value = ""
+	}
+}
+
+async function handleVoidSubmit(payload) {
 	const outlet = activeOutlet.value
-	if (!target || !outlet || actionSubmitting.value) {
+	const target = voidTarget.value
+	if (!outlet || !target || actionSubmitting.value) {
 		return
 	}
+	const reason = typeof payload === "string" ? payload : payload?.reason || ""
+	const refundCode = typeof payload === "string" ? "" : payload?.refundCode || ""
 	const seq = ++actionSeq
 	actionSubmitting.value = true
 	actionError.value = ""
 	try {
-		const result = await callMethod("ropi_pos_2.api.orders.void_order", {
+		const args = {
 			outlet,
 			order: target.name,
-			void_reason: voidReason,
-		})
+			void_reason: reason,
+		}
+		if (refundCode) {
+			args.refund_code = refundCode
+		}
+		const updated = await callMethod("ropi_pos_2.api.orders.void_order", args)
 		if (seq !== actionSeq || activeOutlet.value !== outlet) {
 			return
 		}
-		const no = result?.order_no || target.order_no || target.name
-		closeVoidDialog({ force: true })
-		setNotice("success", t("transactions.voidSuccess", { no }))
-		await Promise.all([
-			loadOrders({ preserveNotice: true }),
-			refreshShiftIfOpen(outlet),
-		])
+		voidTarget.value = null
+		setNotice(
+			"success",
+			t("transactions.voidSuccess", { no: updated?.order_no || target.order_no || target.name }),
+		)
+		await loadOrders({ preserveNotice: true })
+		if (auth.activeShift) {
+			auth.loadContext(outlet).catch(() => {})
+		}
 	} catch (error) {
 		if (seq !== actionSeq || activeOutlet.value !== outlet) {
 			return
@@ -756,9 +710,9 @@ async function handleVoidSubmit(voidReason) {
 }
 
 async function handleReturnSubmit(payload) {
-	const target = returnTarget.value
 	const outlet = activeOutlet.value
-	if (!target || !outlet || actionSubmitting.value) {
+	const target = returnTarget.value
+	if (!outlet || !target || actionSubmitting.value) {
 		return
 	}
 	const seq = ++actionSeq
@@ -775,22 +729,22 @@ async function handleReturnSubmit(payload) {
 		if (payload.payment_method) {
 			args.payment_method = payload.payment_method
 		}
-		const result = await callMethod("ropi_pos_2.api.orders.create_return", args)
+		if (payload.refund_code) {
+			args.refund_code = payload.refund_code
+		}
+		const created = await callMethod("ropi_pos_2.api.orders.create_return", args)
 		if (seq !== actionSeq || activeOutlet.value !== outlet) {
 			return
 		}
-		closeReturnDialog({ force: true })
+		returnTarget.value = null
 		setNotice(
 			"success",
-			t("transactions.returnSuccess", {
-				retNo: result?.order_no || result?.name || "",
-				origNo: target.order_no || target.name,
-			}),
+			t("transactions.returnSuccess", { no: created?.order_no || created?.name || "-" }),
 		)
-		await Promise.all([
-			loadOrders({ preserveNotice: true }),
-			refreshShiftIfOpen(outlet),
-		])
+		await loadOrders({ preserveNotice: true })
+		if (auth.activeShift) {
+			auth.loadContext(outlet).catch(() => {})
+		}
 	} catch (error) {
 		if (seq !== actionSeq || activeOutlet.value !== outlet) {
 			return
@@ -803,68 +757,199 @@ async function handleReturnSubmit(payload) {
 	}
 }
 
-function resetOutletState() {
-	clearSearchTimer()
-	listSeq += 1
-	metaSeq += 1
-	rowActionSeq += 1
-	exportSeq += 1
-	orders.value = []
-	paymentMethods.value = []
-	loading.value = false
-	rowActionBusy.value = false
-	exporting.value = false
-	filterOpen.value = false
-	searchQuery.value = ""
-	dateFrom.value = ""
-	dateTo.value = ""
-	statusFilter.value = ""
-	paymentFilter.value = ""
-	closeDetail({ force: true })
-	closeVoidDialog({ force: true })
-	closeReturnDialog({ force: true })
-	clearNotice()
-}
-
 watch(
 	activeOutlet,
-	() => {
-		resetOutletState()
-		loadPaymentMethods()
-		loadOrders()
+	(outlet) => {
+		clearSearchTimer()
+		listSeq += 1
+		metaSeq += 1
+		detailSeq += 1
+		actionSeq += 1
+		exportSeq += 1
+		orders.value = []
+		paymentMethods.value = []
+		searchQuery.value = ""
+		filterConditions.value = []
+		activeStatusTab.value = "all"
+		const nextRange = resolvePresetRange("30d")
+		periodPreset.value = "30d"
+		dateFrom.value = nextRange.dateFrom
+		dateTo.value = nextRange.dateTo
+		detailOpen.value = false
+		detailData.value = null
+		detailError.value = ""
+		detailLoading.value = false
+		voidTarget.value = null
+		returnTarget.value = null
+		actionSubmitting.value = false
+		actionError.value = ""
+		exporting.value = false
+		clearNotice()
+		if (outlet) {
+			loadPaymentMethods()
+			loadOrders()
+		}
 	},
 	{ immediate: true },
 )
 
 onBeforeUnmount(() => {
 	clearSearchTimer()
+	listSeq += 1
+	metaSeq += 1
+	detailSeq += 1
+	actionSeq += 1
+	exportSeq += 1
 })
 </script>
 
 <style scoped>
-.transactions-page {
-	width: 100%;
-	max-width: 1280px;
-	margin: 0 auto;
+.sales-page {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	max-width: 1440px;
 }
-.page-notice {
-	margin-bottom: 14px;
+.sales-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
 }
-.stats-grid {
+.sales-title {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	letter-spacing: -0.01em;
+}
+.sales-head-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.sales-head-btn {
+	min-height: 36px;
+	padding: 0 12px;
+}
+.sales-icon-btn {
+	min-width: 36px;
+	min-height: 36px;
+}
+.kpi-grid {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 14px;
-	margin-bottom: 16px;
+	gap: 12px;
 }
-.stats-grid :deep(.stat-value) {
-	font-variant-numeric: tabular-nums;
-	font-size: 22px;
+.kpi-card {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 14px 16px;
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 14px;
+}
+.kpi-icon {
+	width: 38px;
+	height: 38px;
+	border-radius: 10px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.kpi-icon .ms {
+	font-size: 20px;
+}
+.kpi-icon-teal {
+	background: #ecfdf5;
+	color: #059669;
+}
+.kpi-icon-blue {
+	background: #eff6ff;
+	color: #0070cc;
+}
+.kpi-icon-amber {
+	background: #fffbeb;
+	color: #d97706;
+}
+.kpi-icon-rose {
+	background: #fef2f2;
+	color: #dc2626;
+}
+.kpi-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.kpi-label {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--v2-muted, #64748b);
+}
+.kpi-value {
+	font-size: 18px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	line-height: 1.25;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.kpi-sub {
+	font-size: 11.5px;
+	color: #94a3b8;
+}
+.status-tabs {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	border-bottom: 1px solid var(--v2-border, #e8eef6);
+	padding: 0 2px;
+	overflow-x: auto;
+}
+.status-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 12px;
+	border: none;
+	border-bottom: 2px solid transparent;
+	margin-bottom: -1px;
+	background: transparent;
+	color: var(--v2-muted, #64748b);
+	font: inherit;
+	font-size: 13.5px;
+	font-weight: 500;
+	cursor: pointer;
+	white-space: nowrap;
+}
+.status-tab:hover {
+	color: var(--v2-ink, #0f172a);
+}
+.status-tab.is-active {
+	color: var(--v2-ink, #0f172a);
+	font-weight: 700;
+	border-bottom-color: var(--primary, #0070cc);
+}
+.status-tab-count {
+	font-size: 12px;
+	color: #94a3b8;
+	font-weight: 600;
+}
+.status-tab.is-active .status-tab-count {
+	color: var(--primary, #0070cc);
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
+	border-radius: 14px;
+	padding: 16px;
 }
 .table-card {
 	padding: 0;
@@ -874,71 +959,37 @@ onBeforeUnmount(() => {
 	padding: 32px;
 	text-align: center;
 	color: var(--v2-muted, #64748b);
-	font-size: 14px;
 }
 .cell-primary {
-	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
+	font-weight: 600;
+}
+.cell-muted {
+	color: var(--v2-muted, #64748b);
+}
+.cell-date {
+	white-space: nowrap;
+	color: var(--v2-muted, #64748b);
+}
+.cell-shift {
+	color: var(--v2-muted, #64748b);
+	font-size: 12.5px;
+	white-space: nowrap;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
 }
-.filter-fields {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 12px;
-}
-.form-field {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-}
-.row-actions {
-	display: inline-flex;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 6px;
-	flex-wrap: wrap;
-}
-.action-btn,
-.control-btn,
-.field-control {
-	min-height: 40px;
-}
-.control-btn {
-	min-width: 40px;
-	justify-content: center;
-}
-.row-btn {
-	padding: 0 10px;
-	font-size: 13px;
-}
-.danger-outline {
-	color: #b91c1c;
-	border-color: #fecaca;
-}
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
+.page-notice {
+	margin: 0;
 }
 @media (max-width: 1023px) {
-	.stats-grid {
+	.kpi-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
-@media (max-width: 767px) {
-	.stats-grid {
+@media (max-width: 639px) {
+	.kpi-grid {
 		grid-template-columns: minmax(0, 1fr);
-	}
-	.filter-fields {
-		grid-template-columns: minmax(0, 1fr);
-	}
-	.action-btn,
-	.control-btn,
-	.field-control {
-		min-height: 44px;
-	}
-	.control-btn {
-		min-width: 44px;
 	}
 }
 </style>

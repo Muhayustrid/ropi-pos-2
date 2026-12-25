@@ -22,12 +22,14 @@ EXPECTED_SCOPED_DOCTYPES = (
 	"POS 2 Category",
 	"POS 2 Product",
 	"POS 2 Package",
+	"POS 2 Price List",
 	"POS 2 Payment Method",
 	"POS 2 Customer",
 	"POS 2 Supplier",
 	"POS 2 Expense Category",
 	"POS 2 Promo",
 	"POS 2 Coupon",
+	"POS 2 Refund Code",
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
@@ -358,6 +360,33 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 		self.assertIs(has_permission(qc_a, "read", self.cashier_a.name), True)
 		self.assertIs(has_permission(qc_b, "read", self.cashier_a.name), False)
+
+	def test_refund_code_doctype_is_manager_only_and_outlet_scoped(self):
+		import ropi_pos_2.hooks as hooks
+		from ropi_pos_2.security import (
+			MANAGER_MIN_DOCTYPES,
+			OUTLET_SCOPED_DOCTYPES,
+			get_permission_query_conditions,
+			has_permission,
+		)
+
+		self.assertIn("POS 2 Refund Code", OUTLET_SCOPED_DOCTYPES)
+		self.assertIn("POS 2 Refund Code", MANAGER_MIN_DOCTYPES)
+		self.assertIn("POS 2 Refund Code", hooks.permission_query_conditions)
+		self.assertIn("POS 2 Refund Code", hooks.has_permission)
+		self.assertEqual(get_permission_query_conditions(self.cashier_a.name, "POS 2 Refund Code"), "1=0")
+
+		rc_a = frappe.get_doc(
+			{"doctype": "POS 2 Refund Code", "outlet": self.outlet_a.name, "refund_code": "RFA001"}
+		).insert(ignore_permissions=True)
+		rc_b = frappe.get_doc(
+			{"doctype": "POS 2 Refund Code", "outlet": self.outlet_b.name, "refund_code": "RFB001"}
+		).insert(ignore_permissions=True)
+
+		self.assertIs(has_permission(rc_a, "read", self.cashier_a.name), False)
+		self.assertIs(has_permission(rc_b, "read", self.cashier_a.name), False)
+		self.assertIs(has_permission(rc_a, "read", self.manager_a.name), True)
+		self.assertIs(has_permission(rc_b, "read", self.manager_a.name), False)
 
 	def test_cashier_direct_rest_write_blocked_on_order_and_shift(self):
 		from ropi_pos_2.security import has_permission

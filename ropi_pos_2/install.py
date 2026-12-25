@@ -7,11 +7,13 @@ ALL_ROLES = (ROLE_ADMIN, ROLE_MANAGER, ROLE_CASHIER)
 def after_install() -> None:
 	ensure_roles()
 	ensure_default_settings()
+	ensure_default_hq_supplier_setup()
 
 
 def after_migrate() -> None:
 	ensure_roles()
 	ensure_default_settings()
+	ensure_default_hq_supplier_setup()
 
 
 def ensure_roles() -> None:
@@ -40,3 +42,9 @@ def ensure_default_settings() -> None:
 		return
 	settings.app_name = "ROPI POS 2"
 	settings.save(ignore_permissions=True)
+
+
+def ensure_default_hq_supplier_setup() -> None:
+	from ropi_pos_2.suppliers import ensure_default_hq_supplier
+
+	ensure_default_hq_supplier(seed_existing_frc=True)

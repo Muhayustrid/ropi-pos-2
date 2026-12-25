@@ -8,25 +8,30 @@ const EXPECTED_ROUTE_PATHS = [
 	"/login",
 	"/",
 	"/transactions",
-	"/customers",
+	"/sales/refund-codes",
+	"/promotions",
+	"/daily-stock",
 	"/inventory/stock",
+	"/inventory/production",
+	"/inventory/ledger",
 	"/inventory/entries",
 	"/purchasing/orders",
 	"/purchasing/receipts",
 	"/purchasing/payables",
-	"/purchasing/suppliers",
 	"/finance/expenses",
 	"/reports/sales",
+	"/reports/profit-loss",
 	"/reports/stock",
 	"/reports/shifts",
-	"/reports/outlets",
 	"/catalog/products",
+	"/catalog/price-lists",
 	"/catalog/taxonomy",
 	"/catalog/packages",
 	"/catalog/payments",
-	"/promotions",
+	"/printer",
 	"/outlets",
 	"/users",
+	"/purchasing/suppliers",
 	"/settings",
 ]
 
@@ -47,8 +52,13 @@ function makeContextResponse(roleLevel, overrides = {}) {
 			app_name: "ROPI POS 2",
 			app_logo: null,
 		},
-		outlets: [{ name: "OUT-1", outlet_name: "Outlet 1" }],
-		active_outlet: { name: "OUT-1", outlet_name: "Outlet 1" },
+		outlets: [{ name: "OUT-1", outlet_name: "Outlet 1", enable_inventory: 1 }],
+		active_outlet: {
+			name: "OUT-1",
+			outlet_name: "Outlet 1",
+			enable_inventory: 1,
+			...overrides.active_outlet,
+		},
 		active_shift: null,
 	}
 }
@@ -67,12 +77,59 @@ describe("SPA router and role guards", () => {
 		vi.unstubAllGlobals()
 	})
 
-	test("registers all 23 spec routes plus catch-all", () => {
+	test("registers all 28 spec routes plus catch-all", () => {
 		const concretePaths = appRoutes
 			.filter((route) => !route.path.includes("pathMatch"))
 			.map((route) => route.path)
-		expect(concretePaths).toHaveLength(23)
+		expect(concretePaths).toHaveLength(28)
 		expect(concretePaths).toEqual(EXPECTED_ROUTE_PATHS)
+	})
+
+	test("redirects inventory-only routes to / when enable_inventory=0 and redirects /daily-stock to / when enable_inventory=1", async () => {
+		const auth = useAuthStore()
+		auth.applyContext(
+			makeContextResponse("POS 2 Admin", {
+				active_outlet: { enable_inventory: 0 },
+			}),
+		)
+
+		const router = createAppRouter(createMemoryHistory())
+		for (const blocked of [
+			"/inventory/stock",
+			"/inventory/production",
+			"/inventory/ledger",
+			"/inventory/entries",
+			"/purchasing/receipts",
+			"/purchasing/payables",
+			"/reports/stock",
+		]) {
+			await router.push(blocked)
+			expect(router.currentRoute.value.path, blocked).toBe("/")
+		}
+
+		for (const allowed of ["/daily-stock", "/purchasing/orders", "/catalog/products", "/reports/sales", "/outlets"]) {
+			await router.push(allowed)
+			expect(router.currentRoute.value.path, allowed).toBe(allowed)
+		}
+
+		// Cashiers can also access /daily-stock in simple mode.
+		auth.applyContext(
+			makeContextResponse("POS 2 Cashier", {
+				active_outlet: { enable_inventory: 0 },
+			}),
+		)
+		await router.push("/daily-stock")
+		expect(router.currentRoute.value.path).toBe("/daily-stock")
+
+		// Full inventory mode hides /daily-stock and redirects to /.
+		await router.push("/")
+		auth.applyContext(
+			makeContextResponse("POS 2 Admin", {
+				active_outlet: { enable_inventory: 1 },
+			}),
+		)
+		await router.push("/daily-stock")
+		expect(router.currentRoute.value.path).toBe("/")
 	})
 
 	test("test_unauthenticated_deep_link_redirects_once", async () => {
@@ -113,13 +170,20 @@ describe("SPA router and role guards", () => {
 		const router = createAppRouter(createMemoryHistory())
 		const blockedPaths = [
 			"/inventory/stock",
+			"/inventory/ledger",
+			"/inventory/entries",
 			"/purchasing/orders",
 			"/finance/expenses",
 			"/reports/sales",
-			"/reports/outlets",
+			"/reports/profit-loss",
+			"/reports/stock",
+			"/reports/shifts",
 			"/outlets",
 			"/users",
+			"/purchasing/suppliers",
+			"/settings",
 			"/catalog/products",
+			"/sales/refund-codes",
 			"/promotions",
 		]
 		for (const target of blockedPaths) {
@@ -127,40 +191,64 @@ describe("SPA router and role guards", () => {
 			expect(router.currentRoute.value.path, target).toBe("/")
 		}
 
-		for (const allowed of ["/", "/transactions", "/customers", "/settings"]) {
+		for (const allowed of ["/", "/transactions", "/printer"]) {
 			await router.push(allowed)
 			expect(router.currentRoute.value.path, allowed).toBe(allowed)
 		}
+		await router.push("/customers")
+		expect(router.currentRoute.value.path).toBe("/")
 	})
 
-	test("test_manager_blocked_from_multi_outlet_dashboard", async () => {
+	test("test_manager_blocked_from_multi_outlet_dashboard_and_admin_routes", async () => {
 		const auth = useAuthStore()
 		auth.applyContext(makeContextResponse("POS 2 Manager"))
 
 		const router = createAppRouter(createMemoryHistory())
-		await router.push("/reports/outlets")
-		expect(router.currentRoute.value.path).toBe("/")
+		for (const blocked of [
+			"/reports/outlets",
+			"/outlets",
+			"/users",
+			"/purchasing/suppliers",
+			"/settings",
+		]) {
+			await router.push(blocked)
+			expect(router.currentRoute.value.path, blocked).toBe("/")
+		}
 
 		for (const allowed of [
+			"/sales/refund-codes",
+			"/promotions",
 			"/inventory/stock",
+			"/inventory/ledger",
+			"/inventory/entries",
 			"/purchasing/orders",
 			"/finance/expenses",
 			"/reports/sales",
-			"/outlets",
-			"/users",
+			"/printer",
 		]) {
 			await router.push(allowed)
 			expect(router.currentRoute.value.path, allowed).toBe(allowed)
 		}
 	})
 
-	test("admin can access multi-outlet dashboard and all protected routes", async () => {
+	test("admin can access profit-loss and all protected routes, while /reports/outlets redirects home", async () => {
 		const auth = useAuthStore()
 		auth.applyContext(makeContextResponse("POS 2 Admin"))
 
 		const router = createAppRouter(createMemoryHistory())
+		for (const allowed of [
+			"/reports/profit-loss",
+			"/printer",
+			"/outlets",
+			"/users",
+			"/purchasing/suppliers",
+			"/settings",
+		]) {
+			await router.push(allowed)
+			expect(router.currentRoute.value.path, allowed).toBe(allowed)
+		}
 		await router.push("/reports/outlets")
-		expect(router.currentRoute.value.path).toBe("/reports/outlets")
+		expect(router.currentRoute.value.path).toBe("/")
 	})
 
 	test("sanitizeRedirect allows only relative non-login paths", () => {

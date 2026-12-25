@@ -185,10 +185,10 @@ describe("OutletsPage", () => {
 
 		expect(wrapper.find("[data-create-outlet]").exists()).toBe(false)
 		expect(wrapper.find("[data-open-duplicate]").exists()).toBe(false)
+
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
 		expect(wrapper.find('[data-archive-outlet="OUT-1"]').exists()).toBe(false)
 		expect(wrapper.find('[data-training-outlet="OUT-1"]').exists()).toBe(false)
-
-		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
 		expect(wrapper.find("[data-hq-section]").exists()).toBe(false)
 		expect(wrapper.find("[data-outlet-is-training]").exists()).toBe(false)
 		expect(wrapper.find("[data-outlet-is-active]").exists()).toBe(false)
@@ -254,11 +254,11 @@ describe("OutletsPage", () => {
 		await flushPromises()
 
 		expect(wrapper.find("[data-create-outlet]").exists()).toBe(false)
-		expect(wrapper.find('[data-archive-outlet="OUT-1"]').exists()).toBe(false)
-		expect(wrapper.find('[data-training-outlet="TRN-1"]').exists()).toBe(false)
 		expect(wrapper.find("[data-open-duplicate]").exists()).toBe(true)
 
-		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
+		expect(wrapper.find('[data-archive-outlet="OUT-1"]').exists()).toBe(false)
+		expect(wrapper.find('[data-training-outlet="OUT-1"]').exists()).toBe(false)
 		expect(wrapper.find("[data-hq-section]").exists()).toBe(true)
 		expect(wrapper.find("[data-outlet-is-training]").exists()).toBe(false)
 		expect(wrapper.find("[data-outlet-is-active]").exists()).toBe(false)
@@ -351,7 +351,8 @@ describe("OutletsPage", () => {
 		await flushPromises()
 
 		// Edit outlet: HQ masked status + fail-closed warning
-		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
+		expect(wrapper.find('[data-training-outlet="OUT-1"]').exists()).toBe(false)
 		expect(wrapper.text()).toContain("Tersimpan (terenkripsi)")
 		expect(wrapper.find("[data-hq-api-key]").element.value).toBe("")
 		expect(wrapper.find("[data-hq-api-secret]").element.value).toBe("")
@@ -390,9 +391,9 @@ describe("OutletsPage", () => {
 		expect(dupSummary.text()).toContain("2")
 		expect(dupSummary.text()).toContain("1")
 
-		// Close duplicate dialog, open training modal only on TRN-1
+		// Close duplicate dialog, click TRN-1 row -> open training modal from sheet header
 		await wrapper.find("[data-close-duplicate]").trigger("click")
-		expect(wrapper.find('[data-training-outlet="OUT-1"]').exists()).toBe(false)
+		await wrapper.find('[data-outlet-row="TRN-1"]').trigger("click")
 		await wrapper.find('[data-training-outlet="TRN-1"]').trigger("click")
 
 		await wrapper.find("[data-seed-training]").trigger("click")
@@ -510,27 +511,85 @@ describe("OutletsPage", () => {
 		await flushPromises()
 
 		// Fill secrets then close dialog -> reopening shows blank fields.
-		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
 		await wrapper.find("[data-hq-api-key]").setValue("temp-key")
 		await wrapper.find("[data-hq-api-secret]").setValue("temp-secret")
-		await wrapper.find(".cashier-modal-close").trigger("click")
+		await wrapper.find("[data-sheet-back]").trigger("click")
 
-		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
 		expect(wrapper.find("[data-hq-api-key]").element.value).toBe("")
 		expect(wrapper.find("[data-hq-api-secret]").element.value).toBe("")
 
 		await wrapper.find("[data-hq-clear-creds]").setValue(true)
+		await wrapper.find("[data-hq-item-groups]").setValue("Produk Jadi FRC, Bahan Baku FRC")
+		await wrapper.find("[data-hq-price-list]").setValue("FRC Selling")
 		await wrapper.find("[data-outlet-form]").trigger("submit.prevent")
 		await flushPromises()
 
 		const updateCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.update_outlet")
 		expect(updateCall.body.data.clear_hq_credentials).toBe(1)
+		expect(updateCall.body.data.hq_item_groups).toBe("Produk Jadi FRC, Bahan Baku FRC")
+		expect(updateCall.body.data.hq_price_list).toBe("FRC Selling")
 		expect(updateCall.body.data).not.toHaveProperty("hq_api_key")
 		expect(updateCall.body.data).not.toHaveProperty("hq_api_secret")
 
-		await wrapper.find('[data-edit-outlet="OUT-1"]').trigger("click")
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
 		expect(wrapper.find("[data-hq-api-key]").element.value).toBe("")
 		expect(wrapper.find("[data-hq-api-secret]").element.value).toBe("")
+	})
+
+	test("Global Admin can toggle enable_inventory on an outlet and non-global users never send it", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: [{ ...SAMPLE_OUTLETS[0], enable_inventory: 0 }] })
+			}
+			if (method === "ropi_pos_2.api.admin.list_hq_price_lists") {
+				return jsonResponse({ message: { available: false, price_lists: [] } })
+			}
+			if (method === "ropi_pos_2.api.admin.list_frc_customers") {
+				return jsonResponse({ message: { available: false, items: [] } })
+			}
+			if (method === "ropi_pos_2.api.admin.update_outlet") {
+				return jsonResponse({ message: { ...SAMPLE_OUTLETS[0], enable_inventory: 1 } })
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				return jsonResponse({
+					message: {
+						user: { name: "Administrator", role_level: "POS 2 Admin", is_global_admin: true, all_outlets: true },
+						outlets: [{ ...SAMPLE_OUTLETS[0], enable_inventory: 1 }],
+						active_outlet: { ...SAMPLE_OUTLETS[0], enable_inventory: 1 },
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
+		const invCheckbox = wrapper.find("#outlet-enable-inventory")
+		expect(invCheckbox.exists()).toBe(true)
+		expect(invCheckbox.element.checked).toBe(false)
+		await invCheckbox.setValue(true)
+		await wrapper.find("[data-outlet-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		const updateCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.update_outlet")
+		expect(updateCall.body.data.enable_inventory).toBe(1)
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.auth.get_context")).toBe(true)
 	})
 
 	test("Global Admin creates and archives outlet with uppercase code and refresh warning on loadContext failure", async () => {
@@ -601,8 +660,9 @@ describe("OutletsPage", () => {
 		expect(createCall.body.data).not.toHaveProperty("logo")
 		expect(loadContextSpy).toHaveBeenCalledTimes(1)
 
-		// Archive outlet when loadContext fails post-mutation -> preserves success + warning notice
+		// Archive outlet from sheet header when loadContext fails post-mutation -> preserves success + warning notice
 		failContext = true
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
 		await wrapper.find('[data-archive-outlet="OUT-1"]').trigger("click")
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
@@ -614,6 +674,322 @@ describe("OutletsPage", () => {
 		expect(noticeEl.classes()).toContain("notice-inline-warning")
 		expect(noticeEl.text()).toContain("berhasil diarsipkan")
 		expect(noticeEl.text()).toContain("gagal memuat ulang data terbaru")
+	})
+
+	test("hides FRC tab for non-global admin and shows live ERPNext FRC tab for global admin", async () => {
+		// Scoped admin cannot see FRC tab.
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: false,
+			allOutlets: false,
+			user: "scoped-admin@example.com",
+		})
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: SAMPLE_OUTLETS })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+		const scopedWrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		expect(scopedWrapper.find("[data-tab-frc]").exists()).toBe(false)
+		scopedWrapper.unmount()
+
+		// Global admin sees FRC tab and loads live ERPNext FRC customers on switch.
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: SAMPLE_OUTLETS })
+			}
+			if (method === "ropi_pos_2.api.admin.list_frc_customers") {
+				return jsonResponse({
+					message: {
+						available: true,
+						summary: { total: 2, active: 0, inactive: 0, unregistered: 2 },
+						items: [
+							{
+								customer_id: "CUST-260204",
+								customer_name: "Jambi (FRC)",
+								customer_group: "Outlet Franchise",
+								territory: "Indonesia",
+								mobile_no: "0811111111",
+								erpnext_disabled: 0,
+								pos_status: "unregistered",
+								outlet: null,
+							},
+							{
+								customer_id: "CUST-260299",
+								customer_name: "Tutup (FRC)",
+								customer_group: "Outlet Franchise",
+								territory: "Indonesia",
+								mobile_no: "",
+								erpnext_disabled: 1,
+								pos_status: "unregistered",
+								outlet: null,
+							},
+						],
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.find("[data-tab-outlets]").exists()).toBe(true)
+		expect(wrapper.find("[data-tab-frc]").exists()).toBe(true)
+
+		await wrapper.find("[data-tab-frc]").trigger("click")
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("Jambi (FRC)")
+		expect(wrapper.text()).toContain("Tutup (FRC)")
+		expect(wrapper.text()).toContain("Nonaktif di ERPNext")
+		// No inline action column; actions live inside the detail sheet on row click.
+		expect(wrapper.find('[data-frc-toggle="CUST-260204"]').exists()).toBe(false)
+
+		await wrapper.find('[data-frc-row="CUST-260204"]').trigger("click")
+		expect(wrapper.find("[data-frc-detail-sheet]").exists()).toBe(true)
+		expect(wrapper.find('[data-frc-toggle="CUST-260204"]').attributes("disabled")).toBeUndefined()
+		await wrapper.find("[data-sheet-back]").trigger("click")
+
+		await wrapper.find('[data-frc-row="CUST-260299"]').trigger("click")
+		expect(wrapper.find('[data-frc-toggle="CUST-260299"]').attributes("disabled")).toBeDefined()
+	})
+
+	test("supports FRC status filter, one-click activate/deactivate, outlet config, and context refresh", async () => {
+		const auth = seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		const loadContextSpy = vi.spyOn(auth, "loadContext")
+
+		const calls = []
+		let jambiActive = false
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: SAMPLE_OUTLETS })
+			}
+			if (method === "ropi_pos_2.api.admin.list_frc_customers") {
+				const jambiItem = {
+					customer_id: "CUST-260204",
+					customer_name: "Jambi (FRC)",
+					customer_group: "Outlet Franchise",
+					territory: "Indonesia",
+					mobile_no: "",
+					erpnext_disabled: 0,
+					pos_status: jambiActive ? "active" : "unregistered",
+					outlet: jambiActive
+						? {
+								name: "CUST-260204",
+								outlet_code: "CUST-260204",
+								outlet_name: "Jambi (FRC)",
+								is_active: 1,
+								hq_bridge_mode: "Same-Site",
+							}
+						: null,
+				}
+				const items =
+					body.status && body.status !== "all"
+						? [jambiItem].filter((row) => row.pos_status === body.status)
+						: [jambiItem]
+				return jsonResponse({
+					message: {
+						available: true,
+						summary: {
+							total: 1,
+							active: jambiActive ? 1 : 0,
+							inactive: 0,
+							unregistered: jambiActive ? 0 : 1,
+						},
+						items,
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.set_frc_outlet_access") {
+				jambiActive = Boolean(Number(body.enabled))
+				return jsonResponse({
+					message: {
+						action: jambiActive ? "created" : "deactivated",
+						customer_id: body.customer,
+						outlet: {
+							...SAMPLE_OUTLETS[0],
+							name: "CUST-260204",
+							outlet_code: "CUST-260204",
+							outlet_name: "Jambi (FRC)",
+							is_active: jambiActive ? 1 : 0,
+							hq_bridge_mode: "Same-Site",
+							hq_customer_name: "CUST-260204",
+						},
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.get_outlet") {
+				return jsonResponse({
+					message: {
+						...SAMPLE_OUTLETS[0],
+						name: "CUST-260204",
+						outlet_code: "CUST-260204",
+						outlet_name: "Jambi (FRC)",
+						hq_bridge_mode: "Same-Site",
+						hq_customer_name: "CUST-260204",
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				return jsonResponse({
+					message: {
+						user: {
+							name: "Administrator",
+							full_name: "Admin",
+							role_level: "POS 2 Admin",
+							all_outlets: true,
+							is_global_admin: true,
+						},
+						outlets: SAMPLE_OUTLETS,
+						active_outlet: SAMPLE_OUTLETS[0],
+						branding: { app_name: "ROPI POS 2", app_logo: null },
+						csrf_token: "csrf-task7",
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-tab-frc]").trigger("click")
+		await flushPromises()
+
+		// Apply status filter via FilterBar popover.
+		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
+		await wrapper.find("[data-frc-status-filter]").setValue("unregistered")
+		await wrapper.find("[data-pn-filter-apply]").trigger("click")
+		await flushPromises()
+		expect(
+			calls.some(
+				(c) =>
+					c.method === "ropi_pos_2.api.admin.list_frc_customers" &&
+					c.body.status === "unregistered",
+			),
+		).toBe(true)
+
+		// Reset filter to all so activated row stays visible, then activate Jambi (FRC).
+		await wrapper.find("[data-pn-filter-toggle]").trigger("click")
+		await wrapper.find("[data-pn-filter-reset]").trigger("click")
+		await flushPromises()
+
+		// Click Jambi (FRC) row -> opens detail sheet, then activate Jambi (FRC).
+		await wrapper.find('[data-frc-row="CUST-260204"]').trigger("click")
+		await wrapper.find('[data-frc-toggle="CUST-260204"]').trigger("click")
+		await flushPromises()
+
+		const toggleCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.set_frc_outlet_access")
+		expect(toggleCall.body).toEqual({ customer: "CUST-260204", enabled: 1 })
+		expect(loadContextSpy).toHaveBeenCalledTimes(1)
+		expect(wrapper.find('[data-frc-configure="CUST-260204"]').exists()).toBe(true)
+
+		// Click Atur Outlet -> calls get_outlet and opens FormPageSheet with Same-Site HQ fields only.
+		await wrapper.find('[data-frc-configure="CUST-260204"]').trigger("click")
+		await flushPromises()
+		expect(
+			calls.some(
+				(c) => c.method === "ropi_pos_2.api.admin.get_outlet" && c.body.outlet === "CUST-260204",
+			),
+		).toBe(true)
+		expect(wrapper.find("[data-outlet-form]").exists()).toBe(true)
+		expect(wrapper.find("[data-outlet-name]").element.value).toBe("Jambi (FRC)")
+		// Same-Site mode hides Remote-only URL & API credentials while keeping HQ item group filter.
+		expect(wrapper.find("[data-hq-base-url]").exists()).toBe(false)
+		expect(wrapper.find("[data-hq-api-key]").exists()).toBe(false)
+		expect(wrapper.find("[data-hq-api-secret]").exists()).toBe(false)
+		expect(wrapper.find("[data-hq-item-groups]").exists()).toBe(true)
+	})
+
+	test("supports hq_webhook_secret and Test Koneksi HQ button in Remote REST API mode", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		const calls = []
+		const remoteOutlet = {
+			...SAMPLE_OUTLETS[0],
+			hq_bridge_mode: "Remote REST API",
+			hq_base_url: "https://hq.ropi.example",
+			hq_customer_name: "CUST-RM",
+			hq_price_list: "Harga Outlet",
+			has_hq_api_key: true,
+			has_hq_api_secret: true,
+			has_hq_webhook_secret: false,
+		}
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: [remoteOutlet] })
+			}
+			if (method === "ropi_pos_2.api.admin.list_hq_price_lists") {
+				return jsonResponse({ message: { available: false, items: [] } })
+			}
+			if (method === "ropi_pos_2.api.admin.test_hq_connection") {
+				return jsonResponse({
+					message: {
+						ok: true,
+						mode: "Remote REST API",
+						warehouse_count: 2,
+						sample_item_count: 5,
+						price_list: "Harga Outlet",
+						error: "",
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
+		await flushPromises()
+
+		expect(wrapper.find("[data-hq-webhook-secret]").exists()).toBe(true)
+		const testBtn = wrapper.find("[data-test-hq-connection]")
+		expect(testBtn.exists()).toBe(true)
+
+		await testBtn.trigger("click")
+		await flushPromises()
+		expect(
+			calls.some(
+				(c) => c.method === "ropi_pos_2.api.admin.test_hq_connection" && c.body.outlet === "OUT-1",
+			),
+		).toBe(true)
+		expect(wrapper.text()).toContain("Koneksi HQ berhasil")
 	})
 })
 
@@ -677,11 +1053,22 @@ describe("UsersPage", () => {
 		})
 		await flushPromises()
 
+		// No inline action column in the table; actions live in the right-side detail drawer on row click.
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Aksi")
+		expect(wrapper.find('[data-edit-user="kasir@example.com"]').exists()).toBe(false)
+
+		await wrapper.find('[data-user-row="manager@example.com"]').trigger("click")
+		expect(wrapper.find("[data-user-detail-drawer]").exists()).toBe(true)
 		expect(wrapper.find('[data-edit-user="manager@example.com"]').exists()).toBe(false)
 		expect(wrapper.find('[data-reset-user="manager@example.com"]').exists()).toBe(false)
+		expect(wrapper.find("[data-user-readonly-hint]").exists()).toBe(true)
+
+		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
 		expect(wrapper.find('[data-edit-user="kasir@example.com"]').exists()).toBe(true)
+		expect(wrapper.find('[data-reset-user="kasir@example.com"]').exists()).toBe(true)
 
 		await wrapper.find("[data-add-user]").trigger("click")
+		expect(wrapper.find("[data-user-form-drawer]").exists()).toBe(true)
 		const roleOptions = wrapper
 			.find("[data-user-role]")
 			.findAll("option")
@@ -731,8 +1118,10 @@ describe("UsersPage", () => {
 
 		await wrapper.find("[data-cancel-user]").trigger("click")
 
-		// Reset password validation
+		// Reset password validation via right-side detail & reset drawers
+		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
 		await wrapper.find('[data-reset-user="kasir@example.com"]').trigger("click")
+		expect(wrapper.find("[data-reset-password-drawer]").exists()).toBe(true)
 		await wrapper.find("[data-reset-password-new]").setValue("short")
 		await wrapper.find("[data-reset-password-confirm]").setValue("short")
 		await wrapper.find("[data-reset-password-form]").trigger("submit.prevent")
@@ -758,7 +1147,8 @@ describe("UsersPage", () => {
 			user: "kasir@example.com",
 			new_password: "rahasia123",
 		})
-		// Re-opening reset dialog confirms passwords were cleared.
+		// Re-opening reset drawer confirms passwords were cleared.
+		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
 		await wrapper.find('[data-reset-user="kasir@example.com"]').trigger("click")
 		expect(wrapper.find("[data-reset-password-new]").element.value).toBe("")
 		expect(wrapper.find("[data-reset-password-confirm]").element.value).toBe("")
@@ -827,11 +1217,14 @@ describe("UsersPage", () => {
 		})
 		await flushPromises()
 
-		// Non-System Manager Global Admin cannot edit/reset Administrator or System Manager rows.
+		// Non-System Manager Global Admin cannot edit/reset Administrator or System Manager rows in detail drawer.
+		await wrapper.find('[data-user-row="Administrator"]').trigger("click")
 		expect(wrapper.find('[data-edit-user="Administrator"]').exists()).toBe(false)
 		expect(wrapper.find('[data-reset-user="Administrator"]').exists()).toBe(false)
+		await wrapper.find('[data-user-row="sysmgr@example.com"]').trigger("click")
 		expect(wrapper.find('[data-edit-user="sysmgr@example.com"]').exists()).toBe(false)
 		expect(wrapper.find('[data-reset-user="sysmgr@example.com"]').exists()).toBe(false)
+		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
 		expect(wrapper.find('[data-edit-user="kasir@example.com"]').exists()).toBe(true)
 
 		// Closing create dialog clears password; create Admin with all_outlets = 1.
@@ -862,7 +1255,8 @@ describe("UsersPage", () => {
 			outlets: [],
 		})
 
-		// Update existing user payload
+		// Update existing user payload via row click -> detail drawer -> edit drawer
+		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
 		await wrapper.find('[data-edit-user="kasir@example.com"]').trigger("click")
 		await wrapper.find("[data-user-full-name]").setValue("Kasir Diperbarui")
 		await wrapper.find("[data-user-role]").setValue("POS 2 Manager")
@@ -929,6 +1323,7 @@ describe("UsersPage", () => {
 		await flushPromises()
 
 		// Self-deactivation checkbox disabled for non-SM Global Admin; attempting to uncheck keeps is_active = 1.
+		await wrapper.find('[data-user-row="global-admin@example.com"]').trigger("click")
 		await wrapper.find('[data-edit-user="global-admin@example.com"]').trigger("click")
 		const selfActiveInput = wrapper.find("[data-user-is-active]")
 		expect(selfActiveInput.attributes("disabled")).toBeDefined()
@@ -954,6 +1349,7 @@ describe("UsersPage", () => {
 		await wrapper.find("[data-cancel-user]").trigger("click")
 
 		// Whitespace-only password rejected on reset_user_password.
+		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
 		await wrapper.find('[data-reset-user="kasir@example.com"]').trigger("click")
 		await wrapper.find("[data-reset-password-new]").setValue("        ")
 		await wrapper.find("[data-reset-password-confirm]").setValue("        ")
@@ -1147,6 +1543,45 @@ describe("SettingsPage", () => {
 		expect(wrapper.find('[data-tab="branding"]').exists()).toBe(false)
 		expect(wrapper.find('[data-tab="apk"]').exists()).toBe(false)
 		expect(wrapper.find('[data-tab="device"]').attributes("aria-selected")).toBe("true")
+	})
+
+	test("supports mode='device' (/printer) without admin API calls and mode='admin' (/settings) starting on Branding", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "admin@example.com",
+		})
+		const calls = []
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			calls.push(method)
+			if (method === "ropi_pos_2.api.admin.get_site_settings") {
+				return jsonResponse({
+					message: {
+						app_name: "ROPI POS 2",
+						app_logo: "",
+						default_receipt_footer: "",
+						min_supported_apk_version_code: 1,
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const printerWrapper = mount(SettingsPage, { props: { mode: "device" } })
+		await flushPromises()
+		expect(printerWrapper.find("#panel-settings-device").exists()).toBe(true)
+		expect(printerWrapper.find("#panel-settings-branding").exists()).toBe(false)
+		expect(printerWrapper.find('[data-tab="branding"]').exists()).toBe(false)
+		expect(calls).toEqual([])
+
+		const adminWrapper = mount(SettingsPage, { props: { mode: "admin" } })
+		await flushPromises()
+		expect(adminWrapper.find("#panel-settings-device").exists()).toBe(false)
+		expect(adminWrapper.find('[data-tab="branding"]').attributes("aria-selected")).toBe("true")
+		expect(adminWrapper.find('[data-tab="apk"]').exists()).toBe(true)
+		expect(calls).toContain("ropi_pos_2.api.admin.get_site_settings")
 	})
 
 	test("disables Save on failed get_site_settings load with retry, omits purpose on logo upload, and refreshes branding", async () => {

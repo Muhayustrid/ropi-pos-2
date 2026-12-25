@@ -8,6 +8,7 @@ from frappe.utils import add_days, today
 
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 from ropi_pos_2.ropi_pos_2.tests.test_master_doctypes import make_outlet, make_user
+from ropi_pos_2.ropi_pos_2.tests.test_master_helpers import activate_outlet_price_list
 from ropi_pos_2.ropi_pos_2.tests.test_security import make_user_access
 
 
@@ -21,6 +22,7 @@ class TestCashierApi(IntegrationTestCase):
 			"Cashier Outlet A",
 			is_active=1,
 			require_shift=1,
+			enable_inventory=1,
 			allow_negative_stock=0,
 			allow_cashier_manual_discount=0,
 			max_cashier_discount_pct=0,
@@ -162,6 +164,13 @@ class TestCashierApi(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True)
 
+		activate_outlet_price_list(
+			self.outlet_a.name,
+			products=[self.prod_choco, self.prod_coffee, self.prod_cheese, self.prod_inactive],
+			packages=[self.pkg_morning],
+		)
+		activate_outlet_price_list(self.outlet_b.name, products=[self.prod_b])
+
 	def tearDown(self):
 		frappe.set_user(self.orig_user)
 		frappe.db.rollback()
@@ -185,7 +194,7 @@ class TestCashierApi(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 
 	def _make_product(self, outlet: str, name: str, **overrides):
-		return frappe.get_doc(
+		doc = frappe.get_doc(
 			{
 				"doctype": "POS 2 Product",
 				"outlet": outlet,
@@ -194,6 +203,9 @@ class TestCashierApi(IntegrationTestCase):
 				**overrides,
 			}
 		).insert(ignore_permissions=True)
+		if frappe.db.get_value("POS 2 Outlet", outlet, "active_price_list"):
+			activate_outlet_price_list(outlet, products=[doc])
+		return doc
 
 	def _make_payment(self, outlet: str, name: str, category: str, **overrides):
 		return frappe.get_doc(
@@ -311,6 +323,7 @@ class TestCashierApi(IntegrationTestCase):
 				"is_active": 1,
 			}
 		).insert(ignore_permissions=True)
+		activate_outlet_price_list(self.outlet_a.name, packages=[pkg_today])
 
 		promo_active = self._make_promo(
 			self.outlet_a.name,
@@ -1103,6 +1116,7 @@ class TestCashierApi(IntegrationTestCase):
 				],
 			}
 		).insert(ignore_permissions=True)
+		activate_outlet_price_list(self.outlet_a.name, packages=[dup_pkg])
 
 		frappe.set_user(self.cashier_a.name)
 		with self.assertRaises(frappe.ValidationError) as ctx:
@@ -1135,3 +1149,179 @@ class TestCashierApi(IntegrationTestCase):
 			},
 		)
 		self.assertEqual(explicit["items"][0]["unit_price"], 25000)
+
+	def test_show_in_pos_hides_raw_material_from_cashier_but_allows_as_package_component(self):
+		from ropi_pos_2.api import cashier, shifts
+
+		frappe.set_user("Administrator")
+		raw_box = self._make_product(
+			self.outlet_a.name,
+			"Box Kemasan 6",
+			price=0,
+			hpp=1500,
+			track_stock=1,
+			current_stock=10,
+		)
+		frappe.db.set_value("POS 2 Product", raw_box.name, "show_in_pos", 0)
+		pkg_with_box = frappe.get_doc(
+			{
+				"doctype": "POS 2 Package",
+				"outlet": self.outlet_a.name,
+				"package_name": "Paket Isi 6",
+				"category": self.cat_combo.name,
+				"base_price": 50000,
+				"is_active": 1,
+				"items": [
+					{"product": self.prod_choco.name, "qty": 1},
+					{"product": raw_box.name, "qty": 1},
+				],
+			}
+		).insert(ignore_permissions=True)
+		activate_outlet_price_list(self.outlet_a.name, packages=[pkg_with_box])
+
+		frappe.set_user(self.cashier_a.name)
+		cat_data = cashier.get_catalog(self.outlet_a.name)
+		catalog_product_ids = [row["name"] for row in cat_data["products"]]
+		self.assertNotIn(raw_box.name, catalog_product_ids)
+		self.assertIn(self.prod_choco.name, catalog_product_ids)
+
+		# Standalone checkout of show_in_pos=0 product is blocked.
+		with self.assertRaises(frappe.ValidationError):
+			cashier.preview_checkout(
+				self.outlet_a.name,
+				{"items": [{"product": raw_box.name, "qty": 1}]},
+			)
+
+		# Package containing show_in_pos=0 component still succeeds and deducts its stock.
+		shifts.open_shift(self.outlet_a.name, opening_cash=100000, shift_label="Shift Test")
+		order = cashier.submit_order(
+			self.outlet_a.name,
+			{
+				"client_request_id": "req-show-in-pos-pkg-1",
+				"payment_method": self.pm_tunai.name,
+				"tender_amount": 50000,
+				"items": [{"package": pkg_with_box.name, "qty": 1}],
+			},
+		)
+		self.assertEqual(order["order"]["grand_total"], 50000)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", raw_box.name, "current_stock"), 9)
+
+	def test_product_components_end_to_end_receipt_to_cashier_package_and_negative_guard(self):
+		from ropi_pos_2.api import cashier, catalog, purchasing, shifts
+
+		frappe.set_user("Administrator")
+		sup = frappe.get_doc(
+			{"doctype": "POS 2 Supplier", "outlet": self.outlet_a.name, "supplier_name": "Sup Bahan"}
+		).insert(ignore_permissions=True)
+
+		frappe.set_user(self.manager_a.name)
+		u_g = {"name": catalog.ensure_outlet_unit(self.outlet_a.name, "g")}
+		u_pcs = {"name": catalog.ensure_outlet_unit(self.outlet_a.name, "Pcs")}
+		u_cup = {"name": catalog.ensure_outlet_unit(self.outlet_a.name, "Cup")}
+
+		coffee = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Coffee Latte (500 g)",
+				"unit": u_g["name"],
+				"purchase_uom": "Pack",
+				"purchase_conversion_factor": 500,
+				"track_stock": 1,
+				"show_in_pos": 0,
+			},
+		)
+		gelas = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Gelas 14 oz",
+				"unit": u_pcs["name"],
+				"purchase_uom": "slop",
+				"purchase_conversion_factor": 50,
+				"track_stock": 1,
+				"show_in_pos": 0,
+			},
+		)
+		# Receive 1 Pack Coffee (500 g @ 75,000 -> 150/g) and 1 slop Gelas (50 Pcs @ 40,000 -> 800/Pcs).
+		purchasing.create_purchase_receipt(
+			self.outlet_a.name,
+			{
+				"supplier": sup.name,
+				"receipt_date": today(),
+				"items": [
+					{"product": coffee["name"], "qty": 1, "unit_cost": 75000},
+					{"product": gelas["name"], "qty": 1, "unit_cost": 40000},
+				],
+			},
+		)
+		# Component-backed menu product with track_stock=0 (Review Focus #4).
+		drink = catalog.save_product(
+			self.outlet_a.name,
+			{
+				"product_name": "Es Coffee Latte",
+				"unit": u_cup["name"],
+				"track_stock": 0,
+				"show_in_pos": 1,
+				"components": [
+					{"ingredient": coffee["name"], "qty": 25},
+					{"ingredient": gelas["name"], "qty": 1},
+				],
+			},
+		)
+		pkg_drink = frappe.get_doc(
+			{
+				"doctype": "POS 2 Package",
+				"outlet": self.outlet_a.name,
+				"package_name": "Paket Kopi Roti",
+				"category": self.cat_combo.name,
+				"base_price": 30000,
+				"is_active": 1,
+				"items": [
+					{"product": self.prod_choco.name, "qty": 1},
+					{"product": drink["name"], "qty": 1},
+				],
+			}
+		).insert(ignore_permissions=True)
+		drink_doc = frappe.get_doc("POS 2 Product", drink["name"])
+		drink_doc.price = 18000
+		drink_doc.save(ignore_permissions=True)
+		activate_outlet_price_list(self.outlet_a.name, products=[self.prod_choco, drink_doc], packages=[pkg_drink])
+
+		frappe.set_user(self.cashier_a.name)
+		cat_data = cashier.get_catalog(self.outlet_a.name)
+		by_id = {row["name"]: row for row in cat_data["products"]}
+		self.assertEqual(by_id[drink["name"]]["track_stock"], 1)
+		self.assertEqual(by_id[drink["name"]]["current_stock"], 20.0)
+
+		shifts.open_shift(self.outlet_a.name, opening_cash=100000, shift_label="Shift Comp")
+		res = cashier.submit_order(
+			self.outlet_a.name,
+			{
+				"client_request_id": "req-comp-1",
+				"payment_method": self.pm_qris.name,
+				"items": [
+					{"product": drink["name"], "qty": 2},
+					{"package": pkg_drink.name, "qty": 1},
+				],
+			},
+		)
+		# Total deducted: 3 Cup -> -75 g Coffee Latte (425 g left), -3 Pcs Gelas (47 Pcs left), -1 Roti Coklat
+		self.assertEqual(frappe.db.get_value("POS 2 Product", coffee["name"], "current_stock"), 425.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", gelas["name"], "current_stock"), 47.0)
+		self.assertEqual(frappe.db.get_value("POS 2 Product", drink["name"], "current_stock"), 0.0)
+		order_doc = frappe.get_doc("POS 2 Order", res["order"]["name"])
+		# Drink line HPP: 25*150 + 1*800 = 4550/cup -> 2 cups = 9100
+		self.assertEqual(order_doc.items[0].unit_hpp_snapshot, 4550.0)
+		self.assertEqual(order_doc.items[0].total_hpp, 9100.0)
+		self.assertTrue(order_doc.items[0].recipe_deductions_json)
+		self.assertTrue(order_doc.items[1].recipe_deductions_json)
+
+		# Exceeding available coffee stock (425 g = 17 cups) rejected when allow_negative_stock=0.
+		with self.assertRaises(frappe.ValidationError):
+			cashier.submit_order(
+				self.outlet_a.name,
+				{
+					"client_request_id": "req-comp-over",
+					"payment_method": self.pm_qris.name,
+					"items": [{"product": drink["name"], "qty": 18}],
+				},
+			)

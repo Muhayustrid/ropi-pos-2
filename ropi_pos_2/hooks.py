@@ -22,12 +22,14 @@ _POS2_SCOPED_DOCTYPES = (
 	"POS 2 Category",
 	"POS 2 Product",
 	"POS 2 Package",
+	"POS 2 Price List",
 	"POS 2 Payment Method",
 	"POS 2 Customer",
 	"POS 2 Supplier",
 	"POS 2 Expense Category",
 	"POS 2 Promo",
 	"POS 2 Coupon",
+	"POS 2 Refund Code",
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
@@ -56,5 +58,33 @@ before_request = ["ropi_pos_2.desk_guard.block_desk_for_pos2_users"]
 doc_events = {
 	"File": {
 		"before_insert": "ropi_pos_2.api.common.enforce_pos2_private_file",
+	},
+	"Customer": {
+		"after_insert": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
+		"on_update": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
+		"on_trash": "ropi_pos_2.frc_sync.sync_linked_outlet_from_customer",
+	},
+	"Sales Order": {
+		"on_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_cancel": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_update_after_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+	},
+	"Delivery Note": {
+		"on_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_cancel": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+	},
+	"Sales Invoice": {
+		"on_submit": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+		"on_cancel": "ropi_pos_2.hq_sync_jobs.on_erpnext_hq_doc_change",
+	},
+}
+scheduler_events = {
+	"daily": [
+		"ropi_pos_2.api.refund_codes.rotate_daily_refund_codes",
+	],
+	"cron": {
+		"*/5 * * * *": [
+			"ropi_pos_2.hq_sync_jobs.sync_open_hq_purchase_orders",
+		],
 	},
 }

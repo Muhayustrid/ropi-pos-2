@@ -246,6 +246,9 @@ function toggleDirection() {
 .sort-icon:not(.active) {
 	opacity: 0.45;
 }
+.data-table tbody tr[data-open-row] {
+	cursor: pointer;
+}
 .table-empty-text {
 	padding: 24px;
 	text-align: center;

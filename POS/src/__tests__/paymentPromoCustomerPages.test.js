@@ -3,7 +3,6 @@ import { flushPromises, mount } from "@vue/test-utils"
 import { createPinia, setActivePinia } from "pinia"
 import CatalogPaymentsPage from "@/pages/CatalogPaymentsPage.vue"
 import PromotionsPage from "@/pages/PromotionsPage.vue"
-import CustomersPage from "@/pages/CustomersPage.vue"
 import PurchasingSuppliersPage from "@/pages/PurchasingSuppliersPage.vue"
 import FinanceExpensesPage from "@/pages/FinanceExpensesPage.vue"
 import { useAuthStore } from "@/stores/auth"
@@ -30,6 +29,7 @@ function seedUser(roleLevel = "POS 2 Manager", outletName = "OUT-1", displayName
 			name: roleLevel === "POS 2 Cashier" ? "kasir@example.com" : "manager@example.com",
 			full_name: roleLevel === "POS 2 Cashier" ? "Kasir Uji" : "Manajer Uji",
 			role_level: roleLevel,
+			is_global_admin: roleLevel === "POS 2 Admin" ? 1 : 0,
 		},
 		outlets: [
 			{ name: "OUT-1", outlet_name: "Outlet Satu" },
@@ -127,7 +127,12 @@ describe("CatalogPaymentsPage", () => {
 		// Now PM-2 is first so move-up on PM-2 is disabled and move-up on PM-1 is enabled.
 		expect(wrapper.find('[data-move-up="PM-2"]').attributes("disabled")).toBeDefined()
 		expect(wrapper.find('[data-move-up="PM-1"]').attributes("disabled")).toBeUndefined()
+		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Aksi")
+		// Clicking reorder must not open the edit sheet.
+		expect(wrapper.find("[data-payment-sheet]").exists()).toBe(false)
 
+		await wrapper.find('[data-payment-row="PM-1"]').trigger("click")
+		expect(wrapper.find("[data-payment-sheet]").exists()).toBe(true)
 		await wrapper.find('[data-delete-payment="PM-1"]').trigger("click")
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
@@ -136,6 +141,7 @@ describe("CatalogPaymentsPage", () => {
 			(c) => c.method === "ropi_pos_2.api.catalog.delete_payment_method",
 		)
 		expect(deleteCall.body).toEqual({ outlet: "OUT-1", name: "PM-1" })
+		expect(wrapper.find("[data-payment-sheet]").exists()).toBe(false)
 		expect(wrapper.text()).toMatch(/Diarsipkan/i)
 	})
 
@@ -172,7 +178,10 @@ describe("CatalogPaymentsPage", () => {
 		})
 		await flushPromises()
 
-		await wrapper.find('[data-edit-payment="PM-1"]').trigger("click")
+		await wrapper.find('[data-payment-row="PM-1"]').trigger("click")
+		expect(wrapper.find("[data-payment-sheet]").exists()).toBe(true)
+		expect(wrapper.text()).not.toContain("Urutan")
+		expect(wrapper.find("[data-payment-sort]").exists()).toBe(false)
 		expect(wrapper.find("[data-payment-default]").element.checked).toBe(true)
 		expect(wrapper.find("[data-payment-default]").attributes("disabled")).toBeUndefined()
 
@@ -190,6 +199,7 @@ describe("CatalogPaymentsPage", () => {
 		expect(saveCall.body.outlet).toBe("OUT-1")
 		expect(saveCall.body.data.is_active).toBe(0)
 		expect(saveCall.body.data.is_default).toBe(0)
+		expect(Object.hasOwn(saveCall.body.data, "sort_order")).toBe(false)
 	})
 
 	test("disables include-inactive checkbox and skips reload while reorder is in flight", async () => {
@@ -316,7 +326,13 @@ describe("PromotionsPage", () => {
 		expect(wrapper.find("[data-promo-target-product]").exists()).toBe(true)
 
 		await wrapper.find("[data-promo-name]").setValue("Diskon Coklat")
-		await wrapper.find("[data-promo-target-product]").setValue("PROD-1")
+		const targetInput = wrapper.find("[data-promo-target-product]")
+		await targetInput.trigger("focus")
+		const targetOpt = targetInput.element
+			.closest(".ss-root")
+			.querySelector('[data-combobox-option="PROD-1"]')
+		targetOpt.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }))
+		await wrapper.vm.$nextTick()
 		await wrapper.find("[data-promo-discount-value]").setValue("15")
 		await wrapper.find("[data-promo-form]").trigger("submit")
 		await flushPromises()
@@ -391,151 +407,177 @@ describe("PromotionsPage", () => {
 		expect(saveCall.body.data.coupon_code).toBe("HEMAT20")
 		expect("used_count" in saveCall.body.data).toBe(false)
 	})
-})
 
-describe("CustomersPage", () => {
-	beforeEach(() => {
-		setActivePinia(createPinia())
-		vi.stubGlobal("fetch", vi.fn())
-	})
-
-	afterEach(() => {
-		delete window.boot
-		vi.unstubAllGlobals()
-	})
-
-	test("cashier sees Add and History only (no Edit/Delete) and loads customer order history", async () => {
-		seedUser("POS 2 Cashier")
-		const calls = []
-		fetch.mockImplementation(async (url, options) => {
+	test("supports PeriodBar filtering and ERPNext-style multi-condition filter on promos and coupons", async () => {
+		fetch.mockImplementation(async (url) => {
 			const method = parseMethodFromUrl(url)
-			const body = parseJsonBody(options)
-			calls.push({ method, body })
-
-			if (method === "ropi_pos_2.api.catalog.list_customers") {
+			if (method === "ropi_pos_2.api.catalog.list_promos") {
 				return jsonResponse({
 					message: [
 						{
-							name: "CUST-1",
-							customer_name: "Budi Santoso",
-							phone: "081234567890",
-							notes: "Suka roti tawar",
+							name: "PRM-EVERGREEN",
+							promo_name: "Diskon Member",
+							scope: "Order",
+							discount_type: "Percentage",
+							discount_value: 5,
+							min_order_amount: 10000,
+							valid_from: null,
+							valid_upto: null,
+							is_active: 1,
+						},
+						{
+							name: "PRM-OLD",
+							promo_name: "Promo Tahun Lalu",
+							scope: "Order",
+							discount_type: "Amount",
+							discount_value: 20000,
+							min_order_amount: 100000,
+							valid_from: "2020-01-01",
+							valid_upto: "2020-01-31",
+							is_active: 1,
+						},
+						{
+							name: "PRM-BIG",
+							promo_name: "Diskon Besar",
+							scope: "Category",
+							discount_type: "Amount",
+							discount_value: 15000,
+							min_order_amount: 80000,
+							valid_from: null,
+							valid_upto: null,
 							is_active: 1,
 						},
 					],
 				})
 			}
-			if (method === "ropi_pos_2.api.catalog.get_customer_history") {
+			if (method === "ropi_pos_2.api.catalog.list_coupons") {
 				return jsonResponse({
 					message: [
 						{
-							name: "ORD-1",
-							order_no: "INV-2026-0001",
-							order_datetime: "2026-12-20 10:30:00",
-							status: "Paid",
-							is_return: 0,
-							grand_total: 45000,
-							payment_method_name: "QRIS",
+							name: "CPN-A",
+							coupon_code: "HEMAT10",
+							description: "Kupon 10%",
+							discount_type: "Percentage",
+							discount_value: 10,
+							min_order_amount: 20000,
+							max_uses: 0,
+							used_count: 0,
+							valid_from: null,
+							valid_upto: null,
+							is_active: 1,
 						},
 						{
-							name: "ORD-2",
-							order_no: "RET-2026-0001",
-							order_datetime: "2026-12-21 09:00:00",
-							status: "Returned",
-							is_return: 1,
-							grand_total: -15000,
-							payment_method_name: "Tunai",
+							name: "CPN-OLD",
+							coupon_code: "LAMA2020",
+							description: "Kadaluarsa",
+							discount_type: "Amount",
+							discount_value: 5000,
+							min_order_amount: 0,
+							max_uses: 10,
+							used_count: 1,
+							valid_from: "2020-01-01",
+							valid_upto: "2020-01-10",
+							is_active: 1,
 						},
 					],
 				})
 			}
-			throw new Error(`Unexpected call: ${method}`)
-		})
-
-		const wrapper = mount(CustomersPage, {
-			global: { stubs: { Teleport: true } },
-		})
-		await flushPromises()
-
-		expect(wrapper.find("[data-add-customer]").exists()).toBe(true)
-		expect(wrapper.find('[data-customer-history="CUST-1"]').exists()).toBe(true)
-		expect(wrapper.find('[data-edit-customer="CUST-1"]').exists()).toBe(false)
-		expect(wrapper.find('[data-delete-customer="CUST-1"]').exists()).toBe(false)
-
-		await wrapper.find('[data-customer-history="CUST-1"]').trigger("click")
-		await flushPromises()
-
-		const historyCall = calls.find(
-			(c) => c.method === "ropi_pos_2.api.catalog.get_customer_history",
-		)
-		expect(historyCall.body).toEqual({
-			outlet: "OUT-1",
-			customer: "CUST-1",
-			limit: 50,
-		})
-		expect(wrapper.text()).toContain("INV-2026-0001")
-		expect(wrapper.text()).toContain("Rp 45.000")
-		expect(wrapper.text()).toContain("Retur")
-	})
-
-	test("manager sees Edit and Delete controls and ignores stale response after outlet clears", async () => {
-		const auth = seedUser("POS 2 Manager")
-		let resolveStale
-		fetch.mockImplementation((url) => {
-			const method = parseMethodFromUrl(url)
-			if (method === "ropi_pos_2.api.catalog.list_customers") {
-				return new Promise((resolve) => {
-					resolveStale = resolve
-				})
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: [] })
 			}
 			throw new Error(`Unexpected call: ${method}`)
 		})
 
-		const wrapper = mount(CustomersPage, {
+		const wrapper = mount(PromotionsPage, {
 			global: { stubs: { Teleport: true } },
 		})
 		await flushPromises()
 
-		// Clear outlet while initial load is still in flight.
-		auth.activeOutlet = null
+		// Default 30d period keeps evergreen promos and hides 2020 promo.
+		expect(wrapper.find('[data-period-preset="30d"]').classes()).toContain("is-active")
+		expect(wrapper.text()).toContain("Diskon Member")
+		expect(wrapper.text()).toContain("Diskon Besar")
+		expect(wrapper.text()).not.toContain("Promo Tahun Lalu")
+
+		// ERPNext filter: min_order_amount >= 50000 keeps only Diskon Besar.
+		await wrapper.find("[data-erp-filter-toggle]").trigger("click")
+		await wrapper.find("[data-erp-filter-field='0']").setValue("min_order_amount")
+		await wrapper.find("[data-erp-filter-op='0']").setValue(">=")
+		await wrapper.find("[data-erp-filter-val='0']").setValue("50000")
+		await wrapper.find("[data-erp-filter-apply]").trigger("click")
+		await flushPromises()
+		expect(wrapper.text()).toContain("Diskon Besar")
+		expect(wrapper.text()).not.toContain("Diskon Member")
+
+		// Switching to Coupons tab resets/adapts and filters out 2020 coupon.
+		await wrapper.find('[data-tab="coupons"]').trigger("click")
+		await flushPromises()
+		expect(wrapper.text()).toContain("HEMAT10")
+		expect(wrapper.text()).not.toContain("LAMA2020")
+	})
+
+	test("renders full content-body sheet with promo/coupon switcher on create, fixed badge on edit, and Escape close", async () => {
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.catalog.list_promos") {
+				return jsonResponse({
+					message: [
+						{
+							name: "PRM-1",
+							promo_name: "Diskon Pagi",
+							scope: "Order",
+							discount_type: "Percentage",
+							discount_value: 10,
+							min_order_amount: 0,
+							is_active: 1,
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.catalog.list_coupons") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({ message: [] })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PromotionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
 		await flushPromises()
 
-		resolveStale(
-			jsonResponse({
-				message: [
-					{
-						name: "CUST-STALE",
-						customer_name: "Pelanggan Lama",
-						phone: "0800",
-						is_active: 1,
-					},
-				],
-			}),
-		)
+		await wrapper.find("[data-add-promo]").trigger("click")
+		expect(wrapper.find("[data-promo-sheet]").exists()).toBe(true)
+		expect(wrapper.find("[data-promo-form]").exists()).toBe(true)
+		expect(wrapper.find('[data-form-type="promo"]').classes()).toContain("is-active")
+
+		// Switch from Promo to Kupon inside the create sheet.
+		await wrapper.find('[data-form-type="coupon"]').trigger("click")
+		expect(wrapper.find("[data-coupon-form]").exists()).toBe(true)
+		expect(wrapper.find('[data-form-type="coupon"]').classes()).toContain("is-active")
+		expect(wrapper.find('[data-tab="coupons"]').classes()).toContain("is-active")
+
+		// Pressing Escape closes the full-body sheet.
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
 		await flushPromises()
+		expect(wrapper.find("[data-promo-sheet]").exists()).toBe(false)
 
-		expect(wrapper.text()).not.toContain("Pelanggan Lama")
-		expect(wrapper.find("[data-add-customer]").attributes("disabled")).toBeDefined()
+		// Editing an existing promo shows fixed badge instead of type switcher tabs.
+		await wrapper.find('[data-tab="promos"]').trigger("click")
+		await wrapper.find('[data-edit-promo="PRM-1"]').trigger("click")
+		expect(wrapper.find("[data-promo-sheet]").exists()).toBe(true)
+		expect(wrapper.find('[data-form-type="promo"]').exists()).toBe(false)
+		expect(wrapper.find("[data-form-type-badge]").text()).toContain("Promo Otomatis")
 
-		// Restore outlet with real data and verify Manager sees Edit/Delete buttons.
-		fetch.mockResolvedValueOnce(
-			jsonResponse({
-				message: [
-					{
-						name: "CUST-2",
-						customer_name: "Siti Aminah",
-						phone: "08111111111",
-						is_active: 1,
-					},
-				],
-			}),
-		)
-		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Dua" }
-		await flushPromises()
-
-		expect(wrapper.find('[data-customer-history="CUST-2"]').exists()).toBe(true)
-		expect(wrapper.find('[data-edit-customer="CUST-2"]').exists()).toBe(true)
-		expect(wrapper.find('[data-delete-customer="CUST-2"]').exists()).toBe(true)
+		wrapper.unmount()
 	})
 })
 
@@ -598,6 +640,135 @@ describe("PurchasingSuppliersPage", () => {
 		expect(saveCall.body.outlet).toBe("OUT-1")
 		expect(saveCall.body.data.supplier_name).toBe("PT Tepung Sejahtera")
 		expect(saveCall.body.data.is_hq_supplier).toBe(1)
+	})
+
+	test("opens Manager global supplier in read-only sheet on row click", async () => {
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({
+					message: [
+						{
+							name: "SUP-GLOBAL-HQ",
+							supplier_name: "PT. JUARA ROTI INDONESIA",
+							phone: "0215550000",
+							address: "Jakarta",
+							notes: "",
+							is_hq_supplier: 1,
+							is_global: 1,
+							allowed_outlets: ["OUT-1"],
+							allowed_outlet_count: 1,
+							can_edit: 0,
+							is_active: 1,
+						},
+					],
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingSuppliersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.find("[data-scope-badge]").text()).toBe("Semua Outlet FRC")
+		await wrapper.find("tbody tr").trigger("click")
+		await flushPromises()
+
+		expect(wrapper.find("[data-global-readonly-notice]").exists()).toBe(true)
+		expect(wrapper.find("[data-save-supplier]").exists()).toBe(false)
+		expect(wrapper.find("[data-supplier-name]").attributes("disabled")).toBeDefined()
+	})
+
+	test("allows Global Admin to configure Allowed To Transact With and select all FRC outlets", async () => {
+		setActivePinia(createPinia())
+		seedUser("POS 2 Admin")
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({
+					message: [
+						{
+							name: "SUP-HQ-GLOBAL",
+							supplier_name: "PT. JUARA ROTI INDONESIA",
+							phone: "",
+							address: "",
+							notes: "",
+							is_hq_supplier: 1,
+							is_global: 1,
+							allowed_outlets: ["FRC-1"],
+							allowed_outlet_count: 1,
+							can_edit: 1,
+							is_active: 1,
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({
+					message: [
+						{
+							name: "FRC-1",
+							outlet_code: "FRC-1",
+							outlet_name: "Aceh (FRC)",
+							is_active: 1,
+							hq_bridge_mode: "Same-Site",
+							hq_customer_name: "CUST-1",
+						},
+						{
+							name: "FRC-2",
+							outlet_code: "FRC-2",
+							outlet_name: "Medan (FRC)",
+							is_active: 1,
+							hq_bridge_mode: "Same-Site",
+							hq_customer_name: "CUST-2",
+						},
+						{
+							name: "OUT-LOC",
+							outlet_code: "OUT-LOC",
+							outlet_name: "Outlet Lokal",
+							is_active: 1,
+							hq_bridge_mode: "Off",
+							hq_customer_name: "",
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.save_supplier") {
+				return jsonResponse({ message: { name: "SUP-HQ-GLOBAL", ...body.data } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingSuppliersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(
+			calls.find((c) => c.method === "ropi_pos_2.api.purchasing.list_suppliers").body
+				.include_all_global,
+		).toBe(1)
+		expect(wrapper.find("[data-scope-badge]").text()).toBe("Semua Outlet FRC")
+
+		await wrapper.find("tbody tr").trigger("click")
+		await flushPromises()
+
+		expect(wrapper.find("[data-all-frc-auto-hint]").exists()).toBe(true)
+		expect(wrapper.find("[data-allowed-outlets-panel]").exists()).toBe(true)
+		await wrapper.find("[data-select-all-frc]").trigger("click")
+		await wrapper.find("[data-supplier-form]").trigger("submit")
+		await flushPromises()
+
+		const saveCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.purchasing.save_supplier",
+		)
+		expect(saveCall.body.data.allowed_outlets).toEqual(["FRC-1", "FRC-2"])
 	})
 })
 
@@ -681,7 +852,6 @@ describe("FinanceExpensesPage", () => {
 			outlet: "OUT-1",
 			data: {
 				category_name: "Gas LPG",
-				sort_order: 0,
 				is_active: 1,
 			},
 		})

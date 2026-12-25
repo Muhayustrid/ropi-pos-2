@@ -113,6 +113,21 @@
 						:placeholder="t('transactions.returnReasonPlaceholder')"
 					/>
 				</div>
+
+				<div v-if="requireRefundCode" class="form-field">
+					<label :for="`${uid}-return-refund-code`" class="form-label">
+						{{ t("transactions.refundCodeLabel") }} <span class="required">*</span>
+					</label>
+					<input
+						:id="`${uid}-return-refund-code`"
+						v-model="refundCode"
+						type="text"
+						autocomplete="off"
+						class="form-input field-control refund-code-input"
+						data-return-refund-code
+						:placeholder="t('transactions.refundCodePlaceholder')"
+					/>
+				</div>
 			</fieldset>
 		</form>
 
@@ -151,6 +166,7 @@ const props = defineProps({
 	order: { type: Object, required: true },
 	paymentMethods: { type: Array, default: () => [] },
 	canOverridePaymentMethod: { type: Boolean, default: false },
+	requireRefundCode: { type: Boolean, default: false },
 	submitting: { type: Boolean, default: false },
 	formError: { type: String, default: "" },
 })
@@ -162,6 +178,7 @@ const qtyByItem = reactive({})
 const restoreStock = ref(true)
 const refundMethod = ref(props.order?.payment_method || "")
 const reason = ref("")
+const refundCode = ref("")
 const localError = ref("")
 
 const displayError = computed(() => localError.value || props.formError)
@@ -248,11 +265,19 @@ function handleSubmit() {
 		localError.value = t("transactions.returnReasonRequired")
 		return
 	}
+	const cleanCode = String(refundCode.value || "").trim().toUpperCase()
+	if (props.requireRefundCode && !cleanCode) {
+		localError.value = t("transactions.refundCodeRequired")
+		return
+	}
 
 	const payload = {
 		items: itemsPayload,
 		return_reason: cleanReason,
 		restore_stock_on_return: restoreStock.value ? 1 : 0,
+	}
+	if (cleanCode) {
+		payload.refund_code = cleanCode
 	}
 	if (
 		props.canOverridePaymentMethod &&
@@ -271,6 +296,7 @@ watch(
 		restoreStock.value = true
 		refundMethod.value = props.order?.payment_method || ""
 		reason.value = ""
+		refundCode.value = ""
 		localError.value = ""
 	},
 	{ immediate: true },
@@ -366,6 +392,12 @@ watch(
 .action-btn,
 .field-control {
 	min-height: 40px;
+}
+.refund-code-input {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;

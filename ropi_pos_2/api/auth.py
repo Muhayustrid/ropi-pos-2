@@ -30,8 +30,10 @@ OUTLET_OPERATIONAL_FIELDS = (
 	"enable_queue_number",
 	"enable_kitchen_slip",
 	"require_shift",
+	"enable_inventory",
 	"allow_negative_stock",
 	"allow_cashier_void",
+	"require_cashier_refund_code",
 	"allow_cashier_manual_discount",
 	"max_cashier_discount_pct",
 	"enable_tax",
@@ -46,6 +48,8 @@ OUTLET_OPERATIONAL_FIELDS = (
 # Permlevel-1 fields for Manager/Admin only; never include hq_api_key or hq_api_secret.
 OUTLET_MANAGEMENT_FIELDS = (
 	*OUTLET_OPERATIONAL_FIELDS,
+	"refund_code_auto_mode",
+	"refund_code_length",
 	"hq_bridge_mode",
 	"hq_base_url",
 	"hq_customer_name",

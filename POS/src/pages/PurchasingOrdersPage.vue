@@ -73,7 +73,7 @@
 								</option>
 							</select>
 						</div>
-						<div class="form-field">
+						<div v-if="auth.isInventoryEnabled" class="form-field">
 							<label :for="`${uid}-pay-status`" class="form-label">
 								{{ t("purchasing.filterPaymentStatus") }}
 							</label>
@@ -134,7 +134,15 @@
 
 			<div class="panel-card table-card">
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="orders" :columns="columns" row-key="name">
+				<DataTable
+					v-else
+					:rows="orders"
+					:columns="columns"
+					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-po-row': row.name })"
+					@row-click="openDetailDialog"
+				>
 					<template #cell-po_no="{ row }">
 						<strong class="cell-primary tabular-nums">{{ row.po_no || row.name }}</strong>
 					</template>
@@ -155,6 +163,10 @@
 					<template #cell-status="{ row }">
 						<StatusBadge :label="poStatusMeta(row.status).label" :tone="poStatusMeta(row.status).tone" />
 					</template>
+					<template #cell-hq_delivery_status="{ row }">
+						<span v-if="row.hq_delivery_status">{{ row.hq_delivery_status }}</span>
+						<span v-else class="muted-dash">-</span>
+					</template>
 					<template #cell-receipt_status="{ row }">
 						<StatusBadge
 							:label="receiptStatusMeta(row.receipt_status).label"
@@ -167,92 +179,11 @@
 							:tone="paymentStatusMeta(row.payment_status).tone"
 						/>
 					</template>
-					<template #cell-hq_sync="{ row }">
-						<div v-if="Number(row.is_hq_order) || row.hq_sales_order" class="hq-cell">
-							<StatusBadge
-								:label="hqSyncStatusMeta(row.hq_sync_status).label"
-								:tone="hqSyncStatusMeta(row.hq_sync_status).tone"
-							/>
-							<span v-if="row.hq_sales_order" class="hq-so-text tabular-nums">
-								{{ row.hq_sales_order }}
-							</span>
-						</div>
-						<span v-else class="muted-dash">-</span>
-					</template>
 					<template #cell-grand_total="{ row }">
 						<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
 					</template>
 					<template #cell-outstanding_amount="{ row }">
 						<span class="tabular-nums">{{ formatRupiah(row.outstanding_amount) }}</span>
-					</template>
-					<template #cell-actions="{ row }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-po-detail="row.name"
-								@click="openDetailDialog(row)"
-							>
-								<span class="ms" aria-hidden="true">visibility</span>
-								<span>{{ t("inventory.actionDetail") }}</span>
-							</button>
-							<button
-								v-if="row.status === 'Draft'"
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-po-edit="row.name"
-								:disabled="isRowBusy(row.name)"
-								@click="openEditDialog(row)"
-							>
-								<span class="ms" aria-hidden="true">edit</span>
-								<span>{{ t("common.edit") }}</span>
-							</button>
-							<button
-								v-if="row.status === 'Draft'"
-								type="button"
-								class="btn btn-primary action-btn row-btn"
-								:data-po-submit="row.name"
-								:disabled="isRowBusy(row.name)"
-								:aria-label="t('purchasing.poSubmitAria', { no: row.po_no || row.name })"
-								@click="submitDraftPo(row)"
-							>
-								<span class="ms" aria-hidden="true">check_circle</span>
-								<span>{{ t("purchasing.poSubmit") }}</span>
-							</button>
-							<button
-								v-if="canSyncPoToHq(row)"
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-po-sync-hq="row.name"
-								:disabled="isRowBusy(row.name)"
-								@click="runSyncToHq(row)"
-							>
-								<span class="ms" aria-hidden="true">send</span>
-								<span>{{ isHqRetry(row) ? t("purchasing.resendToHq") : t("purchasing.sendToHq") }}</span>
-							</button>
-							<button
-								v-if="row.hq_sales_order"
-								type="button"
-								class="btn btn-secondary action-btn row-btn"
-								:data-po-pull-hq="row.name"
-								:disabled="isRowBusy(row.name)"
-								@click="runPullHqStatus(row)"
-							>
-								<span class="ms" aria-hidden="true">sync</span>
-								<span>{{ t("purchasing.pullHqStatus") }}</span>
-							</button>
-							<button
-								v-if="row.status === 'Draft' || row.status === 'Ordered'"
-								type="button"
-								class="btn btn-outline action-btn row-btn danger-outline"
-								:data-po-cancel="row.name"
-								:disabled="isRowBusy(row.name)"
-								@click="requestCancel(row)"
-							>
-								<span class="ms" aria-hidden="true">cancel</span>
-								<span>{{ t("purchasing.poCancel") }}</span>
-							</button>
-						</div>
 					</template>
 					<template #empty>
 						<EmptyState
@@ -268,14 +199,20 @@
 		<PoFormDialog
 			v-if="formOpen"
 			:initial-po="editingPo"
+			:revise-mode="revisingPo"
 			:suppliers="suppliers"
 			:products="products"
 			:submitting="submitting"
+			:submitting-mode="submittingMode"
 			:form-error="formError"
+			:form-success="formSuccess"
 			:suppliers-load-error="suppliersLoadError"
 			:products-load-error="productsLoadError"
 			@clear-error="formError = ''"
+			@clear-success="formSuccess = ''"
 			@submit="handleSavePo"
+			@order="handleOrderSavedPo"
+			@delete-po="requestDelete"
 			@close="closeFormDialog"
 		/>
 
@@ -285,18 +222,108 @@
 			:po="detailData"
 			:loading="detailLoading"
 			:error="detailError"
+			:action-busy="Boolean(actionBusyName)"
 			:hq-busy="Boolean(hqBusyName)"
 			:hq-action-error="hqActionError"
 			@close="closeDetailDialog"
+			@edit="openEditFromDetail"
+			@revise="openReviseFromDetail"
+			@submit-po="submitDraftPo"
+			@delete-po="requestDelete"
+			@cancel-po="requestCancel"
 			@sync-hq="runSyncToHq"
 			@pull-hq="runPullHqStatus"
+			@confirm-receipt="openConfirmReceiptDialog"
+			@close-shortage="openCloseShortageDialog"
+		/>
+
+		<PoConfirmReceiptDialog
+			v-if="confirmReceiptPo"
+			:po="confirmReceiptPo"
+			:submitting="confirmReceiptSubmitting"
+			:uploading-proof="confirmProofUploading"
+			:proof-url="confirmProofUrl"
+			:proof-file-name="confirmProofFileName"
+			:form-error="confirmReceiptError"
+			@upload-proof="handleConfirmProofUpload"
+			@clear-proof="clearConfirmProof"
+			@clear-error="confirmReceiptError = ''"
+			@submit="handleConfirmReceiptSubmit"
+			@close="closeConfirmReceiptDialog"
+		/>
+
+		<CashierDialog
+			v-if="shortageCloseTarget"
+			size="compact"
+			:busy="shortageClosing"
+			:title="t('purchasing.closeShortageTitle', { no: shortageCloseTarget.po_no || shortageCloseTarget.name })"
+			@close="closeShortageDialog"
+		>
+			<div class="dialog-stack">
+				<NoticeBanner
+					type="warning"
+					:inline="true"
+					:dismissible="false"
+					:message="t('purchasing.closeShortageHint')"
+				/>
+				<NoticeBanner
+					v-if="shortageCloseError"
+					type="error"
+					:inline="true"
+					:message="shortageCloseError"
+					@close="shortageCloseError = ''"
+				/>
+				<div class="form-field">
+					<label :for="`${uid}-shortage-reason`" class="form-label">
+						{{ t("purchasing.closeShortageReasonLabel") }} <span class="required">*</span>
+					</label>
+					<textarea
+						:id="`${uid}-shortage-reason`"
+						v-model="shortageCloseReason"
+						rows="3"
+						class="form-input form-textarea"
+						data-shortage-reason
+						:placeholder="t('purchasing.closeShortageReasonPlaceholder')"
+					/>
+				</div>
+			</div>
+			<template #footer>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="shortageClosing"
+					@click="closeShortageDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="button"
+					class="btn btn-primary action-btn"
+					data-confirm-close-shortage
+					:disabled="shortageClosing"
+					@click="confirmCloseShortage"
+				>
+					{{ shortageClosing ? t("purchasing.savingPo") : t("purchasing.closeShortageConfirm") }}
+				</button>
+			</template>
+		</CashierDialog>
+
+		<ConfirmDialog
+			v-if="pendingDelete"
+			tone="danger"
+			:title="t('purchasing.poDeleteTitle')"
+			:message="deleteConfirmMessage"
+			:confirm-label="t('purchasing.poDeleteConfirm')"
+			:loading="deleting"
+			@confirm="confirmDelete"
+			@close="closeDeleteDialog"
 		/>
 
 		<ConfirmDialog
 			v-if="pendingCancel"
 			tone="danger"
 			:title="t('purchasing.poCancelTitle')"
-			:message="t('purchasing.poCancelMessage', { no: pendingCancel.po_no || pendingCancel.name })"
+			:message="cancelConfirmMessage"
 			:confirm-label="t('purchasing.poCancelConfirm')"
 			:loading="cancelling"
 			@confirm="confirmCancel"
@@ -307,9 +334,11 @@
 
 <script setup>
 import { computed, reactive, ref, useId, watch } from "vue"
-import { callMethod } from "@/api/client"
+import { callMethod, uploadFile } from "@/api/client"
+import PoConfirmReceiptDialog from "@/components/purchasing/PoConfirmReceiptDialog.vue"
 import PoDetailDialog from "@/components/purchasing/PoDetailDialog.vue"
 import PoFormDialog from "@/components/purchasing/PoFormDialog.vue"
+import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
@@ -322,13 +351,11 @@ import { formatRupiah, t } from "@/utils/i18n"
 import { validateDateRange } from "@/utils/inventoryHelpers"
 import { formatOptionLabel } from "@/utils/masterHelpers"
 import {
-	canSyncPoToHq,
 	formatPurchasingDate,
-	hqSyncStatusMeta,
-	isHqRetry,
 	paymentStatusMeta,
 	poStatusMeta,
 	receiptStatusMeta,
+	safeProofUrl,
 } from "@/utils/purchasingHelpers"
 
 const uid = useId()
@@ -352,9 +379,11 @@ const notice = reactive({ type: "info", message: "" })
 
 const formOpen = ref(false)
 const editingPo = ref(null)
+const revisingPo = ref(false)
 const submitting = ref(false)
+const submittingMode = ref("")
 const formError = ref("")
-const formLoadingName = ref("")
+const formSuccess = ref("")
 
 const detailTarget = ref(null)
 const detailData = ref(null)
@@ -366,28 +395,51 @@ const actionBusyName = ref("")
 const hqBusyName = ref("")
 const pendingCancel = ref(null)
 const cancelling = ref(false)
+const pendingDelete = ref(null)
+const deleting = ref(false)
+
+const confirmReceiptPo = ref(null)
+const confirmReceiptSubmitting = ref(false)
+const confirmReceiptError = ref("")
+const confirmProofUploading = ref(false)
+const confirmProofUrl = ref("")
+const confirmProofFileName = ref("")
+
+const shortageCloseTarget = ref(null)
+const shortageCloseReason = ref("")
+const shortageCloseError = ref("")
+const shortageClosing = ref(false)
 
 let listSeq = 0
 let metaSeq = 0
-let formLoadSeq = 0
 let submitSeq = 0
 let detailSeq = 0
 let actionSeq = 0
 let hqSeq = 0
 let cancelSeq = 0
+let deleteSeq = 0
+let confirmProofSeq = 0
 
-const columns = computed(() => [
-	{ key: "po_no", label: t("purchasing.colPoNo") },
-	{ key: "order_date", label: t("purchasing.colOrderDate") },
-	{ key: "supplier_name", label: t("purchasing.colSupplier") },
-	{ key: "status", label: t("common.status") },
-	{ key: "receipt_status", label: t("purchasing.colReceiptStatus") },
-	{ key: "payment_status", label: t("purchasing.colPaymentStatus") },
-	{ key: "hq_sync", label: t("purchasing.colHqSync") },
-	{ key: "grand_total", label: t("purchasing.colGrandTotal"), class: "text-right" },
-	{ key: "outstanding_amount", label: t("purchasing.colOutstanding"), class: "text-right" },
-	{ key: "actions", label: t("common.actions"), class: "text-right" },
-])
+const columns = computed(() => {
+	const cols = [
+		{ key: "po_no", label: t("purchasing.colPoNo") },
+		{ key: "order_date", label: t("purchasing.colOrderDate") },
+		{ key: "supplier_name", label: t("purchasing.colSupplier") },
+		{ key: "status", label: t("common.status") },
+	]
+	if (auth.isInventoryEnabled) {
+		cols.push(
+			{ key: "hq_delivery_status", label: t("purchasing.colHqDelivery") },
+			{ key: "receipt_status", label: t("purchasing.colReceiptStatus") },
+			{ key: "payment_status", label: t("purchasing.colPaymentStatus") },
+		)
+	}
+	cols.push({ key: "grand_total", label: t("purchasing.colGrandTotal"), class: "text-right" })
+	if (auth.isInventoryEnabled) {
+		cols.push({ key: "outstanding_amount", label: t("purchasing.colOutstanding"), class: "text-right" })
+	}
+	return cols
+})
 
 const activeFilterCount = computed(() => {
 	let count = [supplierFilter.value, paymentStatusFilter.value, dateFrom.value, dateTo.value].filter(Boolean).length
@@ -395,9 +447,21 @@ const activeFilterCount = computed(() => {
 	return count
 })
 
-function isRowBusy(name) {
-	return Boolean(actionBusyName.value) || Boolean(hqBusyName.value) || formLoadingName.value === name
-}
+const cancelConfirmMessage = computed(() => {
+	const target = pendingCancel.value
+	if (!target) return ""
+	const no = target.po_no || target.name
+	if (Number(target.is_hq_order) === 1 && target.hq_sales_order) {
+		return t("purchasing.poCancelHqMessage", { no, so: target.hq_sales_order })
+	}
+	return t("purchasing.poCancelMessage", { no })
+})
+
+const deleteConfirmMessage = computed(() => {
+	const target = pendingDelete.value
+	if (!target) return ""
+	return t("purchasing.poDeleteMessage", { no: target.po_no || target.name })
+})
 
 function setNotice(type, message) {
 	notice.type = type
@@ -506,47 +570,51 @@ function mergePoUpdate(updatedPo) {
 }
 
 function openCreateDialog() {
-	formLoadSeq += 1
 	submitSeq += 1
-	formLoadingName.value = ""
 	editingPo.value = null
+	revisingPo.value = false
 	formError.value = ""
+	formSuccess.value = ""
 	submitting.value = false
+	submittingMode.value = ""
 	formOpen.value = true
 }
 
-async function openEditDialog(row) {
-	const outlet = activeOutlet.value
-	if (!outlet || !row?.name) return
-	const seq = ++formLoadSeq
-	formLoadingName.value = row.name
-	try {
-		const po = await callMethod("ropi_pos_2.api.purchasing.get_purchase_order", {
-			outlet,
-			name: row.name,
-		})
-		if (seq !== formLoadSeq || activeOutlet.value !== outlet) return
-		submitSeq += 1
-		editingPo.value = po
-		formError.value = ""
-		submitting.value = false
-		formOpen.value = true
-	} catch (error) {
-		if (seq !== formLoadSeq || activeOutlet.value !== outlet) return
-		setNotice("error", error?.message || t("purchasing.poDetailLoadFailed"))
-	} finally {
-		if (seq === formLoadSeq) formLoadingName.value = ""
-	}
+function openEditFromDetail(po) {
+	if (!po?.name || po.status !== "Draft") return
+	submitSeq += 1
+	closeDetailDialog()
+	editingPo.value = po
+	revisingPo.value = false
+	formError.value = ""
+	formSuccess.value = ""
+	submitting.value = false
+	submittingMode.value = ""
+	formOpen.value = true
+}
+
+function openReviseFromDetail(po) {
+	if (!po?.name || po.status !== "Ordered") return
+	submitSeq += 1
+	closeDetailDialog()
+	editingPo.value = po
+	revisingPo.value = true
+	formError.value = ""
+	formSuccess.value = ""
+	submitting.value = false
+	submittingMode.value = ""
+	formOpen.value = true
 }
 
 function closeFormDialog({ force = false } = {}) {
 	if (!force && submitting.value) return
-	formLoadSeq += 1
 	submitSeq += 1
-	formLoadingName.value = ""
 	submitting.value = false
+	submittingMode.value = ""
 	formError.value = ""
+	formSuccess.value = ""
 	editingPo.value = null
+	revisingPo.value = false
 	formOpen.value = false
 }
 
@@ -557,23 +625,94 @@ async function handleSavePo(data) {
 		formError.value = t("common.noOutlet")
 		return
 	}
+	const isRevise = revisingPo.value
 	const seq = ++submitSeq
 	submitting.value = true
+	submittingMode.value = isRevise ? "revise" : "draft"
 	formError.value = ""
+	formSuccess.value = ""
 	try {
+		if (isRevise) {
+			const result = await callMethod("ropi_pos_2.api.purchasing.revise_purchase_order", {
+				outlet,
+				data,
+			})
+			if (seq !== submitSeq || activeOutlet.value !== outlet) return
+			closeFormDialog({ force: true })
+			const poNo = result?.po_no || data.name || ""
+			if (result?.hq_sales_order) {
+				setNotice("success", t("purchasing.poRevisedWithSo", { no: poNo, so: result.hq_sales_order }))
+			} else {
+				setNotice("success", t("purchasing.poRevised", { no: poNo }))
+			}
+			await loadOrders()
+			return
+		}
 		const result = await callMethod("ropi_pos_2.api.purchasing.save_purchase_order", {
 			outlet,
 			data,
 		})
 		if (seq !== submitSeq || activeOutlet.value !== outlet) return
-		closeFormDialog({ force: true })
-		setNotice("success", t("purchasing.poSaved", { no: result?.po_no || result?.name || "" }))
+		editingPo.value = result
+		formSuccess.value = t("purchasing.poDraftSavedHint", {
+			no: result?.po_no || result?.name || "",
+		})
 		await loadOrders()
 	} catch (error) {
 		if (seq !== submitSeq || activeOutlet.value !== outlet) return
 		formError.value = error?.message || t("purchasing.poSaveFailed")
 	} finally {
-		if (seq === submitSeq) submitting.value = false
+		if (seq === submitSeq) {
+			submitting.value = false
+			submittingMode.value = ""
+		}
+	}
+}
+
+function notifyOrderedResult(result, fallbackNo, fallbackKey) {
+	const no = result?.po_no || fallbackNo
+	if (Number(result?.is_hq_order) === 1 && result?.hq_sync_status === "Synced" && result?.hq_sales_order) {
+		setNotice("success", t("purchasing.poOrderedWithSo", { no, so: result.hq_sales_order }))
+		return
+	}
+	if (Number(result?.is_hq_order) === 1 && result?.hq_sync_status === "Failed") {
+		setNotice(
+			"warning",
+			t("purchasing.poOrderedSyncFailed", { no, error: result.hq_sync_error || "-" }),
+		)
+		return
+	}
+	setNotice("success", t(fallbackKey, { no }))
+}
+
+async function handleOrderSavedPo(poName) {
+	if (submitting.value || !poName) return
+	const outlet = activeOutlet.value
+	if (!outlet) {
+		formError.value = t("common.noOutlet")
+		return
+	}
+	const seq = ++submitSeq
+	submitting.value = true
+	submittingMode.value = "order"
+	formError.value = ""
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.submit_purchase_order", {
+			outlet,
+			name: poName,
+		})
+		if (seq !== submitSeq || activeOutlet.value !== outlet) return
+		closeFormDialog({ force: true })
+		notifyOrderedResult(result, poName, "purchasing.poOrdered")
+		await loadOrders()
+	} catch (error) {
+		if (seq !== submitSeq || activeOutlet.value !== outlet) return
+		formError.value = error?.message || t("purchasing.poActionFailed")
+	} finally {
+		if (seq === submitSeq) {
+			submitting.value = false
+			submittingMode.value = ""
+		}
 	}
 }
 
@@ -593,11 +732,173 @@ async function openDetailDialog(row) {
 		})
 		if (seq !== detailSeq || activeOutlet.value !== outlet) return
 		detailData.value = result
+		if (shouldAutoPullHqStatus(result)) {
+			void silentAutoPullHqStatus(outlet, result, seq)
+		}
 	} catch (error) {
 		if (seq !== detailSeq || activeOutlet.value !== outlet) return
 		detailError.value = error?.message || t("purchasing.poDetailLoadFailed")
 	} finally {
 		if (seq === detailSeq) detailLoading.value = false
+	}
+}
+
+function shouldAutoPullHqStatus(po) {
+	if (
+		!po ||
+		po.status !== "Ordered" ||
+		!Number(po.is_hq_order) ||
+		!po.hq_sales_order ||
+		po.hq_sync_status !== "Synced"
+	) {
+		return false
+	}
+	const rawTs = po.hq_last_synced_at
+	if (!rawTs) return true
+	const parsed = Date.parse(String(rawTs).replace(" ", "T"))
+	if (!Number.isFinite(parsed)) return true
+	return Date.now() - parsed > 30_000
+}
+
+async function silentAutoPullHqStatus(outlet, po, openSeq) {
+	try {
+		const res = await callMethod("ropi_pos_2.api.purchasing.pull_hq_po_status", {
+			outlet,
+			name: po.name,
+		})
+		if (openSeq !== detailSeq || activeOutlet.value !== outlet) return
+		if (res?.po) mergePoUpdate(res.po)
+	} catch {
+		// Silent background refresh; manual button remains available for explicit feedback.
+	}
+}
+
+function openConfirmReceiptDialog(po) {
+	if (!po?.name) return
+	confirmProofSeq += 1
+	confirmReceiptPo.value = po
+	confirmReceiptError.value = ""
+	confirmProofUploading.value = false
+	confirmProofUrl.value = ""
+	confirmProofFileName.value = ""
+	confirmReceiptSubmitting.value = false
+}
+
+function closeConfirmReceiptDialog({ force = false } = {}) {
+	if (!force && (confirmReceiptSubmitting.value || confirmProofUploading.value)) return
+	confirmProofSeq += 1
+	confirmReceiptPo.value = null
+	confirmReceiptError.value = ""
+	confirmProofUploading.value = false
+	confirmProofUrl.value = ""
+	confirmProofFileName.value = ""
+	confirmReceiptSubmitting.value = false
+}
+
+function clearConfirmProof() {
+	confirmProofSeq += 1
+	confirmProofUploading.value = false
+	confirmProofUrl.value = ""
+	confirmProofFileName.value = ""
+}
+
+async function handleConfirmProofUpload(file) {
+	const outlet = activeOutlet.value
+	const target = confirmReceiptPo.value
+	if (!outlet || !target?.supplier || confirmReceiptSubmitting.value) return
+	const seq = ++confirmProofSeq
+	confirmProofUploading.value = true
+	confirmReceiptError.value = ""
+	try {
+		const result = await uploadFile("ropi_pos_2.api.catalog.upload_media", file, {
+			outlet,
+			purpose: "proof",
+			attached_to_doctype: "POS 2 Supplier",
+			attached_to_name: target.supplier,
+		})
+		if (seq !== confirmProofSeq || activeOutlet.value !== outlet) return
+		const safeUrl = safeProofUrl(result?.file_url)
+		if (!safeUrl) {
+			confirmReceiptError.value = t("purchasing.proofNoUrl")
+			return
+		}
+		confirmProofUrl.value = safeUrl
+		confirmProofFileName.value = result?.file_name || file.name || safeUrl
+	} catch (error) {
+		if (seq !== confirmProofSeq || activeOutlet.value !== outlet) return
+		confirmReceiptError.value = error?.message || t("purchasing.proofUploadFailed")
+	} finally {
+		if (seq === confirmProofSeq) confirmProofUploading.value = false
+	}
+}
+
+async function handleConfirmReceiptSubmit(data) {
+	const outlet = activeOutlet.value
+	const target = confirmReceiptPo.value
+	if (!outlet || !target?.name || confirmReceiptSubmitting.value || confirmProofUploading.value) return
+	confirmReceiptSubmitting.value = true
+	confirmReceiptError.value = ""
+	try {
+		const rcpt = await callMethod("ropi_pos_2.api.purchasing.create_purchase_receipt", {
+			outlet,
+			data,
+		})
+		closeConfirmReceiptDialog({ force: true })
+		setNotice("success", t("purchasing.confirmReceiptSuccess", { no: rcpt?.receipt_no || rcpt?.name || "" }))
+		const refreshed = await callMethod("ropi_pos_2.api.purchasing.get_purchase_order", {
+			outlet,
+			name: target.name,
+		})
+		if (refreshed) mergePoUpdate(refreshed)
+		await loadOrders()
+	} catch (error) {
+		confirmReceiptError.value = error?.message || t("purchasing.receiptSaveFailed")
+	} finally {
+		confirmReceiptSubmitting.value = false
+	}
+}
+
+function openCloseShortageDialog(po) {
+	if (!po?.name) return
+	shortageCloseTarget.value = po
+	shortageCloseReason.value = ""
+	shortageCloseError.value = ""
+	shortageClosing.value = false
+}
+
+function closeShortageDialog({ force = false } = {}) {
+	if (!force && shortageClosing.value) return
+	shortageCloseTarget.value = null
+	shortageCloseReason.value = ""
+	shortageCloseError.value = ""
+	shortageClosing.value = false
+}
+
+async function confirmCloseShortage() {
+	const outlet = activeOutlet.value
+	const target = shortageCloseTarget.value
+	if (!outlet || !target?.name || shortageClosing.value) return
+	const reason = shortageCloseReason.value.trim()
+	if (!reason) {
+		shortageCloseError.value = t("purchasing.closeShortageReasonRequired")
+		return
+	}
+	shortageClosing.value = true
+	shortageCloseError.value = ""
+	try {
+		const updated = await callMethod("ropi_pos_2.api.purchasing.close_po_with_shortage", {
+			outlet,
+			name: target.name,
+			reason,
+		})
+		closeShortageDialog({ force: true })
+		mergePoUpdate(updated)
+		setNotice("success", t("purchasing.closeShortageSuccess", { no: updated?.po_no || target.po_no || target.name }))
+		await loadOrders()
+	} catch (error) {
+		shortageCloseError.value = error?.message || t("purchasing.poActionFailed")
+	} finally {
+		shortageClosing.value = false
 	}
 }
 
@@ -612,7 +913,7 @@ function closeDetailDialog() {
 
 async function submitDraftPo(row) {
 	const outlet = activeOutlet.value
-	if (!outlet || !row?.name || actionBusyName.value || isRowBusy(row.name)) return
+	if (!outlet || !row?.name || actionBusyName.value || hqBusyName.value) return
 	const seq = ++actionSeq
 	actionBusyName.value = row.name
 	try {
@@ -622,13 +923,52 @@ async function submitDraftPo(row) {
 		})
 		if (seq !== actionSeq || activeOutlet.value !== outlet) return
 		mergePoUpdate(result)
-		setNotice("success", t("purchasing.poSubmitted", { no: result?.po_no || row.po_no || row.name }))
+		notifyOrderedResult(result, row.po_no || row.name, "purchasing.poSubmitted")
 		await loadOrders()
 	} catch (error) {
 		if (seq !== actionSeq || activeOutlet.value !== outlet) return
 		setNotice("error", error?.message || t("purchasing.poActionFailed"))
 	} finally {
 		if (seq === actionSeq) actionBusyName.value = ""
+	}
+}
+
+function requestDelete(row) {
+	deleteSeq += 1
+	pendingDelete.value = row
+}
+
+function closeDeleteDialog({ force = false } = {}) {
+	if (!force && deleting.value) return
+	deleteSeq += 1
+	deleting.value = false
+	pendingDelete.value = null
+}
+
+async function confirmDelete() {
+	const target = pendingDelete.value
+	const outlet = activeOutlet.value
+	if (!target || !outlet || deleting.value) return
+	const seq = ++deleteSeq
+	deleting.value = true
+	try {
+		const result = await callMethod("ropi_pos_2.api.purchasing.delete_purchase_order", {
+			outlet,
+			name: target.name,
+		})
+		if (seq !== deleteSeq || activeOutlet.value !== outlet) return
+		closeDeleteDialog({ force: true })
+		if (detailTarget.value?.name === target.name) closeDetailDialog()
+		if (editingPo.value?.name === target.name) closeFormDialog({ force: true })
+		orders.value = orders.value.filter((row) => row.name !== target.name)
+		setNotice("success", t("purchasing.poDeleted", { no: result?.po_no || target.po_no || target.name }))
+		await loadOrders()
+	} catch (error) {
+		if (seq !== deleteSeq || activeOutlet.value !== outlet) return
+		closeDeleteDialog({ force: true })
+		setNotice("error", error?.message || t("purchasing.poActionFailed"))
+	} finally {
+		if (seq === deleteSeq) deleting.value = false
 	}
 }
 
@@ -748,9 +1088,9 @@ function resetOutletState() {
 	filterOpen.value = false
 	actionBusyName.value = ""
 	hqBusyName.value = ""
-	formLoadingName.value = ""
 	closeFormDialog({ force: true })
 	closeDetailDialog()
+	closeDeleteDialog({ force: true })
 	closeCancelDialog({ force: true })
 	clearNotice()
 }

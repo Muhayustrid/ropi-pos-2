@@ -1,11 +1,31 @@
 <template>
-	<CashierDialog
-		form-sheet
-		size="large"
+	<FormPageSheet
+		data-receipt-sheet
 		:busy="submitting"
 		:title="t('purchasing.createReceipt')"
 		@close="!submitting && emit('close')"
 	>
+		<template #actions>
+			<button
+				type="button"
+				class="btn btn-secondary action-btn"
+				:disabled="submitting"
+				@click="emit('close')"
+			>
+				{{ t("common.cancel") }}
+			</button>
+			<button
+				type="submit"
+				:form="`${uid}-receipt-form`"
+				class="btn btn-primary action-btn"
+				data-receipt-submit
+				:disabled="submitting || (mode === 'po' && poDetailLoading)"
+			>
+				<span class="ms" aria-hidden="true">save</span>
+				<span>{{ submitting ? t("purchasing.savingPo") : t("purchasing.submitReceipt") }}</span>
+			</button>
+		</template>
+
 		<form
 			:id="`${uid}-receipt-form`"
 			data-receipt-form
@@ -107,6 +127,7 @@
 							:id="`${uid}-date`"
 							v-model="receiptDate"
 							type="date"
+							:max="maxToday"
 							class="form-input field-control"
 							data-receipt-date
 						/>
@@ -125,6 +146,40 @@
 						data-receipt-notes
 						:placeholder="t('purchasing.notesPlaceholder')"
 					/>
+				</div>
+
+				<div class="form-field">
+					<label :for="`${uid}-proof`" class="form-label">
+						{{ t("purchasing.receiptProofFileLabel") }}
+					</label>
+					<div class="proof-box">
+						<input
+							:id="`${uid}-proof`"
+							type="file"
+							class="proof-input"
+							data-receipt-proof-input
+							:accept="PROOF_ACCEPT"
+							:disabled="uploadingProof || submitting"
+							@change="handleProofPick"
+						/>
+						<p class="proof-hint">{{ t("purchasing.proofHint") }}</p>
+						<div v-if="uploadingProof" class="proof-status">
+							<span class="ms" aria-hidden="true">cloud_upload</span>
+							<span>{{ t("purchasing.proofUploading") }}</span>
+						</div>
+						<div v-else-if="proofUrl" class="proof-selected">
+							<span class="ms" aria-hidden="true">attach_file</span>
+							<span class="proof-name">{{ proofFileName || proofUrl }}</span>
+							<button
+								type="button"
+								class="btn btn-outline btn-sm"
+								data-receipt-clear-proof
+								@click="emit('clear-proof')"
+							>
+								{{ t("purchasing.proofClear") }}
+							</button>
+						</div>
+					</div>
 				</div>
 
 				<div
@@ -178,6 +233,19 @@
 								/>
 							</div>
 							<div class="form-field">
+								<span class="form-label">{{ t("purchasing.colUnit") }}</span>
+								<div class="readonly-metric unit-metric" :data-receipt-po-unit="idx">
+									{{ resolveRowUnit(line) }}
+								</div>
+								<small
+									v-if="convertedStockHint(line)"
+									class="conv-stock-hint tabular-nums"
+									:data-receipt-po-converted="idx"
+								>
+									{{ convertedStockHint(line) }}
+								</small>
+							</div>
+							<div class="form-field">
 								<label :for="`${uid}-po-cost-${idx}`" class="form-label">
 									{{ t("purchasing.unitCostLabel") }}
 								</label>
@@ -224,18 +292,14 @@
 								<label :for="`${uid}-st-prod-${row.key}`" class="form-label">
 									{{ t("purchasing.colProduct") }}
 								</label>
-								<select
+								<SearchableSelect
 									:id="`${uid}-st-prod-${row.key}`"
 									v-model="row.product"
-									class="form-input form-select field-control"
+									:options="productOptions"
+									:placeholder="t('purchasing.selectProduct')"
 									:data-receipt-row-product="idx"
 									@change="handleStandaloneProductPick(row)"
-								>
-									<option value="">{{ t("purchasing.selectProduct") }}</option>
-									<option v-for="prod in products" :key="prod.name" :value="prod.name">
-										{{ prod.product_name }}
-									</option>
-								</select>
+								/>
 							</div>
 							<div class="form-field">
 								<label :for="`${uid}-st-qty-${row.key}`" class="form-label">
@@ -247,6 +311,19 @@
 									class="field-control"
 									:data-receipt-row-qty="idx"
 								/>
+							</div>
+							<div class="form-field">
+								<span class="form-label">{{ t("purchasing.colUnit") }}</span>
+								<div class="readonly-metric unit-metric" :data-receipt-row-unit="idx">
+									{{ resolveRowUnit(row) }}
+								</div>
+								<small
+									v-if="convertedStockHint(row)"
+									class="conv-stock-hint tabular-nums"
+									:data-receipt-row-converted="idx"
+								>
+									{{ convertedStockHint(row) }}
+								</small>
 							</div>
 							<div class="form-field">
 								<label :for="`${uid}-st-cost-${row.key}`" class="form-label">
@@ -284,37 +361,18 @@
 				</div>
 			</fieldset>
 		</form>
-
-		<template #footer>
-			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				:disabled="submitting"
-				@click="emit('close')"
-			>
-				{{ t("common.cancel") }}
-			</button>
-			<button
-				type="submit"
-				:form="`${uid}-receipt-form`"
-				class="btn btn-primary action-btn"
-				data-receipt-submit
-				:disabled="submitting || (mode === 'po' && poDetailLoading)"
-			>
-				{{ submitting ? t("purchasing.savingPo") : t("purchasing.submitReceipt") }}
-			</button>
-		</template>
-	</CashierDialog>
+	</FormPageSheet>
 </template>
 
 <script setup>
 import { computed, ref, useId, watch } from "vue"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import SearchableSelect from "@/components/ui/SearchableSelect.vue"
 import { formatRupiah, t } from "@/utils/i18n"
 import { formatQuantity, parseStrictNumber, roundQty, toFiniteNumber } from "@/utils/inventoryHelpers"
-import { computeLineTotal, isIsoDate, todayIsoDate } from "@/utils/purchasingHelpers"
+import { PROOF_ACCEPT, computeLineTotal, isIsoDate, todayIsoDate, validateProofFile } from "@/utils/purchasingHelpers"
 
 const props = defineProps({
 	openPos: { type: Array, default: () => [] },
@@ -325,12 +383,16 @@ const props = defineProps({
 	suppliers: { type: Array, default: () => [] },
 	products: { type: Array, default: () => [] },
 	submitting: { type: Boolean, default: false },
+	uploadingProof: { type: Boolean, default: false },
+	proofUrl: { type: String, default: "" },
+	proofFileName: { type: String, default: "" },
 	formError: { type: String, default: "" },
 })
 
-const emit = defineEmits(["select-po", "submit", "close", "clear-error"])
+const emit = defineEmits(["select-po", "upload-proof", "clear-proof", "submit", "close", "clear-error"])
 
 const uid = useId()
+const maxToday = computed(() => todayIsoDate())
 const mode = ref("po")
 const selectedPoName = ref("")
 const standaloneSupplier = ref("")
@@ -347,6 +409,15 @@ const activeSuppliers = computed(() =>
 )
 const productsById = computed(() =>
 	Object.fromEntries(props.products.map((prod) => [prod.name, prod])),
+)
+const productOptions = computed(() =>
+	props.products.map((prod) => ({
+		value: prod.name,
+		label: prod.product_name,
+		searchText: [prod.sku, prod.barcode, prod.hq_item_code, prod.product_name]
+			.filter(Boolean)
+			.join(" "),
+	})),
 )
 
 const grandTotal = computed(() => {
@@ -373,6 +444,9 @@ watch(
 					po_item_ref: line.name,
 					product: line.product,
 					item_name_snapshot: line.item_name_snapshot || line.product,
+					unit_name: line.unit_name || "",
+					purchase_uom: line.purchase_uom || "",
+					conversion_factor: toFiniteNumber(line.conversion_factor, 1) || 1,
 					remaining,
 					qty: remaining,
 					unit_cost: toFiniteNumber(line.unit_cost, 0),
@@ -417,7 +491,12 @@ function handlePoChange() {
 
 function handleStandaloneProductPick(row) {
 	const prod = productsById.value[row.product]
-	row.unit_cost = prod ? toFiniteNumber(prod.hpp, 0) : ""
+	if (!prod) {
+		row.unit_cost = ""
+		return
+	}
+	const cf = prod.purchase_uom ? toFiniteNumber(prod.purchase_conversion_factor, 1) || 1 : 1
+	row.unit_cost = Math.round(toFiniteNumber(prod.hpp, 0) * cf)
 }
 
 function addStandaloneRow() {
@@ -428,6 +507,22 @@ function removeStandaloneRow(idx) {
 	if (standaloneRows.value.length > 1) {
 		standaloneRows.value.splice(idx, 1)
 	}
+}
+
+function resolveRowUnit(row) {
+	const prod = productsById.value[row.product]
+	return row.purchase_uom || prod?.purchase_uom || row.unit_name || prod?.unit_name || "-"
+}
+
+function convertedStockHint(row) {
+	const prod = productsById.value[row.product]
+	const cf = toFiniteNumber(row.conversion_factor, 0) || (prod?.purchase_uom ? toFiniteNumber(prod.purchase_conversion_factor, 1) : 1)
+	if (cf <= 1) return ""
+	const qty = parseStrictNumber(row.qty, { allowZero: false })
+	if (qty === null) return ""
+	const stockUnit = row.unit_name || prod?.unit_name || ""
+	const stockQty = roundQty(qty * cf)
+	return stockUnit ? `→ +${formatQuantity(stockQty)} ${stockUnit}` : `→ +${formatQuantity(stockQty)}`
 }
 
 function rowLineTotal(row) {
@@ -502,17 +597,48 @@ function buildStandalonePayload() {
 	}
 }
 
+function handleProofPick(event) {
+	localError.value = ""
+	emit("clear-error")
+	const file = event?.target?.files?.[0]
+	if (event?.target) event.target.value = ""
+	if (!file) return
+	const err = validateProofFile(file)
+	if (err) {
+		localError.value = err
+		return
+	}
+	const supplierId =
+		mode.value === "po"
+			? props.selectedPoDetail?.supplier ||
+				props.openPos.find((po) => po.name === selectedPoName.value)?.supplier ||
+				""
+			: standaloneSupplier.value
+	if (!supplierId) {
+		localError.value = mode.value === "po" ? t("purchasing.poRequired") : t("purchasing.supplierRequired")
+		return
+	}
+	emit("upload-proof", { file, supplier: supplierId })
+}
+
 function handleSubmit() {
-	if (mode.value === "po" && props.poDetailLoading) return
+	if (props.uploadingProof || (mode.value === "po" && props.poDetailLoading)) return
 	localError.value = ""
 	if (!isIsoDate(receiptDate.value)) {
 		localError.value = t("purchasing.receiptDateRequired")
+		return
+	}
+	if (receiptDate.value > todayIsoDate()) {
+		localError.value = t("purchasing.receiptDateFutureError")
 		return
 	}
 	const built = mode.value === "po" ? buildPoPayload() : buildStandalonePayload()
 	if (built.error) {
 		localError.value = built.error
 		return
+	}
+	if (props.proofUrl) {
+		built.data.proof_file = props.proofUrl
 	}
 	emit("submit", built.data)
 }
@@ -608,13 +734,13 @@ function handleSubmit() {
 }
 .po-line-grid {
 	display: grid;
-	grid-template-columns: minmax(180px, 1.8fr) minmax(100px, 0.9fr) minmax(120px, 1.1fr) minmax(120px, 1.1fr);
+	grid-template-columns: minmax(170px, 1.6fr) minmax(90px, 0.8fr) minmax(72px, 0.55fr) minmax(120px, 1fr) minmax(120px, 1fr);
 	gap: 10px;
 	align-items: end;
 }
 .standalone-line-grid {
 	display: grid;
-	grid-template-columns: minmax(180px, 2fr) minmax(90px, 0.9fr) minmax(120px, 1.1fr) minmax(120px, 1.1fr) auto;
+	grid-template-columns: minmax(170px, 1.7fr) minmax(88px, 0.75fr) minmax(72px, 0.55fr) minmax(120px, 1fr) minmax(120px, 0.95fr) auto;
 	gap: 10px;
 	align-items: end;
 }
@@ -636,6 +762,12 @@ function handleSubmit() {
 	flex-direction: column;
 	gap: 2px;
 }
+.conv-stock-hint {
+	font-size: 11.5px;
+	font-weight: 600;
+	color: #0e7490;
+	white-space: nowrap;
+}
 .line-title small {
 	color: var(--v2-muted, #64748b);
 	font-size: 12px;
@@ -650,6 +782,10 @@ function handleSubmit() {
 	border: 1px solid var(--v2-border, #e8eef6);
 	font-size: 13.5px;
 	font-weight: 600;
+}
+.unit-metric {
+	background: #f1f5f9;
+	color: #334155;
 }
 .total-bar {
 	display: flex;

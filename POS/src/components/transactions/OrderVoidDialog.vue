@@ -57,6 +57,22 @@
 					:placeholder="t('transactions.voidReasonPlaceholder')"
 				/>
 			</div>
+
+			<div v-if="requireRefundCode" class="form-field">
+				<label :for="`${uid}-void-refund-code`" class="form-label">
+					{{ t("transactions.refundCodeLabel") }} <span class="required">*</span>
+				</label>
+				<input
+					:id="`${uid}-void-refund-code`"
+					v-model="refundCode"
+					type="text"
+					autocomplete="off"
+					class="form-input refund-code-input"
+					data-void-refund-code
+					:disabled="submitting"
+					:placeholder="t('transactions.refundCodePlaceholder')"
+				/>
+			</div>
 		</form>
 
 		<template #footer>
@@ -89,6 +105,7 @@ import { formatRupiah, t } from "@/utils/i18n"
 
 const props = defineProps({
 	order: { type: Object, required: true },
+	requireRefundCode: { type: Boolean, default: false },
 	submitting: { type: Boolean, default: false },
 	formError: { type: String, default: "" },
 })
@@ -97,6 +114,7 @@ const emit = defineEmits(["submit", "close", "clear-error"])
 
 const uid = useId()
 const reason = ref("")
+const refundCode = ref("")
 const localError = ref("")
 const displayError = computed(() => localError.value || props.formError)
 
@@ -110,7 +128,12 @@ function handleSubmit() {
 		localError.value = t("transactions.voidReasonRequired")
 		return
 	}
-	emit("submit", cleanReason)
+	const cleanCode = String(refundCode.value || "").trim().toUpperCase()
+	if (props.requireRefundCode && !cleanCode) {
+		localError.value = t("transactions.refundCodeRequired")
+		return
+	}
+	emit("submit", { reason: cleanReason, refundCode: cleanCode })
 }
 </script>
 
@@ -144,6 +167,12 @@ function handleSubmit() {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+}
+.refund-code-input {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
 }
 .action-btn {
 	min-height: 40px;

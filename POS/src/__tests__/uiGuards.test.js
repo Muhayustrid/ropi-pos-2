@@ -3,7 +3,9 @@ import { mount } from "@vue/test-utils"
 import CashierDialog from "@/components/ui/CashierDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
 
 describe("UI component guards", () => {
 	test("DataTable ignores Enter and Space from nested interactive controls", async () => {
@@ -70,5 +72,46 @@ describe("UI component guards", () => {
 
 		notice.unmount()
 		dialog.unmount()
+	})
+
+	test("FormPageSheet stays open on Escape while a top CashierDialog is active", () => {
+		const sheet = mount(FormPageSheet, {
+			props: { title: "Edit Produk" },
+			attachTo: document.body,
+		})
+		const confirm = mount(CashierDialog, {
+			props: { title: "Hapus Produk", inline: true },
+			attachTo: document.body,
+		})
+
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }))
+		expect(confirm.emitted("close")).toHaveLength(1)
+		expect(sheet.emitted("close")).toBeUndefined()
+
+		confirm.unmount()
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }))
+		expect(sheet.emitted("close")).toHaveLength(1)
+		sheet.unmount()
+	})
+
+	test("SlideOverDrawer stays open on Escape while a top CashierDialog is active", () => {
+		const drawer = mount(SlideOverDrawer, {
+			props: { title: "Detail Transaksi" },
+			global: { stubs: { Teleport: true } },
+			attachTo: document.body,
+		})
+		const modal = mount(CashierDialog, {
+			props: { title: "Void Transaksi", inline: true },
+			attachTo: document.body,
+		})
+
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }))
+		expect(modal.emitted("close")).toHaveLength(1)
+		expect(drawer.emitted("close")).toBeUndefined()
+
+		modal.unmount()
+		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }))
+		expect(drawer.emitted("close")).toHaveLength(1)
+		drawer.unmount()
 	})
 })

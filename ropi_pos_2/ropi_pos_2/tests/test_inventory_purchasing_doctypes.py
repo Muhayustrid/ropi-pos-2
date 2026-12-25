@@ -21,7 +21,13 @@ from ropi_pos_2.api.common import (
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.ropi_pos_2.tests.test_master_doctypes import make_outlet, make_user
-from ropi_pos_2.ropi_pos_2.tests.test_master_helpers import PDF_BYTES, PNG_BYTES, _disk_path, make_product
+from ropi_pos_2.ropi_pos_2.tests.test_master_helpers import (
+	PDF_BYTES,
+	PNG_BYTES,
+	_disk_path,
+	activate_outlet_price_list,
+	make_product,
+)
 from ropi_pos_2.ropi_pos_2.tests.test_security import make_user_access
 from ropi_pos_2.security import get_permission_query_conditions, has_permission
 
@@ -131,6 +137,7 @@ class TestInventoryPurchasingDoctypes(IntegrationTestCase):
 		self.prod_a1 = make_product(self.outlet_a.name, "Roti A1", price=12000, hpp=5000, track_stock=1, current_stock=10)
 		self.prod_a2 = make_product(self.outlet_a.name, "Kopi A2", price=18000, hpp=7000, track_stock=0, current_stock=0)
 		self.prod_b1 = make_product(self.outlet_b.name, "Roti B1", price=15000, hpp=6000, track_stock=1, current_stock=10)
+		activate_outlet_price_list(self.outlet_a.name, products=[self.prod_a1, self.prod_a2])
 		self.sup_a = make_supplier(self.outlet_a.name, "Supplier A")
 		self.sup_a2 = make_supplier(self.outlet_a.name, "Supplier A2")
 		self.sup_b = make_supplier(self.outlet_b.name, "Supplier B")

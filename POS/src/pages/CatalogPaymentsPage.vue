@@ -54,7 +54,15 @@
 			<div class="panel-card table-card">
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
 
-				<DataTable v-else :rows="methods" :columns="columns" row-key="name">
+				<DataTable
+					v-else
+					:rows="methods"
+					:columns="columns"
+					row-key="name"
+					:clickable="true"
+					:row-attributes="(row) => ({ 'data-payment-row': row.name })"
+					@row-click="(row) => !reordering && openEditDialog(row)"
+				>
 					<template #cell-icon="{ row }">
 						<span class="method-chip" aria-hidden="true">
 							<span class="ms">{{ resolveMethodIcon(row) }}</span>
@@ -73,9 +81,6 @@
 					<template #cell-payment_category="{ row }">
 						<StatusBadge :label="row.payment_category" tone="info" />
 					</template>
-					<template #cell-sort_order="{ row }">
-						<span class="tabular-nums">{{ row.sort_order ?? 0 }}</span>
-					</template>
 					<template #cell-status="{ row }">
 						<StatusBadge
 							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
@@ -90,7 +95,7 @@
 								:data-move-up="row.name"
 								:aria-label="t('payments.moveUp', { name: row.method_name })"
 								:disabled="index === 0 || reordering || saving || deleting"
-								@click="moveMethod(index, -1)"
+								@click.stop="moveMethod(index, -1)"
 							>
 								<span class="ms" aria-hidden="true">arrow_upward</span>
 							</button>
@@ -100,33 +105,9 @@
 								:data-move-down="row.name"
 								:aria-label="t('payments.moveDown', { name: row.method_name })"
 								:disabled="index === methods.length - 1 || reordering || saving || deleting"
-								@click="moveMethod(index, 1)"
+								@click.stop="moveMethod(index, 1)"
 							>
 								<span class="ms" aria-hidden="true">arrow_downward</span>
-							</button>
-						</div>
-					</template>
-					<template #cell-actions="{ row }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary btn-icon row-action-btn"
-								:data-edit-payment="row.name"
-								:aria-label="`${t('common.edit')} ${row.method_name}`"
-								:disabled="reordering"
-								@click="openEditDialog(row)"
-							>
-								<span class="ms" aria-hidden="true">edit</span>
-							</button>
-							<button
-								type="button"
-								class="btn btn-outline btn-icon row-action-btn danger-outline"
-								:data-delete-payment="row.name"
-								:aria-label="`${t('common.delete')} ${row.method_name}`"
-								:disabled="reordering"
-								@click="requestDelete(row)"
-							>
-								<span class="ms" aria-hidden="true">delete</span>
 							</button>
 						</div>
 					</template>
@@ -141,14 +122,46 @@
 			</div>
 		</template>
 
-		<CashierDialog
+		<FormPageSheet
 			v-if="dialogOpen"
-			form-sheet
-			size="medium"
+			data-payment-sheet
+			max-width="760px"
 			:title="form.name ? t('payments.edit') : t('payments.add')"
 			:busy="saving"
 			@close="closeDialog"
 		>
+			<template #actions>
+				<button
+					v-if="form.name"
+					type="button"
+					class="btn btn-outline action-btn danger-outline"
+					:data-delete-payment="form.name"
+					:disabled="saving || deleting || reordering"
+					@click="requestDelete({ name: form.name, method_name: form.method_name })"
+				>
+					<span class="ms" aria-hidden="true">delete</span>
+					<span>{{ t("common.delete") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="saving || deleting"
+					@click="closeDialog"
+				>
+					{{ t("common.cancel") }}
+				</button>
+				<button
+					type="submit"
+					form="payment-form"
+					class="btn btn-primary action-btn"
+					data-save-payment
+					:disabled="saving"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
+				</button>
+			</template>
+
 			<form
 				id="payment-form"
 				data-payment-form
@@ -193,20 +206,6 @@
 								{{ category }}
 							</option>
 						</select>
-					</div>
-
-					<div class="form-field">
-						<label for="pm-sort" class="form-label">
-							{{ t("common.sortOrder") }}
-						</label>
-						<input
-							id="pm-sort"
-							v-model="form.sort_order"
-							type="number"
-							step="1"
-							class="form-input field-control tabular-nums"
-							data-payment-sort
-						/>
 					</div>
 				</div>
 
@@ -257,27 +256,7 @@
 					</div>
 				</div>
 			</form>
-
-			<template #footer>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="saving"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="submit"
-					form="payment-form"
-					class="btn btn-primary action-btn"
-					data-save-payment
-					:disabled="saving"
-				>
-					{{ saving ? t("common.saving") : t("common.save") }}
-				</button>
-			</template>
-		</CashierDialog>
+		</FormPageSheet>
 
 		<ConfirmDialog
 			v-if="pendingDelete"
@@ -295,17 +274,16 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
-import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { PAYMENT_CATEGORY_ICONS } from "@/constants/icons"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
-import { parseCleanInteger } from "@/utils/masterHelpers"
 
 const PAYMENT_CATEGORIES = Object.freeze(Object.keys(PAYMENT_CATEGORY_ICONS))
 const ICON_OPTIONS = Object.freeze(Object.values(PAYMENT_CATEGORY_ICONS))
@@ -335,10 +313,8 @@ const columns = computed(() => [
 	{ key: "icon", label: t("payments.colIcon"), width: "72px" },
 	{ key: "method_name", label: t("payments.colName") },
 	{ key: "payment_category", label: t("payments.colCategory"), width: "130px" },
-	{ key: "sort_order", label: t("common.sortOrder"), class: "text-right", width: "90px" },
 	{ key: "status", label: t("common.status"), width: "110px" },
 	{ key: "reorder", label: t("payments.colReorder"), class: "text-right", width: "112px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "112px" },
 ])
 
 function emptyForm() {
@@ -347,7 +323,6 @@ function emptyForm() {
 		method_name: "",
 		payment_category: "Tunai",
 		icon: PAYMENT_CATEGORY_ICONS.Tunai,
-		sort_order: 0,
 		is_active: true,
 		is_default: false,
 	}
@@ -437,7 +412,6 @@ function openEditDialog(row) {
 		method_name: row.method_name || "",
 		payment_category: category,
 		icon,
-		sort_order: Number(row.sort_order ?? 0),
 		is_active: isActive,
 		is_default: isActive && Boolean(Number(row.is_default)),
 	})
@@ -468,11 +442,6 @@ async function submitForm() {
 		formError.value = t("payments.nameRequired")
 		return
 	}
-	const sortOrder = parseCleanInteger(form.sort_order)
-	if (sortOrder === null) {
-		formError.value = t("common.invalidSortOrder")
-		return
-	}
 
 	const isActive = form.is_active ? 1 : 0
 	const data = {
@@ -480,7 +449,6 @@ async function submitForm() {
 		method_name: methodName,
 		payment_category: form.payment_category,
 		icon: String(form.icon || PAYMENT_CATEGORY_ICONS[form.payment_category] || "payments").trim(),
-		sort_order: sortOrder,
 		is_active: isActive,
 		is_default: isActive && form.is_default ? 1 : 0,
 	}
@@ -601,6 +569,11 @@ async function confirmDelete() {
 		deleting.value = false
 		deleteSeq += 1
 		pendingDelete.value = null
+		if (dialogOpen.value && form.name === target.name) {
+			dialogSeq += 1
+			dialogOpen.value = false
+			formError.value = ""
+		}
 		if (result?.action === "archived") {
 			setNotice("warning", t("common.archivedNotice", { name: target.method_name }))
 		} else {

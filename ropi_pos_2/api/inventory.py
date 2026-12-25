@@ -3,9 +3,11 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 import frappe
 from frappe.query_builder import Order
-from frappe.utils import cint, get_datetime, getdate, now_datetime
+from frappe.utils import cint, get_datetime, getdate, now_datetime, nowdate
 
+from ropi_pos_2.api.catalog import compute_component_availability, load_product_components
 from ropi_pos_2.api.common import (
+	is_inventory_enabled,
 	next_document_number,
 	optional_str,
 	parse_dict_arg,
@@ -13,6 +15,7 @@ from ropi_pos_2.api.common import (
 	parse_float,
 	parse_list_arg,
 	parse_optional_int,
+	require_inventory_enabled,
 	require_str,
 )
 from ropi_pos_2.inventory_engine import apply_stock_movements
@@ -24,7 +27,7 @@ from ropi_pos_2.ropi_pos_2.doctype.pos_2_stock_entry.pos_2_stock_entry import (
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_stock_ledger.pos_2_stock_ledger import (
 	VALID_STOCK_VOUCHER_TYPES,
 )
-from ropi_pos_2.security import ROLE_MANAGER, require_outlet_access
+from ropi_pos_2.security import ROLE_CASHIER, ROLE_MANAGER, ROLE_RANK, require_outlet_access
 from ropi_pos_2.validation import normalize_code
 
 BALANCE_PRODUCT_FIELDS = (
@@ -34,12 +37,27 @@ BALANCE_PRODUCT_FIELDS = (
 	"barcode",
 	"category",
 	"unit",
+	"purchase_uom",
+	"purchase_conversion_factor",
 	"price",
 	"hpp",
 	"track_stock",
 	"current_stock",
+	"component_mode",
 	"is_active",
 )
+DAILY_STOCK_PRODUCT_FIELDS = (
+	"name",
+	"product_name",
+	"sku",
+	"barcode",
+	"category",
+	"unit",
+	"track_stock",
+	"current_stock",
+	"image",
+)
+VALID_DAILY_STOCK_MODES = ("add",)
 LEDGER_FIELDS = (
 	"name",
 	"outlet",
@@ -53,6 +71,9 @@ LEDGER_FIELDS = (
 	"hpp_after",
 	"notes",
 	"created_by",
+	"creation",
+	"modified",
+	"modified_by",
 )
 ENTRY_HEADER_FIELDS = (
 	"name",
@@ -65,6 +86,9 @@ ENTRY_HEADER_FIELDS = (
 	"status",
 	"total_amount",
 	"created_by",
+	"creation",
+	"modified",
+	"modified_by",
 )
 HPP_HISTORY_FIELDS = (
 	"name",
@@ -134,7 +158,8 @@ def get_stock_balance(
 
 	category_names = _fetch_label_map("POS 2 Category", clean_outlet, [row.category for row in rows], "category_name")
 	unit_names = _fetch_label_map("POS 2 Unit", clean_outlet, [row.unit for row in rows], "unit_name")
-	return _build_stock_balance_response(rows, category_names, unit_names, threshold)
+	comp_map = load_product_components(clean_outlet, [row.name for row in rows], auto_only=True)
+	return _build_stock_balance_response(rows, category_names, unit_names, threshold, comp_map)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -175,9 +200,118 @@ def get_stock_ledger(
 		.run(as_dict=True)
 	)
 
-	product_names = _fetch_label_map("POS 2 Product", clean_outlet, [row.product for row in rows], "product_name")
-	user_names = _fetch_user_full_names([row.created_by for row in rows])
-	return [_serialize_ledger_row(row, product_names, user_names) for row in rows]
+	product_ids = list(dict.fromkeys(row.product for row in rows if row.product))
+	products_by_id: dict[str, dict] = {}
+	if product_ids:
+		product_rows = frappe.get_all(
+			"POS 2 Product",
+			filters={"outlet": clean_outlet, "name": ["in", product_ids]},
+			fields=["name", "product_name", "unit"],
+			limit=len(product_ids),
+		)
+		products_by_id = {row.name: row for row in product_rows}
+	unit_names = _fetch_label_map(
+		"POS 2 Unit", clean_outlet, [row.unit for row in products_by_id.values()], "unit_name"
+	)
+	user_names = _fetch_user_full_names([row.created_by for row in rows] + [row.modified_by for row in rows])
+	return [_serialize_ledger_row(row, products_by_id, unit_names, user_names) for row in rows]
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_stock_movement_summary(
+	outlet: str,
+	search: str | None = None,
+	product: str | None = None,
+	voucher_type: str | None = None,
+	date_from: str | None = None,
+	date_to: str | None = None,
+) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_search = optional_str(search, "Pencarian")
+	clean_product = _validate_optional_outlet_product(clean_outlet, product)
+	clean_voucher_type = optional_str(voucher_type, "Tipe voucher stok")
+	if clean_voucher_type and clean_voucher_type not in VALID_STOCK_VOUCHER_TYPES:
+		frappe.throw(f"Tipe voucher stok tidak valid: {clean_voucher_type}.", frappe.ValidationError)
+	parsed_from, parsed_to = _parse_date_range(date_from, date_to)
+
+	ledger_conditions = ["outlet = %s"]
+	params: list = [clean_outlet]
+	if clean_product:
+		ledger_conditions.append("product = %s")
+		params.append(clean_product)
+	if clean_voucher_type:
+		ledger_conditions.append("voucher_type = %s")
+		params.append(clean_voucher_type)
+	if parsed_from:
+		ledger_conditions.append("posting_datetime >= %s")
+		params.append(f"{parsed_from.isoformat()} 00:00:00")
+	if parsed_to:
+		ledger_conditions.append("posting_datetime <= %s")
+		params.append(f"{parsed_to.isoformat()} 23:59:59.999999")
+
+	product_conditions = ["p.outlet = %s"]
+	params.append(clean_outlet)
+	if clean_product:
+		product_conditions.append("p.name = %s")
+		params.append(clean_product)
+	if clean_search:
+		pattern = f"%{_escape_like(clean_search)}%"
+		product_conditions.append(
+			"(p.product_name LIKE %s OR p.sku LIKE %s OR p.barcode LIKE %s)"
+		)
+		params.extend([pattern, pattern, pattern])
+
+	# Keep explicit product deep-links visible even with 0 movements in the selected filter window.
+	join_type = "LEFT JOIN" if clean_product else "INNER JOIN"
+	rows = frappe.db.sql(
+		"SELECT p.name AS product, p.product_name, COALESCE(p.sku, '') AS sku, "
+		"COALESCE(p.barcode, '') AS barcode, COALESCE(p.price, 0) AS price, "
+		"p.category, COALESCE(NULLIF(c.category_name, ''), '') AS category_name, "
+		"p.unit, COALESCE(NULLIF(u.unit_name, ''), '') AS unit_name, "
+		"COALESCE(p.current_stock, 0) AS current_stock, COALESCE(p.hpp, 0) AS hpp, "
+		"COALESCE(p.is_active, 0) AS is_active, "
+		"COALESCE(sl.qty_in, 0) AS qty_in, "
+		"COALESCE(sl.value_in, 0) AS value_in, "
+		"COALESCE(sl.qty_out, 0) AS qty_out, "
+		"COALESCE(sl.value_out, 0) AS value_out, "
+		"COALESCE(sl.net_change, 0) AS net_change, "
+		"COALESCE(sl.in_count, 0) AS in_count, "
+		"COALESCE(sl.out_count, 0) AS out_count, "
+		"COALESCE(sl.movement_count, 0) AS movement_count, "
+		"sl.last_posting_datetime "
+		"FROM `tabPOS 2 Product` p "
+		"LEFT JOIN `tabPOS 2 Category` c ON c.name = p.category AND c.outlet = p.outlet "
+		"LEFT JOIN `tabPOS 2 Unit` u ON u.name = p.unit AND u.outlet = p.outlet "
+		f"{join_type} ("
+		"  SELECT product, "
+		"    COALESCE(SUM(CASE WHEN qty_change > 0 THEN qty_change ELSE 0 END), 0) AS qty_in, "
+		"    COALESCE(SUM(CASE WHEN qty_change > 0 THEN qty_change * COALESCE(unit_cost, 0) ELSE 0 END), 0) AS value_in, "
+		"    COALESCE(SUM(CASE WHEN qty_change < 0 THEN ABS(qty_change) ELSE 0 END), 0) AS qty_out, "
+		"    COALESCE(SUM(CASE WHEN qty_change < 0 THEN ABS(qty_change) * COALESCE(unit_cost, 0) ELSE 0 END), 0) AS value_out, "
+		"    COALESCE(SUM(qty_change), 0) AS net_change, "
+		"    SUM(CASE WHEN qty_change > 0 THEN 1 ELSE 0 END) AS in_count, "
+		"    SUM(CASE WHEN qty_change < 0 THEN 1 ELSE 0 END) AS out_count, "
+		"    COUNT(*) AS movement_count, "
+		"    MAX(posting_datetime) AS last_posting_datetime "
+		"  FROM `tabPOS 2 Stock Ledger` "
+		f"  WHERE {' AND '.join(ledger_conditions)} "
+		"  GROUP BY product"
+		") sl ON sl.product = p.name "
+		f"WHERE {' AND '.join(product_conditions)} "
+		"ORDER BY sl.last_posting_datetime DESC, p.product_name ASC, p.name ASC",
+		tuple(params),
+		as_dict=True,
+	)
+	ending_snapshots = (
+		_fetch_ledger_snapshots_as_of(
+			clean_outlet,
+			[row.product for row in rows],
+			f"{parsed_to.isoformat()} 23:59:59.999999",
+		)
+		if parsed_to and rows
+		else {}
+	)
+	return _build_movement_summary_response(rows, ending_snapshots)
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -219,7 +353,7 @@ def list_stock_entries(
 		.run(as_dict=True)
 	)
 
-	user_names = _fetch_user_full_names([row.created_by for row in rows])
+	user_names = _fetch_user_full_names([row.created_by for row in rows] + [row.modified_by for row in rows])
 	item_counts = _fetch_entry_item_counts([row.name for row in rows])
 	return [_serialize_entry_header(row, user_names, item_counts.get(row.name, 0)) for row in rows]
 
@@ -248,6 +382,7 @@ def get_stock_entry(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def create_stock_entry(outlet: str, data: dict | str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
+	require_inventory_enabled(clean_outlet)
 	payload = parse_dict_arg(data, "Data transaksi stok")
 	entry_spec = _parse_stock_entry_payload(payload)
 	parsed_items = _resolve_and_validate_entry_products(clean_outlet, entry_spec["entry_type"], entry_spec["items"])
@@ -313,6 +448,554 @@ def create_stock_entry(outlet: str, data: dict | str) -> dict:
 
 
 @frappe.whitelist(methods=["GET", "POST"])
+def list_production_entries(
+	outlet: str,
+	date_from: str | None = None,
+	date_to: str | None = None,
+	product: str | None = None,
+	limit: bool | int | str = 100,
+) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_product = _validate_optional_outlet_product(clean_outlet, product)
+	parsed_from, parsed_to = _parse_date_range(date_from, date_to)
+	clamped_limit = max(1, min(500, parse_optional_int(limit, "Batas data", default=100)))
+
+	table = frappe.qb.DocType("POS 2 Stock Entry")
+	query = (
+		frappe.qb.from_(table)
+		.select(
+			table.name,
+			table.entry_no,
+			table.posting_datetime,
+			table.output_product,
+			table.output_qty,
+			table.total_amount,
+			table.notes,
+			table.status,
+			table.created_by,
+			table.creation,
+		)
+		.where(table.outlet == clean_outlet)
+		.where(table.entry_type == "Production")
+	)
+	if clean_product:
+		query = query.where(table.output_product == clean_product)
+	query = _apply_datetime_range(query, table.posting_datetime, parsed_from, parsed_to)
+	rows = (
+		query.orderby(table.posting_datetime, order=Order.desc)
+		.orderby(table.creation, order=Order.desc)
+		.limit(clamped_limit)
+		.run(as_dict=True)
+	)
+	return {"items": _serialize_production_entries(clean_outlet, rows)}
+
+
+@frappe.whitelist(methods=["POST"])
+def create_production_entry(outlet: str, data: dict | str) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	require_inventory_enabled(clean_outlet)
+	payload = parse_dict_arg(data, "Data masak / produksi")
+	spec = _parse_production_payload(payload)
+	output_doc, comp_rows = _load_batch_production_target(clean_outlet, spec["product"])
+
+	savepoint = "pos2_production_entry"
+	frappe.db.savepoint(savepoint)
+	try:
+		entry_no = next_document_number(
+			"POS 2 Stock Entry",
+			"entry_no",
+			clean_outlet,
+			"PRD",
+			getdate(spec["posting_datetime"]),
+		)
+		locked_outlet = frappe.db.sql(
+			"SELECT allow_negative_stock FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE",
+			(clean_outlet,),
+			as_dict=True,
+		)
+		if not locked_outlet:
+			frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+		allow_negative_stock = bool(cint(locked_outlet[0].allow_negative_stock))
+
+		all_product_ids = [output_doc.name] + [c["ingredient"] for c in comp_rows]
+		product_state = _lock_tracked_products(clean_outlet, all_product_ids)
+		child_items, ing_movements, output_movement, total_material_cost = _build_production_lines(
+			output_doc=output_doc,
+			comp_rows=comp_rows,
+			output_qty=spec["qty"],
+			product_state=product_state,
+			allow_negative_stock=allow_negative_stock,
+			notes=spec["notes"],
+		)
+		entry_doc = frappe.get_doc(
+			{
+				"doctype": "POS 2 Stock Entry",
+				"entry_no": entry_no,
+				"outlet": clean_outlet,
+				"entry_type": "Production",
+				"posting_datetime": spec["posting_datetime"],
+				"reason": "Masak / Produksi",
+				"notes": spec["notes"],
+				"status": "Posted",
+				"output_product": output_doc.name,
+				"output_qty": float(spec["qty"]),
+				"total_amount": float(total_material_cost),
+				"created_by": frappe.session.user,
+				"items": child_items,
+			}
+		).insert(ignore_permissions=True)
+
+		apply_stock_movements(
+			clean_outlet,
+			ing_movements,
+			voucher_type="POS 2 Stock Entry",
+			voucher_no=entry_doc.name,
+			posting_datetime=spec["posting_datetime"],
+			allow_negative=allow_negative_stock,
+			update_hpp=False,
+			created_by=frappe.session.user,
+		)
+		apply_stock_movements(
+			clean_outlet,
+			[output_movement],
+			voucher_type="POS 2 Stock Entry",
+			voucher_no=entry_doc.name,
+			posting_datetime=spec["posting_datetime"],
+			allow_negative=True,
+			update_hpp=True,
+			hpp_source="Production",
+			created_by=frappe.session.user,
+		)
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
+
+	serialized = _serialize_production_entries(
+		clean_outlet,
+		[
+			frappe._dict(
+				name=entry_doc.name,
+				entry_no=entry_doc.entry_no,
+				posting_datetime=entry_doc.posting_datetime,
+				output_product=entry_doc.output_product,
+				output_qty=entry_doc.output_qty,
+				total_amount=entry_doc.total_amount,
+				notes=entry_doc.notes,
+				status=entry_doc.status,
+				created_by=entry_doc.created_by,
+			)
+		],
+	)
+	return serialized[0]
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_daily_stock_list(
+	outlet: str,
+	search: str | None = None,
+	category: str | None = None,
+) -> dict:
+	clean_outlet, access = _require_outlet_with_role(outlet, ROLE_CASHIER)
+	clean_search = optional_str(search, "Pencarian")
+	clean_category = optional_str(category, "Kategori")
+
+	product_table = frappe.qb.DocType("POS 2 Product")
+	query = (
+		frappe.qb.from_(product_table)
+		.select(*(product_table[field] for field in DAILY_STOCK_PRODUCT_FIELDS))
+		.where(product_table.outlet == clean_outlet)
+		.where(product_table.is_active == 1)
+		.where(product_table.show_in_pos == 1)
+	)
+	if clean_category:
+		query = query.where(product_table.category == clean_category)
+	if clean_search:
+		pattern = f"%{_escape_like(clean_search)}%"
+		query = query.where(
+			(product_table.product_name.like(pattern))
+			| (product_table.sku.like(pattern))
+			| (product_table.barcode.like(pattern))
+		)
+	rows = (
+		query.orderby(product_table.sort_order, order=Order.asc)
+		.orderby(product_table.product_name, order=Order.asc)
+		.orderby(product_table.name, order=Order.asc)
+		.run(as_dict=True)
+	)
+
+	categories = frappe.get_all(
+		"POS 2 Category",
+		filters={"outlet": clean_outlet, "is_active": 1},
+		fields=["name", "category_name", "color", "icon"],
+		order_by="sort_order asc, category_name asc",
+		limit=0,
+	)
+	category_names = {cat.name: cat.category_name for cat in categories}
+	missing_cats = [row.category for row in rows if row.category and row.category not in category_names]
+	if missing_cats:
+		category_names.update(_fetch_label_map("POS 2 Category", clean_outlet, missing_cats, "category_name"))
+	unit_names = _fetch_label_map("POS 2 Unit", clean_outlet, [row.unit for row in rows], "unit_name")
+
+	items = [
+		{
+			"name": row.name,
+			"product_name": row.product_name,
+			"sku": row.sku or "",
+			"barcode": row.barcode or "",
+			"category": row.category,
+			"category_name": category_names.get(row.category, row.category) if row.category else "",
+			"unit": row.unit,
+			"unit_name": unit_names.get(row.unit, row.unit) if row.unit else "",
+			"track_stock": cint(row.track_stock),
+			"current_stock": float(_to_decimal(row.current_stock, "Stok saat ini")),
+			"image": row.image or "",
+		}
+		for row in rows
+	]
+
+	recent_rows = frappe.get_all(
+		"POS 2 Stock Entry",
+		filters={
+			"outlet": clean_outlet,
+			"entry_type": ["in", ["Stock In", "Adjustment"]],
+		},
+		fields=["name", "entry_no", "entry_type", "posting_datetime", "reason", "notes", "created_by"],
+		order_by="posting_datetime desc, creation desc",
+		limit=5,
+	)
+	recent_updates = _serialize_daily_stock_entries(clean_outlet, recent_rows)
+
+	return {
+		"items": items,
+		"categories": categories,
+		"can_toggle_tracking": ROLE_RANK[access["role_level"]] >= ROLE_RANK[ROLE_MANAGER],
+		"recent_updates": recent_updates,
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_daily_stock_history(
+	outlet: str,
+	date_from: str | None = None,
+	date_to: str | None = None,
+	search: str | None = None,
+	limit: bool | int | str = 50,
+) -> dict:
+	clean_outlet, _ = _require_outlet_with_role(outlet, ROLE_CASHIER)
+	parsed_from, parsed_to = _parse_date_range(date_from, date_to)
+	clean_search = optional_str(search, "Pencarian")
+	clamped_limit = max(1, min(200, parse_optional_int(limit, "Batas data", default=50)))
+	fetch_limit = 200 if clean_search else clamped_limit
+
+	entry_table = frappe.qb.DocType("POS 2 Stock Entry")
+	query = (
+		frappe.qb.from_(entry_table)
+		.select(
+			entry_table.name,
+			entry_table.entry_no,
+			entry_table.entry_type,
+			entry_table.posting_datetime,
+			entry_table.reason,
+			entry_table.notes,
+			entry_table.created_by,
+		)
+		.where(entry_table.outlet == clean_outlet)
+		.where(entry_table.entry_type.isin(["Stock In", "Adjustment"]))
+	)
+	query = _apply_datetime_range(query, entry_table.posting_datetime, parsed_from, parsed_to)
+	rows = (
+		query.orderby(entry_table.posting_datetime, order=Order.desc)
+		.orderby(entry_table.creation, order=Order.desc)
+		.limit(fetch_limit)
+		.run(as_dict=True)
+	)
+
+	entries = _serialize_daily_stock_entries(clean_outlet, rows)
+	if clean_search:
+		needle = clean_search.lower()
+		entries = [
+			entry
+			for entry in entries
+			if needle in (entry["entry_no"] or "").lower()
+			or needle in (entry["notes"] or "").lower()
+			or needle in (entry["created_by_name"] or "").lower()
+			or needle in (entry["reason"] or "").lower()
+			or any(needle in (item["product_name"] or "").lower() for item in entry["items"])
+		][:clamped_limit]
+
+	return {"items": entries}
+
+
+def _serialize_daily_stock_entries(outlet: str, rows: list) -> list[dict]:
+	if not rows:
+		return []
+	entry_names = [r.name for r in rows]
+	item_rows = frappe.get_all(
+		"POS 2 Stock Entry Item",
+		filters={
+			"parent": ["in", entry_names],
+			"parenttype": "POS 2 Stock Entry",
+			"parentfield": "items",
+		},
+		fields=["parent", "product", "qty", "system_qty", "actual_qty", "idx"],
+		order_by="parent asc, idx asc",
+		limit=0,
+	)
+	product_ids = list(dict.fromkeys(row.product for row in item_rows if row.product))
+	prod_meta: dict[str, dict] = {}
+	unit_ids: list[str] = []
+	if product_ids:
+		prod_docs = frappe.get_all(
+			"POS 2 Product",
+			filters={"outlet": outlet, "name": ["in", product_ids]},
+			fields=["name", "product_name", "unit"],
+			limit=len(product_ids),
+		)
+		for prod in prod_docs:
+			prod_meta[prod.name] = prod
+			if prod.unit:
+				unit_ids.append(prod.unit)
+	unit_names = _fetch_label_map("POS 2 Unit", outlet, unit_ids, "unit_name") if unit_ids else {}
+	user_names = _fetch_user_full_names([r.created_by for r in rows])
+
+	items_by_entry: dict[str, list[dict]] = {}
+	for item in item_rows:
+		prod = prod_meta.get(item.product)
+		qty_val = _to_decimal(item.qty, "Perubahan stok")
+		before_val = _to_decimal(item.system_qty, "Stok sebelum")
+		after_val = _to_decimal(item.actual_qty, "Stok sesudah")
+		items_by_entry.setdefault(item.parent, []).append(
+			{
+				"product": item.product,
+				"product_name": prod.product_name if prod else item.product,
+				"unit_name": unit_names.get(prod.unit, "") if (prod and prod.unit) else "",
+				"qty": float(qty_val),
+				"stock_before": float(before_val),
+				"stock_after": float(after_val),
+			}
+		)
+
+	serialized: list[dict] = []
+	for r in rows:
+		entry_items = items_by_entry.get(r.name, [])
+		total_qty = sum((abs(_to_decimal(it["qty"], "Jumlah stok")) for it in entry_items), _ZERO)
+		serialized.append(
+			{
+				"name": r.name,
+				"entry_no": r.entry_no,
+				"entry_type": r.entry_type,
+				"posting_datetime": str(r.posting_datetime) if r.posting_datetime else None,
+				"reason": r.reason or "",
+				"notes": r.notes or "",
+				"created_by": r.created_by,
+				"created_by_name": user_names.get(r.created_by, r.created_by) if r.created_by else None,
+				"item_count": len(entry_items),
+				"total_qty": float(total_qty),
+				"items": entry_items,
+			}
+		)
+	return serialized
+
+
+@frappe.whitelist(methods=["POST"])
+def save_daily_stock(outlet: str, data: dict | str) -> dict:
+	clean_outlet, _ = _require_outlet_with_role(outlet, ROLE_CASHIER)
+	if is_inventory_enabled(clean_outlet):
+		frappe.throw(
+			"Halaman Stok Harian hanya tersedia saat mode Inventory tidak aktif.",
+			frappe.ValidationError,
+		)
+
+	payload = parse_dict_arg(data, "Data stok harian")
+	mode = (optional_str(payload.get("mode"), "Mode input stok") or "add").lower()
+	if mode not in VALID_DAILY_STOCK_MODES:
+		frappe.throw(
+			"Stok Harian hanya mendukung penambahan stok masuk.",
+			frappe.ValidationError,
+		)
+
+	clean_notes = optional_str(payload.get("notes"), "Catatan") or ""
+	raw_items = parse_list_arg(payload.get("items"), "Daftar produk")
+	if not raw_items:
+		frappe.throw("Minimal 1 produk harus diisi untuk menyimpan stok.", frappe.ValidationError)
+
+	parsed_rows: list[dict] = []
+	seen_products: set[str] = set()
+	for idx, raw_row in enumerate(raw_items, start=1):
+		if not isinstance(raw_row, dict):
+			frappe.throw(f"Baris produk ke-{idx} tidak valid.", frappe.ValidationError)
+		product_id = require_str(raw_row.get("product"), f"Produk baris ke-{idx}")
+		if product_id in seen_products:
+			frappe.throw(
+				f"Produk '{product_id}' tidak boleh muncul lebih dari sekali.",
+				frappe.ValidationError,
+			)
+		seen_products.add(product_id)
+		qty = _parse_qty_decimal(
+			raw_row.get("qty"),
+			f"Jumlah stok baris ke-{idx}",
+			allow_zero=False,
+		)
+		parsed_rows.append({"product": product_id, "qty": qty})
+
+	posting_dt = now_datetime()
+	savepoint = "pos2_daily_stock_save"
+	frappe.db.savepoint(savepoint)
+	try:
+		locked: dict[str, dict] = {}
+		for product_id in sorted(seen_products):
+			found = frappe.db.sql(
+				"SELECT name, outlet, product_name, is_active, show_in_pos, track_stock, current_stock, hpp "
+				"FROM `tabPOS 2 Product` WHERE name = %s FOR UPDATE",
+				(product_id,),
+				as_dict=True,
+			)
+			if not found:
+				frappe.throw(f"Produk '{product_id}' tidak ditemukan.", frappe.DoesNotExistError)
+			row = found[0]
+			if row.outlet != clean_outlet:
+				frappe.throw(
+					f"Produk '{product_id}' bukan milik outlet {clean_outlet}.",
+					frappe.PermissionError,
+				)
+			if not cint(row.is_active) or not cint(row.show_in_pos):
+				frappe.throw(
+					f"Produk '{row.product_name}' tidak aktif di menu Kasir.",
+					frappe.ValidationError,
+				)
+			if not cint(row.track_stock):
+				frappe.throw(
+					f"Produk '{row.product_name}' tidak melacak stok (dibuat saat pesanan).",
+					frappe.ValidationError,
+				)
+			locked[product_id] = row
+
+		reason = "Tambah stok harian"
+		entry_type = "Stock In"
+		child_items: list[dict] = []
+		movements: list[dict] = []
+		result_items: list[dict] = []
+		total_amount = _ZERO
+
+		for spec in parsed_rows:
+			prod = locked[spec["product"]]
+			current_qty = _to_decimal(prod.current_stock, "Stok saat ini")
+			delta = spec["qty"]
+			target_qty = _validate_db_bounds(current_qty + delta, "Stok akhir")
+
+			unit_cost = _to_decimal(prod.hpp, "HPP").quantize(_CENT, rounding=ROUND_HALF_UP)
+			line_total = _round_idr(abs(delta) * unit_cost, "Total nilai stok")
+			total_amount = _validate_decimal_bounds(total_amount + line_total, "Total nilai stok")
+			child_items.append(
+				{
+					"product": prod.name,
+					"qty": float(delta),
+					"system_qty": float(current_qty),
+					"actual_qty": float(target_qty),
+					"unit_cost": float(unit_cost),
+					"total_cost": float(line_total),
+				}
+			)
+			movements.append(
+				{
+					"product": prod.name,
+					"qty_change": float(delta),
+					"unit_cost": float(unit_cost),
+					"notes": _combine_notes(reason, clean_notes),
+				}
+			)
+			result_items.append(
+				{
+					"product": prod.name,
+					"product_name": prod.product_name,
+					"previous_stock": float(current_qty),
+					"delta": float(delta),
+					"current_stock": float(target_qty),
+				}
+			)
+
+		if not child_items:
+			return {"entry": None, "updated_count": 0, "items": []}
+
+		entry_no = next_document_number(
+			"POS 2 Stock Entry",
+			"entry_no",
+			clean_outlet,
+			"SE",
+			getdate(posting_dt),
+		)
+		entry_doc = frappe.get_doc(
+			{
+				"doctype": "POS 2 Stock Entry",
+				"entry_no": entry_no,
+				"outlet": clean_outlet,
+				"entry_type": entry_type,
+				"posting_datetime": posting_dt,
+				"reason": reason,
+				"notes": clean_notes,
+				"status": "Posted",
+				"total_amount": float(total_amount),
+				"created_by": frappe.session.user,
+				"items": child_items,
+			}
+		).insert(ignore_permissions=True)
+
+		apply_stock_movements(
+			clean_outlet,
+			movements,
+			voucher_type="POS 2 Stock Entry",
+			voucher_no=entry_doc.name,
+			posting_datetime=posting_dt,
+			allow_negative=False,
+			update_hpp=False,
+			notes=_combine_notes(reason, clean_notes),
+			created_by=frappe.session.user,
+		)
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
+
+	user_names = _fetch_user_full_names([entry_doc.created_by])
+	return {
+		"entry": {
+			"name": entry_doc.name,
+			"entry_no": entry_doc.entry_no,
+			"entry_type": entry_doc.entry_type,
+			"posting_datetime": str(entry_doc.posting_datetime),
+			"reason": entry_doc.reason or "",
+			"notes": entry_doc.notes or "",
+			"created_by": entry_doc.created_by,
+			"created_by_name": user_names.get(entry_doc.created_by, entry_doc.created_by),
+			"item_count": len(child_items),
+		},
+		"updated_count": len(child_items),
+		"items": result_items,
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def toggle_product_track_stock(
+	outlet: str,
+	product: str,
+	track_stock: bool | int | str,
+) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_product = _validate_optional_outlet_product(clean_outlet, product)
+	if not clean_product:
+		frappe.throw("Produk wajib dipilih.", frappe.ValidationError)
+	next_flag = parse_flag(track_stock, "Lacak stok")
+	doc = frappe.get_doc("POS 2 Product", clean_product)
+	doc.track_stock = next_flag
+	doc.save()
+	return {
+		"name": doc.name,
+		"product_name": doc.product_name,
+		"track_stock": cint(doc.track_stock),
+		"current_stock": float(_to_decimal(doc.current_stock, "Stok saat ini")),
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
 def get_hpp_history(
 	outlet: str,
 	product: str | None = None,
@@ -354,32 +1037,171 @@ def get_hpp_history(
 	return [_serialize_hpp_history_row(row, product_names, user_names) for row in rows]
 
 
+def _fetch_ledger_snapshots_as_of(
+	outlet: str,
+	product_ids: list[str],
+	cutoff_datetime: str,
+) -> dict[str, dict]:
+	unique_ids = list(dict.fromkeys(pid for pid in product_ids if pid))
+	if not unique_ids:
+		return {}
+	placeholders = ", ".join(["%s"] * len(unique_ids))
+	rows = frappe.db.sql(
+		"SELECT sl.product, COALESCE(sl.balance_after, 0) AS balance_after, "
+		"COALESCE(sl.hpp_after, 0) AS hpp_after "
+		"FROM `tabPOS 2 Stock Ledger` sl "
+		"INNER JOIN ("
+		"  SELECT product, MAX(posting_datetime) AS max_dt "
+		"  FROM `tabPOS 2 Stock Ledger` "
+		f"  WHERE outlet = %s AND product IN ({placeholders}) AND posting_datetime <= %s "
+		"  GROUP BY product"
+		") latest ON latest.product = sl.product AND latest.max_dt = sl.posting_datetime "
+		f"WHERE sl.outlet = %s AND sl.product IN ({placeholders}) "
+		"ORDER BY sl.posting_datetime DESC, sl.creation DESC, sl.name DESC",
+		(outlet, *unique_ids, cutoff_datetime, outlet, *unique_ids),
+		as_dict=True,
+	)
+	snapshots: dict[str, dict] = {}
+	for row in rows:
+		if row.product not in snapshots:
+			snapshots[row.product] = row
+	return snapshots
+
+
+def _build_movement_summary_response(
+	rows: list,
+	ending_snapshots: dict[str, dict] | None = None,
+) -> dict:
+	items: list[dict] = []
+	total_qty_in = _ZERO
+	total_qty_out = _ZERO
+	total_beginning_value = _ZERO
+	total_value_in = _ZERO
+	total_value_out = _ZERO
+	total_ending_value = _ZERO
+	total_movements = 0
+	snapshots = ending_snapshots or {}
+
+	for row in rows:
+		qty_in = _to_decimal(row.qty_in, "Qty masuk")
+		qty_out = _to_decimal(row.qty_out, "Qty keluar")
+		value_in = _round_idr(_to_decimal(row.value_in, "Nilai masuk"), "Nilai masuk")
+		value_out = _round_idr(_to_decimal(row.value_out, "Nilai keluar"), "Nilai keluar")
+		net_change = _to_decimal(row.net_change, "Perubahan bersih")
+		current_stock = _to_decimal(row.current_stock, "Stok saat ini")
+		hpp = _to_decimal(row.hpp, "HPP")
+		price = _to_decimal(row.price, "Harga jual")
+		movement_count = int(row.movement_count or 0)
+
+		if row.product in snapshots:
+			ending_qty = _to_decimal(snapshots[row.product].balance_after, "Saldo akhir")
+			ending_hpp = _to_decimal(snapshots[row.product].hpp_after, "HPP akhir")
+		else:
+			ending_qty = current_stock
+			ending_hpp = hpp
+
+		beginning_qty = ending_qty - net_change
+		beginning_value = _round_idr(beginning_qty * ending_hpp, "Nilai awal")
+		ending_value = _round_idr(ending_qty * ending_hpp, "Nilai akhir")
+
+		total_qty_in = _validate_decimal_bounds(total_qty_in + qty_in, "Total qty masuk")
+		total_qty_out = _validate_decimal_bounds(total_qty_out + qty_out, "Total qty keluar")
+		total_beginning_value = _validate_decimal_bounds(
+			total_beginning_value + beginning_value, "Total nilai awal"
+		)
+		total_value_in = _validate_decimal_bounds(total_value_in + value_in, "Total nilai masuk")
+		total_value_out = _validate_decimal_bounds(total_value_out + value_out, "Total nilai keluar")
+		total_ending_value = _validate_decimal_bounds(total_ending_value + ending_value, "Total nilai akhir")
+		total_movements += movement_count
+
+		items.append(
+			{
+				"product": row.product,
+				"product_name": row.product_name,
+				"sku": row.sku or "",
+				"barcode": row.barcode or "",
+				"category": row.category,
+				"category_name": row.category_name or None,
+				"unit": row.unit,
+				"unit_name": row.unit_name or None,
+				"price": _money(price, "Harga jual"),
+				"current_stock": float(current_stock),
+				"hpp": _money(hpp, "HPP"),
+				"is_active": cint(row.is_active),
+				"beginning_qty": float(beginning_qty),
+				"beginning_value": float(beginning_value),
+				"qty_in": float(qty_in),
+				"value_in": float(value_in),
+				"qty_out": float(qty_out),
+				"value_out": float(value_out),
+				"ending_qty": float(ending_qty),
+				"ending_value": float(ending_value),
+				"net_change": float(net_change),
+				"in_count": int(row.in_count or 0),
+				"out_count": int(row.out_count or 0),
+				"movement_count": movement_count,
+				"last_posting_datetime": row.last_posting_datetime,
+			}
+		)
+
+	return {
+		"items": items,
+		"summary": {
+			"product_count": len(items),
+			"total_qty_in": float(total_qty_in),
+			"total_qty_out": float(total_qty_out),
+			"total_beginning_value": float(total_beginning_value),
+			"total_value_in": float(total_value_in),
+			"total_value_out": float(total_value_out),
+			"total_ending_value": float(total_ending_value),
+			"total_movements": total_movements,
+		},
+	}
+
+
 def _build_stock_balance_response(
 	rows: list,
 	category_names: dict[str, str],
 	unit_names: dict[str, str],
 	threshold: Decimal,
+	comp_map: dict[str, list[dict]] | None = None,
 ) -> dict:
 	items: list[dict] = []
 	tracked_count = 0
 	out_of_stock_count = 0
 	low_stock_count = 0
 	total_stock_value = _ZERO
+	components_by_product = comp_map or {}
 
 	for row in rows:
+		comps = components_by_product.get(row.name) or []
+		has_components = bool(comps)
+		available_from_components, est_comp_hpp = (
+			compute_component_availability(comps) if has_components else (None, 0.0)
+		)
 		is_tracked = bool(cint(row.track_stock))
 		current_stock = _to_decimal(row.current_stock, "Stok saat ini")
-		hpp = _to_decimal(row.hpp, "HPP")
+		hpp = _to_decimal(est_comp_hpp if has_components else row.hpp, "HPP")
 		price = _to_decimal(row.price, "Harga jual")
-		is_out_of_stock = is_tracked and current_stock <= _ZERO
-		is_low_stock = is_tracked and _ZERO < current_stock <= threshold
-		stock_value = (
-			_round_idr(current_stock * hpp, "Nilai stok")
-			if (is_tracked and current_stock > _ZERO)
-			else _ZERO
-		)
+		if has_components:
+			effective_stock = (
+				_to_decimal(available_from_components, "Stok dari bahan")
+				if available_from_components is not None
+				else None
+			)
+			is_out_of_stock = effective_stock is not None and effective_stock <= _ZERO
+			is_low_stock = effective_stock is not None and _ZERO < effective_stock <= threshold
+			stock_value = _ZERO
+		else:
+			is_out_of_stock = is_tracked and current_stock <= _ZERO
+			is_low_stock = is_tracked and _ZERO < current_stock <= threshold
+			stock_value = (
+				_round_idr(current_stock * hpp, "Nilai stok")
+				if (is_tracked and current_stock > _ZERO)
+				else _ZERO
+			)
 
-		if is_tracked:
+		if is_tracked and not has_components:
 			tracked_count += 1
 			total_stock_value = _validate_decimal_bounds(
 				total_stock_value + stock_value, "Total nilai stok"
@@ -399,10 +1221,15 @@ def _build_stock_balance_response(
 				"category_name": category_names.get(row.category, row.category) if row.category else None,
 				"unit": row.unit,
 				"unit_name": unit_names.get(row.unit, row.unit) if row.unit else None,
+				"purchase_uom": (row.get("purchase_uom") or "").strip(),
+				"purchase_conversion_factor": float(row.get("purchase_conversion_factor") or 1.0) or 1.0,
 				"price": _money(price, "Harga jual"),
 				"hpp": _money(hpp, "HPP"),
 				"track_stock": 1 if is_tracked else 0,
 				"current_stock": float(current_stock),
+				"component_mode": (row.get("component_mode") or "Auto").strip() or "Auto",
+				"has_components": 1 if has_components else 0,
+				"available_from_components": available_from_components,
 				"stock_value": float(stock_value),
 				"is_out_of_stock": is_out_of_stock,
 				"is_low_stock": is_low_stock,
@@ -421,9 +1248,228 @@ def _build_stock_balance_response(
 	}
 
 
+def _parse_production_payload(payload: dict) -> dict:
+	product = require_str(payload.get("product"), "Menu hasil masak")
+	qty = _parse_qty_decimal(payload.get("qty"), "Jumlah hasil masak", allow_zero=False)
+	posting_dt = _parse_posting_datetime(payload.get("posting_datetime"))
+	if getdate(posting_dt) > getdate(nowdate()):
+		frappe.throw("Tanggal produksi tidak boleh melebihi hari ini.", frappe.ValidationError)
+	notes = optional_str(payload.get("notes"), "Catatan") or ""
+	return {
+		"product": product,
+		"qty": qty,
+		"posting_datetime": posting_dt,
+		"notes": notes,
+	}
+
+
+def _load_batch_production_target(outlet: str, product_id: str) -> tuple:
+	prod = frappe.db.get_value(
+		"POS 2 Product",
+		product_id,
+		["name", "outlet", "product_name", "track_stock", "is_active", "component_mode"],
+		as_dict=True,
+	)
+	if not prod:
+		frappe.throw(f"Produk '{product_id}' tidak ditemukan.", frappe.DoesNotExistError)
+	if prod.outlet != outlet:
+		frappe.throw(f"Produk '{product_id}' bukan milik outlet {outlet}.", frappe.PermissionError)
+	if not cint(prod.is_active):
+		frappe.throw(f"Produk '{prod.product_name}' sudah tidak aktif.", frappe.ValidationError)
+	if not cint(prod.track_stock):
+		frappe.throw(
+			f"Produk '{prod.product_name}' tidak mengaktifkan pelacakan stok.",
+			frappe.ValidationError,
+		)
+	if ((prod.component_mode or "Auto").strip() or "Auto") != "Batch":
+		frappe.throw(
+			f"Produk '{prod.product_name}' tidak menggunakan mode Masak / Produksi Dulu (Batch).",
+			frappe.ValidationError,
+		)
+	comp_map = load_product_components(outlet, [prod.name], auto_only=False)
+	comp_rows = comp_map.get(prod.name) or []
+	if not comp_rows:
+		frappe.throw(
+			f"Produk '{prod.product_name}' belum memiliki komposisi bahan baku.",
+			frappe.ValidationError,
+		)
+	for comp in comp_rows:
+		if not cint(comp.get("is_active")):
+			frappe.throw(
+				f"Bahan baku '{comp['ingredient_name']}' sudah tidak aktif.",
+				frappe.ValidationError,
+			)
+	return prod, comp_rows
+
+
+def _build_production_lines(
+	*,
+	output_doc,
+	comp_rows: list[dict],
+	output_qty: Decimal,
+	product_state: dict[str, dict],
+	allow_negative_stock: bool,
+	notes: str,
+) -> tuple[list[dict], list[dict], dict, Decimal]:
+	child_items: list[dict] = []
+	ing_movements: list[dict] = []
+	total_material_cost = _ZERO
+	note_text = _combine_notes(f"Masak / Produksi: {output_doc.product_name}", notes)
+
+	for comp in comp_rows:
+		ing_id = comp["ingredient"]
+		state = product_state[ing_id]
+		needed_qty = _validate_qty_precision(
+			_validate_db_bounds(comp["qty"] * output_qty, f"Kebutuhan bahan {state['product_name']}"),
+			f"Kebutuhan bahan {state['product_name']}",
+		)
+		if not allow_negative_stock and state["stock"] < needed_qty:
+			frappe.throw(
+				f"Stok bahan baku '{state['product_name']}' tidak cukup "
+				f"(tersedia {float(state['stock']):g}, dibutuhkan {float(needed_qty):g}).",
+				frappe.ValidationError,
+			)
+		unit_cost = state["hpp"]
+		line_cost = _validate_db_bounds(
+			_round_idr(needed_qty * unit_cost, f"Biaya bahan {state['product_name']}"),
+			f"Biaya bahan {state['product_name']}",
+		)
+		total_material_cost = _validate_db_bounds(
+			total_material_cost + line_cost, "Total biaya produksi"
+		)
+		qty_before = state["stock"]
+		qty_after = _validate_db_bounds(qty_before - needed_qty, "Stok setelah produksi")
+		state["stock"] = qty_after
+
+		child_items.append(
+			{
+				"product": ing_id,
+				"qty": float(-needed_qty),
+				"system_qty": float(qty_before),
+				"actual_qty": float(qty_after),
+				"unit_cost": _money(unit_cost, "Biaya satuan bahan"),
+				"total_cost": float(line_cost),
+			}
+		)
+		ing_movements.append(
+			{
+				"product": ing_id,
+				"qty_change": float(-needed_qty),
+				"unit_cost": _money(unit_cost, "Biaya satuan bahan"),
+				"notes": note_text,
+			}
+		)
+
+	output_unit_cost = _validate_db_bounds(
+		_round_idr(total_material_cost / output_qty, "HPP hasil produksi"),
+		"HPP hasil produksi",
+	)
+	out_state = product_state[output_doc.name]
+	out_before = out_state["stock"]
+	out_after = _validate_db_bounds(out_before + output_qty, "Stok hasil produksi")
+	child_items.append(
+		{
+			"product": output_doc.name,
+			"qty": float(output_qty),
+			"system_qty": float(out_before),
+			"actual_qty": float(out_after),
+			"unit_cost": _money(output_unit_cost, "HPP hasil produksi"),
+			"total_cost": float(total_material_cost),
+		}
+	)
+	output_movement = {
+		"product": output_doc.name,
+		"qty_change": float(output_qty),
+		"unit_cost": _money(output_unit_cost, "HPP hasil produksi"),
+		"notes": note_text,
+	}
+	return child_items, ing_movements, output_movement, total_material_cost
+
+
+def _serialize_production_entries(outlet: str, rows: list) -> list[dict]:
+	if not rows:
+		return []
+	entry_names = [row.name for row in rows]
+	item_rows = frappe.get_all(
+		"POS 2 Stock Entry Item",
+		filters={"parent": ["in", entry_names], "parenttype": "POS 2 Stock Entry"},
+		fields=["parent", "product", "qty", "unit_cost", "total_cost", "idx"],
+		order_by="parent asc, idx asc",
+		limit=0,
+	)
+	product_ids = list(
+		dict.fromkeys(
+			[row.output_product for row in rows if row.output_product]
+			+ [item.product for item in item_rows if item.product]
+		)
+	)
+	prod_meta: dict[str, dict] = {}
+	unit_ids: list[str] = []
+	if product_ids:
+		prod_docs = frappe.get_all(
+			"POS 2 Product",
+			filters={"outlet": outlet, "name": ["in", product_ids]},
+			fields=["name", "product_name", "unit"],
+			limit=len(product_ids),
+		)
+		for p in prod_docs:
+			prod_meta[p.name] = p
+			if p.unit:
+				unit_ids.append(p.unit)
+	unit_names = _fetch_label_map("POS 2 Unit", outlet, unit_ids, "unit_name") if unit_ids else {}
+	user_names = _fetch_user_full_names([row.created_by for row in rows])
+
+	ingredients_by_entry: dict[str, list[dict]] = {}
+	for item in item_rows:
+		qty_change = _to_decimal(item.qty, "Perubahan qty")
+		if qty_change >= _ZERO:
+			continue
+		p = prod_meta.get(item.product)
+		ingredients_by_entry.setdefault(item.parent, []).append(
+			{
+				"product": item.product,
+				"product_name": p.product_name if p else item.product,
+				"unit_name": unit_names.get(p.unit, "") if (p and p.unit) else "",
+				"qty_used": float(abs(qty_change)),
+				"unit_cost": float(item.unit_cost or 0),
+				"total_cost": float(item.total_cost or 0),
+			}
+		)
+
+	result: list[dict] = []
+	for row in rows:
+		out_qty = _to_decimal(row.output_qty or 0, "Jumlah hasil produksi")
+		total_amt = _to_decimal(row.total_amount or 0, "Total biaya produksi")
+		unit_cost = (
+			_round_idr(total_amt / out_qty, "HPP hasil produksi")
+			if out_qty > _ZERO
+			else _ZERO
+		)
+		out_meta = prod_meta.get(row.output_product)
+		result.append(
+			{
+				"name": row.name,
+				"entry_no": row.entry_no,
+				"posting_datetime": row.posting_datetime,
+				"output_product": row.output_product,
+				"output_product_name": out_meta.product_name if out_meta else (row.output_product or ""),
+				"output_unit_name": unit_names.get(out_meta.unit, "") if (out_meta and out_meta.unit) else "",
+				"output_qty": float(out_qty),
+				"unit_cost": float(unit_cost),
+				"total_amount": float(total_amt),
+				"notes": row.notes or "",
+				"status": row.status or "Posted",
+				"created_by": row.created_by,
+				"created_by_name": user_names.get(row.created_by, row.created_by) if row.created_by else None,
+				"ingredients": ingredients_by_entry.get(row.name, []),
+			}
+		)
+	return result
+
+
 def _parse_stock_entry_payload(payload: dict) -> dict:
 	entry_type = require_str(payload.get("entry_type"), "Tipe transaksi stok")
-	if entry_type not in VALID_STOCK_ENTRY_TYPES:
+	if entry_type not in ("Stock In", "Stock Out", "Adjustment"):
 		frappe.throw(f"Tipe transaksi stok tidak valid: {entry_type}.", frappe.ValidationError)
 
 	posting_dt = _parse_posting_datetime(payload.get("posting_datetime"))
@@ -468,6 +1514,7 @@ def _resolve_and_validate_entry_products(outlet: str, entry_type: str, items: li
 		limit=len(raw_names),
 	)
 	by_key = {row.name.lower(): row for row in existing}
+	comp_map = load_product_components(outlet, [row.name for row in existing], auto_only=True)
 	seen_canonical: set[str] = set()
 	resolved: list[dict] = []
 
@@ -479,6 +1526,12 @@ def _resolve_and_validate_entry_products(outlet: str, entry_type: str, items: li
 			frappe.throw(
 				f"Produk '{product_row.name}' bukan milik outlet {outlet}.",
 				frappe.PermissionError,
+			)
+		if product_row.name in comp_map:
+			frappe.throw(
+				f"Produk '{product_row.product_name}' menggunakan pemotongan stok otomatis dari bahan baku. "
+				"Lakukan penyesuaian stok pada produk bahan bakunya.",
+				frappe.ValidationError,
 			)
 		if not cint(product_row.track_stock):
 			frappe.throw(
@@ -627,7 +1680,7 @@ def _serialize_stock_entry(entry_doc) -> dict:
 	unit_names = _fetch_label_map(
 		"POS 2 Unit", entry_doc.outlet, [row.unit for row in products_by_id.values()], "unit_name"
 	)
-	user_names = _fetch_user_full_names([entry_doc.created_by])
+	user_names = _fetch_user_full_names([entry_doc.created_by, entry_doc.modified_by])
 
 	data = _serialize_entry_header(entry_doc, user_names, len(rows))
 	serialized_items = []
@@ -661,16 +1714,27 @@ def _serialize_entry_header(row, user_names: dict[str, str], item_count: int) ->
 	data["created_by_name"] = (
 		user_names.get(data["created_by"], data["created_by"]) if data["created_by"] else None
 	)
+	data["modified_by_name"] = (
+		user_names.get(data["modified_by"], data["modified_by"]) if data["modified_by"] else None
+	)
 	data["item_count"] = item_count
 	return data
 
 
-def _serialize_ledger_row(row, product_names: dict[str, str], user_names: dict[str, str]) -> dict:
+def _serialize_ledger_row(
+	row,
+	products_by_id: dict[str, dict],
+	unit_names: dict[str, str],
+	user_names: dict[str, str],
+) -> dict:
+	product_meta = products_by_id.get(row.product)
+	unit_id = product_meta.unit if product_meta else None
 	return {
 		"name": row.name,
 		"outlet": row.outlet,
 		"product": row.product,
-		"product_name": product_names.get(row.product, row.product),
+		"product_name": product_meta.product_name if product_meta else row.product,
+		"unit_name": unit_names.get(unit_id, unit_id) if unit_id else None,
 		"posting_datetime": row.posting_datetime,
 		"voucher_type": row.voucher_type,
 		"voucher_no": row.voucher_no,
@@ -681,6 +1745,10 @@ def _serialize_ledger_row(row, product_names: dict[str, str], user_names: dict[s
 		"notes": row.notes or "",
 		"created_by": row.created_by,
 		"created_by_name": user_names.get(row.created_by, row.created_by) if row.created_by else None,
+		"creation": row.creation,
+		"modified": row.modified,
+		"modified_by": row.modified_by,
+		"modified_by_name": user_names.get(row.modified_by, row.modified_by) if row.modified_by else None,
 	}
 
 
@@ -702,15 +1770,20 @@ def _serialize_hpp_history_row(row, product_names: dict[str, str], user_names: d
 	}
 
 
-def _require_manager_outlet(outlet: str) -> str:
+def _require_outlet_with_role(outlet: str, min_role: str) -> tuple[str, dict]:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	# Check access before querying so foreign managers cannot probe nonexistent outlets.
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	# Check access before querying so foreign users cannot probe nonexistent outlets.
+	access = require_outlet_access(clean_outlet, min_role=min_role)
 	canonical = frappe.db.get_value("POS 2 Outlet", clean_outlet, "name")
 	if not canonical:
 		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
 	if canonical != clean_outlet:
-		require_outlet_access(canonical, min_role=ROLE_MANAGER)
+		access = require_outlet_access(canonical, min_role=min_role)
+	return canonical, access
+
+
+def _require_manager_outlet(outlet: str) -> str:
+	canonical, _ = _require_outlet_with_role(outlet, ROLE_MANAGER)
 	return canonical
 
 

@@ -71,6 +71,18 @@ export function formatSignedQuantity(value) {
 	return formatQuantity(clean)
 }
 
+export function formatQuantityWithUnit(value, unitName) {
+	const qtyText = formatQuantity(value)
+	const cleanUnit = String(unitName || "").trim()
+	return cleanUnit ? `${qtyText} ${cleanUnit}` : qtyText
+}
+
+export function formatSignedQuantityWithUnit(value, unitName) {
+	const qtyText = formatSignedQuantity(value)
+	const cleanUnit = String(unitName || "").trim()
+	return cleanUnit ? `${qtyText} ${cleanUnit}` : qtyText
+}
+
 export function formatSignedRupiah(value) {
 	const rounded = Math.round(toFiniteNumber(value, 0))
 	if (rounded > 0) {
@@ -119,6 +131,9 @@ export function entryTypeMeta(entryType) {
 	if (entryType === "Stock Out") {
 		return { label: t("inventory.typeStockOut"), tone: "danger" }
 	}
+	if (entryType === "Production") {
+		return { label: t("inventory.typeProduction"), tone: "info" }
+	}
 	return { label: t("inventory.typeAdjustment"), tone: "info" }
 }
 
@@ -148,6 +163,9 @@ export function hppSourceMeta(source) {
 	}
 	if (source === "Stock In") {
 		return { label: t("inventory.sourceStockIn"), tone: "success" }
+	}
+	if (source === "Production") {
+		return { label: t("inventory.sourceProduction"), tone: "info" }
 	}
 	return { label: t("inventory.sourceManual"), tone: "warning" }
 }

@@ -2,6 +2,7 @@
 	<CashierDialog
 		v-if="open"
 		form-sheet
+		:class="['checkout-dialog-shell', completedOrder ? 'is-success-mode' : 'is-payment-mode']"
 		:size="completedOrder ? 'compact' : 'medium'"
 		:title="dialogTitle"
 		:busy="submitting || printing"
@@ -108,124 +109,169 @@
 				@close="errorMessage = ''"
 			/>
 
-			<section class="breakdown-card">
-				<div v-if="cart.previewLoading" class="preview-loading">
-					{{ t("checkout.calculating") }}
-				</div>
-				<div class="breakdown-row">
-					<span>{{ t("checkout.subtotal") }}</span>
-					<span class="tabular-nums">{{ formatRupiah(previewData.subtotal) }}</span>
-				</div>
-				<div v-if="discountAmountRounded > 0" class="breakdown-row discount-row">
-					<span>{{ previewData.discount_label || t("checkout.discount") }}</span>
-					<span class="tabular-nums">-{{ formatRupiah(discountAmountRounded) }}</span>
-				</div>
-				<div v-if="serviceChargeRounded > 0" class="breakdown-row">
-					<span>{{ serviceChargeLabel }}</span>
-					<span class="tabular-nums">{{ formatRupiah(serviceChargeRounded) }}</span>
-				</div>
-				<div v-if="taxAmountRounded > 0" class="breakdown-row">
-					<span>{{ taxLabel }}</span>
-					<span class="tabular-nums">{{ formatRupiah(taxAmountRounded) }}</span>
-				</div>
-				<div v-if="roundingRounded !== 0" class="breakdown-row">
-					<span>{{ t("checkout.rounding") }}</span>
-					<span class="tabular-nums">{{ formatSignedRupiah(roundingRounded) }}</span>
-				</div>
-				<div class="breakdown-row breakdown-total">
-					<span>{{ t("checkout.grandTotal") }}</span>
-					<strong class="tabular-nums" data-checkout-grand-total>
-						{{ formatRupiah(roundedGrandTotal) }}
-					</strong>
-				</div>
-				<p v-if="!cart.preview && !cart.previewLoading" class="estimate-note">
-					{{ t("checkout.estimateNote") }}
-				</p>
-			</section>
+			<div class="checkout-grid">
+				<section class="summary-card" data-checkout-summary>
+					<div class="summary-top">
+						<span class="summary-heading">{{ t("checkout.summaryTitle") }}</span>
 
-			<section class="checkout-section">
-				<span class="form-label">{{ t("checkout.paymentMethodLabel") }}</span>
-				<p v-if="!activePaymentMethods.length" class="muted-note">
-					{{ t("checkout.noPaymentMethods") }}
-				</p>
-				<div v-else class="payment-grid" role="group" :aria-label="t('checkout.paymentMethodLabel')">
-					<button
-						v-for="pm in activePaymentMethods"
-						:key="pm.name"
-						type="button"
-						class="payment-card"
-						:class="{ 'is-selected': selectedMethodName === pm.name }"
-						:aria-pressed="String(selectedMethodName === pm.name)"
-						:disabled="submitting"
-						:data-payment-method="pm.name"
-						@click="selectPaymentMethod(pm)"
-					>
-						<span class="ms payment-icon" aria-hidden="true">{{ paymentIcon(pm) }}</span>
-						<span class="payment-copy">
-							<strong class="payment-name">{{ pm.method_name || pm.name }}</strong>
-							<small class="payment-category">{{ pm.payment_category }}</small>
-						</span>
-					</button>
-				</div>
-			</section>
+						<div v-if="cart.items.length" class="summary-items">
+							<div
+								v-for="item in cart.items"
+								:key="item.lineKey"
+								class="summary-item-row"
+							>
+								<span class="summary-item-name">
+									{{ formatQty(item.qty) }}x {{ item.name }}
+								</span>
+								<strong class="summary-item-price tabular-nums">
+									{{ formatRupiah(lineSubtotal(item)) }}
+								</strong>
+							</div>
+						</div>
 
-			<section v-if="selectedMethod" class="checkout-section">
-				<template v-if="isCash">
-					<label :for="tenderId" class="form-label">{{ t("checkout.tenderAmountLabel") }}</label>
-					<IndonesianNumberInput
-						:id="tenderId"
-						:model-value="tenderAmount"
-						class="field-control"
-						:disabled="submitting"
-						data-checkout-tender
-						@update:model-value="handleTenderUpdate"
-					/>
-					<div class="denom-row">
-						<button
-							v-for="denom in quickDenominations"
-							:key="denom.key"
-							type="button"
-							class="btn btn-secondary denom-btn tabular-nums"
-							:disabled="submitting"
-							:data-quick-denom="denom.key"
-							@click="handleTenderUpdate(denom.value)"
-						>
-							{{ denom.label }}
-						</button>
+						<div class="summary-breakdown">
+							<div v-if="cart.previewLoading" class="preview-loading">
+								{{ t("checkout.calculating") }}
+							</div>
+							<div class="summary-row">
+								<span class="summary-muted">{{ t("checkout.customerLabel") }}</span>
+								<span class="summary-val">{{ customerDisplayName }}</span>
+							</div>
+							<div class="summary-row">
+								<span class="summary-muted">{{ subtotalLabel }}</span>
+								<span class="summary-val tabular-nums">{{ formatRupiah(previewData.subtotal) }}</span>
+							</div>
+							<div v-if="discountAmountRounded > 0" class="summary-row discount-row">
+								<span>{{ previewData.discount_label || t("checkout.discount") }}</span>
+								<span class="tabular-nums">-{{ formatRupiah(discountAmountRounded) }}</span>
+							</div>
+							<div v-if="serviceChargeRounded > 0" class="summary-row">
+								<span class="summary-muted">{{ serviceChargeLabel }}</span>
+								<span class="summary-val tabular-nums">{{ formatRupiah(serviceChargeRounded) }}</span>
+							</div>
+							<div v-if="taxAmountRounded > 0" class="summary-row">
+								<span class="summary-muted">{{ taxLabel }}</span>
+								<span class="summary-val tabular-nums">{{ formatRupiah(taxAmountRounded) }}</span>
+							</div>
+							<div v-if="roundingRounded !== 0" class="summary-row">
+								<span class="summary-muted">{{ t("checkout.rounding") }}</span>
+								<span class="summary-val tabular-nums">{{ formatSignedRupiah(roundingRounded) }}</span>
+							</div>
+							<p v-if="!cart.preview && !cart.previewLoading" class="estimate-note">
+								{{ t("checkout.estimateNote") }}
+							</p>
+						</div>
 					</div>
-					<div class="tender-feedback" aria-live="polite">
-						<span v-if="tenderInvalid" class="change-negative">
-							{{ t("checkout.tenderNegativeError") }}
-						</span>
-						<template v-else-if="cashDiff !== null && cashDiff >= 0">
-							<span>{{ t("checkout.changeLabel") }}</span>
-							<strong class="tabular-nums change-positive">{{ formatRupiah(cashDiff) }}</strong>
+
+					<div class="summary-total-box">
+						<span class="summary-total-label">{{ t("checkout.grandTotal") }}</span>
+						<strong class="summary-total-value tabular-nums" data-checkout-grand-total>
+							{{ formatRupiah(roundedGrandTotal) }}
+						</strong>
+					</div>
+				</section>
+
+				<div class="payment-col">
+					<section class="checkout-section">
+						<span class="section-caption">{{ t("checkout.paymentMethodLabel") }}</span>
+						<p v-if="!activePaymentMethods.length" class="muted-note">
+							{{ t("checkout.noPaymentMethods") }}
+						</p>
+						<div v-else class="payment-grid" role="group" :aria-label="t('checkout.paymentMethodLabel')">
+							<button
+								v-for="pm in activePaymentMethods"
+								:key="pm.name"
+								type="button"
+								class="payment-card"
+								:class="{ 'is-selected': selectedMethodName === pm.name }"
+								:aria-pressed="String(selectedMethodName === pm.name)"
+								:disabled="submitting"
+								:data-payment-method="pm.name"
+								@click="selectPaymentMethod(pm)"
+							>
+								<span class="ms payment-icon" aria-hidden="true">{{ paymentIcon(pm) }}</span>
+								<span class="payment-name">{{ pm.method_name || pm.name }}</span>
+							</button>
+						</div>
+					</section>
+
+					<section v-if="selectedMethod" class="payment-detail-card">
+						<template v-if="isCash">
+							<label :for="tenderId" class="tender-label">{{ t("checkout.tenderAmountLabel") }}</label>
+							<IndonesianNumberInput
+								:id="tenderId"
+								:model-value="tenderAmount"
+								class="tender-input"
+								placeholder="0"
+								:disabled="submitting"
+								data-checkout-tender
+								@update:model-value="handleTenderUpdate"
+							/>
+							<div class="denom-grid" :class="{ 'is-single': quickDenominations.length === 1 }">
+								<button
+									v-for="denom in quickDenominations"
+									:key="denom.key"
+									type="button"
+									class="denom-btn tabular-nums"
+									:class="{ 'is-active': parsedTender === denom.value }"
+									:disabled="submitting"
+									:data-quick-denom="denom.key"
+									@click="handleTenderUpdate(denom.value)"
+								>
+									{{ denom.label }}
+								</button>
+							</div>
+							<div
+								class="cash-status-box"
+								:class="cashStatusTone"
+								aria-live="polite"
+								data-cash-status
+							>
+								<div v-if="tenderInvalid" class="cash-status-copy">
+									<span class="cash-status-label">{{ t("checkout.tenderNegativeError") }}</span>
+								</div>
+								<template v-else-if="cashDiff !== null && cashDiff >= 0">
+									<div class="cash-status-copy">
+										<span class="cash-status-label">{{ t("checkout.changeLabel") }}</span>
+										<strong class="cash-status-amount tabular-nums">
+											{{ formatRupiah(cashDiff) }}
+										</strong>
+									</div>
+									<span class="ms cash-status-icon" aria-hidden="true">check_circle</span>
+								</template>
+								<template v-else-if="shortfallAmount > 0">
+									<div class="cash-status-copy">
+										<span class="cash-status-label">{{ t("checkout.shortfallTitle") }}</span>
+										<strong class="cash-status-amount tabular-nums">
+											{{ formatRupiah(shortfallAmount) }}
+										</strong>
+									</div>
+									<span class="ms cash-status-icon" aria-hidden="true">error_outline</span>
+								</template>
+								<span v-else class="muted-note">{{ t("checkout.tenderHint") }}</span>
+							</div>
 						</template>
-						<span v-else-if="cashDiff !== null" class="change-negative tabular-nums">
-							{{ t("checkout.shortfallLabel", { amount: formatRupiah(Math.abs(cashDiff)) }) }}
-						</span>
-						<span v-else class="muted-note">{{ t("checkout.tenderHint") }}</span>
-					</div>
-				</template>
-				<div v-else class="non-cash-box tabular-nums">
-					<span class="ms" aria-hidden="true">check_circle</span>
-					<span>{{ t("checkout.nonCashNotice", { amount: formatRupiah(roundedGrandTotal) }) }}</span>
-				</div>
-			</section>
+						<div v-else class="non-cash-box tabular-nums">
+							<span class="ms" aria-hidden="true">check_circle</span>
+							<span>{{ t("checkout.nonCashNotice", { amount: formatRupiah(roundedGrandTotal) }) }}</span>
+						</div>
+					</section>
 
-			<section class="checkout-section">
-				<label :for="orderNoteId" class="form-label">{{ t("checkout.orderNoteLabel") }}</label>
-				<textarea
-					:id="orderNoteId"
-					:value="orderNote"
-					rows="2"
-					class="form-input order-note-input"
-					:disabled="submitting"
-					data-checkout-order-note
-					:placeholder="t('checkout.orderNotePlaceholder')"
-					@input="handleOrderNoteInput"
-				/>
-			</section>
+					<div class="order-note-wrap">
+						<label :for="orderNoteId" class="sr-only">{{ t("checkout.orderNoteLabel") }}</label>
+						<textarea
+							:id="orderNoteId"
+							:value="orderNote"
+							rows="1"
+							class="form-input order-note-input"
+							:disabled="submitting"
+							data-checkout-order-note
+							:placeholder="t('checkout.orderNotePlaceholder')"
+							@input="handleOrderNoteInput"
+						/>
+					</div>
+				</div>
+			</div>
 		</div>
 
 		<template #footer>
@@ -263,7 +309,7 @@
 			<template v-else>
 				<button
 					type="button"
-					class="btn btn-secondary action-btn"
+					class="btn-cancel action-btn"
 					:disabled="submitting"
 					@click="closeDialog"
 				>
@@ -276,7 +322,6 @@
 					:disabled="submitDisabled"
 					@click="handleSubmit"
 				>
-					<span class="ms" aria-hidden="true">payments</span>
 					<span>{{ submitting ? t("checkout.submitting") : t("checkout.submit") }}</span>
 				</button>
 			</template>
@@ -374,6 +419,17 @@ const roundingRounded = computed(() =>
 const roundedGrandTotal = computed(() =>
 	Math.max(0, roundAmount(previewData.value.grand_total)),
 )
+const customerDisplayName = computed(
+	() =>
+		cart.customerName?.trim() ||
+		cart.buyerName?.trim() ||
+		t("checkout.walkInCustomer"),
+)
+const subtotalLabel = computed(() =>
+	cart.itemCount > 0
+		? t("checkout.subtotalWithCount", { count: formatQty(cart.itemCount) })
+		: t("checkout.subtotal"),
+)
 const serviceChargeLabel = computed(() =>
 	formatRateLabel(
 		previewData.value.service_charge_label || t("checkout.serviceCharge"),
@@ -422,6 +478,29 @@ const cashDiff = computed(() => {
 		return roundedGrandTotal.value === 0 ? 0 : null
 	}
 	return Math.round(parsedTender.value - roundedGrandTotal.value)
+})
+const shortfallAmount = computed(() => {
+	if (!isCash.value || tenderInvalid.value) {
+		return 0
+	}
+	if (parsedTender.value === null) {
+		return roundedGrandTotal.value
+	}
+	return cashDiff.value !== null && cashDiff.value < 0
+		? Math.abs(cashDiff.value)
+		: 0
+})
+const cashStatusTone = computed(() => {
+	if (tenderInvalid.value) {
+		return "is-error"
+	}
+	if (cashDiff.value !== null && cashDiff.value >= 0) {
+		return "is-change"
+	}
+	if (shortfallAmount.value > 0) {
+		return "is-shortfall"
+	}
+	return ""
 })
 const quickDenominations = computed(() => buildQuickDenominations(roundedGrandTotal.value))
 const submitDisabled = computed(() => {
@@ -759,6 +838,18 @@ function readStoredPendingAttempt(outlet) {
 	}
 }
 
+function lineSubtotal(item) {
+	return roundAmount(Number(item?.unit_price || 0) * Number(item?.qty || 0))
+}
+
+function formatQty(value) {
+	const numeric = Number(value)
+	if (!Number.isFinite(numeric)) {
+		return "0"
+	}
+	return numeric.toLocaleString("id-ID", { maximumFractionDigits: 3 })
+}
+
 function buildQuickDenominations(total) {
 	if (total <= 0) {
 		return [{ key: "exact", label: t("checkout.exactAmount"), value: 0 }]
@@ -766,9 +857,9 @@ function buildQuickDenominations(total) {
 	const next50k = Math.ceil(total / 50000) * 50000
 	const next100k = Math.ceil(total / 100000) * 100000
 	const candidates = [10000, 20000, 50000, 100000, next50k, next100k]
-	const unique = [...new Set(candidates.filter((val) => val > total))].sort(
-		(a, b) => a - b,
-	)
+	const unique = [...new Set(candidates.filter((val) => val > total))]
+		.sort((a, b) => a - b)
+		.slice(0, 3)
 	return [
 		{ key: "exact", label: t("checkout.exactAmount"), value: total },
 		...unique.map((val) => ({
@@ -819,6 +910,56 @@ watch(activePaymentMethods, (methods) => {
 })
 </script>
 
+<style>
+.checkout-dialog-shell.is-payment-mode .cashier-modal-window.medium {
+	width: min(820px, calc(100vw - 32px));
+	max-width: 820px;
+	border-radius: 20px;
+}
+.checkout-dialog-shell .cashier-modal-header {
+	padding: 20px 24px 12px;
+	border-bottom: none;
+}
+.checkout-dialog-shell .cashier-modal-title {
+	font-size: 18px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.checkout-dialog-shell .cashier-modal-close {
+	width: 36px;
+	height: 36px;
+	min-width: 36px;
+	min-height: 36px;
+	border-radius: 10px;
+	background: transparent;
+	color: #64748b;
+}
+.checkout-dialog-shell .cashier-modal-close:hover {
+	background: #f1f5f9;
+	color: #0f172a;
+}
+.checkout-dialog-shell .cashier-modal-body {
+	padding: 6px 24px 14px;
+}
+.checkout-dialog-shell.is-payment-mode .cashier-modal-footer {
+	justify-content: space-between;
+	padding: 14px 24px 22px;
+	border-top: none;
+	background: #ffffff;
+}
+@media (max-width: 767px) {
+	.checkout-dialog-shell .cashier-modal-header {
+		padding: 16px 16px 10px;
+	}
+	.checkout-dialog-shell .cashier-modal-body {
+		padding: 4px 16px 12px;
+	}
+	.checkout-dialog-shell.is-payment-mode .cashier-modal-footer {
+		padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+	}
+}
+</style>
+
 <style scoped>
 .checkout-body,
 .checkout-success {
@@ -833,6 +974,326 @@ watch(activePaymentMethods, (methods) => {
 }
 .pending-guard-btn {
 	align-self: flex-start;
+}
+.checkout-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.16fr);
+	gap: 18px;
+	align-items: stretch;
+}
+.summary-card {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	gap: 18px;
+	padding: 16px;
+	border-radius: 14px;
+	background: #f8fafc;
+	border: 1px solid #e8eef6;
+	min-width: 0;
+}
+.summary-top {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+.summary-heading {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #475569;
+}
+.summary-items {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-height: 156px;
+	overflow-y: auto;
+	padding-bottom: 12px;
+	border-bottom: 1px solid #e8eef6;
+}
+.summary-item-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 13px;
+}
+.summary-item-name {
+	color: #334155;
+	line-height: 1.35;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.summary-item-price {
+	color: #0f172a;
+	font-weight: 700;
+	flex-shrink: 0;
+}
+.summary-breakdown {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.summary-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 13px;
+}
+.summary-muted {
+	color: #64748b;
+}
+.summary-val {
+	color: #334155;
+	font-weight: 500;
+	text-align: right;
+}
+.summary-total-box {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 14px 16px;
+	border-radius: 12px;
+	background: #eef6ff;
+	border: 1px solid #d5e7fc;
+}
+.summary-total-label {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--primary, #0070cc);
+}
+.summary-total-value {
+	font-size: 24px;
+	font-weight: 800;
+	line-height: 1.15;
+	letter-spacing: -0.02em;
+	color: var(--primary, #0070cc);
+}
+.payment-col {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	min-width: 0;
+}
+.checkout-section {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.section-caption {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #64748b;
+}
+.payment-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 10px;
+}
+.payment-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 74px;
+	padding: 10px 8px;
+	border-radius: 12px;
+	border: 1px solid #e2e8f0;
+	background: #ffffff;
+	color: #0f172a;
+	font: inherit;
+	text-align: center;
+	cursor: pointer;
+	transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+.payment-card:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.payment-card:hover:not(:disabled) {
+	border-color: #93c5fd;
+	background: #f8fbff;
+}
+.payment-card.is-selected {
+	border-color: var(--primary, #0070cc);
+	background: #f0f7ff;
+	color: var(--primary, #0070cc);
+	box-shadow: inset 0 0 0 0.5px var(--primary, #0070cc);
+}
+.payment-icon {
+	font-size: 21px;
+	color: #1e293b;
+	flex-shrink: 0;
+}
+.payment-card.is-selected .payment-icon {
+	color: var(--primary, #0070cc);
+}
+.payment-name {
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+.payment-detail-card {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 16px;
+	border-radius: 14px;
+	border: 1px solid #e2e8f0;
+	background: #ffffff;
+}
+.tender-label {
+	font-size: 13px;
+	font-weight: 700;
+	color: #1e293b;
+}
+.tender-input {
+	width: 100%;
+	height: 48px;
+	min-height: 48px;
+	padding: 0 14px;
+	border-radius: 10px;
+	border: 1px solid #e2e8f0;
+	background: #f1f5f9;
+	font-size: 16px;
+	font-weight: 600;
+	color: #0f172a;
+}
+.tender-input::placeholder {
+	color: #94a3b8;
+	font-weight: 600;
+}
+.tender-input:focus {
+	background: #ffffff;
+	border-color: var(--primary, #0070cc);
+	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.12);
+}
+.denom-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
+.denom-grid.is-single {
+	grid-template-columns: 1fr;
+}
+.denom-btn {
+	min-height: 40px;
+	padding: 8px 12px;
+	border-radius: 10px;
+	border: 1px solid #e2e8f0;
+	background: #ffffff;
+	color: #0f172a;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+.denom-btn:hover:not(:disabled) {
+	border-color: #93c5fd;
+	background: #f4f9ff;
+	color: var(--primary, #0070cc);
+}
+.denom-btn.is-active {
+	border-color: var(--primary, #0070cc);
+	background: #eef6ff;
+	color: var(--primary, #0070cc);
+}
+.denom-btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.cash-status-box {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: #f8fafc;
+	border: 1px solid #e2e8f0;
+	color: #334155;
+}
+.cash-status-box.is-shortfall {
+	background: #fef3c7;
+	border-color: #fde68a;
+	color: #92400e;
+}
+.cash-status-box.is-change {
+	background: #ecfdf3;
+	border-color: #bbf7d0;
+	color: #15803d;
+}
+.cash-status-box.is-error {
+	background: #fef2f2;
+	border-color: #fecaca;
+	color: #b91c1c;
+}
+.cash-status-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.cash-status-label {
+	font-size: 12px;
+	font-weight: 600;
+}
+.cash-status-amount {
+	font-size: 18px;
+	font-weight: 800;
+	line-height: 1.2;
+	letter-spacing: -0.01em;
+}
+.cash-status-icon {
+	font-size: 22px;
+	flex-shrink: 0;
+}
+.non-cash-box {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: #eef6ff;
+	border: 1px solid #d5e7fc;
+	color: var(--primary-dark, #005ba6);
+	font-size: 14px;
+	font-weight: 600;
+}
+.order-note-wrap {
+	display: flex;
+}
+.order-note-input {
+	width: 100%;
+	min-height: 38px;
+	padding: 8px 12px;
+	border-radius: 10px;
+	border: 1px solid #e8eef6;
+	background: #f8fafc;
+	font-size: 12.5px;
+	color: #0f172a;
+	resize: none;
+}
+.order-note-input:focus {
+	background: #ffffff;
+	border-color: var(--primary, #0070cc);
+	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.12);
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
 }
 .estimate-note {
 	margin: 4px 0 0;
@@ -927,104 +1388,8 @@ watch(activePaymentMethods, (methods) => {
 	font-size: 16px;
 	font-weight: 700;
 }
-.checkout-section {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-}
-.payment-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-	gap: 8px;
-}
-.payment-card {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	min-height: 52px;
-	padding: 10px 12px;
-	border-radius: 10px;
-	border: 1px solid var(--v2-border, #dce5f0);
-	background: #ffffff;
-	color: var(--v2-ink, #0f172a);
-	font: inherit;
-	text-align: left;
-	cursor: pointer;
-}
-.payment-card:disabled {
-	opacity: 0.55;
-	cursor: not-allowed;
-}
-.payment-card:hover:not(:disabled) {
-	border-color: var(--primary, #0070cc);
-}
-.payment-card.is-selected {
-	border-color: var(--primary, #0070cc);
-	background: var(--primary-light, #eaf2fb);
-}
-.payment-icon {
-	font-size: 22px;
-	color: var(--primary, #0070cc);
-	flex-shrink: 0;
-}
-.payment-copy {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-}
-.payment-name {
-	font-size: 13.5px;
-	overflow-wrap: anywhere;
-}
-.payment-category {
-	font-size: 11.5px;
-	color: var(--v2-muted, #64748b);
-}
-.denom-row {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-.denom-btn {
-	min-height: 40px;
-	font-size: 13px;
-}
-.tender-feedback {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 8px 12px;
-	border-radius: 10px;
-	background: var(--v2-bg, #f7f9fc);
-	border: 1px solid var(--v2-border, #e8eef6);
-	font-size: 14px;
-}
 .change-positive {
 	color: #15803d;
-}
-.change-negative {
-	color: #b91c1c;
-	font-weight: 600;
-}
-.non-cash-box {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	padding: 10px 12px;
-	border-radius: 10px;
-	background: var(--primary-light, #eaf2fb);
-	border: 1px solid #bfdaf5;
-	color: var(--primary-dark, #005ba6);
-	font-size: 14px;
-	font-weight: 600;
-}
-.field-control {
-	min-height: 40px;
-}
-.order-note-input {
-	resize: vertical;
-	min-height: 44px;
 }
 .muted-note {
 	margin: 0;
@@ -1032,21 +1397,52 @@ watch(activePaymentMethods, (methods) => {
 	color: var(--v2-muted, #64748b);
 }
 .action-btn {
-	min-height: 40px;
+	min-height: 42px;
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: 6px;
 }
+.btn-cancel {
+	padding: 0 18px;
+	border-radius: 10px;
+	border: 1px solid #dce5f0;
+	background: #ffffff;
+	color: #334155;
+	font: inherit;
+	font-size: 13.5px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: background 120ms ease, border-color 120ms ease;
+}
+.btn-cancel:hover:not(:disabled) {
+	background: #f8fafc;
+	border-color: #cbd5e1;
+}
+.btn-cancel:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
 .pay-btn {
-	min-width: 120px;
-	justify-content: center;
+	min-width: 190px;
+	padding: 0 22px;
+	border-radius: 10px;
+	font-size: 14px;
+	font-weight: 700;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
 }
-@media (max-width: 767px) {
+@media (max-width: 719px) {
+	.checkout-grid {
+		grid-template-columns: 1fr;
+		gap: 14px;
+	}
+	.payment-grid {
+		grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+	}
 	.denom-btn,
-	.field-control,
+	.tender-input,
 	.action-btn {
 		min-height: 44px;
 	}

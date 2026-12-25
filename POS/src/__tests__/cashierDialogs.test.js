@@ -568,6 +568,10 @@ describe("CheckoutDialog", () => {
 			global: globalMount,
 		})
 
+		expect(wrapper.text()).toContain("Ringkasan Pesanan")
+		expect(wrapper.text()).toContain("2x Roti Coklat")
+		expect(wrapper.text()).toContain("Pelanggan Umum")
+		expect(wrapper.text()).toContain("Subtotal (2 barang)")
 		expect(wrapper.text()).toContain("Promo Pagi")
 		expect(wrapper.text()).toContain("-Rp 3.000")
 		expect(wrapper.text()).toContain("Service (5%)")
@@ -601,13 +605,16 @@ describe("CheckoutDialog", () => {
 			global: globalMount,
 		})
 
-		// First active cash method is preselected.
+		// First active cash method is preselected and shows initial shortfall until tender is filled.
 		const payBtn = () => wrapper.find("[data-checkout-submit]")
 		expect(payBtn().attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-cash-status]").text()).toContain("Kekurangan Bayar")
+		expect(wrapper.find("[data-cash-status]").text()).toContain("Rp 18.000")
 
 		// Entering shortfall shows warning and keeps submit disabled.
 		await wrapper.find("[data-checkout-tender]").setValue("15000")
-		expect(wrapper.text()).toContain("Kurang Rp 3.000")
+		expect(wrapper.find("[data-cash-status]").text()).toContain("Kekurangan Bayar")
+		expect(wrapper.find("[data-cash-status]").text()).toContain("Rp 3.000")
 		expect(payBtn().attributes("disabled")).toBeDefined()
 
 		// Clicking Rp 20.000 quick denomination computes Rp 2.000 change.
