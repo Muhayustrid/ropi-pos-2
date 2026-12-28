@@ -7,7 +7,7 @@ base_template_path = "www/ropi-pos-2-sw.js"
 # Never cache rendered SW output so new builds propagate immediately.
 no_cache = True
 
-cache_headers = {"Cache-Control": "no-cache"}
+cache_headers = {"Cache-Control": "no-cache, no-store, must-revalidate"}
 
 
 def get_context(context):

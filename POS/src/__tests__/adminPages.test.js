@@ -670,7 +670,7 @@ describe("OutletsPage", () => {
 		expect(archiveCall.body).toEqual({ outlet: "OUT-1", is_active: 0 })
 		expect(loadContextSpy).toHaveBeenCalledTimes(2)
 		const noticeEl = wrapper.find(".page-notice")
-		expect(noticeEl.classes()).toContain("notice-inline-warning")
+		expect(noticeEl.classes()).toContain("toast-warning")
 		expect(noticeEl.text()).toContain("berhasil diarsipkan")
 		expect(noticeEl.text()).toContain("gagal memuat ulang data terbaru")
 	})
@@ -1549,7 +1549,7 @@ describe("SettingsPage", () => {
 		})
 		await wrapper.find("[data-device-form]").trigger("submit.prevent")
 		await flushPromises()
-		expect(wrapper.find(".page-notice").classes()).toContain("notice-inline-error")
+		expect(wrapper.find(".page-notice").classes()).toContain("toast-error")
 		expect(wrapper.text()).toMatch(/Gagal menyimpan pengaturan perangkat/i)
 		setItemSpy.mockRestore()
 

@@ -1325,4 +1325,79 @@ describe("CashierPage", () => {
 		expect(wrapper.find("[data-draft-count-badge]").exists()).toBe(false)
 		wrapper.unmount()
 	})
+
+	test("decrements catalog stock badge live on add-to-cart, restores on decrement, and renders POS Next floating toast on draft save", async () => {
+		const { wrapper, cart } = await mountCashier({
+			handler: (url) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							active_shift: {
+								name: "SHF-1",
+								outlet: "OUT-1",
+								shift_label: "Pagi",
+								status: "Open",
+							},
+							products: [
+								{
+									name: "PROD-LIVE",
+									product_name: "Ropi Butter",
+									category: "CAT-ROTI",
+									price: 10000,
+									track_stock: 1,
+									current_stock: 2,
+									is_active: 1,
+								},
+							],
+							packages: [],
+						}),
+					})
+				}
+				if (url === "/api/method/ropi_pos_2.api.cashier.save_draft_order") {
+					return jsonResponse({
+						message: {
+							order: {
+								name: "DRF-001",
+								order_no: "OUT-1-DRF-20261228-0001",
+							},
+						},
+					})
+				}
+				return undefined
+			},
+		})
+
+		const card = () => wrapper.find('[data-product-card="PROD-LIVE"]')
+		const badge = () => card().find("[data-stock-badge]")
+
+		expect(badge().text()).toBe("Stok: 2")
+		expect(card().attributes("disabled")).toBeUndefined()
+
+		// First tap decrements displayed catalog stock from 2 -> 1 immediately.
+		await card().trigger("click")
+		expect(cart.items[0].qty).toBe(1)
+		expect(badge().text()).toBe("Stok: 1")
+		expect(card().attributes("disabled")).toBeUndefined()
+
+		// Second tap reaches 0 -> shows Habis and disables card.
+		await card().trigger("click")
+		expect(cart.items[0].qty).toBe(2)
+		expect(badge().text()).toBe("Habis")
+		expect(card().attributes("disabled")).toBeDefined()
+
+		// Decrementing in cart immediately restores catalog badge to Stok: 1.
+		cart.updateQty(cart.items[0].lineKey, 1)
+		await nextTick()
+		expect(badge().text()).toBe("Stok: 1")
+		expect(card().attributes("disabled")).toBeUndefined()
+
+		// Saving draft displays floating POS Next toast (not flat inline banner).
+		await wrapper.find("[data-cashier-save-draft-btn]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find(".notice-inline").exists()).toBe(false)
+		expect(wrapper.find(".notice-toast-container .toast.toast-success").text()).toContain(
+			"OUT-1-DRF-20261228-0001",
+		)
+		wrapper.unmount()
+	})
 })

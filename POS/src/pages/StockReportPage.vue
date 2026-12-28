@@ -41,7 +41,6 @@
 		<NoticeBanner
 			v-if="errorMsg"
 			type="error"
-			:inline="true"
 			:message="errorMsg"
 			class="page-notice"
 			@close="errorMsg = ''"

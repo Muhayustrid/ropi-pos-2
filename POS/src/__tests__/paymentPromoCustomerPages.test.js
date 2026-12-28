@@ -143,6 +143,7 @@ describe("CatalogPaymentsPage", () => {
 		expect(deleteCall.body).toEqual({ outlet: "OUT-1", name: "PM-1" })
 		expect(wrapper.find("[data-payment-sheet]").exists()).toBe(false)
 		expect(wrapper.text()).toMatch(/Diarsipkan/i)
+		wrapper.unmount()
 	})
 
 	test("disables and clears is_default when is_active is unchecked", async () => {

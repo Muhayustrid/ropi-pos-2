@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { mount } from "@vue/test-utils"
 import { describe, expect, test } from "vitest"
@@ -66,17 +66,26 @@ describe("useSlidingIndicator & AnimatedNumber", () => {
 })
 
 describe("POS Next visual design, motion invariants, and blank dropdown defaults", () => {
-	test("removes 'Tanpa pilihan' and common.noneOption from dropdown sources", () => {
-		const files = [
-			"utils/i18n.js",
-			"components/catalog/ProductFormSheet.vue",
-			"pages/CatalogPackagesPage.vue",
-			"pages/PromotionsPage.vue",
-		]
-		for (const rel of files) {
-			const src = readFileSync(resolve(SRC_ROOT, rel), "utf8")
-			expect(src).not.toContain("Tanpa pilihan")
-			expect(src).not.toContain("common.noneOption")
+	test("removes 'Tanpa pilihan' and common.noneOption from all POS source files", () => {
+		function collectFiles(dir) {
+			const out = []
+			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+				if (entry.name === "__tests__") continue
+				const full = resolve(dir, entry.name)
+				if (entry.isDirectory()) {
+					out.push(...collectFiles(full))
+				} else if (entry.name.endsWith(".vue") || entry.name.endsWith(".js")) {
+					out.push(full)
+				}
+			}
+			return out
+		}
+		const sourceFiles = collectFiles(SRC_ROOT)
+		expect(sourceFiles.length).toBeGreaterThan(20)
+		for (const file of sourceFiles) {
+			const src = readFileSync(file, "utf8")
+			expect(src, file).not.toContain("Tanpa pilihan")
+			expect(src, file).not.toContain("common.noneOption")
 		}
 	})
 

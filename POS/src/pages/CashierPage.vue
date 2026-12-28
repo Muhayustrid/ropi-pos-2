@@ -9,25 +9,22 @@
 		</div>
 
 		<div v-else class="cashier-layout" :inert="shiftGateLocked || undefined">
-			<section class="cashier-catalog-col">
-				<div v-if="notice.message" class="cashier-notice-pad">
-					<NoticeBanner
-						:type="notice.type"
-						:inline="true"
-						:message="notice.message"
-						@close="clearNotice"
-					/>
-				</div>
+			<NoticeBanner
+				v-if="notice.message"
+				:type="notice.type"
+				:message="notice.message"
+				@close="clearNotice"
+			/>
 
-				<div v-if="stockNotice" class="cashier-notice-pad">
-					<NoticeBanner
-						type="warning"
-						:inline="true"
-						data-cashier-stock-notice
-						:message="stockNotice"
-						@close="stockNotice = ''"
-					/>
-				</div>
+			<NoticeBanner
+				v-if="stockNotice"
+				type="warning"
+				data-cashier-stock-notice
+				:message="stockNotice"
+				@close="stockNotice = ''"
+			/>
+
+			<section class="cashier-catalog-col">
 
 				<div class="catalog-toolbar">
 					<div class="catalog-search-wrap">
@@ -577,11 +574,40 @@ const sortLabel = computed(() =>
 )
 const cartGrandTotal = computed(() => Math.max(0, Math.round(Number(cart.displayTotal) || 0)))
 
-const directQtyByProduct = computed(() => {
+const packageById = computed(() => {
+	const map = new Map()
+	for (const pkg of packages.value) {
+		if (pkg?.name) {
+			map.set(pkg.name, pkg)
+		}
+	}
+	return map
+})
+
+const cartQtyByProduct = computed(() => {
 	const totals = {}
 	for (const line of cart.items) {
+		const lineQty = Number(line.qty) || 0
+		if (!lineQty) {
+			continue
+		}
 		if (!line.is_package && line.product) {
-			totals[line.product] = (totals[line.product] || 0) + (Number(line.qty) || 0)
+			totals[line.product] = (totals[line.product] || 0) + lineQty
+			continue
+		}
+		if (line.is_package && line.package) {
+			const pkg = packageById.value.get(line.package)
+			for (const item of pkg?.items || []) {
+				if (item?.product) {
+					const itemQty = (Number(item.qty) || 1) * lineQty
+					totals[item.product] = (totals[item.product] || 0) + itemQty
+				}
+			}
+			for (const opt of line.selected_options || []) {
+				if (opt?.product) {
+					totals[opt.product] = (totals[opt.product] || 0) + lineQty
+				}
+			}
 		}
 	}
 	return totals
@@ -1087,24 +1113,30 @@ function toggleSort() {
 	sortDir.value = sortDir.value === "asc" ? "desc" : "asc"
 }
 
+function remainingStock(product) {
+	const available = Number(product.current_stock) || 0
+	const inCart = cartQtyByProduct.value[product.name] || 0
+	return allowNegativeStock.value
+		? available - inCart
+		: Math.max(0, available - inCart)
+}
+
 function isProductDisabled(product) {
 	if (Number(product.track_stock) !== 1 || allowNegativeStock.value) {
 		return false
 	}
-	const available = Number(product.current_stock) || 0
-	const inCart = directQtyByProduct.value[product.name] || 0
-	return inCart + 1 > available
+	return remainingStock(product) < 1
 }
 
 function stockBadgeText(product) {
-	const stock = Number(product.current_stock) || 0
+	const stock = remainingStock(product)
 	return stock <= 0
 		? t("cashier.stockOut")
 		: t("cashier.stockCount", { qty: formatQty(stock) })
 }
 
 function stockBadgeClass(product) {
-	const stock = Number(product.current_stock) || 0
+	const stock = remainingStock(product)
 	if (stock <= 0) {
 		return "is-out"
 	}

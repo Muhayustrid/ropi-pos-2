@@ -840,6 +840,7 @@ describe("ReportsShiftsPage", () => {
 		auth.activeOutlet = { name: "OUT-2", outlet_name: "Outlet Cabang", is_training: 1 }
 		await flushPromises()
 		expect(wrapper.text()).not.toContain("Kasir Satu")
-		expect(wrapper.find('[role="alert"]').text()).toContain("Gagal memuat OUT-2.")
+		expect(wrapper.find('[role="alertdialog"]').text()).toContain("Gagal memuat OUT-2.")
+		wrapper.unmount()
 	})
 })

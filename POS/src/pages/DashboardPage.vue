@@ -20,7 +20,6 @@
 		<NoticeBanner
 			v-if="errorMessage"
 			type="error"
-			:inline="true"
 			:message="errorMessage"
 			@close="errorMessage = ''"
 		/>

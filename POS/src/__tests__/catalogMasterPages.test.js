@@ -1367,4 +1367,63 @@ describe("CatalogPackagesPage", () => {
 		await flushPromises()
 		expect(wrapper.find("[data-product-unit]").element.value).toBe("UNIT-NEW")
 	})
+
+	test("supports inline quick-add category and blank default category option in CatalogPackagesPage", async () => {
+		const calls = []
+		fetch.mockImplementation((url, options = {}) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.catalog.list_packages") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return Promise.resolve(
+					jsonResponse({
+						message: [{ name: "CAT-1", category_name: "Roti", is_active: 1 }],
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.save_category") {
+				return Promise.resolve(
+					jsonResponse({
+						message: {
+							name: "CAT-PKG-NEW",
+							category_name: body.data.category_name,
+							is_active: 1,
+						},
+					}),
+				)
+			}
+			return Promise.reject(new Error(`Unexpected method: ${method}`))
+		})
+
+		const wrapper = mount(CatalogPackagesPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-add-package]").trigger("click")
+		const categoryOptions = wrapper
+			.findAll("[data-package-category] option")
+			.map((o) => o.text())
+		expect(categoryOptions[0]).toBe("")
+		expect(categoryOptions.join(" ")).not.toContain("Tanpa pilihan")
+
+		await wrapper.find("[data-open-quick-category]").trigger("click")
+		await wrapper.find("[data-quick-category-input]").setValue("Paket Goodiebag")
+		await wrapper.find("[data-save-quick-category]").trigger("click")
+		await flushPromises()
+
+		const saveCatCall = calls.find((c) => c.method === "ropi_pos_2.api.catalog.save_category")
+		expect(saveCatCall?.body).toEqual({
+			outlet: "OUT-1",
+			data: { category_name: "Paket Goodiebag", is_active: 1 },
+		})
+		expect(wrapper.find("[data-package-category]").element.value).toBe("CAT-PKG-NEW")
+		wrapper.unmount()
+	})
 })

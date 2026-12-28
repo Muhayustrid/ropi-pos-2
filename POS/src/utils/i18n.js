@@ -1429,6 +1429,8 @@ const MESSAGES = {
 	"checkout.noPaymentMethods": "Belum ada metode pembayaran aktif untuk outlet ini.",
 	"checkout.tenderAmountLabel": "Uang Diterima (Rp)",
 	"checkout.exactAmount": "Uang Pas",
+	"checkout.clearTender": "Hapus nominal uang diterima",
+	"checkout.addCashShortcutLabel": "Tambah cepat nominal uang",
 	"checkout.changeLabel": "Kembalian",
 	"checkout.shortfallTitle": "Kekurangan Bayar",
 	"checkout.shortfallLabel": "Kurang {amount}",

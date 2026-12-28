@@ -186,6 +186,9 @@ export default defineConfig({
 						globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2,ttf}"],
 						maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
 						inlineWorkboxRuntime: true,
+						cleanupOutdatedCaches: true,
+						skipWaiting: true,
+						clientsClaim: true,
 						navigateFallback: null,
 						navigateFallbackDenylist: [/^\/api/, /^\/app/, /^\/desk/],
 						runtimeCaching: [

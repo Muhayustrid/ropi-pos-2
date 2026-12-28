@@ -327,6 +327,7 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 		await flushPromises()
 		expect(authed.find("#app-header").exists()).toBe(false)
 		expect(authed.find("[data-bottom-nav]").exists()).toBe(false)
+		authed.unmount()
 	})
 
 	test("App renders Indonesian error state with retry button on cold-boot context failure", async () => {

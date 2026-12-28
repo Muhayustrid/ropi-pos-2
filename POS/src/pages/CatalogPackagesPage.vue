@@ -18,9 +18,7 @@
 		<NoticeBanner
 			v-if="notice.message"
 			:type="notice.type"
-			:inline="true"
 			:message="notice.message"
-			class="page-notice"
 			@close="clearNotice"
 		/>
 
@@ -197,17 +195,60 @@
 						<label for="pkg-category" class="form-label">
 							{{ t("packages.categoryLabel") }}
 						</label>
-						<select
-							id="pkg-category"
-							v-model="form.category"
-							class="form-input form-select field-control"
-							data-package-category
-						>
-							<option value=""></option>
-							<option v-for="cat in categories" :key="cat.name" :value="cat.name">
-								{{ formatOptionLabel(cat.category_name, cat.is_active) }}
-							</option>
-						</select>
+						<div class="select-with-add">
+							<select
+								id="pkg-category"
+								v-model="form.category"
+								class="form-input form-select field-control select-grow"
+								data-package-category
+							>
+								<option value=""></option>
+								<option v-for="cat in categories" :key="cat.name" :value="cat.name">
+									{{ formatOptionLabel(cat.category_name, cat.is_active) }}
+								</option>
+							</select>
+							<button
+								type="button"
+								class="btn btn-secondary inline-plus-btn"
+								data-open-quick-category
+								:aria-label="t('products.quickAddCategory')"
+								:title="t('products.quickAddCategory')"
+								@click="toggleQuickCategory"
+							>
+								<span class="ms" aria-hidden="true">add</span>
+							</button>
+						</div>
+						<div v-if="quickCategoryOpen" class="quick-add-box" data-quick-category-box>
+							<input
+								v-model="quickCategoryName"
+								type="text"
+								maxlength="80"
+								class="form-input quick-input"
+								data-quick-category-input
+								:placeholder="t('products.quickAddCategoryPlaceholder')"
+								@keydown.enter.prevent="saveQuickCategory"
+							/>
+							<p v-if="quickCategoryError" class="inline-error">{{ quickCategoryError }}</p>
+							<div class="quick-add-actions">
+								<button
+									type="button"
+									class="btn btn-secondary quick-action-btn"
+									:disabled="quickCategorySaving"
+									@click="quickCategoryOpen = false"
+								>
+									{{ t("common.cancel") }}
+								</button>
+								<button
+									type="button"
+									class="btn btn-primary quick-action-btn"
+									data-save-quick-category
+									:disabled="quickCategorySaving"
+									@click="saveQuickCategory"
+								>
+									{{ quickCategorySaving ? t("common.saving") : t("common.save") }}
+								</button>
+							</div>
+						</div>
 					</div>
 
 					<div class="form-field">
@@ -531,6 +572,10 @@ const imageUploading = ref(false)
 const deleting = ref(false)
 const dialogOpen = ref(false)
 const formError = ref("")
+const quickCategoryOpen = ref(false)
+const quickCategoryName = ref("")
+const quickCategorySaving = ref(false)
+const quickCategoryError = ref("")
 const pendingDelete = ref(null)
 const notice = reactive({ type: "info", message: "" })
 const form = reactive(emptyForm())
@@ -771,10 +816,69 @@ function addOption() {
 	})
 }
 
+function resetQuickCategory() {
+	quickCategoryOpen.value = false
+	quickCategoryName.value = ""
+	quickCategoryError.value = ""
+	quickCategorySaving.value = false
+}
+
+function toggleQuickCategory() {
+	quickCategoryOpen.value = !quickCategoryOpen.value
+	quickCategoryError.value = ""
+	if (quickCategoryOpen.value) {
+		quickCategoryName.value = ""
+	}
+}
+
+async function saveQuickCategory() {
+	if (quickCategorySaving.value || !activeOutlet.value) {
+		return
+	}
+	const name = String(quickCategoryName.value || "").trim()
+	if (!name) {
+		quickCategoryError.value = t("products.quickAddRequired")
+		return
+	}
+	const reqOutlet = activeOutlet.value
+	const reqDialogSeq = dialogSeq
+	const isCurrent = () =>
+		activeOutlet.value === reqOutlet && dialogSeq === reqDialogSeq
+
+	quickCategorySaving.value = true
+	quickCategoryError.value = ""
+	try {
+		const created = await callMethod("ropi_pos_2.api.catalog.save_category", {
+			outlet: reqOutlet,
+			data: { category_name: name, is_active: 1 },
+		})
+		if (!isCurrent()) {
+			return
+		}
+		if (created?.name) {
+			if (!categories.value.some((row) => row.name === created.name)) {
+				categories.value = [...categories.value, created]
+			}
+			form.category = created.name
+		}
+		quickCategoryOpen.value = false
+		quickCategoryName.value = ""
+	} catch (error) {
+		if (isCurrent()) {
+			quickCategoryError.value = error?.message || t("products.quickAddFailed")
+		}
+	} finally {
+		if (isCurrent()) {
+			quickCategorySaving.value = false
+		}
+	}
+}
+
 function openCreateDialog() {
 	dialogSeq += 1
 	imageUploading.value = false
 	formError.value = ""
+	resetQuickCategory()
 	Object.assign(form, emptyForm())
 	dialogOpen.value = true
 }
@@ -783,6 +887,7 @@ function openEditDialog(row) {
 	dialogSeq += 1
 	imageUploading.value = false
 	formError.value = ""
+	resetQuickCategory()
 	Object.assign(form, {
 		name: row.name,
 		package_name: row.package_name || "",
@@ -820,6 +925,7 @@ function closeDialog() {
 		imageUploading.value = false
 		dialogOpen.value = false
 		formError.value = ""
+		resetQuickCategory()
 	}
 }
 
@@ -1044,6 +1150,7 @@ watch(
 		dialogOpen.value = false
 		pendingDelete.value = null
 		formError.value = ""
+		resetQuickCategory()
 		clearNotice()
 		loadAll()
 	},
@@ -1239,6 +1346,59 @@ watch(
 	gap: 6px;
 	min-width: 0;
 }
+.select-with-add {
+	display: flex;
+	align-items: stretch;
+	gap: 6px;
+}
+.select-grow {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.inline-plus-btn {
+	flex-shrink: 0;
+	min-width: 40px;
+	min-height: 40px;
+	padding: 0 8px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.inline-plus-btn .ms {
+	font-size: 18px;
+}
+.quick-add-box {
+	margin-top: 4px;
+	padding: 10px;
+	border-radius: 10px;
+	border: 1px solid #cbd5e1;
+	background: #f8fafc;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.quick-input {
+	min-height: 38px;
+	font-size: 13px;
+}
+.quick-add-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 6px;
+}
+.quick-action-btn {
+	min-height: 36px;
+	padding: 0 12px;
+	font-size: 12.5px;
+}
+.inline-error {
+	margin: 0;
+	font-size: 12px;
+	color: #b91c1c;
+}
 .form-label {
 	font-size: 13px;
 	font-weight: 600;
@@ -1341,11 +1501,15 @@ watch(
 	.control-btn,
 	.row-action-btn,
 	.field-control,
-	.checkbox-control {
+	.checkbox-control,
+	.inline-plus-btn,
+	.quick-input,
+	.quick-action-btn {
 		min-height: 44px;
 	}
 	.control-btn,
-	.row-action-btn {
+	.row-action-btn,
+	.inline-plus-btn {
 		min-width: 44px;
 	}
 	.form-grid-2,
@@ -1374,7 +1538,8 @@ watch(
 }
 @media (pointer: coarse) {
 	.field-control,
-	.form-textarea {
+	.form-textarea,
+	.quick-input {
 		font-size: 16px;
 	}
 }

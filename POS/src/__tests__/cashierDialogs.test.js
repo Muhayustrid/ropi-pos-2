@@ -632,6 +632,23 @@ describe("CheckoutDialog", () => {
 		expect(wrapper.text()).toContain("Kembalian")
 		expect(wrapper.text()).toContain("Rp 0")
 
+		// POS Next cash shortcuts: 2x2 quick bills + 4 additive chips (+5/+10/+20/+50 rb) + clear X.
+		expect(wrapper.findAll("[data-quick-denom]").map((b) => b.text())).toEqual([
+			"Uang Pas",
+			"Rp 20.000",
+			"Rp 50.000",
+			"Rp 100.000",
+		])
+		await wrapper.find("[data-checkout-tender-clear]").trigger("click")
+		expect(wrapper.find("[data-checkout-tender-clear]").exists()).toBe(false)
+		expect(payBtn().attributes("disabled")).toBeDefined()
+
+		await wrapper.find('[data-tender-add="10000"]').trigger("click")
+		await wrapper.find('[data-tender-add="20000"]').trigger("click")
+		expect(wrapper.find("[data-cash-status]").text()).toContain("Kembalian")
+		expect(wrapper.find("[data-cash-status]").text()).toContain("Rp 12.000")
+		expect(payBtn().attributes("disabled")).toBeUndefined()
+
 		// Switching to non-cash hides tender input and shows exact nominal notice.
 		await wrapper.find('[data-payment-method="PM-QRIS"]').trigger("click")
 		expect(wrapper.find("[data-checkout-tender]").exists()).toBe(false)

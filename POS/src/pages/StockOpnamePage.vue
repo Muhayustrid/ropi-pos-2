@@ -19,7 +19,6 @@
 		<NoticeBanner
 			v-if="notice.message"
 			:type="notice.type"
-			:inline="true"
 			:message="notice.message"
 			class="page-notice"
 			@close="notice.message = ''"

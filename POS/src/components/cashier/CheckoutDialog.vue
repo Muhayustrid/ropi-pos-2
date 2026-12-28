@@ -227,15 +227,28 @@
 						<Transition :name="paymentDirection" mode="out-in">
 							<div v-if="isCash" key="cash" class="payment-detail-stage">
 								<label :for="tenderId" class="tender-label">{{ t("checkout.tenderAmountLabel") }}</label>
-								<IndonesianNumberInput
-									:id="tenderId"
-									:model-value="tenderAmount"
-									class="tender-input"
-									placeholder="0"
-									:disabled="submitting"
-									data-checkout-tender
-									@update:model-value="handleTenderUpdate"
-								/>
+								<div class="tender-input-wrap" :class="{ 'is-bumped': tenderBumped }">
+									<span class="tender-prefix" aria-hidden="true">Rp</span>
+									<IndonesianNumberInput
+										:id="tenderId"
+										:model-value="tenderAmount"
+										class="tender-input"
+										placeholder="0"
+										:disabled="submitting"
+										data-checkout-tender
+										@update:model-value="handleTenderUpdate"
+									/>
+									<button
+										v-if="tenderAmount !== '' && tenderAmount !== null && !submitting"
+										type="button"
+										class="tender-clear-btn"
+										data-checkout-tender-clear
+										:aria-label="t('checkout.clearTender')"
+										@click="clearTender"
+									>
+										<span class="ms" aria-hidden="true">close</span>
+									</button>
+								</div>
 								<div class="denom-grid" :class="{ 'is-single': quickDenominations.length === 1 }">
 									<button
 										v-for="denom in quickDenominations"
@@ -243,11 +256,30 @@
 										type="button"
 										class="denom-btn tabular-nums"
 										:class="{ 'is-active': parsedTender === denom.value }"
+										:aria-pressed="String(parsedTender === denom.value)"
 										:disabled="submitting"
 										:data-quick-denom="denom.key"
-										@click="handleTenderUpdate(denom.value)"
+										@click="pickQuickTender(denom.value)"
 									>
 										{{ denom.label }}
+									</button>
+								</div>
+								<div
+									v-if="roundedGrandTotal > 0"
+									class="tender-add-row"
+									role="group"
+									:aria-label="t('checkout.addCashShortcutLabel')"
+								>
+									<button
+										v-for="delta in TENDER_ADD_DELTAS"
+										:key="delta"
+										type="button"
+										class="tender-add-btn tabular-nums"
+										:disabled="submitting"
+										:data-tender-add="delta"
+										@click="addTenderDelta(delta)"
+									>
+										+{{ delta / 1000 }} rb
 									</button>
 								</div>
 								<div
@@ -372,7 +404,7 @@
 </template>
 
 <script setup>
-import { computed, ref, useId, watch } from "vue"
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue"
 import { callMethod } from "@/api/client"
 import AnimatedNumber from "@/components/ui/AnimatedNumber.vue"
 import CashierDialog from "@/components/ui/CashierDialog.vue"
@@ -404,10 +436,14 @@ const uid = useId()
 const tenderId = `${uid}-tender`
 const orderNoteId = `${uid}-order-note`
 
+const TENDER_ADD_DELTAS = [5000, 10000, 20000, 50000]
+
 const selectedMethodName = ref("")
 const paymentGridRef = ref(null)
 const paymentDirection = ref("pn-pay-next")
 const tenderAmount = ref("")
+const tenderBumped = ref(false)
+let tenderBumpTimer = null
 const orderNote = ref("")
 const completedOrder = ref(null)
 const submitting = ref(false)
@@ -777,6 +813,18 @@ function selectPaymentMethod(pm) {
 	errorMessage.value = ""
 }
 
+function bumpTenderFeedback() {
+	tenderBumped.value = false
+	if (tenderBumpTimer) {
+		clearTimeout(tenderBumpTimer)
+	}
+	tenderBumped.value = true
+	tenderBumpTimer = setTimeout(() => {
+		tenderBumped.value = false
+		tenderBumpTimer = null
+	}, 200)
+}
+
 function handleTenderUpdate(value) {
 	if (submitting.value) {
 		return
@@ -787,6 +835,31 @@ function handleTenderUpdate(value) {
 		return
 	}
 	cart.tenderAmount = Number(value)
+}
+
+function pickQuickTender(value) {
+	if (submitting.value) {
+		return
+	}
+	handleTenderUpdate(value)
+	bumpTenderFeedback()
+}
+
+function addTenderDelta(delta) {
+	if (submitting.value) {
+		return
+	}
+	const current = parseOptionalTender(tenderAmount.value)
+	const base = current !== null && current > 0 ? current : 0
+	handleTenderUpdate(base + delta)
+	bumpTenderFeedback()
+}
+
+function clearTender() {
+	if (submitting.value) {
+		return
+	}
+	handleTenderUpdate("")
 }
 
 function handleOrderNoteInput(event) {
@@ -922,10 +995,16 @@ function buildQuickDenominations(total) {
 	if (total <= 0) {
 		return [{ key: "exact", label: t("checkout.exactAmount"), value: 0 }]
 	}
-	const next50k = Math.ceil(total / 50000) * 50000
-	const next100k = Math.ceil(total / 100000) * 100000
-	const candidates = [10000, 20000, 50000, 100000, next50k, next100k]
-	const unique = [...new Set(candidates.filter((val) => val > total))]
+	const presets =
+		total <= 100000
+			? [20000, 50000, 100000]
+			: [
+					Math.ceil(total / 50000) * 50000,
+					Math.ceil(total / 100000) * 100000,
+					Math.ceil(total / 100000) * 100000 + 50000,
+					Math.ceil(total / 100000) * 100000 + 100000,
+				]
+	const unique = [...new Set(presets.filter((val) => val > 0 && val !== total))]
 		.sort((a, b) => a - b)
 		.slice(0, 3)
 	return [
@@ -937,6 +1016,13 @@ function buildQuickDenominations(total) {
 		})),
 	]
 }
+
+onBeforeUnmount(() => {
+	if (tenderBumpTimer) {
+		clearTimeout(tenderBumpTimer)
+		tenderBumpTimer = null
+	}
+})
 
 watch(
 	() => [props.open, props.outlet, orderKeyOf(props.initialOrder)],
@@ -1224,17 +1310,35 @@ watch(activePaymentMethods, (methods) => {
 	font-weight: 700;
 	color: #1e293b;
 }
+.tender-input-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.tender-prefix {
+	position: absolute;
+	left: 14px;
+	font-size: 15px;
+	font-weight: 700;
+	color: #64748b;
+	pointer-events: none;
+	z-index: 1;
+}
 .tender-input {
 	width: 100%;
-	height: 48px;
-	min-height: 48px;
-	padding: 0 14px;
-	border-radius: 10px;
-	border: 1px solid #e2e8f0;
-	background: #f1f5f9;
-	font-size: 16px;
-	font-weight: 600;
+	height: 52px;
+	min-height: 52px;
+	padding: 0 44px 0 42px;
+	border-radius: 12px;
+	border: 1.5px solid #cbd5e1;
+	background: #f8fafc;
+	font-size: 20px;
+	font-weight: 800;
 	color: #0f172a;
+	transition:
+		border-color 180ms ease,
+		background-color 180ms ease,
+		box-shadow 180ms ease;
 }
 .tender-input::placeholder {
 	color: #94a3b8;
@@ -1243,7 +1347,36 @@ watch(activePaymentMethods, (methods) => {
 .tender-input:focus {
 	background: #ffffff;
 	border-color: var(--primary, #0070cc);
-	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.12);
+	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.14);
+}
+.tender-input-wrap.is-bumped .tender-input {
+	border-color: var(--primary, #0070cc);
+	background: #f4f9ff;
+}
+.tender-clear-btn {
+	position: absolute;
+	right: 6px;
+	width: 38px;
+	height: 38px;
+	border: 0;
+	border-radius: 9px;
+	background: transparent;
+	color: #64748b;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		color 150ms ease,
+		background-color 150ms ease,
+		transform var(--dur-press, 120ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.tender-clear-btn:active {
+	transform: scale(0.92);
+}
+.tender-clear-btn .ms {
+	font-size: 18px;
 }
 .denom-grid {
 	display: grid;
@@ -1254,31 +1387,86 @@ watch(activePaymentMethods, (methods) => {
 	grid-template-columns: 1fr;
 }
 .denom-btn {
-	min-height: 40px;
+	min-height: 46px;
 	padding: 8px 12px;
-	border-radius: 10px;
-	border: 1px solid #e2e8f0;
+	border-radius: 12px;
+	border: 1.5px solid #dce6f2;
 	background: #ffffff;
 	color: #0f172a;
 	font: inherit;
-	font-size: 13px;
-	font-weight: 600;
+	font-size: 14px;
+	font-weight: 700;
 	cursor: pointer;
-	transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
-}
-.denom-btn:hover:not(:disabled) {
-	border-color: #93c5fd;
-	background: #f4f9ff;
-	color: var(--primary, #0070cc);
+	transition:
+		border-color 150ms ease,
+		background-color 150ms ease,
+		color 150ms ease,
+		box-shadow 150ms ease,
+		transform var(--dur-press, 120ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .denom-btn.is-active {
 	border-color: var(--primary, #0070cc);
 	background: #eef6ff;
-	color: var(--primary, #0070cc);
+	color: #0059a8;
+	box-shadow: inset 0 0 0 1px var(--primary, #0070cc);
 }
 .denom-btn:disabled {
 	opacity: 0.55;
 	cursor: not-allowed;
+}
+.tender-add-row {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+}
+.tender-add-btn {
+	min-height: 42px;
+	padding: 0 8px;
+	border-radius: 10px;
+	border: 1px dashed #b9cde2;
+	background: #f8fafc;
+	color: #334155;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 700;
+	white-space: nowrap;
+	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 150ms ease,
+		border-color 150ms ease,
+		color 150ms ease,
+		transform var(--dur-press, 120ms) var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.tender-add-btn:active:not(:disabled) {
+	transform: scale(0.96);
+}
+.tender-add-btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+@media (hover: hover) and (pointer: fine) {
+	.tender-clear-btn:hover {
+		background: #f1f5f9;
+		color: #0f172a;
+	}
+	.denom-btn:hover:not(:disabled):not(.is-active) {
+		border-color: #93c5fd;
+		background: #f8fbff;
+		color: #0059a8;
+	}
+	.tender-add-btn:hover:not(:disabled) {
+		border-color: var(--primary, #0070cc);
+		background: #eef6ff;
+		color: #0059a8;
+	}
+}
+@media (max-width: 420px) {
+	.tender-add-row {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
 }
 .cash-status-box {
 	display: flex;
