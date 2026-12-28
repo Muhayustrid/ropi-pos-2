@@ -1,0 +1,398 @@
+{
+ "charts": [],
+ "content": "[\n {\n  \"id\": \"rp2_header_shortcuts\",\n  \"type\": \"header\",\n  \"data\": {\n   \"text\": \"<span class=\\\"h4\\\"><b>Pintasan ROPI POS 2</b></span>\",\n   \"col\": 12\n  }\n },\n {\n  \"id\": \"rp2_sc_open_spa\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"Buka ROPI POS 2\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_sc_outlet\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"POS 2 Outlet\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_sc_user_access\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"POS 2 User Access\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_sc_order\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"POS 2 Order\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_sc_shift\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"POS 2 Shift\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_sc_product\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"POS 2 Product\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_sc_price_list\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"POS 2 Price List\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_sc_po\",\n  \"type\": \"shortcut\",\n  \"data\": {\n   \"shortcut_name\": \"POS 2 Purchase Order\",\n   \"col\": 3\n  }\n },\n {\n  \"id\": \"rp2_spacer_1\",\n  \"type\": \"spacer\",\n  \"data\": {\n   \"col\": 12\n  }\n },\n {\n  \"id\": \"rp2_header_modules\",\n  \"type\": \"header\",\n  \"data\": {\n   \"text\": \"<span class=\\\"h4\\\"><b>DocType &amp; Konfigurasi</b></span>\",\n   \"col\": 12\n  }\n },\n {\n  \"id\": \"rp2_card_sales\",\n  \"type\": \"card\",\n  \"data\": {\n   \"card_name\": \"Penjualan & Shift\",\n   \"col\": 4\n  }\n },\n {\n  \"id\": \"rp2_card_catalog\",\n  \"type\": \"card\",\n  \"data\": {\n   \"card_name\": \"Katalog & Harga\",\n   \"col\": 4\n  }\n },\n {\n  \"id\": \"rp2_card_purchasing\",\n  \"type\": \"card\",\n  \"data\": {\n   \"card_name\": \"Pembelian & Keuangan\",\n   \"col\": 4\n  }\n },\n {\n  \"id\": \"rp2_card_stock\",\n  \"type\": \"card\",\n  \"data\": {\n   \"card_name\": \"Stok & HPP\",\n   \"col\": 4\n  }\n },\n {\n  \"id\": \"rp2_card_admin\",\n  \"type\": \"card\",\n  \"data\": {\n   \"card_name\": \"Pengaturan & Akses\",\n   \"col\": 4\n  }\n }\n]",
+ "creation": "2026-12-28 10:45:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "hide_custom": 0,
+ "icon": "retail",
+ "idx": 0,
+ "indicator_color": "blue",
+ "is_hidden": 0,
+ "label": "ROPI POS 2",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Penjualan & Shift",
+   "link_count": 7,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Order",
+   "link_count": 0,
+   "link_to": "POS 2 Order",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Shift",
+   "link_count": 0,
+   "link_to": "POS 2 Shift",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Queue Counter",
+   "link_count": 0,
+   "link_to": "POS 2 Queue Counter",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Refund Code",
+   "link_count": 0,
+   "link_to": "POS 2 Refund Code",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Customer",
+   "link_count": 0,
+   "link_to": "POS 2 Customer",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Promo",
+   "link_count": 0,
+   "link_to": "POS 2 Promo",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Coupon",
+   "link_count": 0,
+   "link_to": "POS 2 Coupon",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Katalog & Harga",
+   "link_count": 6,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Product",
+   "link_count": 0,
+   "link_to": "POS 2 Product",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Package",
+   "link_count": 0,
+   "link_to": "POS 2 Package",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Price List",
+   "link_count": 0,
+   "link_to": "POS 2 Price List",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Category",
+   "link_count": 0,
+   "link_to": "POS 2 Category",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Unit",
+   "link_count": 0,
+   "link_to": "POS 2 Unit",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Payment Method",
+   "link_count": 0,
+   "link_to": "POS 2 Payment Method",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pembelian & Keuangan",
+   "link_count": 6,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Purchase Order",
+   "link_count": 0,
+   "link_to": "POS 2 Purchase Order",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Purchase Receipt",
+   "link_count": 0,
+   "link_to": "POS 2 Purchase Receipt",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Purchase Payment",
+   "link_count": 0,
+   "link_to": "POS 2 Purchase Payment",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Supplier",
+   "link_count": 0,
+   "link_to": "POS 2 Supplier",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Expense",
+   "link_count": 0,
+   "link_to": "POS 2 Expense",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Expense Category",
+   "link_count": 0,
+   "link_to": "POS 2 Expense Category",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Stok & HPP",
+   "link_count": 3,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Stock Entry",
+   "link_count": 0,
+   "link_to": "POS 2 Stock Entry",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Stock Ledger",
+   "link_count": 0,
+   "link_to": "POS 2 Stock Ledger",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 HPP History",
+   "link_count": 0,
+   "link_to": "POS 2 HPP History",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Pengaturan & Akses",
+   "link_count": 4,
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Outlet",
+   "link_count": 0,
+   "link_to": "POS 2 Outlet",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 User Access",
+   "link_count": 0,
+   "link_to": "POS 2 User Access",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Settings",
+   "link_count": 0,
+   "link_to": "POS 2 Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 APK Release",
+   "link_count": 0,
+   "link_to": "POS 2 APK Release",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-28 10:45:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "ROPI POS 2",
+ "number_cards": [],
+ "owner": "Administrator",
+ "public": 1,
+ "quick_lists": [],
+ "roles": [],
+ "sequence_id": 0.0,
+ "standard": 1,
+ "shortcuts": [
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "Buka ROPI POS 2",
+   "type": "URL",
+   "url": "/ropi-pos-2"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS 2 Outlet",
+   "link_to": "POS 2 Outlet",
+   "stats_filter": "[]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS 2 User Access",
+   "link_to": "POS 2 User Access",
+   "stats_filter": "[]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS 2 Order",
+   "link_to": "POS 2 Order",
+   "stats_filter": "[]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS 2 Shift",
+   "link_to": "POS 2 Shift",
+   "stats_filter": "[]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS 2 Product",
+   "link_to": "POS 2 Product",
+   "stats_filter": "[]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS 2 Price List",
+   "link_to": "POS 2 Price List",
+   "stats_filter": "[]",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "POS 2 Purchase Order",
+   "link_to": "POS 2 Purchase Order",
+   "stats_filter": "[]",
+   "type": "DocType"
+  }
+ ],
+ "title": "ROPI POS 2"
+}

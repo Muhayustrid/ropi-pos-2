@@ -19,6 +19,7 @@ __all__ = [
 	"validate_user_access_actor",
 	"get_permission_query_conditions",
 	"has_permission",
+	"has_app_permission",
 ]
 
 ROLE_RANK = {
@@ -192,6 +193,10 @@ def validate_user_access_actor(doc, user: str | None = None) -> None:
 			"Anda tidak memiliki izin untuk mengubah akses pengguna tersebut.",
 			frappe.PermissionError,
 		)
+
+
+def has_app_permission(user: str | None = None) -> bool:
+	return bool(get_user_access(user))
 
 
 def get_permission_query_conditions(

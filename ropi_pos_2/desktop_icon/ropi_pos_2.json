@@ -1,0 +1,15 @@
+{
+ "app": "ropi_pos_2",
+ "bg_color": "blue",
+ "doctype": "Desktop Icon",
+ "hidden": 0,
+ "icon": "retail",
+ "icon_type": "Link",
+ "idx": 1,
+ "label": "ROPI POS 2",
+ "link_to": "ROPI POS 2",
+ "link_type": "Workspace Sidebar",
+ "logo_url": "/assets/ropi_pos_2/images/ropi-pos-2.svg",
+ "name": "ROPI POS 2",
+ "standard": 1
+}

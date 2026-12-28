@@ -152,6 +152,10 @@ class TestAppStructure(unittest.TestCase):
 				paths.append((attr, value))
 		for value in getattr(hooks, "before_request", []):
 			paths.append(("before_request", value))
+		for entry in getattr(hooks, "add_to_apps_screen", []):
+			perm_path = entry.get("has_permission")
+			if isinstance(perm_path, str):
+				paths.append(("add_to_apps_screen", perm_path))
 		for dt, value in getattr(hooks, "permission_query_conditions", {}).items():
 			paths.append((f"permission_query_conditions:{dt}", value))
 		for dt, value in getattr(hooks, "has_permission", {}).items():
@@ -377,3 +381,46 @@ class TestAppStructure(unittest.TestCase):
 
 		router_js = (POS_SRC_ROOT / "router" / "index.js").read_text(encoding="utf-8")
 		self.assertNotIn("PlaceholderPage", router_js)
+
+	def test_desk_workspace_sidebar_and_desktop_icon_are_valid(self):
+		hooks = importlib.import_module("ropi_pos_2.hooks")
+		self.assertTrue(getattr(hooks, "add_to_apps_screen", []))
+		self.assertTrue((APP_ROOT / "public" / "images" / "ropi-pos-2.svg").is_file())
+
+		known_doctypes = {schema["name"] for _, schema in _iter_doctype_schemas()}
+		ws = json.loads(
+			(APP_ROOT / "ropi_pos_2" / "workspace" / "ropi_pos_2" / "ropi_pos_2.json").read_text(
+				encoding="utf-8"
+			)
+		)
+		self.assertEqual(ws["name"], "ROPI POS 2")
+		self.assertEqual(ws["public"], 1)
+		self.assertEqual(ws["is_hidden"], 0)
+		for link in ws.get("links", []):
+			if link.get("type") == "Link" and link.get("link_type") == "DocType":
+				self.assertIn(link["link_to"], known_doctypes)
+
+		sidebar = json.loads(
+			(APP_ROOT / "sidebar" / "ropi_pos_2" / "ropi_pos_2.json").read_text(encoding="utf-8")
+		)
+		self.assertEqual(sidebar["name"], "ROPI POS 2")
+		for item in sidebar.get("items", []):
+			if item.get("type") == "Link" and item.get("link_type") == "DocType":
+				self.assertIn(item["link_to"], known_doctypes)
+
+		ws_sidebar = json.loads(
+			(APP_ROOT / "ropi_pos_2" / "workspace_sidebar" / "ropi_pos_2" / "ropi_pos_2.json").read_text(
+				encoding="utf-8"
+			)
+		)
+		self.assertEqual(ws_sidebar["name"], "ROPI POS 2")
+
+		dock = json.loads((APP_ROOT / "dock" / "ropi_pos_2" / "ropi_pos_2.json").read_text(encoding="utf-8"))
+		self.assertEqual(dock["name"], "ropi_pos_2")
+		self.assertEqual(dock["app"], "ropi_pos_2")
+
+		icon = json.loads((APP_ROOT / "desktop_icon" / "ropi_pos_2.json").read_text(encoding="utf-8"))
+		self.assertEqual(icon["name"], "ROPI POS 2")
+		self.assertEqual(icon["link_type"], "Workspace Sidebar")
+		self.assertEqual(icon["link_to"], "ROPI POS 2")
+		self.assertEqual(icon["hidden"], 0)

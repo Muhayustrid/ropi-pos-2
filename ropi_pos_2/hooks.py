@@ -7,6 +7,16 @@ app_license = "agpl-3.0"
 
 required_apps = []
 
+add_to_apps_screen = [
+	{
+		"name": "ropi_pos_2",
+		"logo": "/assets/ropi_pos_2/images/ropi-pos-2.svg",
+		"title": "ROPI POS 2",
+		"route": "/desk/ropi-pos-2",
+		"has_permission": "ropi_pos_2.security.has_app_permission",
+	}
+]
+
 after_install = "ropi_pos_2.install.after_install"
 after_migrate = "ropi_pos_2.install.after_migrate"
 
