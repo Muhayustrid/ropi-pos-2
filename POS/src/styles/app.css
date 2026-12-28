@@ -79,9 +79,10 @@ html.dark,
 }
 
 html {
-	scroll-behavior: smooth;
+	scroll-behavior: auto;
 	background-color: var(--background);
 	color: var(--text);
+	overflow-x: clip;
 }
 
 body {
@@ -94,7 +95,7 @@ body {
 	color: var(--text);
 	line-height: 1.5;
 	-webkit-font-smoothing: antialiased;
-	overflow-x: hidden;
+	overflow-x: clip;
 	min-height: 100vh;
 	transition:
 		background-color 0.15s ease,
@@ -2885,7 +2886,7 @@ a:focus-visible {
 
 /* Mobile Large (576px) */
 @media (max-width: 576px) {
-	main {
+	main:not(.shell-content) {
 		padding: 12px !important;
 	}
 
@@ -3042,7 +3043,7 @@ a:focus-visible {
 
 /* Mobile Small (400px) */
 @media (max-width: 400px) {
-	main {
+	main:not(.shell-content) {
 		padding: 10px !important;
 	}
 

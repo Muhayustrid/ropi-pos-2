@@ -1141,7 +1141,7 @@ onBeforeUnmount(() => {
 	margin: 0;
 	height: calc(
 		100dvh - var(--header-height, 56px) - env(safe-area-inset-top, 0px) -
-			var(--bottom-nav-space, 68px)
+			var(--bottom-nav-space, 76px)
 	);
 	min-height: 0;
 	display: flex;
@@ -1151,6 +1151,9 @@ onBeforeUnmount(() => {
 }
 .cashier-empty-outlet {
 	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	-webkit-overflow-scrolling: touch;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -1167,8 +1170,11 @@ onBeforeUnmount(() => {
 	inset: 0;
 	z-index: 40;
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	justify-content: center;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
 	padding: 20px;
 	background: rgba(248, 250, 252, 0.86);
 	backdrop-filter: blur(3px);
@@ -1176,6 +1182,7 @@ onBeforeUnmount(() => {
 .shift-inline-card {
 	width: 100%;
 	max-width: 420px;
+	margin: auto;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -1400,7 +1407,8 @@ onBeforeUnmount(() => {
 	min-height: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	padding: 12px 14px;
+	-webkit-overflow-scrolling: touch;
+	padding: 12px 14px 24px;
 }
 .catalog-error-banner {
 	margin-bottom: 12px;
@@ -1629,7 +1637,7 @@ onBeforeUnmount(() => {
 		margin: 0;
 		height: calc(
 			100dvh - var(--header-height, 56px) - env(safe-area-inset-top, 0px) -
-				var(--bottom-nav-space, 68px)
+				var(--bottom-nav-space, 76px)
 		);
 	}
 	.cashier-layout {
@@ -1650,7 +1658,7 @@ onBeforeUnmount(() => {
 		min-width: 44px;
 	}
 	.catalog-scroll {
-		padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+		padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
 	}
 	.mobile-cart-backdrop {
 		display: block;
@@ -1667,7 +1675,7 @@ onBeforeUnmount(() => {
 		position: fixed;
 		left: 12px;
 		right: 12px;
-		bottom: calc(10px + var(--bottom-nav-space, 68px));
+		bottom: calc(10px + var(--bottom-nav-space, 76px));
 		z-index: 80;
 		min-height: 52px;
 		padding: 8px 16px;

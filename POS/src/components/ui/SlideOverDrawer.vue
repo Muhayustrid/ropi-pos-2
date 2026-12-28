@@ -165,7 +165,9 @@ onBeforeUnmount(() => {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: 16px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+	padding: 16px 20px calc(24px + env(safe-area-inset-bottom, 0px));
 	display: flex;
 	flex-direction: column;
 	gap: 16px;

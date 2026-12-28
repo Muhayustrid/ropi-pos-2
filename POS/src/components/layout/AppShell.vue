@@ -893,7 +893,7 @@ onBeforeUnmount(() => {
 	width: 100%;
 	max-width: 1040px;
 	margin: 0 auto;
-	padding: 16px 16px calc(24px + var(--bottom-nav-space, 68px));
+	padding: 16px 16px calc(28px + var(--bottom-nav-space, 76px));
 }
 .shell-root.is-cashier-route .shell-content {
 	max-width: none;
@@ -980,7 +980,7 @@ onBeforeUnmount(() => {
 		min-height: 40px;
 	}
 	.shell-content {
-		padding: 12px 12px calc(24px + var(--bottom-nav-space, 68px));
+		padding: 12px 12px calc(28px + var(--bottom-nav-space, 76px));
 	}
 }
 

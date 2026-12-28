@@ -180,8 +180,24 @@ onBeforeUnmount(() => {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	-webkit-overflow-scrolling: touch;
-	padding: 20px 24px 24px;
+	padding: 20px 24px calc(32px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-height: 480px) {
+	.fps-scroll {
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		-webkit-overflow-scrolling: touch;
+	}
+	.fps-card-shell {
+		max-height: none;
+		overflow: visible;
+	}
+	.fps-body {
+		overflow-y: visible;
+	}
 }
 
 @media (max-width: 1023px) {

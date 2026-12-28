@@ -282,6 +282,9 @@ onBeforeUnmount(() => {
 .cashier-modal-window.compact {
 	width: min(460px, calc(100vw - 24px));
 	max-width: 460px;
+	max-height: calc(100dvh - 24px);
+	display: flex;
+	flex-direction: column;
 }
 .cashier-modal-window.medium {
 	width: min(680px, calc(100vw - 24px));
@@ -310,6 +313,8 @@ onBeforeUnmount(() => {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
 }
 .cashier-modal-close {
 	min-width: 44px;

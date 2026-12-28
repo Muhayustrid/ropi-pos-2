@@ -14,13 +14,17 @@
 html {
 	-webkit-tap-highlight-color: transparent;
 	-webkit-text-size-adjust: 100%;
-	overscroll-behavior: none;
+	overflow-x: clip;
+	overscroll-behavior-y: none;
 }
 
 body {
-	overscroll-behavior: none;
+	overflow-x: clip;
+	overflow-y: visible;
+	overscroll-behavior-y: none;
 	min-height: 100vh;
 	min-height: 100dvh;
+	-webkit-overflow-scrolling: touch;
 }
 
 button,
@@ -57,8 +61,15 @@ button,
 .cashier-modal-body,
 .dialog-content,
 .slide-drawer-body,
-.fps-body {
+.drawer-body,
+.stock-modal-body,
+.entry-sheet-body,
+.fps-body,
+.catalog-scroll,
+.cart-items-wrap,
+.shift-inline-gate {
 	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
 }
 
 #main-wrapper {
@@ -144,7 +155,7 @@ button,
 }
 
 .has-bottom-nav {
-	--bottom-nav-space: calc(68px + env(safe-area-inset-bottom, 0px));
+	--bottom-nav-space: calc(76px + env(safe-area-inset-bottom, 0px));
 }
 
 .template-application.has-bottom-nav:has(.cashier-main) #main-wrapper {
@@ -231,7 +242,7 @@ button,
 	   width every management page uses the whole viewport instead. */
 	.template-sales-page,
 	.template-sales-page:not(#production-app),
-	#main-wrapper > main:not(.cashier-main),
+	#main-wrapper > main:not(.cashier-main):not(.shell-content),
 	#main-wrapper > .pn-mgmt {
 		width: 100% !important;
 		max-width: none !important;
@@ -239,16 +250,16 @@ button,
 	}
 
 	.template-sales-page,
-	#main-wrapper > main:not(.cashier-main),
+	#main-wrapper > main:not(.cashier-main):not(.shell-content),
 	#main-wrapper > .pn-mgmt {
 		padding: 16px !important;
 	}
 
 	/* Leave room for the shared bar on tablet and phone. */
-	.template-application.has-bottom-nav #main-wrapper > main:not(.cashier-main),
+	.template-application.has-bottom-nav #main-wrapper > main:not(.cashier-main):not(.shell-content),
 	.template-application.has-bottom-nav #main-wrapper > .pn-mgmt,
 	.template-application.has-bottom-nav .template-sales-page {
-		padding-bottom: calc(88px + env(safe-area-inset-bottom)) !important;
+		padding-bottom: calc(92px + env(safe-area-inset-bottom)) !important;
 	}
 
 	.template-sales-page {
@@ -455,10 +466,10 @@ button,
 		padding-top: 0;
 	}
 
-	.template-application.has-bottom-nav #main-wrapper > main:not(.cashier-main),
+	.template-application.has-bottom-nav #main-wrapper > main:not(.cashier-main):not(.shell-content),
 	.template-application.has-bottom-nav #main-wrapper > .pn-mgmt,
 	.template-application.has-bottom-nav .template-sales-page {
-		padding: 12px 12px calc(88px + env(safe-area-inset-bottom)) !important;
+		padding: 12px 12px calc(92px + env(safe-area-inset-bottom)) !important;
 	}
 
 	/* The filter sheet is fixed to the viewport on phone; the controls bar must

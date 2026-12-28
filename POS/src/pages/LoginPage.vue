@@ -240,13 +240,19 @@ onMounted(async () => {
 <style scoped>
 .login-shell {
 	position: relative;
-	overflow: hidden;
+	overflow-x: clip;
+	overflow-y: auto;
+	align-items: flex-start;
+	min-height: 100vh;
+	min-height: 100dvh;
+	-webkit-overflow-scrolling: touch;
 }
 .auth-form-wrap {
 	position: relative;
 	z-index: 1;
 	width: 100%;
 	max-width: 420px;
+	margin: auto;
 }
 .login-alert {
 	margin-top: 16px;

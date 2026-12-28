@@ -960,7 +960,7 @@ body {
 	}
 	html,
 	body {
-		overflow-x: hidden !important;
+		overflow-x: clip !important;
 	}
 	/* Native-app chrome: no tap flash, no rubber-band scroll chaining. */
 	body {
@@ -1096,7 +1096,7 @@ body {
 	.page-title {
 		font-size: 20px !important;
 	}
-	main {
+	main:not(.shell-content) {
 		padding: 12px !important;
 		padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important;
 	}

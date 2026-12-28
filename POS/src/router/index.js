@@ -446,7 +446,26 @@ export const appRoutes = [
 ]
 
 export function createAppRouter(history = createWebHistory("/ropi-pos-2")) {
-	const router = createRouter({ history, routes: appRoutes })
+	const router = createRouter({
+		history,
+		routes: appRoutes,
+		scrollBehavior(_to, _from, savedPosition) {
+			if (typeof document === "undefined") {
+				return undefined
+			}
+			const top = savedPosition?.top || 0
+			const left = savedPosition?.left || 0
+			if (document.documentElement) {
+				document.documentElement.scrollTop = top
+				document.documentElement.scrollLeft = left
+			}
+			if (document.body) {
+				document.body.scrollTop = top
+				document.body.scrollLeft = left
+			}
+			return undefined
+		},
+	})
 
 	router.beforeEach(async (to) => {
 		const auth = useAuthStore()

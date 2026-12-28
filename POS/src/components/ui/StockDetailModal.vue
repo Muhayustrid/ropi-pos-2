@@ -210,6 +210,7 @@ onBeforeUnmount(() => {
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	-webkit-overflow-scrolling: touch;
 	padding: 20px 24px calc(28px + env(safe-area-inset-bottom, 0px));
 	display: flex;

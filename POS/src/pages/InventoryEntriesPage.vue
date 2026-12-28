@@ -1418,7 +1418,9 @@ watch(
 	flex: 1;
 	min-height: 0;
 	overflow-y: auto;
-	padding: 24px 28px 32px;
+	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
+	padding: 24px 28px calc(32px + env(safe-area-inset-bottom, 0px));
 }
 .entry-sheet-card {
 	width: 100%;

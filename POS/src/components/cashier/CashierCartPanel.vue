@@ -1100,6 +1100,7 @@ watch(
 	min-height: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
+	-webkit-overflow-scrolling: touch;
 	padding: 10px;
 	background: var(--v2-bg, #f7f9fc);
 }
@@ -1471,6 +1472,18 @@ watch(
 	.cart-disc-input,
 	.cart-note-input {
 		font-size: 16px;
+	}
+}
+@media (max-height: 620px) {
+	.cashier-cart-panel {
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		-webkit-overflow-scrolling: touch;
+	}
+	.cart-items-wrap {
+		flex: 1 0 auto;
+		min-height: 120px;
+		overflow-y: visible;
 	}
 }
 @media (max-width: 1023px) {
