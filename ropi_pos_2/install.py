@@ -83,6 +83,7 @@ def after_install() -> None:
 	ensure_default_role_profiles()
 	ensure_default_settings()
 	ensure_default_hq_supplier_setup()
+	ensure_erpnext_hq_link_property_setters()
 
 
 def after_migrate() -> None:
@@ -90,6 +91,7 @@ def after_migrate() -> None:
 	ensure_default_role_profiles()
 	ensure_default_settings()
 	ensure_default_hq_supplier_setup()
+	ensure_erpnext_hq_link_property_setters()
 
 
 def ensure_roles() -> None:
@@ -140,3 +142,68 @@ def ensure_default_hq_supplier_setup() -> None:
 	from ropi_pos_2.suppliers import ensure_default_hq_supplier
 
 	ensure_default_hq_supplier(seed_existing_frc=True)
+
+
+_ERPNEXT_OUTLET_LINK_FIELDS = (
+	("hq_price_list", "Price List"),
+	("hq_customer_name", "Customer"),
+)
+
+
+def ensure_erpnext_hq_link_property_setters() -> None:
+	"""Promote HQ reference fields on POS 2 Outlet to native Frappe Link fields when ERPNext exists."""
+	import frappe
+	from frappe.custom.doctype.property_setter.property_setter import (
+		delete_property_setter,
+		make_property_setter,
+	)
+
+	if not frappe.db.exists("DocType", "POS 2 Outlet"):
+		return
+
+	changed = False
+	for fieldname, target_doctype in _ERPNEXT_OUTLET_LINK_FIELDS:
+		if frappe.db.exists("DocType", target_doctype):
+			cur_opts = frappe.db.get_value(
+				"Property Setter",
+				{"doc_type": "POS 2 Outlet", "field_name": fieldname, "property": "options"},
+				"value",
+			)
+			cur_ft = frappe.db.get_value(
+				"Property Setter",
+				{"doc_type": "POS 2 Outlet", "field_name": fieldname, "property": "fieldtype"},
+				"value",
+			)
+			if cur_opts != target_doctype:
+				make_property_setter(
+					"POS 2 Outlet",
+					fieldname,
+					"options",
+					target_doctype,
+					"Text",
+					validate_fields_for_doctype=False,
+					is_system_generated=True,
+				)
+				changed = True
+			if cur_ft != "Link":
+				make_property_setter(
+					"POS 2 Outlet",
+					fieldname,
+					"fieldtype",
+					"Link",
+					"Select",
+					validate_fields_for_doctype=True,
+					is_system_generated=True,
+				)
+				changed = True
+		else:
+			for prop in ("fieldtype", "options"):
+				if frappe.db.exists(
+					"Property Setter",
+					{"doc_type": "POS 2 Outlet", "field_name": fieldname, "property": prop},
+				):
+					delete_property_setter("POS 2 Outlet", prop, fieldname)
+					changed = True
+
+	if changed:
+		frappe.clear_cache(doctype="POS 2 Outlet")

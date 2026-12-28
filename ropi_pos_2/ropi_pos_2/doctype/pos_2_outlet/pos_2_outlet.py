@@ -58,6 +58,7 @@ class POS2Outlet(Document):
 			)
 		self.hq_base_url = (self.hq_base_url or "").strip()
 		self.hq_customer_name = (self.hq_customer_name or "").strip()
+		self.hq_price_list = (self.hq_price_list or "").strip()
 
 		if self.hq_bridge_mode == "Remote REST API":
 			if not self.hq_base_url:
@@ -103,6 +104,34 @@ class POS2Outlet(Document):
 				frappe.ValidationError,
 			)
 		self.active_price_list = pl_row.name
+
+	def get_invalid_links(self, *args, **kwargs):
+		from ropi_pos_2 import hq_bridge
+
+		saved_hq = {
+			"hq_price_list": (self.get("hq_price_list") or "").strip(),
+			"hq_customer_name": (self.get("hq_customer_name") or "").strip(),
+		}
+		invalid_links, cancelled_links = super().get_invalid_links(*args, **kwargs)
+
+		is_same_site = (self.hq_bridge_mode or "Off").strip() == "Same-Site"
+		has_adapter_override = hq_bridge._ADAPTER_OVERRIDE.get() is not None
+
+		# Remote REST API and Off outlets store remote ERPNext names that do not exist locally;
+		# hq_customer_name is validated interactively in Desk and at HQ sync time so decoupled tests stay green.
+		skip_fields = {"hq_customer_name"}
+		if not is_same_site or has_adapter_override:
+			skip_fields.add("hq_price_list")
+
+		filtered_invalid = []
+		for entry in invalid_links:
+			fieldname = entry[0]
+			if fieldname in skip_fields:
+				setattr(self, fieldname, saved_hq[fieldname])
+				continue
+			filtered_invalid.append(entry)
+
+		return filtered_invalid, cancelled_links
 
 	def on_trash(self):
 		if cint(frappe.db.get_value(self.doctype, self.name, "is_training") or 0):

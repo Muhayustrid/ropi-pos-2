@@ -1,5 +1,14 @@
 frappe.ui.form.on("POS 2 Outlet", {
+	setup(frm) {
+		configure_hq_link_fields(frm);
+	},
+
+	hq_bridge_mode(frm) {
+		configure_hq_link_fields(frm);
+	},
+
 	refresh(frm) {
+		configure_hq_link_fields(frm);
 		frm.add_custom_button(__("Aktifkan Outlet FRC"), () => open_frc_activation_dialog(frm), __("Aksi Cepat"));
 
 		if (frm.is_new()) {
@@ -28,6 +37,24 @@ frappe.ui.form.on("POS 2 Outlet", {
 		}
 	},
 });
+
+function configure_hq_link_fields(frm) {
+	const is_remote = frm.doc.hq_bridge_mode === "Remote REST API";
+	const pl_field = frm.fields_dict.hq_price_list;
+	if (pl_field && pl_field.df && pl_field.df.fieldtype === "Link") {
+		pl_field.df.ignore_link_validation = is_remote ? 1 : 0;
+		frm.set_query("hq_price_list", () => ({
+			filters: { enabled: 1, selling: 1 },
+		}));
+	}
+	const cust_field = frm.fields_dict.hq_customer_name;
+	if (cust_field && cust_field.df && cust_field.df.fieldtype === "Link") {
+		cust_field.df.ignore_link_validation = is_remote ? 1 : 0;
+		frm.set_query("hq_customer_name", () => ({
+			filters: { disabled: 0 },
+		}));
+	}
+}
 
 function render_readiness_banner(frm) {
 	frappe.call({

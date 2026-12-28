@@ -964,6 +964,7 @@ const MESSAGES = {
 	"outlets.hqItemGroupsPlaceholder": "Opsional, pisahkan koma (mis. Produk Jadi FRC, Bahan Baku FRC)",
 	"outlets.hqPriceListLabel": "Price List HQ",
 	"outlets.hqPriceListPlaceholder": "Opsional (mis. Harga Outlet / Harga FRC)",
+	"outlets.openPriceListDesk": "Buka Price List {name} di Desk",
 	"outlets.hqApiKeyLabel": "HQ API Key",
 	"outlets.hqApiSecretLabel": "HQ API Secret",
 	"outlets.hqWebhookSecretLabel": "HQ Webhook Secret (Real-Time Status)",

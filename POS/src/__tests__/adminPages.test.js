@@ -538,6 +538,77 @@ describe("OutletsPage", () => {
 		expect(wrapper.find("[data-hq-api-secret]").element.value).toBe("")
 	})
 
+	test("renders searchable Link picker and Desk link for hq_price_list in Same-Site mode", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		const sameSiteOutlet = {
+			...SAMPLE_OUTLETS[0],
+			hq_bridge_mode: "Same-Site",
+			hq_customer_name: "CUST-260161",
+			hq_price_list: "Harga FRC",
+		}
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: [sameSiteOutlet] })
+			}
+			if (method === "ropi_pos_2.api.admin.list_hq_price_lists") {
+				return jsonResponse({
+					message: { available: true, items: ["Harga FRC", "Harga Saloka FRC", "Harga Outlet"] },
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.list_frc_customers") {
+				return jsonResponse({ message: { available: false, items: [] } })
+			}
+			if (method === "ropi_pos_2.api.admin.update_outlet") {
+				return jsonResponse({ message: { ...sameSiteOutlet, hq_price_list: body.data.hq_price_list } })
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				return jsonResponse({
+					message: {
+						user: { name: "Administrator", role_level: "POS 2 Admin", is_global_admin: true, all_outlets: true },
+						outlets: [sameSiteOutlet],
+						active_outlet: sameSiteOutlet,
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
+		await flushPromises()
+
+		const combo = wrapper.find('[data-hq-price-list]')
+		expect(combo.attributes("role")).toBe("combobox")
+		expect(wrapper.find("[data-hq-price-list-link]").attributes("href")).toBe(
+			"/desk/price-list/Harga%20FRC",
+		)
+
+		await combo.trigger("focus")
+		await wrapper.find('[data-combobox-option="Harga Saloka FRC"]').trigger("mousedown")
+		await flushPromises()
+		expect(wrapper.find("[data-hq-price-list-link]").attributes("href")).toBe(
+			"/desk/price-list/Harga%20Saloka%20FRC",
+		)
+
+		await wrapper.find("[data-outlet-form]").trigger("submit.prevent")
+		await flushPromises()
+		const updateCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.update_outlet")
+		expect(updateCall.body.data.hq_price_list).toBe("Harga Saloka FRC")
+	})
+
 	test("Global Admin can toggle enable_inventory on an outlet and non-global users never send it", async () => {
 		seedContext({
 			roleLevel: "POS 2 Admin",

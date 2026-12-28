@@ -702,3 +702,49 @@ class TestHQPurchaseOrderLifecycle(IntegrationTestCase):
 		self.assertFalse(err_res["ok"])
 		self.assertNotIn("super-secret-xyz", err_res["error"])
 		self.assertNotIn("test-key-xyz", err_res["error"])
+
+	def test_erpnext_hq_link_property_setters_and_price_list_link_validation(self):
+		from ropi_pos_2.install import ensure_erpnext_hq_link_property_setters
+
+		frappe.set_user("Administrator")
+		ensure_erpnext_hq_link_property_setters()
+		meta = frappe.get_meta("POS 2 Outlet", cached=False)
+		pl_field = meta.get_field("hq_price_list")
+		cust_field = meta.get_field("hq_customer_name")
+		self.assertEqual(pl_field.fieldtype, "Link")
+		self.assertEqual(pl_field.options, "Price List")
+		self.assertEqual(cust_field.fieldtype, "Link")
+		self.assertEqual(cust_field.options, "Customer")
+
+		# Same-Site enforces local ERPNext Price List link existence.
+		with self.assertRaises(frappe.LinkValidationError):
+			self._setup_outlet_with_manager(
+				"HQPL-BAD",
+				"Outlet Bad PL",
+				hq_bridge_mode="Same-Site",
+				hq_customer_name="Cust Bad PL",
+				hq_price_list="Price List Tidak Ada 99999",
+			)
+
+		# Valid local ERPNext Price List saves cleanly in Same-Site mode.
+		valid_ss, _ = self._setup_outlet_with_manager(
+			"HQPL-OK",
+			"Outlet OK PL",
+			hq_bridge_mode="Same-Site",
+			hq_customer_name="Cust OK PL",
+			hq_price_list="Harga Outlet",
+		)
+		self.assertEqual(valid_ss.hq_price_list, "Harga Outlet")
+
+		# Remote REST API still allows remote Price List names absent from local ERPNext DB.
+		valid_rm, _ = self._setup_outlet_with_manager(
+			"HQPL-RM",
+			"Outlet Remote PL",
+			hq_bridge_mode="Remote REST API",
+			hq_base_url="https://hq.juri.example",
+			hq_api_key="key-rm-pl",
+			hq_api_secret="sec-rm-pl",
+			hq_customer_name="Remote Cust PL",
+			hq_price_list="Remote Only Price List XYZ",
+		)
+		self.assertEqual(valid_rm.hq_price_list, "Remote Only Price List XYZ")

@@ -768,7 +768,30 @@
 										<label for="outlet-hq-price-list" class="form-label">
 											{{ t("outlets.hqPriceListLabel") }}
 										</label>
+										<div v-if="useHqPriceListSelect" class="hq-price-link-row">
+											<SearchableSelect
+												id="outlet-hq-price-list"
+												v-model="form.hq_price_list"
+												:options="hqPriceListOptions"
+												:placeholder="t('outlets.hqPriceListPlaceholder')"
+												input-class="field-control"
+												data-hq-price-list
+											/>
+											<a
+												v-if="form.hq_price_list"
+												:href="`/desk/price-list/${encodeURIComponent(form.hq_price_list)}`"
+												target="_blank"
+												rel="noopener noreferrer"
+												class="btn btn-secondary btn-icon hq-price-desk-link"
+												data-hq-price-list-link
+												:aria-label="t('outlets.openPriceListDesk', { name: form.hq_price_list })"
+												:title="t('outlets.openPriceListDesk', { name: form.hq_price_list })"
+											>
+												<span class="ms" aria-hidden="true">open_in_new</span>
+											</a>
+										</div>
 										<input
+											v-else
 											id="outlet-hq-price-list"
 											v-model="form.hq_price_list"
 											type="text"
@@ -777,7 +800,7 @@
 											data-hq-price-list
 											:placeholder="t('outlets.hqPriceListPlaceholder')"
 										/>
-										<datalist v-if="hqPriceLists.length" id="outlet-hq-price-lists">
+										<datalist v-if="!useHqPriceListSelect && hqPriceLists.length" id="outlet-hq-price-lists">
 											<option v-for="pl in hqPriceLists" :key="pl" :value="pl" />
 										</datalist>
 									</div>
@@ -1321,6 +1344,7 @@ import FilterBar from "@/components/ui/FilterBar.vue"
 import ImageUploadField from "@/components/ui/ImageUploadField.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
+import SearchableSelect from "@/components/ui/SearchableSelect.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
@@ -1372,6 +1396,25 @@ const activeTab = ref("registered")
 const frcLoaded = ref(false)
 const hqPriceLists = ref([])
 let hqPriceListsLoaded = false
+
+const hqPriceListOptions = computed(() => {
+	const seen = new Set()
+	const opts = []
+	for (const raw of hqPriceLists.value) {
+		const name = String(raw || "").trim()
+		if (!name || seen.has(name)) continue
+		seen.add(name)
+		opts.push({ value: name, label: name })
+	}
+	const current = String(form.hq_price_list || "").trim()
+	if (current && !seen.has(current)) {
+		opts.unshift({ value: current, label: current })
+	}
+	return opts
+})
+const useHqPriceListSelect = computed(
+	() => form.hq_bridge_mode === "Same-Site" && hqPriceListOptions.value.length > 0,
+)
 
 async function ensureHqPriceListsLoaded() {
 	if (!isGlobalAdmin.value || hqPriceListsLoaded) return
@@ -2978,6 +3021,23 @@ onBeforeUnmount(() => {
 	font-size: 13px;
 	color: #475569;
 	line-height: 1.45;
+}
+.hq-price-link-row {
+	display: flex;
+	align-items: stretch;
+	gap: 8px;
+}
+.hq-price-link-row > :first-child {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.hq-price-desk-link {
+	flex: 0 0 auto;
+	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	text-decoration: none;
 }
 @media (hover: hover) and (pointer: fine) {
 	.outlet-card:hover {
