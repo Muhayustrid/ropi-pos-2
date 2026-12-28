@@ -35,6 +35,7 @@
 						<input
 							v-model="searchQuery"
 							type="search"
+							enterkeyhint="search"
 							class="form-input catalog-search-input"
 							data-cashier-search
 							:aria-label="t('cashier.searchLabel')"
@@ -289,8 +290,6 @@
 				:products="products"
 				:packages="packages"
 				:active-promos="activePromos"
-				:active-shift="auth.activeShift"
-				:can-view-shift-history="canViewShiftHistory"
 				:shift-disabled="shiftRequiredAndClosed"
 				:can-manual-discount="canManualDiscount"
 				:draft-count="draftCount"
@@ -301,8 +300,6 @@
 				@open-drafts="draftsOpen = true"
 				@save-draft="handleSaveDraft"
 				@open-recovery="openRecoveryFromBar"
-				@open-shift-action="openShiftActionDialog"
-				@navigate="navigateShortcut"
 				@apply-coupon="handleApplyCoupon"
 				@clear-coupon="handleClearDiscount"
 				@apply-manual="handleApplyManual"
@@ -312,7 +309,7 @@
 			/>
 
 			<button
-				v-if="!shiftGateLocked"
+				v-if="showMobileCartBar"
 				type="button"
 				class="mobile-cart-bar"
 				data-mobile-cart-bar
@@ -421,15 +418,6 @@
 				</div>
 			</div>
 		</div>
-
-		<ShiftActionDialogs
-			v-model:open="shiftDialogOpen"
-			:mode="shiftDialogMode"
-			:outlet="activeOutlet"
-			:shift="shiftDialogTarget"
-			:load-opening-context="true"
-			@completed="handleShiftCompleted"
-		/>
 	</div>
 </template>
 
@@ -442,7 +430,6 @@ import CheckoutDialog from "@/components/cashier/CheckoutDialog.vue"
 import DraftOrdersDialog from "@/components/cashier/DraftOrdersDialog.vue"
 import PackageBuilderDialog from "@/components/cashier/PackageBuilderDialog.vue"
 import PendingRecoveryDialog from "@/components/cashier/PendingRecoveryDialog.vue"
-import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { useAuthStore } from "@/stores/auth"
@@ -484,9 +471,6 @@ const joiningShift = ref(false)
 const recoveredOrder = ref(null)
 const recoveryOpen = ref(false)
 const recoveryAttempt = ref(null)
-const shiftDialogOpen = ref(false)
-const shiftDialogMode = ref("open")
-const shiftDialogTarget = ref(null)
 
 let catalogSeq = 0
 let previewTimer = null
@@ -497,8 +481,12 @@ let syncingShiftFromCatalog = false
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 const canManageShift = computed(() => auth.hasCapability("can_join_shift"))
 const canManageCatalog = computed(() => auth.hasCapability("can_manage_catalog"))
-const canViewShiftHistory = computed(() =>
-	auth.hasAnyCapability(["can_view_reports", "can_join_shift"]),
+const hasPendingAttempt = computed(() =>
+	Boolean(
+		activeOutlet.value &&
+			cart.pendingAttempt &&
+			cart.pendingAttempt.outlet === activeOutlet.value,
+	),
 )
 const occupiedDrawerShift = computed(() => {
 	const openShift = auth.outletOpenShift
@@ -527,7 +515,12 @@ const shiftGateLocked = computed(
 		!catalogError.value &&
 		shiftRequiredAndClosed.value &&
 		!recoveryOpen.value &&
-		!shiftDialogOpen.value,
+		!auth.shiftDialog.open,
+)
+const showMobileCartBar = computed(
+	() =>
+		!shiftGateLocked.value &&
+		(cart.itemCount > 0 || draftCount.value > 0 || hasPendingAttempt.value),
 )
 const allowNegativeStock = computed(
 	() => Number(outletInfo.value?.allow_negative_stock) === 1,
@@ -718,8 +711,6 @@ function resetCatalogState() {
 	recoveredOrder.value = null
 	recoveryOpen.value = false
 	recoveryAttempt.value = null
-	shiftDialogOpen.value = false
-	shiftDialogTarget.value = null
 }
 
 function handleAddProduct(product) {
@@ -977,9 +968,7 @@ function openForceCloseOccupiedShift() {
 	if (!occupiedDrawerShift.value) {
 		return
 	}
-	shiftDialogTarget.value = { ...occupiedDrawerShift.value }
-	shiftDialogMode.value = "force-close"
-	shiftDialogOpen.value = true
+	auth.requestShiftDialog("force-close", { ...occupiedDrawerShift.value })
 }
 
 function openShiftActionDialog() {
@@ -987,18 +976,7 @@ function openShiftActionDialog() {
 		return
 	}
 	mobileCartOpen.value = false
-	shiftDialogTarget.value = auth.activeShift ? { ...auth.activeShift } : null
-	shiftDialogMode.value = auth.activeShift ? "close" : "open"
-	shiftDialogOpen.value = true
-}
-
-function handleShiftCompleted(shift) {
-	if (shiftDialogMode.value === "open" && shift && !auth.activeShift) {
-		auth.activeShift = shift
-		auth.outletOpenShift = shift
-	} else if (shiftDialogMode.value === "force-close") {
-		auth.outletOpenShift = null
-	}
+	auth.requestShiftDialog(auth.activeShift ? "close" : "open")
 }
 
 function navigateShortcut(path) {
@@ -1101,7 +1079,7 @@ function onDocumentKeydown(event) {
 		packageDialogOpen.value ||
 		checkoutOpen.value ||
 		recoveryOpen.value ||
-		shiftDialogOpen.value ||
+		auth.shiftDialog.open ||
 		globalThis.__ropiPos2DialogStack?.length > 0 ||
 		document.querySelector('[aria-modal="true"]:not([data-cashier-cart-pane])')
 	) {
@@ -1109,12 +1087,6 @@ function onDocumentKeydown(event) {
 	}
 	mobileCartOpen.value = false
 }
-
-watch(shiftDialogOpen, (isOpen) => {
-	if (!isOpen) {
-		shiftDialogTarget.value = null
-	}
-})
 
 watch(
 	() => auth.activeShift,
@@ -1351,8 +1323,8 @@ onBeforeUnmount(() => {
 .catalog-view-btn .ms {
 	font-size: 18px;
 }
-.catalog-view-btn:hover {
-	color: var(--v2-ink, #0f172a);
+.catalog-view-btn:active {
+	transform: scale(0.95);
 }
 .catalog-view-btn.active {
 	background: #ffffff;
@@ -1389,16 +1361,14 @@ onBeforeUnmount(() => {
 	gap: 4px;
 	cursor: pointer;
 	white-space: nowrap;
-	transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+	transition: border-color 120ms ease-out, background-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
+}
+.catalog-sort-btn:active {
+	transform: scale(0.96);
 }
 .catalog-sort-btn .ms {
 	font-size: 15px;
 	color: #64748b;
-}
-.catalog-sort-btn:hover {
-	border-color: #bfdaf5;
-	background: #f4f7fb;
-	color: var(--primary, #0070cc);
 }
 .catalog-cat-pill {
 	flex-shrink: 0;
@@ -1415,11 +1385,10 @@ onBeforeUnmount(() => {
 	align-items: center;
 	cursor: pointer;
 	white-space: nowrap;
-	transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+	transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out, transform 100ms ease-out;
 }
-.catalog-cat-pill:hover {
-	background: #eaf1f9;
-	color: var(--v2-ink, #0f172a);
+.catalog-cat-pill:active {
+	transform: scale(0.97);
 }
 .catalog-cat-pill.active {
 	background: rgba(0, 112, 204, 0.12);
@@ -1430,6 +1399,7 @@ onBeforeUnmount(() => {
 	flex: 1 1 auto;
 	min-height: 0;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	padding: 12px 14px;
 }
 .catalog-error-banner {
@@ -1494,12 +1464,10 @@ onBeforeUnmount(() => {
 	color: var(--v2-ink, #0f172a);
 	font: inherit;
 	cursor: pointer;
-	transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+	transition: border-color 120ms ease-out, background-color 120ms ease-out, transform 100ms ease-out;
 }
-.catalog-card:hover:not(:disabled) {
-	border-color: #bfdaf5;
-	box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07);
-	transform: translateY(-1px);
+.catalog-card:active:not(:disabled) {
+	transform: scale(0.98);
 }
 .catalog-card:disabled,
 .catalog-card.disabled {
@@ -1515,7 +1483,7 @@ onBeforeUnmount(() => {
 	position: relative;
 	aspect-ratio: 1 / 1;
 	border-radius: 10px;
-	background: linear-gradient(180deg, #f4f7fb 0%, #eef3f9 100%);
+	background: #f4f7fb;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -1630,12 +1598,38 @@ onBeforeUnmount(() => {
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
 }
+
+@media (hover: hover) and (pointer: fine) {
+	.catalog-view-btn:hover {
+		color: var(--v2-ink, #0f172a);
+	}
+	.catalog-sort-btn:hover {
+		border-color: #bfdaf5;
+		background: #f4f7fb;
+		color: var(--primary, #0070cc);
+	}
+	.catalog-cat-pill:hover {
+		background: #eaf1f9;
+		color: var(--v2-ink, #0f172a);
+	}
+	.catalog-card:hover:not(:disabled) {
+		border-color: #bfdaf5;
+		background: #fcfdff;
+	}
+}
+
+@media (pointer: coarse) {
+	.catalog-search-input {
+		font-size: 16px;
+	}
+}
+
 @media (max-width: 1023px) {
 	.cashier-page {
 		margin: 0;
 		height: calc(
-			100dvh - var(--header-height, 64px) - env(safe-area-inset-top, 0px) -
-				var(--bottom-nav-space, 0px)
+			100dvh - var(--header-height, 56px) - env(safe-area-inset-top, 0px) -
+				var(--bottom-nav-space, 68px)
 		);
 	}
 	.cashier-layout {
@@ -1656,7 +1650,7 @@ onBeforeUnmount(() => {
 		min-width: 44px;
 	}
 	.catalog-scroll {
-		padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+		padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
 	}
 	.mobile-cart-backdrop {
 		display: block;
@@ -1673,7 +1667,7 @@ onBeforeUnmount(() => {
 		position: fixed;
 		left: 12px;
 		right: 12px;
-		bottom: calc(12px + var(--bottom-nav-space, 0px));
+		bottom: calc(10px + var(--bottom-nav-space, 68px));
 		z-index: 80;
 		min-height: 52px;
 		padding: 8px 16px;
@@ -1684,17 +1678,28 @@ onBeforeUnmount(() => {
 		font: inherit;
 		font-size: 13.5px;
 		font-weight: 600;
-		box-shadow: 0 12px 28px rgba(0, 112, 204, 0.34);
+		box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
 		cursor: pointer;
+		transition: transform 100ms ease-out;
+	}
+	.mobile-cart-bar:active {
+		transform: scale(0.98);
 	}
 	.mobile-bar-left {
 		display: inline-flex;
 		align-items: center;
 		gap: 8px;
+		min-width: 0;
+		overflow: hidden;
+	}
+	.mobile-bar-left b {
+		white-space: nowrap;
 	}
 	.mobile-bar-action {
 		font-size: 12.5px;
-		font-weight: 700;
+		font-weight: 600;
+		flex-shrink: 0;
+		white-space: nowrap;
 	}
 }
 </style>

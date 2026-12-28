@@ -1,11 +1,10 @@
 <template>
 	<section class="sales-page">
-		<div class="sales-head">
-			<h1 class="sales-title">{{ t("transactions.title") }}</h1>
-			<div v-if="activeOutlet" class="sales-head-actions">
+		<PageHeader title="transactions.title">
+			<template v-if="activeOutlet" #actions>
 				<button
 					type="button"
-					class="btn btn-secondary btn-sm sales-head-btn"
+					class="btn btn-secondary sales-head-btn"
 					data-export-csv
 					:disabled="exporting || loading"
 					@click="handleExportCsv"
@@ -22,8 +21,8 @@
 				>
 					<span class="ms" aria-hidden="true">refresh</span>
 				</button>
-			</div>
-		</div>
+			</template>
+		</PageHeader>
 
 		<NoticeBanner
 			v-if="notice.message"
@@ -55,54 +54,6 @@
 				@search-input="scheduleLoad"
 			/>
 
-			<div class="kpi-grid">
-				<div class="kpi-card" data-stat-orders>
-					<div class="kpi-icon kpi-icon-teal" aria-hidden="true">
-						<span class="ms">trending_up</span>
-					</div>
-					<div class="kpi-body">
-						<span class="kpi-label">{{ t("transactions.statOrders") }}</span>
-						<strong class="kpi-value tabular-nums">{{ formatQuantity(summary.count) }}</strong>
-						<span class="kpi-sub">
-							{{ t("transactions.statOrdersSub", { count: formatQuantity(summary.count) }) }}
-						</span>
-					</div>
-				</div>
-
-				<div class="kpi-card" data-stat-sales>
-					<div class="kpi-icon kpi-icon-blue" aria-hidden="true">
-						<span class="ms">payments</span>
-					</div>
-					<div class="kpi-body">
-						<span class="kpi-label">{{ t("transactions.statSales") }}</span>
-						<strong class="kpi-value tabular-nums">{{ formatRupiah(summary.totalSales) }}</strong>
-						<span class="kpi-sub">{{ t("transactions.statSalesSub") }}</span>
-					</div>
-				</div>
-
-				<div class="kpi-card" data-stat-voids>
-					<div class="kpi-icon kpi-icon-amber" aria-hidden="true">
-						<span class="ms">cancel</span>
-					</div>
-					<div class="kpi-body">
-						<span class="kpi-label">{{ t("transactions.statVoids") }}</span>
-						<strong class="kpi-value tabular-nums">{{ formatQuantity(summary.voidCount) }}</strong>
-						<span class="kpi-sub">{{ t("transactions.statVoidsSub") }}</span>
-					</div>
-				</div>
-
-				<div class="kpi-card" data-stat-returns>
-					<div class="kpi-icon kpi-icon-rose" aria-hidden="true">
-						<span class="ms">replay</span>
-					</div>
-					<div class="kpi-body">
-						<span class="kpi-label">{{ t("transactions.statReturns") }}</span>
-						<strong class="kpi-value tabular-nums">{{ formatQuantity(summary.returnCount) }}</strong>
-						<span class="kpi-sub">{{ t("transactions.statReturnsSub") }}</span>
-					</div>
-				</div>
-			</div>
-
 			<NoticeBanner
 				v-if="orders.length >= 200"
 				type="info"
@@ -126,73 +77,107 @@
 					@click="activeStatusTab = tab.key"
 				>
 					<span>{{ tab.label }}</span>
-					<span class="status-tab-count tabular-nums">{{ tab.count }}</span>
+					<span class="status-tab-count tabular-nums">{{ formatQuantity(tab.count) }}</span>
 				</button>
 			</div>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					v-model:sort="tableSort"
-					:rows="sortedOrders"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-order-row': row.name })"
-					@row-click="openDetail"
-				>
-					<template #cell-order_no="{ row }">
-						<strong class="cell-primary tabular-nums">{{ row.order_no || row.name }}</strong>
-					</template>
-					<template #cell-queue_number="{ row }">
-						<span class="tabular-nums cell-muted">{{ formatQueueNo(row.queue_number) }}</span>
-					</template>
-					<template #cell-customer_display="{ row }">
-						<span>
-							{{ formatCustomerDisplay(row) }}
-							<small v-if="row.table_label" class="cell-table-tag">· {{ row.table_label }}</small>
+			<div class="panel-card list-card">
+				<div class="summary-strip" data-sales-summary>
+					<span class="summary-primary tabular-nums" data-stat-sales>
+						{{ formatRupiah(summary.totalSales) }}
+					</span>
+					<span class="summary-sep" aria-hidden="true">·</span>
+					<span class="summary-meta tabular-nums" data-stat-orders>
+						{{ t("transactions.statOrdersSub", { count: formatQuantity(summary.count) }) }}
+					</span>
+					<template v-if="summary.voidCount > 0">
+						<span class="summary-sep" aria-hidden="true">·</span>
+						<span class="summary-flag is-void tabular-nums" data-stat-voids>
+							{{ formatQuantity(summary.voidCount) }} {{ t("transactions.tabVoided") }}
 						</span>
 					</template>
-					<template #cell-order_datetime="{ row }">
-						<span class="tabular-nums cell-date">{{ formatCompactDate(row.order_datetime) }}</span>
-					</template>
-					<template #cell-shift_label="{ row }">
-						<span class="cell-shift">{{ row.shift_slot || row.shift_label || "-" }}</span>
-					</template>
-					<template #cell-grand_total="{ row }">
-						<span class="tabular-nums cell-primary">{{ formatRupiah(row.grand_total) }}</span>
-					</template>
-					<template #cell-tender_amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.tender_amount) }}</span>
-					</template>
-					<template #cell-payment_method_name="{ row }">
-						<span>{{ row.payment_method_name || row.payment_category || "-" }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="orderStatusMeta(row.status).label"
-							:tone="orderStatusMeta(row.status).tone"
-						/>
-					</template>
-					<template v-if="canViewHpp" #cell-total_hpp="{ row }">
-						<span class="tabular-nums">
-							{{ hasMetric(row.total_hpp) ? formatRupiah(row.total_hpp) : "-" }}
+					<template v-if="summary.returnCount > 0">
+						<span class="summary-sep" aria-hidden="true">·</span>
+						<span class="summary-flag is-return tabular-nums" data-stat-returns>
+							{{ formatQuantity(summary.returnCount) }} {{ t("transactions.tabReturned") }}
 						</span>
 					</template>
-					<template v-if="canViewHpp" #cell-gross_profit="{ row }">
-						<span class="tabular-nums">
-							{{ hasMetric(row.gross_profit) ? formatRupiah(row.gross_profit) : "-" }}
-						</span>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="receipt_long"
-							:title="t('transactions.emptyTitle')"
-							:message="t('transactions.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+				</div>
+
+				<p v-if="loading" class="loading-box">{{ t("common.loading") }}</p>
+
+				<EmptyState
+					v-else-if="filteredOrders.length === 0"
+					icon="receipt_long"
+					:title="t('transactions.emptyTitle')"
+					:message="t('transactions.emptyBody')"
+				/>
+
+				<template v-else>
+					<ul class="order-list">
+						<li v-for="row in renderedOrders" :key="row.name" class="order-list-item">
+							<button
+								type="button"
+								class="order-row"
+								:data-order-row="row.name"
+								@click="openDetail(row)"
+							>
+								<span class="order-row-main">
+									<span class="order-title-line">
+										<strong class="order-no tabular-nums">
+											{{ row.order_no || row.name }}
+										</strong>
+										<StatusBadge
+											:label="orderStatusMeta(row.status).label"
+											:tone="orderStatusMeta(row.status).tone"
+										/>
+										<span
+											v-if="Number(row.queue_number) > 0"
+											class="order-queue-chip tabular-nums"
+										>
+											#{{ formatQueueNo(row.queue_number) }}
+										</span>
+									</span>
+									<span class="order-meta-line">
+										{{ formatOrderMeta(row) }}
+									</span>
+								</span>
+
+								<span class="order-row-right">
+									<strong class="order-total tabular-nums">
+										{{ formatRupiah(row.grand_total) }}
+									</strong>
+									<span
+										v-if="canViewHpp && (hasMetric(row.total_hpp) || hasMetric(row.gross_profit))"
+										class="order-hpp-line tabular-nums"
+									>
+										<template v-if="hasMetric(row.total_hpp)">
+											{{ t("transactions.colHpp") }} {{ formatRupiah(row.total_hpp) }}
+										</template>
+										<template v-if="hasMetric(row.total_hpp) && hasMetric(row.gross_profit)">
+											·
+										</template>
+										<template v-if="hasMetric(row.gross_profit)">
+											{{ formatRupiah(row.gross_profit) }}
+										</template>
+									</span>
+								</span>
+								<span class="order-chevron ms" aria-hidden="true">chevron_right</span>
+							</button>
+						</li>
+					</ul>
+
+					<div v-if="remainingOrderCount > 0" class="show-more-wrap">
+						<button
+							type="button"
+							class="btn btn-secondary show-more-btn"
+							data-orders-show-more
+							@click="visibleLimit += PAGE_STEP"
+						>
+							{{ t("transactions.showMore", { count: formatQuantity(remainingOrderCount) }) }}
+						</button>
+					</div>
+				</template>
 			</div>
 		</template>
 
@@ -245,10 +230,10 @@ import { callMethod, downloadMethodFile } from "@/api/client"
 import OrderDetailDialog from "@/components/transactions/OrderDetailDialog.vue"
 import OrderReturnDialog from "@/components/transactions/OrderReturnDialog.vue"
 import OrderVoidDialog from "@/components/transactions/OrderVoidDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
 import PeriodBar from "@/components/ui/PeriodBar.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
@@ -260,13 +245,16 @@ import { resolvePresetRange } from "@/utils/periodPresets"
 import { formatCustomerDisplay, orderStatusMeta } from "@/utils/transactionHelpers"
 
 const SEARCH_DEBOUNCE_MS = 300
+const PAGE_STEP = 60
 
 const router = inject(routerKey, null)
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 const canViewHpp = computed(() => auth.hasCapability("can_view_hpp"))
 const requireRefundCode = computed(
-	() => !auth.hasCapability("can_join_shift") && Number(auth.activeOutlet?.require_cashier_refund_code) === 1,
+	() =>
+		!auth.hasCapability("can_join_shift") &&
+		Number(auth.activeOutlet?.require_cashier_refund_code) === 1,
 )
 
 const initialRange = resolvePresetRange("30d")
@@ -281,7 +269,7 @@ const exporting = ref(false)
 const searchQuery = ref("")
 const filterConditions = ref([])
 const activeStatusTab = ref("all")
-const tableSort = ref(null)
+const visibleLimit = ref(PAGE_STEP)
 const notice = reactive({ type: "info", message: "" })
 
 const detailOpen = ref(false)
@@ -398,58 +386,21 @@ const filteredOrders = computed(() => {
 	return base.filter((row) => row.status === tab)
 })
 
-const sortedOrders = computed(() => {
-	const rows = [...filteredOrders.value]
-	const sort = tableSort.value
-	if (!sort?.key) {
-		return rows
-	}
-	const dir = sort.direction === "desc" ? -1 : 1
-	rows.sort((a, b) => compareRows(a, b, sort.key) * dir)
-	return rows
-})
-
-const columns = computed(() => {
-	const cols = [
-		{ key: "order_no", label: t("transactions.colOrderNo"), sortable: true },
-		{ key: "queue_number", label: t("transactions.colQueueNo") },
-		{ key: "customer_display", label: t("transactions.colCustomer"), sortable: true },
-		{ key: "order_datetime", label: t("transactions.colDateTime"), sortable: true },
-		{ key: "shift_label", label: t("transactions.colShift") },
-		{ key: "grand_total", label: t("transactions.colTotal"), class: "text-right", sortable: true },
-		{ key: "tender_amount", label: t("transactions.colPaid"), class: "text-right" },
-		{ key: "payment_method_name", label: t("transactions.colPayment") },
-		{ key: "status", label: t("common.status") },
-	]
-	if (canViewHpp.value) {
-		cols.push(
-			{ key: "total_hpp", label: t("transactions.colHpp"), class: "text-right" },
-			{ key: "gross_profit", label: t("transactions.colGrossProfit"), class: "text-right" },
-		)
-	}
-	return cols
-})
-
-function compareRows(a, b, key) {
-	if (key === "grand_total") {
-		return Number(a.grand_total || 0) - Number(b.grand_total || 0)
-	}
-	if (key === "customer_display") {
-		return formatCustomerDisplay(a).localeCompare(formatCustomerDisplay(b), "id")
-	}
-	return String(a[key] || "").localeCompare(String(b[key] || ""), "id")
-}
-
-function formatQueueNo(value) {
-	const num = Number(value || 0)
-	return num > 0 ? String(num).padStart(3, "0") : "-"
-}
+const renderedOrders = computed(() => filteredOrders.value.slice(0, visibleLimit.value))
+const remainingOrderCount = computed(() =>
+	Math.max(0, filteredOrders.value.length - renderedOrders.value.length),
+)
 
 const compactDateFmt = new Intl.DateTimeFormat("id-ID", {
 	day: "2-digit",
 	month: "short",
 	year: "numeric",
 })
+
+function formatQueueNo(value) {
+	const num = Number(value || 0)
+	return num > 0 ? String(num).padStart(3, "0") : "-"
+}
 
 function formatCompactDate(raw) {
 	if (!raw) {
@@ -460,6 +411,20 @@ function formatCompactDate(raw) {
 		return formatDateTime(raw) || "-"
 	}
 	return compactDateFmt.format(parsed)
+}
+
+function formatOrderMeta(row) {
+	const parts = []
+	const dateStr = formatCompactDate(row.order_datetime)
+	if (dateStr && dateStr !== "-") parts.push(dateStr)
+	const cust = formatCustomerDisplay(row)
+	if (cust) parts.push(cust)
+	if (row.table_label) parts.push(row.table_label)
+	const pay = row.payment_method_name || row.payment_category
+	if (pay) parts.push(pay)
+	const shiftSlot = row.shift_slot || row.shift_label
+	if (shiftSlot) parts.push(shiftSlot)
+	return parts.join(" · ") || "-"
 }
 
 function hasMetric(value) {
@@ -561,6 +526,7 @@ async function loadOrders({ preserveNotice = false } = {}) {
 			return
 		}
 		orders.value = Array.isArray(rows) ? rows : []
+		visibleLimit.value = PAGE_STEP
 	} catch (error) {
 		if (seq !== listSeq || activeOutlet.value !== outlet) {
 			return
@@ -802,6 +768,10 @@ async function handleReturnSubmit(payload) {
 	}
 }
 
+watch(activeStatusTab, () => {
+	visibleLimit.value = PAGE_STEP
+})
+
 watch(
 	activeOutlet,
 	(outlet) => {
@@ -816,6 +786,7 @@ watch(
 		searchQuery.value = ""
 		filterConditions.value = []
 		activeStatusTab.value = "all"
+		visibleLimit.value = PAGE_STEP
 		const nextRange = resolvePresetRange("30d")
 		periodPreset.value = "30d"
 		dateFrom.value = nextRange.dateFrom
@@ -852,117 +823,43 @@ onBeforeUnmount(() => {
 .sales-page {
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
-	max-width: 1440px;
-}
-.sales-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	gap: 12px;
-	flex-wrap: wrap;
-}
-.sales-title {
-	margin: 0;
-	font-size: 20px;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
-	letter-spacing: -0.01em;
-}
-.sales-head-actions {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
 }
 .sales-head-btn {
-	min-height: 36px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 40px;
 	padding: 0 12px;
 }
 .sales-icon-btn {
-	min-width: 36px;
-	min-height: 36px;
-}
-.kpi-grid {
-	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 12px;
-}
-.kpi-card {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	padding: 14px 16px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 14px;
-}
-.kpi-icon {
-	width: 38px;
-	height: 38px;
-	border-radius: 10px;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	flex-shrink: 0;
-}
-.kpi-icon .ms {
-	font-size: 20px;
-}
-.kpi-icon-teal {
-	background: #ecfdf5;
-	color: #059669;
-}
-.kpi-icon-blue {
-	background: #eff6ff;
-	color: #0070cc;
-}
-.kpi-icon-amber {
-	background: #fffbeb;
-	color: #d97706;
-}
-.kpi-icon-rose {
-	background: #fef2f2;
-	color: #dc2626;
-}
-.kpi-body {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
-}
-.kpi-label {
-	font-size: 11px;
-	font-weight: 700;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
-	color: var(--v2-muted, #64748b);
-}
-.kpi-value {
-	font-size: 18px;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
-	line-height: 1.25;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.kpi-sub {
-	font-size: 11.5px;
-	color: #94a3b8;
+	width: 40px;
+	height: 40px;
+	min-width: 40px;
+	min-height: 40px;
+	padding: 0;
 }
 .status-tabs {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
 	border-bottom: 1px solid var(--v2-border, #e8eef6);
 	padding: 0 2px;
 	overflow-x: auto;
+	scrollbar-width: none;
+}
+.status-tabs::-webkit-scrollbar {
+	display: none;
 }
 .status-tab {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 10px 12px;
+	min-height: 40px;
+	padding: 8px 12px;
 	border: none;
 	border-bottom: 2px solid transparent;
 	margin-bottom: -1px;
@@ -973,13 +870,11 @@ onBeforeUnmount(() => {
 	font-weight: 500;
 	cursor: pointer;
 	white-space: nowrap;
-}
-.status-tab:hover {
-	color: var(--v2-ink, #0f172a);
+	transition: color 120ms ease-out;
 }
 .status-tab.is-active {
 	color: var(--v2-ink, #0f172a);
-	font-weight: 700;
+	font-weight: 600;
 	border-bottom-color: var(--primary, #0070cc);
 }
 .status-tab-count {
@@ -993,33 +888,136 @@ onBeforeUnmount(() => {
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 14px;
-	padding: 16px;
-}
-.table-card {
-	padding: 0;
+	border-radius: 16px;
 	overflow: hidden;
 }
-.loading-box {
-	padding: 32px;
-	text-align: center;
+.summary-strip {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 12px 16px;
+	border-bottom: 1px solid #f1f5f9;
+	background: #f8fafc;
+	font-size: 13px;
+}
+.summary-primary {
+	font-size: 15px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.summary-meta,
+.summary-sep {
 	color: var(--v2-muted, #64748b);
 }
-.cell-primary {
-	color: var(--v2-ink, #0f172a);
+.summary-flag {
 	font-weight: 600;
 }
-.cell-muted {
+.summary-flag.is-void {
+	color: #b45309;
+}
+.summary-flag.is-return {
+	color: #b91c1c;
+}
+.loading-box {
+	margin: 0;
+	padding: 28px 16px;
+	text-align: center;
+	font-size: 13.5px;
 	color: var(--v2-muted, #64748b);
 }
-.cell-date {
-	white-space: nowrap;
+.order-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.order-list-item {
+	border-bottom: 1px solid #f1f5f9;
+}
+.order-list-item:last-child {
+	border-bottom: 0;
+}
+.order-row {
+	width: 100%;
+	padding: 14px 16px;
+	border: 0;
+	background: transparent;
+	font: inherit;
+	color: inherit;
+	text-align: left;
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	cursor: pointer;
+	transition: background-color 120ms ease-out;
+}
+.order-row:active {
+	background: #f1f5f9;
+}
+.order-row-main {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	flex: 1 1 auto;
+}
+.order-title-line {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.order-no {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
+}
+.order-queue-chip {
+	font-size: 11.5px;
+	font-weight: 600;
 	color: var(--v2-muted, #64748b);
 }
-.cell-shift {
-	color: var(--v2-muted, #64748b);
+.order-meta-line {
 	font-size: 12.5px;
+	color: var(--v2-muted, #64748b);
+	line-height: 1.4;
+	overflow-wrap: anywhere;
+}
+.order-row-right {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+	flex-shrink: 0;
+}
+.order-total {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
 	white-space: nowrap;
+}
+.order-hpp-line {
+	font-size: 11.5px;
+	color: var(--v2-muted, #64748b);
+	white-space: nowrap;
+}
+.order-chevron {
+	font-size: 18px;
+	color: #94a3b8;
+	flex-shrink: 0;
+	margin-top: 2px;
+}
+.show-more-wrap {
+	display: flex;
+	justify-content: center;
+	padding: 12px 16px;
+	border-top: 1px solid #f1f5f9;
+}
+.show-more-btn {
+	min-height: 44px;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
@@ -1027,14 +1025,33 @@ onBeforeUnmount(() => {
 .page-notice {
 	margin: 0;
 }
-@media (max-width: 1023px) {
-	.kpi-grid {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
+
+@media (hover: hover) and (pointer: fine) {
+	.status-tab:hover {
+		color: var(--v2-ink, #0f172a);
+	}
+	.order-row:hover {
+		background: #f8fafc;
 	}
 }
-@media (max-width: 639px) {
-	.kpi-grid {
-		grid-template-columns: minmax(0, 1fr);
+
+@media (max-width: 767px) {
+	.sales-head-btn,
+	.sales-icon-btn {
+		min-height: 44px;
+	}
+	.sales-icon-btn {
+		width: 44px;
+		min-width: 44px;
+		height: 44px;
+	}
+	.status-tab {
+		min-height: 44px;
+	}
+	.summary-strip,
+	.order-row {
+		padding-left: 12px;
+		padding-right: 12px;
 	}
 }
 </style>

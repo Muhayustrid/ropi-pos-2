@@ -310,51 +310,6 @@
 				</div>
 				<strong class="cart-empty-title">{{ t("cashier.cartEmptyTitle") }}</strong>
 				<p class="cart-empty-desc">{{ t("cashier.cartEmptyBody") }}</p>
-
-				<div class="cart-shortcuts-grid">
-					<button
-						type="button"
-						class="cart-shortcut-btn"
-						data-shortcut-shift
-						@click="emit('open-shift-action')"
-					>
-						<span
-							class="cart-shortcut-icon"
-							:class="activeShift ? 'is-rose' : 'is-blue'"
-							aria-hidden="true"
-						>
-							<span class="ms">{{ activeShift ? "lock_clock" : "schedule" }}</span>
-						</span>
-						<span class="cart-shortcut-label">
-							{{ activeShift ? t("cashier.shortcutCloseShift") : t("cashier.shortcutOpenShift") }}
-						</span>
-					</button>
-
-					<button
-						type="button"
-						class="cart-shortcut-btn"
-						data-shortcut-transactions
-						@click="emit('navigate', '/transactions')"
-					>
-						<span class="cart-shortcut-icon is-slate" aria-hidden="true">
-							<span class="ms">receipt_long</span>
-						</span>
-						<span class="cart-shortcut-label">{{ t("cashier.shortcutTransactions") }}</span>
-					</button>
-
-					<button
-						v-if="canViewShiftHistory"
-						type="button"
-						class="cart-shortcut-btn"
-						data-shortcut-shifts
-						@click="emit('navigate', '/reports/shifts')"
-					>
-						<span class="cart-shortcut-icon is-indigo" aria-hidden="true">
-							<span class="ms">history</span>
-						</span>
-						<span class="cart-shortcut-label">{{ t("cashier.shortcutShiftHistory") }}</span>
-					</button>
-				</div>
 			</div>
 
 			<ul v-else class="cart-items-list">
@@ -556,8 +511,6 @@ const props = defineProps({
 	products: { type: Array, default: () => [] },
 	packages: { type: Array, default: () => [] },
 	activePromos: { type: Array, default: () => [] },
-	activeShift: { type: Object, default: null },
-	canViewShiftHistory: { type: Boolean, default: false },
 	shiftDisabled: { type: Boolean, default: false },
 	canManualDiscount: { type: Boolean, default: false },
 	draftCount: { type: Number, default: 0 },
@@ -571,8 +524,6 @@ const emit = defineEmits([
 	"open-drafts",
 	"save-draft",
 	"open-recovery",
-	"open-shift-action",
-	"navigate",
 	"apply-coupon",
 	"clear-coupon",
 	"apply-manual",
@@ -932,11 +883,13 @@ watch(
 	font-size: 16px;
 	color: var(--primary, #0070cc);
 }
-.cart-tool-btn:hover,
 .cart-tool-btn.is-active {
 	border-color: #bfdaf5;
 	background: var(--v2-primary-tint, #eef6ff);
 	color: var(--primary, #0070cc);
+}
+.cart-tool-btn:active {
+	transform: scale(0.97);
 }
 .cart-clear-icon-btn {
 	width: 36px;
@@ -950,14 +903,14 @@ watch(
 	align-items: center;
 	justify-content: center;
 	cursor: pointer;
-	transition: border-color 120ms ease, background 120ms ease;
+	transition: border-color 120ms ease-out, background-color 120ms ease-out, transform 100ms ease-out;
 }
 .cart-clear-icon-btn .ms {
 	font-size: 17px;
 }
-.cart-clear-icon-btn:hover {
-	border-color: #fecaca;
+.cart-clear-icon-btn:active {
 	background: #fef2f2;
+	transform: scale(0.95);
 }
 .cart-tool-drawer {
 	display: flex;
@@ -1027,8 +980,8 @@ watch(
 	white-space: nowrap;
 }
 .cart-applied-remove {
-	width: 22px;
-	height: 22px;
+	width: 28px;
+	height: 28px;
 	border: 0;
 	border-radius: 6px;
 	background: transparent;
@@ -1038,9 +991,6 @@ watch(
 	justify-content: center;
 	cursor: pointer;
 	flex-shrink: 0;
-}
-.cart-applied-remove:hover {
-	background: rgba(21, 128, 61, 0.12);
 }
 .cart-coupon-row {
 	display: flex;
@@ -1188,78 +1138,11 @@ watch(
 	margin-bottom: 4px;
 }
 .cart-empty-desc {
-	margin: 0 0 14px;
+	margin: 0;
 	max-width: 260px;
-	font-size: 12px;
-	line-height: 1.4;
+	font-size: 12.5px;
+	line-height: 1.45;
 	color: var(--v2-muted, #64748b);
-}
-.cart-shortcuts-grid {
-	width: 100%;
-	max-width: 316px;
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 7px;
-}
-.cart-shortcut-btn {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-height: 40px;
-	padding: 7px 9px;
-	border-radius: 11px;
-	border: 1px solid var(--v2-border, #e8eef6);
-	background: var(--v2-surface, #ffffff);
-	color: #334155;
-	font: inherit;
-	text-align: left;
-	cursor: pointer;
-	transition: border-color 120ms ease, background 120ms ease;
-}
-.cart-shortcut-btn:hover {
-	border-color: #bfdaf5;
-	background: var(--v2-primary-tint, #eef6ff);
-}
-.cart-shortcut-icon {
-	width: 26px;
-	height: 26px;
-	border-radius: 7px;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-}
-.cart-shortcut-icon .ms {
-	font-size: 15px;
-}
-.cart-shortcut-icon.is-blue {
-	background: #eef6ff;
-	color: #0070cc;
-}
-.cart-shortcut-icon.is-rose {
-	background: #fef2f2;
-	color: #be123c;
-}
-.cart-shortcut-icon.is-slate {
-	background: #f1f5f9;
-	color: #475569;
-}
-.cart-shortcut-icon.is-teal {
-	background: #f0fdfa;
-	color: #0f766e;
-}
-.cart-shortcut-icon.is-indigo {
-	background: #eef2ff;
-	color: #4338ca;
-}
-.cart-shortcut-label {
-	font-size: 11.5px;
-	font-weight: 600;
-	line-height: 1.2;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .cart-items-list {
 	list-style: none;
@@ -1370,14 +1253,13 @@ watch(
 }
 .cart-note-preview {
 	margin: 0;
-	font-size: 11px;
+	font-size: 11.5px;
 	color: var(--v2-muted, #64748b);
-	font-style: italic;
 	overflow-wrap: anywhere;
 }
 .cart-note-input {
-	min-height: 34px;
-	font-size: 12px;
+	min-height: 36px;
+	font-size: 13px;
 }
 .cart-stepper {
 	display: inline-flex;
@@ -1386,8 +1268,8 @@ watch(
 	flex-shrink: 0;
 }
 .cart-step-btn {
-	width: 30px;
-	height: 30px;
+	width: 32px;
+	height: 32px;
 	border-radius: 999px;
 	border: 1px solid #e8eef6;
 	background: #f4f7fb;
@@ -1396,15 +1278,16 @@ watch(
 	align-items: center;
 	justify-content: center;
 	cursor: pointer;
-	transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+	transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, transform 100ms ease-out;
 }
 .cart-step-btn .ms {
 	font-size: 16px;
 }
-.cart-step-btn:hover:not(:disabled) {
+.cart-step-btn:active:not(:disabled) {
 	background: #eaf3fd;
 	border-color: #bfdaf5;
 	color: var(--primary, #0070cc);
+	transform: scale(0.94);
 }
 .cart-step-btn:disabled {
 	opacity: 0.4;
@@ -1469,9 +1352,10 @@ watch(
 }
 .cart-grand-total strong {
 	font-size: 20px;
-	font-weight: 800;
+	font-weight: 600;
 	letter-spacing: -0.02em;
 	color: var(--primary, #0070cc);
+	white-space: nowrap;
 }
 .cart-footer-actions {
 	display: flex;
@@ -1539,12 +1423,12 @@ watch(
 	justify-content: center;
 	gap: 7px;
 	font-size: 14px;
-	font-weight: 700;
-	background: linear-gradient(135deg, #0b7ed8 0%, #0067bd 100%);
-	box-shadow: 0 8px 18px rgba(0, 112, 204, 0.22);
+	font-weight: 600;
+	background: var(--primary, #0070cc);
+	transition: background-color 120ms ease-out, transform 100ms ease-out;
 }
-.cart-pay-btn:hover:not(:disabled) {
-	background: linear-gradient(135deg, #0a72c6 0%, #005ba6 100%);
+.cart-pay-btn:active:not(:disabled) {
+	transform: scale(0.99);
 }
 .cart-pay-btn:disabled {
 	background: #cfd8e3;
@@ -1557,6 +1441,37 @@ watch(
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.cart-tool-btn:hover {
+		border-color: #bfdaf5;
+		background: var(--v2-primary-tint, #eef6ff);
+		color: var(--primary, #0070cc);
+	}
+	.cart-clear-icon-btn:hover {
+		border-color: #fecaca;
+		background: #fef2f2;
+	}
+	.cart-applied-remove:hover {
+		background: rgba(21, 128, 61, 0.12);
+	}
+	.cart-step-btn:hover:not(:disabled) {
+		background: #eaf3fd;
+		border-color: #bfdaf5;
+		color: var(--primary, #0070cc);
+	}
+	.cart-pay-btn:hover:not(:disabled) {
+		background: var(--primary-dark, #005ba6);
+	}
+}
+
+@media (pointer: coarse) {
+	.cart-table-input,
+	.cart-disc-input,
+	.cart-note-input {
+		font-size: 16px;
+	}
 }
 @media (max-width: 1023px) {
 	.cashier-cart-panel {
@@ -1624,11 +1539,14 @@ watch(
 	.cart-disc-btn,
 	.cart-type-btn,
 	.cart-note-input,
-	.cart-pending-btn,
-	.cart-shortcut-btn {
+	.cart-pending-btn {
 		min-height: 44px;
 	}
 	.cart-step-btn {
+		width: 44px;
+		height: 44px;
+	}
+	.cart-applied-remove {
 		width: 36px;
 		height: 36px;
 	}

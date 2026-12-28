@@ -194,6 +194,7 @@
 			:shift="auth.shiftDialog.shift"
 			:load-opening-context="true"
 			@update:open="handleShiftDialogOpenChange"
+			@completed="handleShiftCompleted"
 		/>
 	</div>
 </template>
@@ -409,6 +410,15 @@ function openShiftDialog() {
 function handleShiftDialogOpenChange(isOpen) {
 	if (!isOpen) {
 		auth.closeShiftDialog()
+	}
+}
+
+function handleShiftCompleted(shift) {
+	if (auth.shiftDialog.mode === "open" && shift && !auth.activeShift) {
+		auth.activeShift = shift
+		auth.outletOpenShift = shift
+	} else if (auth.shiftDialog.mode === "force-close") {
+		auth.outletOpenShift = null
 	}
 }
 

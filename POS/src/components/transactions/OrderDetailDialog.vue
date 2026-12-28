@@ -412,7 +412,8 @@ onBeforeUnmount(() => {
 	color: #0f172a;
 	font-weight: 600;
 	text-align: right;
-	word-break: break-word;
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .info-status.tone-success {
 	color: #16a34a;
@@ -467,6 +468,7 @@ onBeforeUnmount(() => {
 	font-size: 14px;
 	font-weight: 600;
 	color: #0f172a;
+	overflow-wrap: anywhere;
 }
 .item-calc {
 	font-size: 12.5px;
@@ -478,12 +480,13 @@ onBeforeUnmount(() => {
 	padding: 0;
 	font-size: 12px;
 	color: #475569;
+	overflow-wrap: anywhere;
 }
 .item-note {
 	margin: 3px 0 0;
 	font-size: 12px;
 	color: #64748b;
-	font-style: italic;
+	overflow-wrap: anywhere;
 }
 .returned-chip {
 	align-self: flex-start;
@@ -543,8 +546,9 @@ onBeforeUnmount(() => {
 }
 .tot-grand-val {
 	font-size: 17px;
-	font-weight: 800;
+	font-weight: 600;
 	color: var(--primary, #0070cc);
+	white-space: nowrap;
 }
 .tot-change {
 	color: #16a34a;
@@ -572,8 +576,13 @@ onBeforeUnmount(() => {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover {
+.danger-outline:active {
 	background: #fef2f2;
+}
+@media (hover: hover) and (pointer: fine) {
+	.danger-outline:hover {
+		background: #fef2f2;
+	}
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;

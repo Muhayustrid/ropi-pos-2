@@ -687,6 +687,7 @@ const MESSAGES = {
 	"transactions.actionReturn": "Retur",
 	"transactions.emptyTitle": "Belum ada transaksi",
 	"transactions.emptyBody": "Transaksi yang selesai di kasir akan tampil di sini.",
+	"transactions.showMore": "Tampilkan {count} transaksi lainnya",
 	"transactions.loadFailed": "Gagal memuat riwayat transaksi. Silakan coba lagi.",
 	"transactions.detailTitle": "Detail Transaksi — {no}",
 	"transactions.detailLoadFailed": "Gagal memuat detail transaksi. Silakan coba lagi.",

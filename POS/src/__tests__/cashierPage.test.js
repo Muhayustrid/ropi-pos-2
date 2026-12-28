@@ -477,22 +477,28 @@ describe("CashierPage", () => {
 		await nextTick()
 		expect(cart.items).toHaveLength(0)
 
-		// Clicking "Mulai Shift ->" opens the single centralized ShiftActionDialogs modal.
+		// Clicking "Buka Shift" requests the single centralized ShiftActionDialogs via auth store seam.
 		await gate.find("[data-open-shift-gate-btn]").trigger("click")
 		await flushPromises()
-		expect(wrapper.find("[data-shift-form]").exists()).toBe(true)
+		expect(auth.shiftDialog.open).toBe(true)
+		expect(auth.shiftDialog.mode).toBe("open")
+		expect(wrapper.find("[data-shift-gate]").exists()).toBe(false)
 
-		await wrapper.find("[data-shift-form]").trigger("submit")
+		// Once AppShell's ShiftActionDialogs opens the shift and closes, cashier unlocks cleanly.
+		auth.activeShift = { name: "SHIFT-NEW", outlet: "OUT-1", shift_label: "Pagi", status: "Open" }
+		auth.closeShiftDialog()
 		await flushPromises()
 
 		expect(auth.activeShift?.name).toBe("SHIFT-NEW")
 		expect(wrapper.find("[data-shift-gate]").exists()).toBe(false)
 		expect(wrapper.find(".cashier-layout").attributes("inert")).toBeUndefined()
-		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(true)
+		// Mobile cart bar stays hidden while cart is empty (0 items, 0 drafts).
+		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(false)
 
 		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
 		await nextTick()
 		expect(cart.items).toHaveLength(1)
+		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(true)
 		expect(wrapper.find("[data-cashier-pay-btn]").attributes("disabled")).toBeUndefined()
 	})
 
@@ -1006,6 +1012,8 @@ describe("CashierPage", () => {
 
 	test("ignores Escape on mobile cart sheet when a nested aria-modal dialog is open", async () => {
 		const { wrapper } = await mountCashier()
+		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
+		await nextTick()
 		await wrapper.find("[data-mobile-cart-bar]").trigger("click")
 		await nextTick()
 		expect(wrapper.find("[data-cashier-cart-pane]").classes()).toContain("is-mobile-open")
@@ -1105,7 +1113,7 @@ describe("CashierPage", () => {
 		expect(wrapper.text()).toContain("-Rp 40")
 	})
 
-	test("renders empty-cart quick shortcuts by role/shift and deduplicates empty Paket category pill", async () => {
+	test("keeps empty cart free of duplicate shell shortcuts and deduplicates empty Paket category pill", async () => {
 		const cashier = await mountCashier({
 			role: "POS 2 Cashier",
 			handler: (url) => {
@@ -1129,26 +1137,10 @@ describe("CashierPage", () => {
 			.findAll("[data-category-pill]")
 			.filter((btn) => btn.text().trim() === "Paket")
 		expect(paketPills).toHaveLength(1)
-		expect(cashier.wrapper.find("[data-shortcut-shift]").text()).toContain("Buka Shift")
-		expect(cashier.wrapper.find("[data-shortcut-transactions]").exists()).toBe(true)
+		expect(cashier.wrapper.find("[data-shortcut-shift]").exists()).toBe(false)
+		expect(cashier.wrapper.find("[data-shortcut-transactions]").exists()).toBe(false)
 		expect(cashier.wrapper.find("[data-shortcut-shifts]").exists()).toBe(false)
 		cashier.wrapper.unmount()
-
-		const manager = await mountCashier({
-			role: "POS 2 Manager",
-			handler: (url) => {
-				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
-					return jsonResponse({
-						message: makeCatalog("OUT-1", {
-							active_shift: { name: "SHIFT-1", shift_label: "Pagi", status: "Open" },
-						}),
-					})
-				}
-				return undefined
-			},
-		})
-		expect(manager.wrapper.find("[data-shortcut-shift]").text()).toContain("Tutup Shift")
-		expect(manager.wrapper.find("[data-shortcut-shifts]").exists()).toBe(true)
 	})
 
 	test("does not render active price list badge in cashier toolbar even when active_price_list is set", async () => {
