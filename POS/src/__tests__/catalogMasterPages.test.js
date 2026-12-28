@@ -1265,4 +1265,101 @@ describe("CatalogPackagesPage", () => {
 			},
 		})
 	})
+
+	test("ProductFormSheet supports Auto-SKU generation plus inline quick-add for Prefix, Category, and Unit", async () => {
+		const auth = useAuthStore()
+		auth.applyContext({
+			user: {
+				name: "Administrator",
+				full_name: "Administrator",
+				role_profile: "Admin",
+				role_level: "POS 2 Admin",
+				all_outlets: true,
+				is_global_admin: true,
+				allow_desk_access: true,
+			},
+			outlets: [{ name: "OUT-1", outlet_name: "Outlet Utama", enable_inventory: 0 }],
+			active_outlet: { name: "OUT-1", outlet_name: "Outlet Utama", enable_inventory: 0 },
+			active_shift: null,
+			branding: { app_name: "ROPI POS 2", app_logo: null },
+			csrf_token: "csrf-sku-1",
+		})
+
+		const prefixes = [
+			{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1, preview: "ROT-0001" },
+		]
+
+		fetch.mockImplementation((url, options = {}) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			if (method === "ropi_pos_2.api.catalog.list_categories") {
+				return Promise.resolve(jsonResponse({ message: [{ name: "CAT-1", category_name: "Roti", is_active: 1 }] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_units") {
+				return Promise.resolve(jsonResponse({ message: [{ name: "UNIT-1", unit_name: "pcs", is_active: 1 }] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(jsonResponse({ message: [] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.list_sku_prefixes") {
+				return Promise.resolve(jsonResponse({ message: [...prefixes] }))
+			}
+			if (method === "ropi_pos_2.api.catalog.create_sku_prefix") {
+				const created = {
+					prefix: String(body.prefix).toUpperCase(),
+					label: body.label || "",
+					separator: body.separator ?? "-",
+					digits: Number(body.digits || 4),
+					is_default: 0,
+					preview: `${String(body.prefix).toUpperCase()}${body.separator ?? "-"}0001`,
+				}
+				prefixes.push(created)
+				return Promise.resolve(jsonResponse({ message: { prefix: created, prefixes: [...prefixes] } }))
+			}
+			if (method === "ropi_pos_2.api.catalog.generate_next_sku") {
+				return Promise.resolve(jsonResponse({ message: { sku: `${body.prefix}-0001`, sequence: 1 } }))
+			}
+			if (method === "ropi_pos_2.api.catalog.save_unit") {
+				return Promise.resolve(jsonResponse({ message: { name: "UNIT-NEW", unit_name: body.data.unit_name, is_active: 1 } }))
+			}
+			if (method === "ropi_pos_2.api.catalog.save_category") {
+				return Promise.resolve(jsonResponse({ message: { name: "CAT-NEW", category_name: body.data.category_name, is_active: 1 } }))
+			}
+			return Promise.reject(new Error(`Unexpected method: ${method}`))
+		})
+
+		const wrapper = mount(CatalogProductsPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-add-product]").trigger("click")
+		await flushPromises()
+
+		// Generate SKU from existing prefix.
+		await wrapper.find("[data-generate-sku-btn]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-product-sku]").element.value).toBe("ROT-0001")
+
+		// Inline add new prefix (Admin global) auto-selects and generates next SKU.
+		await wrapper.find("[data-open-quick-prefix]").trigger("click")
+		await wrapper.find("[data-quick-prefix-code]").setValue("mnm")
+		await wrapper.find("[data-quick-prefix-label]").setValue("Minuman")
+		await wrapper.find("[data-save-quick-prefix]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-product-sku]").element.value).toBe("MNM-0001")
+
+		// Inline add new Category & Unit and confirm both are auto-selected in dropdowns.
+		await wrapper.find("[data-open-quick-category]").trigger("click")
+		await wrapper.find("[data-quick-category-input]").setValue("Minuman Dingin")
+		await wrapper.find("[data-save-quick-category]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-product-category]").element.value).toBe("CAT-NEW")
+
+		await wrapper.find("[data-open-quick-unit]").trigger("click")
+		await wrapper.find("[data-quick-unit-input]").setValue("botol")
+		await wrapper.find("[data-save-quick-unit]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-product-unit]").element.value).toBe("UNIT-NEW")
+	})
 })

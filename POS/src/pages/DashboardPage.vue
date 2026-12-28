@@ -35,20 +35,61 @@
 
 		<template v-else>
 			<section
-				v-if="readiness && !readiness.ready"
+				v-if="readiness && readinessChecks.length"
 				class="dash-readiness"
+				:class="{
+					'is-ready': readiness.ready && !readinessAllDone,
+					'is-complete': readinessAllDone,
+					'is-collapsed': !setupExpanded,
+				}"
 				data-readiness-card
 			>
-				<div class="dash-readiness-head">
+				<button
+					type="button"
+					class="dash-readiness-head"
+					data-readiness-toggle
+					:aria-expanded="String(setupExpanded)"
+					@click="toggleSetupExpanded"
+				>
 					<div class="dash-readiness-copy">
-						<h2 class="dash-section-title">{{ t("dashboard.readinessTitle") }}</h2>
-						<p class="dash-readiness-sub">{{ t("dashboard.readinessSubtitle") }}</p>
+						<div class="dash-readiness-title-row">
+							<span class="dash-readiness-lead-icon" aria-hidden="true">
+								<span class="ms">
+									{{ readinessAllDone ? "verified" : readiness.ready ? "task_alt" : "checklist" }}
+								</span>
+							</span>
+							<h2 class="dash-section-title">{{ t("dashboard.readinessTitle") }}</h2>
+							<span class="dash-readiness-count tabular-nums" data-readiness-progress>
+								{{
+									t("dashboard.readinessProgress", {
+										done: readinessCompletedCount,
+										total: readinessTotalCount,
+									})
+								}}
+							</span>
+						</div>
+						<p v-if="setupExpanded" class="dash-readiness-sub">
+							{{ readinessSubtitle }}
+						</p>
 					</div>
-					<StatusBadge :label="t('dashboard.readinessPending')" tone="warning" />
+					<div class="dash-readiness-right">
+						<StatusBadge :label="readinessBadgeLabel" :tone="readinessBadgeTone" />
+						<span class="dash-readiness-chevron ms" aria-hidden="true">
+							{{ setupExpanded ? "expand_less" : "expand_more" }}
+						</span>
+					</div>
+				</button>
+
+				<div class="dash-progress-track" aria-hidden="true">
+					<div
+						class="dash-progress-fill"
+						:style="{ width: `${readinessProgressPct}%` }"
+					/>
 				</div>
-				<ul class="dash-check-list">
+
+				<ul v-if="setupExpanded" class="dash-check-list">
 					<li
-						v-for="check in readiness.checks"
+						v-for="check in readinessChecks"
 						:key="check.key"
 						class="dash-check-row"
 						:class="{ 'is-done': check.done }"
@@ -57,7 +98,27 @@
 						<span class="dash-check-icon" aria-hidden="true">
 							<span class="ms">{{ check.done ? "check_circle" : "pending" }}</span>
 						</span>
-						<span class="dash-check-label">{{ check.label }}</span>
+						<span class="dash-check-main">
+							<span class="dash-check-label">{{ check.label }}</span>
+							<span
+								class="dash-check-tag"
+								:class="
+									check.done
+										? 'is-done'
+										: check.required !== false
+											? 'is-required'
+											: 'is-optional'
+								"
+							>
+								{{
+									check.done
+										? t("dashboard.readinessTagDone")
+										: check.required !== false
+											? t("dashboard.readinessTagRequired")
+											: t("dashboard.readinessTagOptional")
+								}}
+							</span>
+						</span>
 						<router-link
 							v-if="!check.done && canNavigateAction(check.action)"
 							:to="check.action"
@@ -102,7 +163,10 @@
 
 			<div
 				class="dash-kpi-grid"
-				:class="{ 'is-single': !canSeeExpenses }"
+				:class="{
+					'is-single': !canSeeExpenses && !canSeeProfit,
+					'is-four': canSeeExpenses && canSeeProfit,
+				}"
 				data-dashboard-kpis
 			>
 				<router-link
@@ -131,6 +195,44 @@
 						{{ formatRupiah(kpis.today_expenses) }}
 					</strong>
 					<span class="dash-kpi-sub">{{ t("dashboard.kpiExpensesSub") }}</span>
+				</component>
+
+				<component
+					:is="auth.hasCapability('can_view_reports') ? 'router-link' : 'div'"
+					v-if="canSeeProfit"
+					:to="auth.hasCapability('can_view_reports') ? '/reports/profit-loss' : undefined"
+					class="dash-kpi-card"
+					data-kpi-gross-profit
+				>
+					<span class="dash-kpi-label">{{ t("dashboard.kpiGrossProfit") }}</span>
+					<strong
+						class="dash-kpi-value tabular-nums"
+						:class="profitToneClass(kpis.today_gross_profit)"
+					>
+						{{ formatRupiah(kpis.today_gross_profit) }}
+					</strong>
+					<span class="dash-kpi-sub tabular-nums">
+						{{ t("dashboard.kpiMarginSub", { pct: formatPercent(kpis.gross_margin_pct) }) }}
+					</span>
+				</component>
+
+				<component
+					:is="auth.hasCapability('can_view_reports') ? 'router-link' : 'div'"
+					v-if="canSeeProfit"
+					:to="auth.hasCapability('can_view_reports') ? '/reports/profit-loss' : undefined"
+					class="dash-kpi-card"
+					data-kpi-net-profit
+				>
+					<span class="dash-kpi-label">{{ t("dashboard.kpiNetProfit") }}</span>
+					<strong
+						class="dash-kpi-value tabular-nums"
+						:class="profitToneClass(kpis.today_net_profit)"
+					>
+						{{ formatRupiah(kpis.today_net_profit) }}
+					</strong>
+					<span class="dash-kpi-sub tabular-nums">
+						{{ t("dashboard.kpiMarginSub", { pct: formatPercent(kpis.net_margin_pct) }) }}
+					</span>
 				</component>
 			</div>
 
@@ -262,12 +364,18 @@ const router = useRouter()
 const loading = ref(false)
 const errorMessage = ref("")
 const readiness = ref(auth.readiness)
+const setupUserToggled = ref(false)
+const setupManualExpanded = ref(false)
 const recentOrders = ref([])
 const lowStockProducts = ref([])
 const kpis = reactive({
 	today_sales: 0,
 	today_orders: 0,
 	today_expenses: 0,
+	today_gross_profit: 0,
+	today_net_profit: 0,
+	gross_margin_pct: 0,
+	net_margin_pct: 0,
 	pending_drafts: 0,
 })
 
@@ -284,6 +392,47 @@ const formattedToday = computed(() =>
 const canSeeExpenses = computed(() =>
 	auth.hasAnyCapability(["can_manage_expenses", "can_view_reports"]),
 )
+const canSeeProfit = computed(() => auth.hasCapability("can_view_hpp"))
+const readinessChecks = computed(() =>
+	Array.isArray(readiness.value?.checks) ? readiness.value.checks : [],
+)
+const readinessTotalCount = computed(
+	() => Number(readiness.value?.total_count ?? readinessChecks.value.length) || 0,
+)
+const readinessCompletedCount = computed(() => {
+	if (readiness.value?.completed_count !== undefined && readiness.value?.completed_count !== null) {
+		return Number(readiness.value.completed_count) || 0
+	}
+	return readinessChecks.value.filter((item) => item.done).length
+})
+const readinessProgressPct = computed(() => {
+	if (!readinessTotalCount.value) return 0
+	return Math.min(100, Math.round((readinessCompletedCount.value / readinessTotalCount.value) * 100))
+})
+const readinessAllDone = computed(
+	() =>
+		Boolean(readiness.value?.ready) &&
+		readinessTotalCount.value > 0 &&
+		readinessCompletedCount.value >= readinessTotalCount.value,
+)
+const setupExpanded = computed(() =>
+	setupUserToggled.value ? setupManualExpanded.value : !readiness.value?.ready,
+)
+const readinessBadgeLabel = computed(() => {
+	if (readinessAllDone.value) return t("dashboard.readinessCompleteBadge")
+	if (readiness.value?.ready) return t("dashboard.readinessReadyBadge")
+	return t("dashboard.readinessPending")
+})
+const readinessBadgeTone = computed(() => {
+	if (readinessAllDone.value) return "success"
+	if (readiness.value?.ready) return "info"
+	return "warning"
+})
+const readinessSubtitle = computed(() => {
+	if (readinessAllDone.value) return t("dashboard.readinessAllDoneSub")
+	if (readiness.value?.ready) return t("dashboard.readinessReadySub")
+	return t("dashboard.readinessSubtitle")
+})
 const otherCashierOpenShift = computed(() =>
 	!auth.activeShift && auth.outletOpenShift ? auth.outletOpenShift : null,
 )
@@ -352,15 +501,42 @@ const restockPath = computed(() => {
 	return ""
 })
 
+function toggleSetupExpanded() {
+	setupManualExpanded.value = !setupExpanded.value
+	setupUserToggled.value = true
+}
+
 function triggerShiftDialog() {
 	auth.requestShiftDialog(auth.activeShift ? "close" : "open")
 }
 
 function canNavigateAction(path) {
-	if (path === "/catalog/payments" || path === "/catalog/products") {
+	if (path === "/catalog/payments" || path === "/catalog/products" || path === "/catalog/taxonomy") {
 		return auth.hasCapability("can_manage_catalog")
 	}
+	if (path === "/inventory/in") {
+		return auth.hasCapability("can_manage_inventory")
+	}
+	if (path === "/outlets") {
+		return auth.hasCapability("can_manage_outlet_settings")
+	}
+	if (path === "/users") {
+		return auth.hasCapability("can_manage_outlet_users")
+	}
 	return true
+}
+
+function formatPercent(value) {
+	const num = Number(value)
+	if (!Number.isFinite(num)) return "0"
+	return num.toFixed(1).replace(/\.0$/, "").replace(".", ",")
+}
+
+function profitToneClass(value) {
+	const num = Number(value) || 0
+	if (num < 0) return "is-negative"
+	if (num > 0) return "is-positive"
+	return ""
 }
 
 function openOrder(order) {
@@ -429,6 +605,10 @@ async function loadSummary() {
 		kpis.today_sales = Number(res?.kpis?.today_sales || 0)
 		kpis.today_orders = Number(res?.kpis?.today_orders || 0)
 		kpis.today_expenses = Number(res?.kpis?.today_expenses || 0)
+		kpis.today_gross_profit = Number(res?.kpis?.today_gross_profit || 0)
+		kpis.today_net_profit = Number(res?.kpis?.today_net_profit || 0)
+		kpis.gross_margin_pct = Number(res?.kpis?.gross_margin_pct || 0)
+		kpis.net_margin_pct = Number(res?.kpis?.net_margin_pct || 0)
 		kpis.pending_drafts = Number(res?.kpis?.pending_drafts || 0)
 		recentOrders.value = Array.isArray(res?.recent_orders) ? res.recent_orders : []
 		lowStockProducts.value = Array.isArray(res?.low_stock_products) ? res.low_stock_products : []
@@ -445,6 +625,8 @@ async function loadSummary() {
 }
 
 watch(activeOutletCode, () => {
+	setupUserToggled.value = false
+	setupManualExpanded.value = false
 	loadSummary()
 })
 
@@ -514,19 +696,95 @@ onBeforeUnmount(() => {
 	background: #fffbeb;
 	border: 1px solid #fde68a;
 	border-radius: 16px;
-	padding: 16px;
+	padding: 14px 16px;
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	gap: 10px;
+}
+.dash-readiness.is-ready {
+	background: var(--v2-surface, #ffffff);
+	border-color: #bfdbfe;
+}
+.dash-readiness.is-complete {
+	background: var(--v2-surface, #ffffff);
+	border-color: #bbf7d0;
+}
+.dash-readiness.is-collapsed {
+	gap: 8px;
 }
 .dash-readiness-head {
+	width: 100%;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	text-align: left;
+	font: inherit;
+	color: inherit;
+	cursor: pointer;
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
+	touch-action: manipulation;
 }
 .dash-readiness-copy {
 	min-width: 0;
+	flex: 1;
+}
+.dash-readiness-title-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.dash-readiness-lead-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #d97706;
+}
+.dash-readiness.is-ready .dash-readiness-lead-icon {
+	color: var(--primary, #0070cc);
+}
+.dash-readiness.is-complete .dash-readiness-lead-icon {
+	color: #16a34a;
+}
+.dash-readiness-lead-icon .ms {
+	font-size: 20px;
+}
+.dash-readiness-count {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #475569;
+}
+.dash-readiness-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.dash-readiness-chevron {
+	font-size: 20px;
+	color: #475569;
+}
+.dash-progress-track {
+	width: 100%;
+	height: 6px;
+	border-radius: 999px;
+	background: rgba(15, 23, 42, 0.08);
+	overflow: hidden;
+}
+.dash-progress-fill {
+	height: 100%;
+	border-radius: 999px;
+	background: #d97706;
+	transition: width 200ms ease-out;
+}
+.dash-readiness.is-ready .dash-progress-fill {
+	background: var(--primary, #0070cc);
+}
+.dash-readiness.is-complete .dash-progress-fill {
+	background: #16a34a;
 }
 .dash-section-title {
 	margin: 0;
@@ -536,13 +794,17 @@ onBeforeUnmount(() => {
 	color: var(--v2-ink, #0f172a);
 }
 .dash-readiness-sub {
-	margin: 2px 0 0;
+	margin: 4px 0 0;
 	font-size: 13px;
 	color: #78350f;
 }
+.dash-readiness.is-ready .dash-readiness-sub,
+.dash-readiness.is-complete .dash-readiness-sub {
+	color: #475569;
+}
 .dash-check-list {
 	list-style: none;
-	margin: 0;
+	margin: 2px 0 0;
 	padding: 0;
 	display: flex;
 	flex-direction: column;
@@ -550,13 +812,13 @@ onBeforeUnmount(() => {
 }
 .dash-check-row {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: 8px;
 	font-size: 13.5px;
 	color: var(--v2-ink, #0f172a);
 }
 .dash-check-row.is-done {
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .dash-check-icon {
 	width: 20px;
@@ -565,15 +827,41 @@ onBeforeUnmount(() => {
 	align-items: center;
 	justify-content: center;
 	color: #d97706;
-	margin-top: 1px;
 }
 .dash-check-row.is-done .dash-check-icon {
 	color: #16a34a;
 }
-.dash-check-label {
+.dash-check-main {
 	flex: 1;
 	min-width: 0;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.dash-check-label {
 	overflow-wrap: anywhere;
+}
+.dash-check-tag {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.dash-check-tag.is-required {
+	background: #fef3c7;
+	color: #92400e;
+}
+.dash-check-tag.is-optional {
+	background: #f1f5f9;
+	color: #475569;
+}
+.dash-check-tag.is-done {
+	background: #ecfdf3;
+	color: #15803d;
 }
 .dash-shift-strip {
 	background: var(--v2-surface, #ffffff);
@@ -633,8 +921,11 @@ onBeforeUnmount(() => {
 }
 .dash-kpi-grid {
 	display: grid;
-	grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 12px;
+}
+.dash-kpi-grid.is-four {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .dash-kpi-grid.is-single {
 	grid-template-columns: minmax(0, 1fr);
@@ -644,7 +935,7 @@ onBeforeUnmount(() => {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 16px;
-	padding: 16px 18px;
+	padding: 16px;
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
@@ -663,26 +954,32 @@ onBeforeUnmount(() => {
 	transform: scale(0.99);
 }
 .dash-kpi-label {
-	font-size: 13px;
-	font-weight: 500;
-	color: var(--v2-muted, #64748b);
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #475569;
 }
 .dash-kpi-card.is-primary .dash-kpi-label {
-	color: rgba(255, 255, 255, 0.86);
+	color: rgba(255, 255, 255, 0.88);
 }
 .dash-kpi-value {
-	font-size: clamp(18px, 4.2vw, 24px);
+	font-size: clamp(16px, 2.3vw, 22px);
 	line-height: 1.25;
-	font-weight: 600;
+	font-weight: 700;
 	letter-spacing: -0.015em;
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
+}
+.dash-kpi-value.is-positive {
+	color: #15803d;
+}
+.dash-kpi-value.is-negative {
+	color: #b91c1c;
 }
 .dash-kpi-sub {
-	font-size: 12.5px;
-	color: var(--v2-muted, #64748b);
+	font-size: 12px;
+	color: #475569;
 }
 .dash-kpi-card.is-primary .dash-kpi-sub {
-	color: rgba(255, 255, 255, 0.82);
+	color: rgba(255, 255, 255, 0.84);
 }
 .dash-drafts-banner {
 	display: flex;
@@ -862,15 +1159,23 @@ onBeforeUnmount(() => {
 	}
 }
 
+@media (max-width: 900px) {
+	.dash-kpi-grid.is-four {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
 @media (max-width: 767px) {
 	.dash-lists-grid.has-low-stock {
 		grid-template-columns: minmax(0, 1fr);
 	}
-	.dash-kpi-grid {
+	.dash-kpi-grid,
+	.dash-kpi-grid.is-four {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 10px;
 	}
 	.dash-kpi-card {
-		padding: 14px;
+		padding: 13px 14px;
 	}
 }
 
@@ -886,7 +1191,11 @@ onBeforeUnmount(() => {
 		width: 100%;
 		justify-content: center;
 	}
-	.dash-kpi-grid {
+}
+
+@media (max-width: 340px) {
+	.dash-kpi-grid,
+	.dash-kpi-grid.is-four {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }

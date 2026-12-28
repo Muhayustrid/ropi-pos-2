@@ -34,7 +34,13 @@ from ropi_pos_2.access_policy import (
 	can_view_hpp as check_can_view_hpp,
 	require_any_capability,
 	require_capability,
+	require_global_admin,
 	require_outlet_access,
+)
+from ropi_pos_2.sku_policy import (
+	add_global_sku_prefix,
+	compute_next_sku_for_outlet,
+	load_global_sku_prefixes,
 )
 from ropi_pos_2.primitives import (
 	MASTER_LIST_LIMIT,
@@ -145,6 +151,39 @@ CUSTOMER_HISTORY_FIELDS = (
 	"grand_total",
 	"payment_method_name",
 )
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_sku_prefixes() -> list:
+	require_any_capability(None, ("can_manage_catalog", "can_manage_global_admin"))
+	return load_global_sku_prefixes()
+
+
+@frappe.whitelist(methods=["POST"])
+def create_sku_prefix(
+	prefix: str,
+	label: str = "",
+	separator: str = "-",
+	digits: int = 4,
+	is_default: int = 0,
+) -> dict:
+	require_global_admin()
+	return add_global_sku_prefix(
+		{
+			"prefix": prefix,
+			"label": label,
+			"separator": separator,
+			"digits": digits,
+			"is_default": is_default,
+		}
+	)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def generate_next_sku(outlet: str, prefix: str) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	require_capability(clean_outlet, "can_manage_catalog")
+	return compute_next_sku_for_outlet(clean_outlet, prefix)
 
 
 @frappe.whitelist(methods=["GET", "POST"])

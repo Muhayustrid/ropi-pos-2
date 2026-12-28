@@ -144,13 +144,28 @@ def compute_outlet_readiness(outlet_code: str) -> dict:
 	row = frappe.db.get_value(
 		"POS 2 Outlet",
 		clean_outlet,
-		["name", "outlet_name", "is_active", "is_training", "active_price_list", "hq_bridge_mode", "hq_customer_name"],
+		[
+			"name",
+			"outlet_name",
+			"address",
+			"phone",
+			"receipt_header",
+			"receipt_footer",
+			"is_active",
+			"is_training",
+			"enable_inventory",
+			"active_price_list",
+			"hq_bridge_mode",
+			"hq_customer_name",
+		],
 		as_dict=True,
 	)
 	if not row:
 		frappe.throw(_("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
 
 	payment_count = frappe.db.count("POS 2 Payment Method", {"outlet": clean_outlet, "is_active": 1})
+	category_count = frappe.db.count("POS 2 Category", {"outlet": clean_outlet, "is_active": 1})
+	unit_count = frappe.db.count("POS 2 Unit", {"outlet": clean_outlet, "is_active": 1})
 	product_count = frappe.db.count(
 		"POS 2 Product",
 		{"outlet": clean_outlet, "is_active": 1, "show_in_pos": 1},
@@ -167,16 +182,28 @@ def compute_outlet_readiness(outlet_code: str) -> dict:
 		if row.active_price_list
 		else 0
 	)
+	has_profile = bool(
+		(row.address or "").strip()
+		or (row.phone or "").strip()
+		or (row.receipt_header or "").strip()
+		or (row.receipt_footer or "").strip()
+	)
 	has_payment = payment_count > 0
+	has_taxonomy = category_count > 0 and unit_count > 0
 	has_products = product_count > 0
 	has_sellable_price = direct_priced_count > 0 or price_list_items > 0
-	ready = bool(cint(row.is_active) and has_payment and has_products and has_sellable_price)
+
+	team_count = frappe.db.count(
+		"POS 2 User Access Outlet",
+		{"outlet": clean_outlet, "parenttype": "POS 2 User Access"},
+	)
 
 	checks = [
 		{
 			"key": "payment_method",
 			"label": "Metode pembayaran aktif tersedia",
 			"done": has_payment,
+			"required": True,
 			"count": payment_count,
 			"action": "/catalog/payments",
 		},
@@ -184,6 +211,7 @@ def compute_outlet_readiness(outlet_code: str) -> dict:
 			"key": "products",
 			"label": "Minimal 1 produk aktif tampil di Kasir",
 			"done": has_products,
+			"required": True,
 			"count": product_count,
 			"action": "/catalog/products",
 		},
@@ -191,11 +219,66 @@ def compute_outlet_readiness(outlet_code: str) -> dict:
 			"key": "pricing",
 			"label": "Produk memiliki harga jual",
 			"done": has_sellable_price,
+			"required": True,
 			"count": max(direct_priced_count, price_list_items),
 			"action": "/catalog/products",
 		},
+		{
+			"key": "taxonomy",
+			"label": "Kategori & satuan produk tersedia",
+			"done": has_taxonomy,
+			"required": False,
+			"count": min(category_count, unit_count),
+			"action": "/catalog/taxonomy",
+		},
+		{
+			"key": "outlet_profile",
+			"label": "Profil & informasi struk outlet terisi",
+			"done": has_profile,
+			"required": False,
+			"count": 1 if has_profile else 0,
+			"action": "/outlets",
+		},
 	]
-	next_step = next((item["key"] for item in checks if not item["done"]), None)
+
+	if cint(row.enable_inventory):
+		stock_entry_count = frappe.db.count("POS 2 Stock Entry", {"outlet": clean_outlet})
+		stocked_products = frappe.db.count(
+			"POS 2 Product",
+			{"outlet": clean_outlet, "is_active": 1, "track_stock": 1, "current_stock": [">", 0]},
+		)
+		checks.append(
+			{
+				"key": "initial_stock",
+				"label": "Stok awal produk sudah dicatat",
+				"done": bool(stock_entry_count > 0 or stocked_products > 0),
+				"required": False,
+				"count": max(stock_entry_count, stocked_products),
+				"action": "/inventory/in",
+			}
+		)
+
+	checks.append(
+		{
+			"key": "team_access",
+			"label": "Akun kasir / tim outlet sudah ditugaskan",
+			"done": team_count > 0,
+			"required": False,
+			"count": team_count,
+			"action": "/users",
+		}
+	)
+
+	required_checks = [item for item in checks if item["required"]]
+	required_completed = sum(1 for item in required_checks if item["done"])
+	required_total = len(required_checks)
+	completed_count = sum(1 for item in checks if item["done"])
+	total_count = len(checks)
+	ready = bool(cint(row.is_active) and required_completed == required_total)
+	next_step = next(
+		(item["key"] for item in required_checks if not item["done"]),
+		next((item["key"] for item in checks if not item["done"]), None),
+	)
 	return {
 		"outlet": clean_outlet,
 		"outlet_name": row.outlet_name,
@@ -203,6 +286,10 @@ def compute_outlet_readiness(outlet_code: str) -> dict:
 		"is_training": bool(cint(row.is_training)),
 		"hq_connected": bool((row.hq_bridge_mode or "Off") != "Off" and (row.hq_customer_name or "").strip()),
 		"ready": ready,
+		"completed_count": completed_count,
+		"total_count": total_count,
+		"required_completed": required_completed,
+		"required_total": required_total,
 		"checks": checks,
 		"next_step": next_step,
 	}

@@ -339,6 +339,7 @@
 			:form="form"
 			:categories="categories"
 			:units="units"
+			:can-manage-global-admin="Boolean(auth.isGlobalAdmin)"
 			:is-inventory-enabled="isInventoryEnabled"
 			:is-hq-bridge-active="isHqBridgeActive"
 			:stock-mode="stockMode"
@@ -373,6 +374,8 @@
 			@set-stock-mode="setStockMode"
 			@add-component="addComponentRow"
 			@remove-component="removeComponentRow"
+			@unit-created="handleUnitCreated"
+			@category-created="handleCategoryCreated"
 		/>
 
 		<ConfirmDialog
@@ -1005,6 +1008,24 @@ function openEditDialog(row) {
 		is_active: Boolean(Number(row.is_active ?? 1)),
 	})
 	dialogOpen.value = true
+}
+
+function handleUnitCreated(created) {
+	if (!created?.name) return
+	if (!units.value.some((u) => u.name === created.name)) {
+		units.value = [...units.value, created].sort((a, b) =>
+			String(a.unit_name || "").localeCompare(String(b.unit_name || ""), "id"),
+		)
+	}
+}
+
+function handleCategoryCreated(created) {
+	if (!created?.name) return
+	if (!categories.value.some((c) => c.name === created.name)) {
+		categories.value = [...categories.value, created].sort((a, b) =>
+			String(a.category_name || "").localeCompare(String(b.category_name || ""), "id"),
+		)
+	}
 }
 
 function closeDialog() {

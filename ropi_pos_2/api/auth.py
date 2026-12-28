@@ -1,6 +1,6 @@
 import frappe
 from frappe.auth import LoginManager, should_run_2fa
-from frappe.utils import cint, flt, now_datetime, nowdate
+from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 
 from ropi_pos_2.access_policy import (
 	ROLE_CASHIER,
@@ -12,6 +12,7 @@ from ropi_pos_2.access_policy import (
 	has_min_role,
 	require_outlet_access,
 )
+from ropi_pos_2.api.finance import build_pnl_report
 from ropi_pos_2.desk_guard import resolve_login_redirect
 from ropi_pos_2.provisioning import compute_outlet_readiness
 from ropi_pos_2.shift_lifecycle import get_active_shift_for_user, get_outlet_open_shift
@@ -314,6 +315,25 @@ def get_dashboard_summary(outlet: str) -> dict:
 			item["gross_profit"] = flt(row.gross_profit)
 		recent_orders.append(item)
 
+	kpis: dict = {
+		"today_sales": today_sales,
+		"today_orders": today_orders,
+		"today_expenses": today_expenses,
+		"pending_drafts": pending_drafts,
+	}
+	if show_hpp:
+		today_date = getdate(today_str)
+		pnl = build_pnl_report(clean_outlet, today_date, today_date, include_expenses=True)
+		kpis.update(
+			{
+				"today_hpp": flt(pnl["total_hpp"]),
+				"today_gross_profit": flt(pnl["gross_profit"]),
+				"today_net_profit": flt(pnl["net_profit"]),
+				"gross_margin_pct": flt(pnl["gross_margin_pct"]),
+				"net_margin_pct": flt(pnl["net_margin_pct"]),
+			}
+		)
+
 	return {
 		"outlet": clean_outlet,
 		"today": today_str,
@@ -321,12 +341,7 @@ def get_dashboard_summary(outlet: str) -> dict:
 		"readiness": compute_outlet_readiness(clean_outlet),
 		"active_shift": get_active_shift_for_user(clean_outlet, user=user, access=access),
 		"outlet_open_shift": get_outlet_open_shift(clean_outlet),
-		"kpis": {
-			"today_sales": today_sales,
-			"today_orders": today_orders,
-			"today_expenses": today_expenses,
-			"pending_drafts": pending_drafts,
-		},
+		"kpis": kpis,
 		"low_stock_products": low_stock_products,
 		"recent_orders": recent_orders,
 	}

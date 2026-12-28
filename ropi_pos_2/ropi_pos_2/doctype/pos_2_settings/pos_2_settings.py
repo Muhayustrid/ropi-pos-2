@@ -5,6 +5,7 @@ from frappe.utils import cint
 
 from ropi_pos_2.provisioning import validate_settings_logo
 from ropi_pos_2.security import require_global_admin
+from ropi_pos_2.sku_policy import normalize_sku_prefix_rows
 
 
 class POS2Settings(Document):
@@ -23,3 +24,5 @@ class POS2Settings(Document):
 				_("Versi minimum APK harus minimal 1."),
 				frappe.ValidationError,
 			)
+		if self.get("sku_prefixes"):
+			self.set("sku_prefixes", normalize_sku_prefix_rows(self.get("sku_prefixes")))

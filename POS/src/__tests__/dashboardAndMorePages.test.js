@@ -156,10 +156,12 @@ describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 		expect(wrapper.find("[data-dashboard-open-cashier]").attributes("href")).toBe("/cashier")
 		expect(wrapper.find("[data-readiness-card]").exists()).toBe(true)
 
-		// Sales and transaction count are unified; Expenses hidden for Cashier without capability.
+		// Sales and transaction count are unified; Expenses & Profit hidden for Cashier without capability.
 		expect(wrapper.find("[data-kpi-sales]").text()).toContain("Rp 245.000")
 		expect(wrapper.find("[data-kpi-orders]").text()).toContain("12 transaksi lunas")
 		expect(wrapper.find("[data-kpi-expenses]").exists()).toBe(false)
+		expect(wrapper.find("[data-kpi-gross-profit]").exists()).toBe(false)
+		expect(wrapper.find("[data-kpi-net-profit]").exists()).toBe(false)
 		expect(wrapper.find("[data-kpi-drafts]").text()).toContain("2 draf tertunda")
 		expect(wrapper.find('[data-low-stock-product="PROD-1"]').text()).toContain("Roti Coklat")
 
@@ -174,7 +176,7 @@ describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 		expect(router.currentRoute.value.fullPath).toBe("/cashier?draft=DRF-001")
 	})
 
-	test("DashboardPage shows Expenses for Admin Outlet and hides Drafts banner & Low Stock card when empty", async () => {
+	test("DashboardPage shows 4 KPI cards (Sales, Expenses, Gross & Net Profit) and collapsible Setup Outlet bar for Admin Outlet", async () => {
 		seedAuth({
 			roleLevel: "POS 2 Outlet Admin",
 			roleProfile: "Admin Outlet",
@@ -187,13 +189,33 @@ describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 					outlet: "OUT-1",
 					today: "2026-12-28",
 					server_now: "2026-12-28 10:15:00",
-					readiness: { outlet: "OUT-1", ready: true, checks: [] },
+					readiness: {
+						outlet: "OUT-1",
+						ready: true,
+						completed_count: 4,
+						total_count: 6,
+						required_completed: 3,
+						required_total: 3,
+						checks: [
+							{ key: "payment_method", label: "Metode pembayaran aktif tersedia", done: true, required: true, action: "/catalog/payments" },
+							{ key: "products", label: "Minimal 1 produk aktif tampil di Kasir", done: true, required: true, action: "/catalog/products" },
+							{ key: "pricing", label: "Produk memiliki harga jual", done: true, required: true, action: "/catalog/products" },
+							{ key: "taxonomy", label: "Kategori & satuan produk tersedia", done: true, required: false, action: "/catalog/taxonomy" },
+							{ key: "outlet_profile", label: "Profil & informasi struk outlet terisi", done: false, required: false, action: "/outlets" },
+							{ key: "team_access", label: "Akun kasir / tim outlet sudah ditugaskan", done: false, required: false, action: "/users" },
+						],
+					},
 					active_shift: null,
 					outlet_open_shift: null,
 					kpis: {
 						today_sales: 1250000,
 						today_orders: 45,
 						today_expenses: 85000,
+						today_hpp: 500000,
+						today_gross_profit: 750000,
+						today_net_profit: 665000,
+						gross_margin_pct: 60,
+						net_margin_pct: 53.2,
 						pending_drafts: 0,
 					},
 					low_stock_products: [],
@@ -211,12 +233,24 @@ describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 		})
 		await flushPromises()
 
+		expect(wrapper.find("[data-kpi-sales]").text()).toContain("Rp 1.250.000")
 		expect(wrapper.find("[data-kpi-expenses]").text()).toContain("Rp 85.000")
+		expect(wrapper.find("[data-kpi-gross-profit]").text()).toContain("Rp 750.000")
+		expect(wrapper.find("[data-kpi-gross-profit]").text()).toContain("60%")
+		expect(wrapper.find("[data-kpi-net-profit]").text()).toContain("Rp 665.000")
+		expect(wrapper.find("[data-kpi-net-profit]").text()).toContain("53,2%")
 		expect(wrapper.find("[data-kpi-drafts]").exists()).toBe(false)
 		expect(wrapper.find("[data-dashboard-low-stock]").exists()).toBe(false)
 		expect(wrapper.find("[data-recent-orders-empty]").text()).toContain(
 			"Belum ada transaksi hari ini",
 		)
+
+		// Setup card collapses to compact bar when required items are done, and expands on click.
+		expect(wrapper.find("[data-readiness-card]").exists()).toBe(true)
+		expect(wrapper.find("[data-readiness-progress]").text()).toContain("4/6 selesai")
+		expect(wrapper.find('[data-readiness-check="outlet_profile"]').exists()).toBe(false)
+		await wrapper.find("[data-readiness-toggle]").trigger("click")
+		expect(wrapper.find('[data-readiness-check="outlet_profile"]').exists()).toBe(true)
 	})
 
 	test("MoreSettingsPage dynamically filters items by custom role capabilities and gates Frappe Desk Admin card by allowDeskAccess", async () => {

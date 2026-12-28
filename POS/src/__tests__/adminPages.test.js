@@ -1495,6 +1495,7 @@ describe("SettingsPage", () => {
 				app_logo: "/files/logo.png",
 				default_receipt_footer: "Terima kasih sudah belanja",
 				min_supported_apk_version_code: 2,
+				sku_prefixes: [],
 			},
 		})
 		expect(loadBrandingSpy).toHaveBeenCalledTimes(1)
@@ -1697,5 +1698,62 @@ describe("SettingsPage", () => {
 		await flushPromises()
 		expect(loadBrandingSpy).toHaveBeenCalledTimes(2)
 		expect(auth.settings.app_logo).toBe("/files/new-site-logo.png")
+	})
+
+	test("manages global SKU prefix configurations in SettingsPage Branding tab", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		let savedPayload = null
+
+		fetch.mockImplementation(async (url, options = {}) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.admin.get_site_settings") {
+				return jsonResponse({
+					message: {
+						app_name: "ROPI POS 2",
+						app_logo: "",
+						default_receipt_footer: "",
+						min_supported_apk_version_code: 1,
+						sku_prefixes: [
+							{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1, preview: "ROT-0001" },
+						],
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.update_site_settings") {
+				savedPayload = JSON.parse(options.body).data
+				return jsonResponse({ message: savedPayload })
+			}
+			if (method === "ropi_pos_2.api.auth.get_branding") {
+				return jsonResponse({ message: { app_name: "ROPI POS 2", app_logo: "" } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(SettingsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		await wrapper.find('[data-tab="branding"]').trigger("click")
+
+		expect(wrapper.find('[data-sku-prefix-row="0"]').text()).toContain("ROT-0001")
+		await wrapper.find("[data-add-sku-prefix]").trigger("click")
+		await wrapper.find('[data-sku-prefix-code="1"]').setValue("mnm")
+		await wrapper.find('[data-sku-prefix-label="1"]').setValue("Minuman")
+		await wrapper.find('[data-sku-prefix-separator="1"]').setValue("")
+		await wrapper.find('[data-sku-prefix-digits="1"]').setValue("3")
+		expect(wrapper.find('[data-sku-prefix-row="1"]').text()).toContain("MNM001")
+
+		await wrapper.find("[data-branding-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		expect(savedPayload.sku_prefixes).toEqual([
+			{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1 },
+			{ prefix: "MNM", label: "Minuman", separator: "", digits: 3, is_default: 0 },
+		])
 	})
 })

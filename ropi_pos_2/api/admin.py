@@ -10,6 +10,7 @@ from ropi_pos_2.api.common import (
 	parse_dict_arg,
 	parse_flag,
 	parse_float,
+	parse_list_arg,
 	parse_optional_int,
 	reattach_outlet_file,
 	require_str,
@@ -43,6 +44,7 @@ from ropi_pos_2.access_policy import (
 	require_global_admin,
 )
 from ropi_pos_2.security import validate_user_access_actor
+from ropi_pos_2.sku_policy import normalize_sku_prefix_rows, serialize_sku_prefix_row
 from ropi_pos_2.suppliers import ensure_default_hq_supplier
 from ropi_pos_2.validation import normalize_code
 
@@ -711,6 +713,10 @@ def update_site_settings(data: dict | str) -> dict:
 		if version_code < 1:
 			frappe.throw("Versi minimum APK harus minimal 1.", frappe.ValidationError)
 		settings.min_supported_apk_version_code = version_code
+	if "sku_prefixes" in payload:
+		raw_prefixes = payload["sku_prefixes"]
+		parsed_prefixes = [] if raw_prefixes in (None, "") else parse_list_arg(raw_prefixes, "Daftar Prefix SKU")
+		settings.set("sku_prefixes", normalize_sku_prefix_rows(parsed_prefixes))
 	settings.save()
 	return _serialize_site_settings(settings)
 
@@ -1070,4 +1076,10 @@ def _parse_rounding_step(value) -> str:
 
 
 def _serialize_site_settings(settings) -> dict:
-	return {field: settings.get(field) for field in SITE_SETTINGS_FIELDS}
+	data = {field: settings.get(field) for field in SITE_SETTINGS_FIELDS}
+	data["sku_prefixes"] = [
+		serialize_sku_prefix_row(row)
+		for row in (settings.get("sku_prefixes") or [])
+		if row.get("prefix")
+	]
+	return data

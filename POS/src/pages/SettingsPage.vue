@@ -443,6 +443,126 @@
 					/>
 				</div>
 
+				<div class="sku-prefix-section" data-sku-prefix-section>
+					<div class="sku-prefix-head">
+						<div class="sku-prefix-copy">
+							<h3 class="sku-prefix-title">{{ t("settings.skuPrefixTitle") }}</h3>
+							<p class="sku-prefix-hint">{{ t("settings.skuPrefixHint") }}</p>
+						</div>
+						<button
+							type="button"
+							class="btn btn-secondary action-btn"
+							data-add-sku-prefix
+							@click="addSkuPrefixRow"
+						>
+							<span class="ms" aria-hidden="true">add</span>
+							<span>{{ t("settings.skuPrefixAdd") }}</span>
+						</button>
+					</div>
+
+					<p v-if="!siteForm.sku_prefixes.length" class="sku-prefix-empty">
+						{{ t("settings.skuPrefixEmpty") }}
+					</p>
+
+					<div v-else class="sku-prefix-list">
+						<div
+							v-for="(row, idx) in siteForm.sku_prefixes"
+							:key="row._key"
+							class="sku-prefix-card"
+							:data-sku-prefix-row="idx"
+						>
+							<div class="sku-prefix-grid">
+								<div class="form-field">
+									<label :for="`sku-code-${row._key}`" class="form-label">
+										{{ t("settings.skuPrefixCode") }} <span class="required">*</span>
+									</label>
+									<input
+										:id="`sku-code-${row._key}`"
+										v-model="row.prefix"
+										type="text"
+										maxlength="16"
+										autocapitalize="characters"
+										autocorrect="off"
+										class="form-input field-control sku-code-input"
+										:data-sku-prefix-code="idx"
+										placeholder="ROT"
+										@input="row.prefix = String(row.prefix || '').toUpperCase().replace(/[^A-Z0-9]/g, '')"
+									/>
+								</div>
+								<div class="form-field">
+									<label :for="`sku-label-${row._key}`" class="form-label">
+										{{ t("settings.skuPrefixLabel") }}
+									</label>
+									<input
+										:id="`sku-label-${row._key}`"
+										v-model="row.label"
+										type="text"
+										maxlength="80"
+										class="form-input field-control"
+										:data-sku-prefix-label="idx"
+										placeholder="Roti"
+									/>
+								</div>
+								<div class="form-field">
+									<label :for="`sku-sep-${row._key}`" class="form-label">
+										{{ t("settings.skuPrefixSeparator") }}
+									</label>
+									<input
+										:id="`sku-sep-${row._key}`"
+										v-model="row.separator"
+										type="text"
+										maxlength="3"
+										class="form-input field-control"
+										:data-sku-prefix-separator="idx"
+										placeholder="-"
+									/>
+								</div>
+								<div class="form-field">
+									<label :for="`sku-digits-${row._key}`" class="form-label">
+										{{ t("settings.skuPrefixDigits") }}
+									</label>
+									<input
+										:id="`sku-digits-${row._key}`"
+										v-model.number="row.digits"
+										type="number"
+										min="2"
+										max="8"
+										step="1"
+										class="form-input field-control tabular-nums"
+										:data-sku-prefix-digits="idx"
+									/>
+								</div>
+							</div>
+
+							<div class="sku-prefix-foot">
+								<span class="sku-preview-pill tabular-nums">
+									{{ t("settings.skuPrefixPreview", { sample: formatSkuPreview(row) }) }}
+								</span>
+								<div class="sku-prefix-foot-actions">
+									<label class="checkbox-control sku-default-check">
+										<input
+											type="checkbox"
+											:checked="Boolean(row.is_default)"
+											:data-sku-prefix-default="idx"
+											@change="toggleSkuDefault(idx, $event.target.checked)"
+										/>
+										<span>{{ t("settings.skuPrefixDefault") }}</span>
+									</label>
+									<button
+										type="button"
+										class="btn btn-outline sku-remove-btn"
+										:data-remove-sku-prefix="idx"
+										:aria-label="t('settings.skuPrefixDelete', { prefix: row.prefix || idx + 1 })"
+										@click="removeSkuPrefixRow(idx)"
+									>
+										<span class="ms" aria-hidden="true">delete</span>
+									</button>
+								</div>
+							</div>
+						</div>
+					</div>
+				</div>
+
 				<div class="form-actions">
 					<button
 						type="submit"
@@ -546,10 +666,46 @@ const siteForm = reactive({
 	app_logo: auth.settings?.app_logo || "",
 	default_receipt_footer: "",
 	min_supported_apk_version_code: 1,
+	sku_prefixes: [],
 })
 
+const SKU_PREFIX_RE = /^[A-Z0-9]{1,16}$/
+let skuRowKey = 1
 let isMounted = true
 let siteSeq = 0
+
+function makeSkuRow(item = {}) {
+	return {
+		_key: skuRowKey++,
+		prefix: String(item.prefix || "").trim().toUpperCase(),
+		label: String(item.label || "").trim(),
+		separator: item.separator === undefined || item.separator === null ? "-" : String(item.separator),
+		digits: Number(item.digits || 4),
+		is_default: Boolean(Number(item.is_default || 0)),
+	}
+}
+
+function formatSkuPreview(row) {
+	const code = String(row.prefix || "SKU").trim().toUpperCase() || "SKU"
+	const sep = row.separator === undefined || row.separator === null ? "-" : String(row.separator)
+	const digits = Math.min(8, Math.max(2, Number(row.digits) || 4))
+	return `${code}${sep}${"1".padStart(digits, "0")}`
+}
+
+function addSkuPrefixRow() {
+	const isFirst = siteForm.sku_prefixes.length === 0
+	siteForm.sku_prefixes.push(makeSkuRow({ prefix: "", label: "", separator: "-", digits: 4, is_default: isFirst }))
+}
+
+function removeSkuPrefixRow(idx) {
+	siteForm.sku_prefixes.splice(idx, 1)
+}
+
+function toggleSkuDefault(targetIdx, checked) {
+	siteForm.sku_prefixes.forEach((row, idx) => {
+		row.is_default = checked && idx === targetIdx
+	})
+}
 
 function defaultDeviceSettings() {
 	return {
@@ -837,6 +993,9 @@ async function loadSiteSettings() {
 		siteForm.min_supported_apk_version_code = Number(
 			res?.min_supported_apk_version_code ?? 1,
 		)
+		siteForm.sku_prefixes = Array.isArray(res?.sku_prefixes)
+			? res.sku_prefixes.map((row) => makeSkuRow(row))
+			: []
 		siteLoaded.value = true
 	} catch (error) {
 		if (!isMounted || seq !== siteSeq) {
@@ -882,21 +1041,48 @@ async function saveSiteSettings() {
 		return
 	}
 
+	const seenPrefixes = new Set()
+	const normalizedPrefixes = []
+	for (const row of siteForm.sku_prefixes) {
+		const code = String(row.prefix || "").trim().toUpperCase()
+		if (!SKU_PREFIX_RE.test(code) || seenPrefixes.has(code)) {
+			siteError.value = t("settings.skuPrefixInvalid")
+			return
+		}
+		seenPrefixes.add(code)
+		const digits = parseCleanInteger(row.digits, { defaultValue: 4, min: 2, max: 8 })
+		if (digits === null) {
+			siteError.value = t("settings.skuPrefixInvalid")
+			return
+		}
+		normalizedPrefixes.push({
+			prefix: code,
+			label: String(row.label || "").trim(),
+			separator: row.separator === undefined || row.separator === null ? "-" : String(row.separator),
+			digits,
+			is_default: row.is_default ? 1 : 0,
+		})
+	}
+
 	const seq = ++siteSeq
 	const isCurrent = () => isMounted && seq === siteSeq
 
 	siteSaving.value = true
 	try {
-		await callMethod("ropi_pos_2.api.admin.update_site_settings", {
+		const saved = await callMethod("ropi_pos_2.api.admin.update_site_settings", {
 			data: {
 				app_name: appName,
 				app_logo: siteForm.app_logo || "",
 				default_receipt_footer: String(siteForm.default_receipt_footer || "").trim(),
 				min_supported_apk_version_code: minApkVersion,
+				sku_prefixes: normalizedPrefixes,
 			},
 		})
 		if (!isCurrent()) {
 			return
+		}
+		if (Array.isArray(saved?.sku_prefixes)) {
+			siteForm.sku_prefixes = saved.sku_prefixes.map((row) => makeSkuRow(row))
 		}
 		await auth.loadBranding()
 		if (!isCurrent()) {
@@ -1123,6 +1309,105 @@ onBeforeUnmount(() => {
 	display: flex;
 	justify-content: flex-start;
 }
+.sku-prefix-section {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding-top: 14px;
+	border-top: 1px solid var(--v2-border, #e8eef6);
+}
+.sku-prefix-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+.sku-prefix-copy {
+	flex: 1 1 220px;
+	min-width: 0;
+}
+.sku-prefix-title {
+	margin: 0 0 3px;
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.sku-prefix-hint {
+	margin: 0;
+	font-size: 12.5px;
+	color: #475569;
+	line-height: 1.4;
+}
+.sku-prefix-empty {
+	margin: 0;
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: #f8fafc;
+	border: 1px dashed #cbd5e1;
+	font-size: 13px;
+	color: #475569;
+}
+.sku-prefix-list {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.sku-prefix-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid var(--v2-border, #e8eef6);
+	background: var(--v2-bg, #f7f9fc);
+}
+.sku-prefix-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.5fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
+	gap: 10px;
+}
+.sku-code-input {
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-weight: 600;
+	text-transform: uppercase;
+}
+.sku-prefix-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+.sku-preview-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 3px 10px;
+	border-radius: 999px;
+	background: #eaf2fb;
+	color: #0070cc;
+	font-size: 12px;
+	font-weight: 600;
+}
+.sku-prefix-foot-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.sku-default-check {
+	min-height: 36px;
+	font-size: 12.5px;
+}
+.sku-remove-btn {
+	min-width: 38px;
+	min-height: 38px;
+	padding: 0 8px;
+	color: #b91c1c;
+	border-color: #fecaca;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
 .form-actions {
 	display: flex;
 	justify-content: flex-end;
@@ -1144,8 +1429,13 @@ onBeforeUnmount(() => {
 		min-height: 44px;
 	}
 	.form-grid-2,
-	.form-grid-3 {
+	.form-grid-3,
+	.sku-prefix-grid {
 		grid-template-columns: minmax(0, 1fr);
+	}
+	.sku-remove-btn {
+		min-width: 44px;
+		min-height: 44px;
 	}
 	.form-actions .action-btn {
 		width: 100%;

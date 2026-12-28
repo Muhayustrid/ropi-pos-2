@@ -7,7 +7,9 @@
   "app_name",
   "app_logo",
   "default_receipt_footer",
-  "min_supported_apk_version_code"
+  "min_supported_apk_version_code",
+  "sku_section",
+  "sku_prefixes"
  ],
  "fields": [
   {
@@ -32,6 +34,17 @@
    "fieldname": "min_supported_apk_version_code",
    "fieldtype": "Int",
    "label": "Min Supported APK Version Code"
+  },
+  {
+   "fieldname": "sku_section",
+   "fieldtype": "Section Break",
+   "label": "Auto-SKU Produk"
+  },
+  {
+   "fieldname": "sku_prefixes",
+   "fieldtype": "Table",
+   "label": "Daftar Prefix SKU",
+   "options": "POS 2 SKU Prefix"
   }
  ],
  "issingle": 1,
