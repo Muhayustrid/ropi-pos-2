@@ -154,8 +154,10 @@
 					>
 						<div class="shift-main">
 							<div class="shift-head">
-								<strong class="cell-primary tabular-nums">{{ row.name }}</strong>
-								<span v-if="row.shift_label" class="slot-pill">{{ row.shift_label }}</span>
+								<strong class="cell-primary">{{ formatShiftHeading(row) }}</strong>
+								<span v-if="row.shift_slot && row.shift_slot !== row.shift_label" class="slot-pill">
+									{{ row.shift_slot }}
+								</span>
 								<StatusBadge
 									:label="row.status === 'Open' ? t('shifts.statusOpen') : t('shifts.statusClosed')"
 									:tone="row.status === 'Open' ? 'primary' : 'success'"
@@ -200,7 +202,7 @@
 			max-width="960px"
 			data-shift-detail-dialog
 			:busy="detailPrinting"
-			:title="t('shifts.detailTitle', { name: detailTarget.name })"
+			:title="detailSheetTitle"
 			@close="closeDetailDialog"
 		>
 			<template #actions>
@@ -544,8 +546,31 @@ function openForceClose(row) {
 	forceCloseOpen.value = true
 }
 
-function handleForceCloseCompleted() {
-	setNotice("success", t("shifts.forceCloseSuccess"))
+function formatShiftHeading(row) {
+	const label = String(row?.shift_label || row?.shift_slot || "").trim()
+	if (!label) {
+		return t("shifts.unnamedLabel")
+	}
+	return /^shift\b/i.test(label) ? label : `Shift ${label}`
+}
+
+const detailSheetTitle = computed(() => {
+	if (!detailTarget.value) return ""
+	const label = String(detailTarget.value.shift_label || detailTarget.value.shift_slot || "").trim()
+	if (!label) return t("shifts.detailTitlePlain")
+	return t("shifts.detailTitle", { name: label })
+})
+
+function handleForceCloseCompleted(closed) {
+	const target = closed || forceCloseShift.value
+	const name = formatShiftHeading(target)
+	const cashier = target?.cashier_name || target?.cashier || ""
+	setNotice(
+		"success",
+		cashier
+			? t("shifts.forceCloseSuccess", { name, cashier })
+			: t("shifts.forceCloseSuccessShort", { name }),
+	)
 	loadReport()
 }
 

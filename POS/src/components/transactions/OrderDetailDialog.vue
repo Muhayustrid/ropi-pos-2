@@ -60,9 +60,9 @@
 								<span class="info-label">{{ t("transactions.metaCashier") }}</span>
 								<span class="info-val">{{ detail.cashier_name || detail.cashier }}</span>
 							</div>
-							<div v-if="detail.shift_label || detail.shift" class="info-row">
+							<div v-if="shiftDisplayLabel" class="info-row">
 								<span class="info-label">{{ t("transactions.metaShift") }}</span>
-								<span class="info-val">{{ detail.shift_label || detail.shift }}</span>
+								<span class="info-val">{{ shiftDisplayLabel }}</span>
 							</div>
 							<div v-if="Number(detail.is_training_order) === 1" class="info-row">
 								<span class="info-label">Mode</span>
@@ -136,7 +136,7 @@
 							<div v-if="Number(detail.discount_amount) !== 0" class="tot-row">
 								<span class="tot-label">
 									{{ t("transactions.discount") }}
-									<template v-if="detail.discount_label">({{ detail.discount_label }})</template>
+									<template v-if="discountLabelSuffix">({{ discountLabelSuffix }})</template>
 								</span>
 								<span class="tot-val tabular-nums">{{ formatDiscountDisplay(detail) }}</span>
 							</div>
@@ -303,6 +303,15 @@ let unmounted = false
 const titleNo = computed(() => props.detail?.order_no || props.detail?.name || props.orderNo || "-")
 const statusInfo = computed(() => orderStatusMeta(props.detail?.status))
 const customerLabel = computed(() => formatCustomerDisplay(props.detail) || "Walk-in Customer")
+const shiftDisplayLabel = computed(() =>
+	String(props.detail?.shift_label || props.detail?.shift_slot || "").trim(),
+)
+const discountLabelSuffix = computed(() => {
+	const raw = String(props.detail?.discount_label || "").trim()
+	if (!raw) return ""
+	if (raw.toLowerCase() === t("transactions.discount").toLowerCase()) return ""
+	return raw
+})
 
 const showOrderHpp = computed(
 	() =>

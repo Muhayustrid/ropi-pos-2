@@ -749,6 +749,8 @@ describe("ReportsShiftsPage", () => {
 
 		const { wrapper } = await mountPage()
 		expect(wrapper.text()).toContain("Siti Rahma")
+		expect(wrapper.text()).not.toContain("SHIFT-OPEN")
+		expect(wrapper.text()).not.toContain("SHIFT-CLOSED")
 		expect(wrapper.find("[data-shift-kpi-count]").text()).toContain("2")
 		expect(wrapper.find("[data-report-bar-chart]").exists()).toBe(true)
 		expect(wrapper.find("[data-report-donut-chart]").exists()).toBe(true)
@@ -762,6 +764,7 @@ describe("ReportsShiftsPage", () => {
 		await wrapper.find('[data-shift-row="SHIFT-OPEN"]').trigger("click")
 		await flushPromises()
 		expect(wrapper.find("[data-shift-detail-dialog]").text()).toContain("OUT-1-20261220-0001")
+		expect(wrapper.find("[data-shift-detail-dialog]").text()).not.toContain("SHIFT-OPEN")
 
 		await wrapper.find("[data-detail-print]").trigger("click")
 		await flushPromises()
@@ -779,6 +782,8 @@ describe("ReportsShiftsPage", () => {
 			shift: "SHIFT-OPEN",
 			closing_notes: "Ditutup manajer",
 		})
+		expect(wrapper.text()).not.toContain("{name}")
+		expect(wrapper.text()).not.toContain("{cashier}")
 	})
 
 	test("guards against stale get_shift_report responses when switching outlet", async () => {

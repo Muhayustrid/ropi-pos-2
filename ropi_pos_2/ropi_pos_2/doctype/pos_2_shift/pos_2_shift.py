@@ -61,20 +61,21 @@ class POS2Shift(Document):
 				"status": "Open",
 				"name": ("!=", self.name or ""),
 			},
-			["name", "cashier"],
+			["name", "cashier", "shift_label", "shift_slot"],
 			as_dict=True,
 		)
 		if existing:
+			existing_ref = existing.shift_label or existing.shift_slot or existing.name
 			if existing.cashier == self.cashier:
 				frappe.throw(
 					_("Kasir {0} masih memiliki shift terbuka ({1}) di outlet {2}.").format(
-						self.cashier, existing.name, self.outlet
+						self.cashier, existing_ref, self.outlet
 					),
 					frappe.ValidationError,
 				)
 			frappe.throw(
 				_("Outlet {0} masih memiliki shift terbuka oleh {1} ({2}). Tutup shift tersebut terlebih dahulu.").format(
-					self.outlet, existing.cashier, existing.name
+					self.outlet, existing.cashier, existing_ref
 				),
 				frappe.ValidationError,
 			)

@@ -24,7 +24,7 @@
 						{{
 							printError
 								? t("shifts.printRecoveryBody")
-								: t("shifts.closedSuccessBody", { name: closedShift.name })
+								: t("shifts.closedSuccessBody", { name: closedShiftDisplayName })
 						}}
 					</p>
 				</div>
@@ -60,7 +60,7 @@
 							{{
 								t("shifts.occupiedBy", {
 									cashier: occupiedShift.cashier_name || occupiedShift.cashier,
-									label: occupiedShift.shift_label || occupiedShift.shift_slot || occupiedShift.name,
+									label: occupiedShift.shift_label || occupiedShift.shift_slot || t("shell.shiftDefaultLabel"),
 								})
 							}}
 						</p>
@@ -641,6 +641,14 @@ const dialogTitle = computed(() => {
 	return props.mode === "force-close"
 		? t("shifts.forceCloseTitle")
 		: t("shifts.closeTitle")
+})
+
+const closedShiftDisplayName = computed(() => {
+	const label = String(closedShift.value?.shift_label || closedShift.value?.shift_slot || "").trim()
+	if (!label) {
+		return t("shifts.unnamedLabel")
+	}
+	return /^shift\b/i.test(label) ? label : `Shift ${label}`
 })
 
 const handoverDiff = computed(() => {

@@ -844,6 +844,79 @@ describe("TransactionsPage", () => {
 		const retCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.create_return")
 		expect(retCall.body.refund_code).toBe("RF3344")
 	})
+
+	test("never shows raw shift hash in order detail and avoids duplicate Diskon (Diskon) label", async () => {
+		seedUser("POS 2 Manager")
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [{ name: "PM-CASH", method_name: "Tunai", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				return jsonResponse({
+					message: [
+						makeOrderRow({ name: "ORD-UNLABELED", order_no: "ORD-0006", shift: "ufid2d4c4q" }),
+						makeOrderRow({
+							name: "ORD-LABELED",
+							order_no: "ORD-0007",
+							shift: "xy98z7a6b5",
+							shift_label: "Shift 1",
+						}),
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.orders.get_order_detail") {
+				if (body.order === "ORD-UNLABELED") {
+					return jsonResponse({
+						message: makeOrderDetail({
+							name: "ORD-UNLABELED",
+							order_no: "ORD-0006",
+							shift: "ufid2d4c4q",
+							shift_label: "",
+							shift_slot: "",
+							discount_amount: 10000,
+							discount_label: "Diskon",
+							grand_total: 40000,
+						}),
+					})
+				}
+				return jsonResponse({
+					message: makeOrderDetail({
+						name: "ORD-LABELED",
+						order_no: "ORD-0007",
+						shift: "xy98z7a6b5",
+						shift_label: "Shift 1",
+						discount_amount: 5000,
+						discount_label: "Promo Pagi",
+						grand_total: 45000,
+					}),
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find('[data-order-row="ORD-UNLABELED"]').trigger("click")
+		await flushPromises()
+		const unlabeledText = wrapper.find("[data-order-detail-drawer]").text()
+		expect(unlabeledText).not.toContain("ufid2d4c4q")
+		expect(unlabeledText).not.toContain("Diskon (Diskon)")
+		expect(unlabeledText).toContain("Diskon")
+		await wrapper.find("[data-order-detail-drawer] [data-drawer-close]").trigger("click")
+
+		await wrapper.find('[data-order-row="ORD-LABELED"]').trigger("click")
+		await flushPromises()
+		const labeledText = wrapper.find("[data-order-detail-drawer]").text()
+		expect(labeledText).toContain("Shift 1")
+		expect(labeledText).not.toContain("xy98z7a6b5")
+		expect(labeledText).toContain("Diskon (Promo Pagi)")
+	})
 })
 
 describe("FinanceExpensesPage operational expenses", () => {

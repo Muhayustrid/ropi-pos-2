@@ -171,3 +171,10 @@ class TestConfigurableShiftSlots(IntegrationTestCase):
 		free_shift = shifts.open_shift(self.outlet_a.name, opening_cash=50000, shift_label="Khusus Event")
 		self.assertEqual(free_shift["shift_label"], "Khusus Event")
 		self.assertEqual(free_shift["shift_slot"], "")
+
+		# Opening a shift without configured slots or explicit label auto-assigns a readable sequence label.
+		shifts.close_shift(self.outlet_a.name, free_shift["name"], closing_cash=50000)
+		auto_shift = shifts.open_shift(self.outlet_a.name, opening_cash=50000)
+		self.assertRegex(auto_shift["shift_label"], r"^Shift \d+$")
+		self.assertNotEqual(auto_shift["shift_label"], auto_shift["name"])
+		self.assertEqual(auto_shift["shift_slot"], "")

@@ -244,7 +244,7 @@ def open_or_join_shift(
 	outlet_row = outlet_locked[0]
 
 	open_rows = frappe.db.sql(
-		"SELECT name, cashier FROM `tabPOS 2 Shift` WHERE outlet = %s AND status = 'Open' LIMIT 1 FOR UPDATE",
+		"SELECT name, cashier, shift_label, shift_slot FROM `tabPOS 2 Shift` WHERE outlet = %s AND status = 'Open' LIMIT 1 FOR UPDATE",
 		(clean_outlet,),
 		as_dict=True,
 	)
@@ -269,17 +269,18 @@ def open_or_join_shift(
 		return result
 
 	if existing:
+		existing_ref = existing.shift_label or existing.shift_slot or existing.name
 		if existing.cashier == actor:
 			frappe.throw(
 				_("Kasir {0} masih memiliki shift terbuka ({1}) di outlet {2}.").format(
-					actor, existing.name, clean_outlet
+					actor, existing_ref, clean_outlet
 				),
 				frappe.ValidationError,
 			)
 		cashier_name = fetch_user_full_names([existing.cashier]).get(existing.cashier, existing.cashier)
 		frappe.throw(
 			_("Outlet {0} masih memiliki shift terbuka oleh {1} ({2}). Tutup shift tersebut terlebih dahulu.").format(
-				clean_outlet, cashier_name, existing.name
+				clean_outlet, cashier_name, existing_ref
 			),
 			frappe.ValidationError,
 		)
@@ -313,6 +314,13 @@ def open_or_join_shift(
 			)
 	elif clean_slot and not clean_label:
 		clean_label = clean_slot
+	elif not clean_label:
+		today_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+		today_count = frappe.db.count(
+			"POS 2 Shift",
+			{"outlet": clean_outlet, "opened_at": (">=", today_start)},
+		)
+		clean_label = f"Shift {cint(today_count) + 1}"
 
 	if (
 		slot_meta
