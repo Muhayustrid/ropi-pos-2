@@ -396,7 +396,7 @@
 						:disabled="joiningShift"
 						@click="handleJoinShiftFromGate"
 					>
-						<span class="ms" aria-hidden="true">login</span>
+						<span class="ms" aria-hidden="true">lock_open</span>
 						<span>{{ joiningShift ? t("shifts.joining") : t("shifts.joinShiftAction") }}</span>
 					</button>
 					<button

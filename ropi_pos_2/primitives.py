@@ -209,6 +209,8 @@ def fetch_outlet_label_map(
 	outlet: str,
 	names: list[str | None],
 	fieldname: str,
+	*,
+	fallback_to_name: bool = True,
 ) -> dict[str, str]:
 	unique_names = list(dict.fromkeys(name for name in names if name))
 	if not unique_names:
@@ -219,7 +221,9 @@ def fetch_outlet_label_map(
 		fields=["name", fieldname],
 		limit=len(unique_names),
 	)
-	return {row.name: row.get(fieldname) or row.name for row in rows}
+	if fallback_to_name:
+		return {row.name: row.get(fieldname) or row.name for row in rows}
+	return {row.name: (row.get(fieldname) or "") for row in rows}
 
 
 def require_scoped_record(

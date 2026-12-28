@@ -511,6 +511,15 @@ async function importCsvTemplate(event) {
 	gap: 14px;
 	flex-wrap: wrap;
 }
+.checkbox-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13.5px;
+	color: #334155;
+	cursor: pointer;
+	user-select: none;
+}
 .search-input {
 	flex: 1;
 	min-width: 220px;

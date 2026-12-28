@@ -38,7 +38,7 @@
 					:disabled="actionBusy || hqBusy"
 					@click="emit('close-shortage', po)"
 				>
-					<span class="ms" aria-hidden="true">rule</span>
+					<span class="ms" aria-hidden="true">fact_check</span>
 					<span>{{ t("purchasing.closeShortageAction") }}</span>
 				</button>
 				<button

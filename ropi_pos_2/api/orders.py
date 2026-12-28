@@ -26,6 +26,7 @@ from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_order.pos_2_order import VALID_ORDER_STATUSES
 from ropi_pos_2.primitives import (
 	escape_like as _escape_like,
+	fetch_outlet_label_map as _fetch_outlet_label_map,
 	fetch_user_full_names as _fetch_user_full_names,
 	money as _money,
 	parse_optional_date_range as _parse_date_range,
@@ -472,13 +473,13 @@ def _serialize_order_list(
 	)
 	if include_detail_meta:
 		shift_statuses = _fetch_outlet_label_map(
-			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "status"
+			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "status", fallback_to_name=False
 		)
 		shift_labels = _fetch_outlet_label_map(
-			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "shift_label"
+			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "shift_label", fallback_to_name=False
 		)
 		shift_slots = _fetch_outlet_label_map(
-			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "shift_slot"
+			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "shift_slot", fallback_to_name=False
 		)
 		user_ids: list[str | None] = []
 		for row in rows:
@@ -535,9 +536,15 @@ def _build_order_detail(clean_outlet: str, order_name: str, access: dict, outlet
 		returned_by_item = {}
 
 	customer_names = _fetch_outlet_label_map("POS 2 Customer", clean_outlet, [header.customer], "customer_name")
-	shift_statuses = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "status")
-	shift_labels = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "shift_label")
-	shift_slots = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "shift_slot")
+	shift_statuses = _fetch_outlet_label_map(
+		"POS 2 Shift", clean_outlet, [header.shift], "status", fallback_to_name=False
+	)
+	shift_labels = _fetch_outlet_label_map(
+		"POS 2 Shift", clean_outlet, [header.shift], "shift_label", fallback_to_name=False
+	)
+	shift_slots = _fetch_outlet_label_map(
+		"POS 2 Shift", clean_outlet, [header.shift], "shift_slot", fallback_to_name=False
+	)
 	user_ids = [header.cashier, header.voided_by, *(r.cashier for r in linked_returns)]
 	user_names = _fetch_user_full_names(user_ids)
 
@@ -1444,19 +1451,6 @@ def _fetch_items_for_orders(order_names: list[str], *, include_hpp: bool) -> dic
 	for row in rows:
 		grouped[row.parent].append(row)
 	return grouped
-
-
-def _fetch_outlet_label_map(doctype: str, outlet: str, names: list[str | None], fieldname: str) -> dict[str, str]:
-	unique_names = list(dict.fromkeys(name for name in names if name))
-	if not unique_names:
-		return {}
-	rows = frappe.get_all(
-		doctype,
-		filters={"outlet": outlet, "name": ["in", unique_names]},
-		fields=["name", fieldname],
-		limit=len(unique_names),
-	)
-	return {row.name: row.get(fieldname) or "" for row in rows}
 
 
 def _parse_package_selections(raw_json: str) -> list:

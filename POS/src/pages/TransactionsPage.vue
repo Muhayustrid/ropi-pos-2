@@ -158,7 +158,7 @@
 						<span class="tabular-nums cell-date">{{ formatCompactDate(row.order_datetime) }}</span>
 					</template>
 					<template #cell-shift_label="{ row }">
-						<span class="cell-shift">{{ row.shift_label || row.shift || "-" }}</span>
+						<span class="cell-shift">{{ row.shift_slot || row.shift_label || "-" }}</span>
 					</template>
 					<template #cell-grand_total="{ row }">
 						<span class="tabular-nums cell-primary">{{ formatRupiah(row.grand_total) }}</span>

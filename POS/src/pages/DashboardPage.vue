@@ -80,7 +80,7 @@
 						:data-readiness-check="check.key"
 					>
 						<span class="dash-check-icon" aria-hidden="true">
-							<span class="ms">{{ check.done ? "check_circle" : "radio_button_unchecked" }}</span>
+							<span class="ms">{{ check.done ? "check_circle" : "pending" }}</span>
 						</span>
 						<span class="dash-check-label">{{ check.label }}</span>
 						<router-link
@@ -124,7 +124,7 @@
 						data-dashboard-join-shift
 						@click="openShiftModal('open')"
 					>
-						<span class="ms" aria-hidden="true">group_add</span>
+						<span class="ms" aria-hidden="true">people</span>
 						<span>{{ t("dashboard.joinShift") }}</span>
 					</button>
 					<button

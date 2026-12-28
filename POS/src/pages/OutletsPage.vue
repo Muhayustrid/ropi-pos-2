@@ -850,7 +850,7 @@
 								:disabled="testingHq || saving"
 								@click="runTestHqConnection"
 							>
-								<span class="ms" aria-hidden="true">network_check</span>
+								<span class="ms" aria-hidden="true">wifi</span>
 								<span>{{ testingHq ? t("outlets.testingHqConnection") : t("outlets.testHqConnectionAction") }}</span>
 							</button>
 						</div>

@@ -13,7 +13,7 @@
 		<div v-if="closedShift" class="closed-step">
 			<div class="closed-banner" :class="{ 'is-print-failed': Boolean(printError) }">
 				<span class="ms closed-icon" aria-hidden="true">
-					{{ printError ? "print_disabled" : "check_circle" }}
+					{{ printError ? "warning" : "check_circle" }}
 				</span>
 				<div>
 					<strong>
@@ -81,7 +81,7 @@
 						:disabled="joining"
 						@click="submitJoin"
 					>
-						<span class="ms" aria-hidden="true">login</span>
+						<span class="ms" aria-hidden="true">lock_open</span>
 						<span>{{ joining ? t("shifts.joining") : t("shifts.joinShiftAction") }}</span>
 					</button>
 				</div>
