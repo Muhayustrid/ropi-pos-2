@@ -94,48 +94,51 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					:rows="entries"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-production-row': row.name })"
-					@row-click="detailTarget = $event"
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+			<div v-else-if="!entries.length" class="panel-card">
+				<EmptyState
+					icon="bakery_dining"
+					:title="t('production.emptyTitle')"
+					:message="t('production.emptyBody')"
+				/>
+			</div>
+			<div v-else class="card-list">
+				<article
+					v-for="row in entries"
+					:key="row.name"
+					class="panel-card prod-card"
+					:data-production-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="detailTarget = row"
+					@keydown.enter.prevent="detailTarget = row"
+					@keydown.space.prevent="detailTarget = row"
 				>
-					<template #cell-entry_no="{ row }">
-						<strong class="tabular-nums cell-primary">{{ row.entry_no }}</strong>
-					</template>
-					<template #cell-posting_datetime="{ row }">
-						<span class="tabular-nums">{{ formatDateTime(row.posting_datetime) }}</span>
-					</template>
-					<template #cell-output_product_name="{ row }">
-						<strong class="cell-primary">{{ row.output_product_name }}</strong>
-					</template>
-					<template #cell-output_qty="{ row }">
-						<span class="tabular-nums">
-							{{ formatQuantityWithUnit(row.output_qty, row.output_unit_name) }}
+					<div class="prod-main">
+						<div class="prod-head">
+							<strong class="cell-primary">{{ row.output_product_name }}</strong>
+							<span class="qty-pill tabular-nums">
+								{{ formatQuantityWithUnit(row.output_qty, row.output_unit_name) }}
+							</span>
+						</div>
+						<div class="prod-meta">
+							<span class="tabular-nums">{{ row.entry_no }}</span>
+							<span class="tabular-nums">{{ formatDateTime(row.posting_datetime) }}</span>
+							<span v-if="row.created_by_name || row.created_by">
+								{{ row.created_by_name || row.created_by }}
+							</span>
+						</div>
+					</div>
+					<div class="prod-side">
+						<div class="prod-amounts tabular-nums">
+							<strong class="cell-primary">{{ formatRupiah(row.total_amount) }}</strong>
+							<span class="prod-unit-cost">{{ formatRupiah(row.unit_cost) }}/unit</span>
+						</div>
+						<span class="row-chevron" aria-hidden="true">
+							<span class="ms">chevron_right</span>
 						</span>
-					</template>
-					<template #cell-total_amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.total_amount) }}</span>
-					</template>
-					<template #cell-unit_cost="{ row }">
-						<span class="tabular-nums cell-primary">{{ formatRupiah(row.unit_cost) }}</span>
-					</template>
-					<template #cell-created_by_name="{ row }">
-						<span>{{ row.created_by_name || row.created_by || "-" }}</span>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="bakery_dining"
-							:title="t('production.emptyTitle')"
-							:message="t('production.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+					</div>
+				</article>
 			</div>
 		</template>
 
@@ -654,18 +657,110 @@ onMounted(() => {
 
 <style scoped>
 .inventory-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
 }
-.table-card {
-	padding: 0;
-	overflow: hidden;
+.panel-card {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 14px;
+	padding: 16px;
+}
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.prod-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.prod-card:active {
+	background: #f8fafc;
+}
+.prod-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.prod-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.prod-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.qty-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #eaf2fb;
+	color: #0070cc;
+	font-size: 12px;
+	font-weight: 700;
+}
+.prod-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+}
+.prod-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.prod-amounts {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+}
+.prod-unit-cost {
+	font-size: 12px;
+	color: #475569;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
+}
+.cell-primary {
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .loading-box {
 	padding: 28px;
 	text-align: center;
-	color: var(--text-muted, #64748b);
+	color: #475569;
 }
 .dialog-form {
 	display: flex;
@@ -769,6 +864,12 @@ onMounted(() => {
 	color: var(--text, #0f172a);
 	text-align: right;
 }
+@media (hover: hover) and (pointer: fine) {
+	.prod-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+}
 @media (max-width: 640px) {
 	.form-grid-2 {
 		grid-template-columns: 1fr;
@@ -779,6 +880,24 @@ onMounted(() => {
 	.preview-summary {
 		flex-direction: column;
 		gap: 6px;
+	}
+	.prod-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+	.prod-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.prod-amounts {
+		align-items: flex-start;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

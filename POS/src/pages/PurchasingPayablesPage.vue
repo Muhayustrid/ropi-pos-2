@@ -152,43 +152,50 @@
 					</template>
 				</FilterBar>
 
-				<div class="panel-card table-card">
-					<div v-if="payablesLoading" class="loading-box">{{ t("common.loading") }}</div>
-					<DataTable v-else :rows="payableRows" :columns="payableColumns" row-key="row_key">
-						<template #cell-doc_no="{ row }">
-							<strong class="cell-primary tabular-nums">{{ row.doc_no || row.name }}</strong>
-						</template>
-						<template #cell-doctype="{ row }">
-							<StatusBadge
-								:label="payableDoctypeLabel(row.doctype)"
-								:tone="row.doctype === 'POS 2 Purchase Receipt' ? 'gray' : 'primary'"
-							/>
-						</template>
-						<template #cell-doc_date="{ row }">
-							<span class="tabular-nums">{{ formatPurchasingDate(row.doc_date) }}</span>
-						</template>
-						<template #cell-status="{ row }">
-							<StatusBadge
-								:label="row.doctype === 'POS 2 Purchase Receipt' ? receiptDocStatusMeta(row.status).label : poStatusMeta(row.status).label"
-								:tone="row.doctype === 'POS 2 Purchase Receipt' ? receiptDocStatusMeta(row.status).tone : poStatusMeta(row.status).tone"
-							/>
-						</template>
-						<template #cell-payment_status="{ row }">
-							<StatusBadge
-								:label="paymentStatusMeta(row.payment_status).label"
-								:tone="paymentStatusMeta(row.payment_status).tone"
-							/>
-						</template>
-						<template #cell-grand_total="{ row }">
-							<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
-						</template>
-						<template #cell-paid_amount="{ row }">
-							<span class="tabular-nums">{{ formatRupiah(row.paid_amount) }}</span>
-						</template>
-						<template #cell-outstanding_amount="{ row }">
-							<span class="tabular-nums cell-primary">{{ formatRupiah(row.outstanding_amount) }}</span>
-						</template>
-						<template #cell-actions="{ row }">
+				<div v-if="payablesLoading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+				<div v-else-if="!payableRows.length" class="panel-card">
+					<EmptyState
+						icon="check_circle"
+						:title="t('purchasing.emptyPayablesTitle')"
+						:message="t('purchasing.emptyPayablesBody')"
+					/>
+				</div>
+				<div v-else class="card-list">
+					<article
+						v-for="row in payableRows"
+						:key="row.row_key"
+						class="panel-card pay-card"
+					>
+						<div class="pay-main">
+							<div class="pay-head">
+								<strong class="cell-primary tabular-nums">{{ row.doc_no || row.name }}</strong>
+								<StatusBadge
+									:label="payableDoctypeLabel(row.doctype)"
+									:tone="row.doctype === 'POS 2 Purchase Receipt' ? 'gray' : 'primary'"
+								/>
+								<StatusBadge
+									:label="paymentStatusMeta(row.payment_status).label"
+									:tone="paymentStatusMeta(row.payment_status).tone"
+								/>
+							</div>
+							<div class="pay-meta">
+								<span>{{ row.supplier_name || row.supplier }}</span>
+								<span class="tabular-nums">{{ formatPurchasingDate(row.doc_date) }}</span>
+							</div>
+							<div class="pay-chips tabular-nums">
+								<span class="meta-pill">
+									{{ t("purchasing.colGrandTotal") }}: {{ formatRupiah(row.grand_total) }}
+								</span>
+								<span class="meta-pill">
+									{{ t("purchasing.colPaidAmount") }}: {{ formatRupiah(row.paid_amount) }}
+								</span>
+							</div>
+						</div>
+						<div class="pay-side">
+							<div class="pay-amounts tabular-nums">
+								<span class="pay-amt-label">{{ t("purchasing.colOutstanding") }}</span>
+								<strong class="cell-primary">{{ formatRupiah(row.outstanding_amount) }}</strong>
+							</div>
 							<button
 								v-if="Number(row.outstanding_amount) > 0"
 								type="button"
@@ -200,15 +207,8 @@
 								<span>{{ t("purchasing.recordPayment") }}</span>
 							</button>
 							<span v-else class="muted-dash">-</span>
-						</template>
-						<template #empty>
-							<EmptyState
-								icon="check_circle"
-								:title="t('purchasing.emptyPayablesTitle')"
-								:message="t('purchasing.emptyPayablesBody')"
-							/>
-						</template>
-					</DataTable>
+						</div>
+					</article>
 				</div>
 			</div>
 
@@ -284,25 +284,32 @@
 					</template>
 				</FilterBar>
 
-				<div class="panel-card table-card">
-					<div v-if="paymentsLoading" class="loading-box">{{ t("common.loading") }}</div>
-					<DataTable v-else :rows="paymentRows" :columns="paymentColumns" row-key="name">
-						<template #cell-payment_no="{ row }">
-							<strong class="cell-primary tabular-nums">{{ row.payment_no || row.name }}</strong>
-						</template>
-						<template #cell-payment_date="{ row }">
-							<span class="tabular-nums">{{ formatPurchasingDate(row.payment_date) }}</span>
-						</template>
-						<template #cell-target_doc="{ row }">
-							<span class="tabular-nums">{{ formatPaymentTarget(row) }}</span>
-						</template>
-						<template #cell-reference_no="{ row }">
-							<span class="tabular-nums">{{ row.reference_no || "-" }}</span>
-						</template>
-						<template #cell-amount="{ row }">
-							<span class="tabular-nums cell-primary">{{ formatRupiah(row.amount) }}</span>
-						</template>
-						<template #cell-proof_file="{ row }">
+				<div v-if="paymentsLoading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+				<div v-else-if="!paymentRows.length" class="panel-card">
+					<EmptyState
+						icon="payments"
+						:title="t('purchasing.emptyPaymentsTitle')"
+						:message="t('purchasing.emptyPaymentsBody')"
+					/>
+				</div>
+				<div v-else class="card-list">
+					<article v-for="row in paymentRows" :key="row.name" class="panel-card pay-card">
+						<div class="pay-main">
+							<div class="pay-head">
+								<strong class="cell-primary tabular-nums">{{ row.payment_no || row.name }}</strong>
+								<span v-if="row.payment_method_name" class="meta-pill">
+									{{ row.payment_method_name }}
+								</span>
+							</div>
+							<div class="pay-meta">
+								<span>{{ row.supplier_name || row.supplier }}</span>
+								<span class="tabular-nums">{{ formatPurchasingDate(row.payment_date) }}</span>
+								<span class="tabular-nums">{{ formatPaymentTarget(row) }}</span>
+								<span v-if="row.reference_no" class="tabular-nums">Ref: {{ row.reference_no }}</span>
+							</div>
+						</div>
+						<div class="pay-side">
+							<strong class="cell-primary tabular-nums">{{ formatRupiah(row.amount) }}</strong>
 							<a
 								v-if="safeProofUrl(row.proof_file)"
 								:href="safeProofUrl(row.proof_file)"
@@ -314,16 +321,8 @@
 								<span class="ms" aria-hidden="true">open_in_new</span>
 								<span>{{ t("purchasing.viewProof") }}</span>
 							</a>
-							<span v-else class="muted-dash">-</span>
-						</template>
-						<template #empty>
-							<EmptyState
-								icon="payments"
-								:title="t('purchasing.emptyPaymentsTitle')"
-								:message="t('purchasing.emptyPaymentsBody')"
-							/>
-						</template>
-					</DataTable>
+						</div>
+					</article>
 				</div>
 			</div>
 		</template>
@@ -755,73 +754,147 @@ watch(
 <style scoped>
 .purchasing-page {
 	width: 100%;
-	max-width: 1280px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .stats-grid {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 14px;
-	margin-bottom: 16px;
+	gap: 10px;
 }
 .stats-grid :deep(.stat-value) {
 	font-variant-numeric: tabular-nums;
-	font-size: 22px;
+	font-size: clamp(16px, 4.2vw, 20px);
 }
 .page-tabs {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
-	padding: 4px;
-	margin-bottom: 16px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
+	gap: 3px;
+	padding: 3px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
+	align-self: flex-start;
 }
 .tab-btn {
-	min-height: 40px;
-	padding: 0 14px;
+	min-height: 36px;
+	padding: 0 12px;
 	border: 0;
-	border-radius: 9px;
+	border-radius: 7px;
 	background: transparent;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font: inherit;
-	font-size: 13.5px;
-	font-weight: 600;
+	font-size: 13px;
+	font-weight: 500;
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
+	justify-content: center;
+	gap: 6px;
 	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .tab-btn.active {
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .tab-btn:focus-visible {
 	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 1px;
+	outline-offset: -2px;
 }
 .toolbar-select-wrap {
-	flex: 1 1 220px;
-	min-width: 180px;
+	flex: 1 1 200px;
+	min-width: 0;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
+	border-radius: 14px;
+	padding: 16px;
 }
-.table-card {
-	padding: 0;
-	overflow: hidden;
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.pay-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+}
+.pay-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.pay-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.pay-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 10px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+	overflow-wrap: anywhere;
+}
+.pay-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.pay-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	flex-shrink: 0;
+}
+.pay-amounts {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+}
+.pay-amt-label {
+	font-size: 11px;
+	color: #475569;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
 .filter-fields {
@@ -839,7 +912,7 @@ watch(
 	align-items: center;
 	gap: 8px;
 	min-height: 40px;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
@@ -850,11 +923,11 @@ watch(
 	accent-color: var(--primary, #0070cc);
 }
 .cell-primary {
-	font-weight: 600;
+	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
 .muted-dash {
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .proof-link {
 	display: inline-flex;
@@ -866,9 +939,6 @@ watch(
 	font-weight: 600;
 	text-decoration: none;
 }
-.proof-link:hover {
-	text-decoration: underline;
-}
 .proof-link .ms {
 	font-size: 18px;
 }
@@ -879,6 +949,8 @@ watch(
 }
 .control-btn {
 	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
 }
 .row-btn {
@@ -902,25 +974,59 @@ watch(
 	white-space: nowrap;
 	border: 0;
 }
+@media (hover: hover) and (pointer: fine) {
+	.proof-link:hover {
+		text-decoration: underline;
+	}
+}
 @media (max-width: 1023px) {
 	.stats-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
-@media (max-width: 767px) {
-	.stats-grid {
-		grid-template-columns: minmax(0, 1fr);
+@media (max-width: 640px) {
+	.page-tabs {
+		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.tab-btn {
+		min-height: 40px;
 	}
 	.action-btn,
 	.control-btn,
 	.field-control,
-	.tab-btn,
 	.checkbox-control,
 	.proof-link {
 		min-height: 44px;
 	}
 	.control-btn {
 		min-width: 44px;
+	}
+}
+@media (max-width: 560px) {
+	.pay-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+	.pay-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.pay-amounts {
+		align-items: flex-start;
+	}
+}
+@media (max-width: 350px) {
+	.stats-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

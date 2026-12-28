@@ -96,55 +96,56 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					:rows="entries"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-entry-row': row.name })"
-					@row-click="openDetailDialog"
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+			<div v-else-if="!entries.length" class="panel-card">
+				<EmptyState
+					icon="swap_horiz"
+					:title="t('inventory.emptyEntriesTitle')"
+					:message="t('inventory.emptyEntriesBody')"
+				/>
+			</div>
+			<div v-else class="card-list">
+				<article
+					v-for="row in entries"
+					:key="row.name"
+					class="panel-card entry-card"
+					:data-entry-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="openDetailDialog(row)"
+					@keydown.enter.prevent="openDetailDialog(row)"
+					@keydown.space.prevent="openDetailDialog(row)"
 				>
-					<template #cell-entry_no="{ row }">
-						<strong class="cell-primary tabular-nums">{{ row.entry_no || row.name }}</strong>
-					</template>
-					<template #cell-posting_datetime="{ row }">
-						<span class="tabular-nums">{{ formatDateTime(row.posting_datetime) || "-" }}</span>
-					</template>
-					<template #cell-entry_type="{ row }">
-						<StatusBadge
-							:label="entryTypeMeta(row.entry_type).label"
-							:tone="entryTypeMeta(row.entry_type).tone"
-						/>
-					</template>
-					<template #cell-reason="{ row }">
-						<span>{{ row.reason || "-" }}</span>
-					</template>
-					<template #cell-item_count="{ row }">
-						<span class="tabular-nums">{{ Number(row.item_count || 0) }}</span>
-					</template>
-					<template #cell-total_amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.total_amount) }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="entryStatusMeta(row.status).label"
-							:tone="entryStatusMeta(row.status).tone"
-						/>
-					</template>
-					<template #cell-created_by_name="{ row }">
-						<span>{{ row.created_by_name || row.created_by || "-" }}</span>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="swap_horiz"
-							:title="t('inventory.emptyEntriesTitle')"
-							:message="t('inventory.emptyEntriesBody')"
-						/>
-					</template>
-				</DataTable>
+					<div class="entry-main">
+						<div class="entry-head">
+							<strong class="cell-primary tabular-nums">{{ row.entry_no || row.name }}</strong>
+							<StatusBadge
+								:label="entryTypeMeta(row.entry_type).label"
+								:tone="entryTypeMeta(row.entry_type).tone"
+							/>
+							<StatusBadge
+								:label="entryStatusMeta(row.status).label"
+								:tone="entryStatusMeta(row.status).tone"
+							/>
+						</div>
+						<div class="entry-meta">
+							<span class="tabular-nums">{{ formatDateTime(row.posting_datetime) || "-" }}</span>
+							<span v-if="row.reason">{{ row.reason }}</span>
+							<span v-if="row.created_by_name || row.created_by">
+								{{ row.created_by_name || row.created_by }}
+							</span>
+						</div>
+					</div>
+					<div class="entry-side">
+						<div class="entry-amounts tabular-nums">
+							<strong class="cell-primary">{{ formatRupiah(row.total_amount) }}</strong>
+							<span class="entry-items-count">{{ Number(row.item_count || 0) }} item</span>
+						</div>
+						<span class="row-chevron" aria-hidden="true">
+							<span class="ms">chevron_right</span>
+						</span>
+					</div>
+				</article>
 			</div>
 		</template>
 
@@ -152,7 +153,7 @@
 			v-if="detailTarget"
 			data-entry-detail-drawer
 			size="large"
-			:title="`${t('inventory.entryDetailHeading')} — ${detailTarget.entry_no || detailTarget.name}`"
+			:title="`${t('inventory.entryDetailHeading')}: ${detailTarget.entry_no || detailTarget.name}`"
 			@close="closeDetailDialog"
 		>
 			<div v-if="detailLoading" class="loading-box">{{ t("common.loading") }}</div>
@@ -1548,6 +1549,85 @@ watch(
 	white-space: nowrap;
 	border: 0;
 }
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.entry-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.entry-card:active {
+	background: #f8fafc;
+}
+.entry-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.entry-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.entry-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.entry-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+	overflow-wrap: anywhere;
+}
+.entry-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.entry-amounts {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+}
+.entry-items-count {
+	font-size: 12px;
+	color: #475569;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
+}
+@media (hover: hover) and (pointer: fine) {
+	.entry-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+}
 @media (max-width: 1023px) {
 	.entry-sheet-overlay {
 		top: calc(var(--header-height, 64px) + env(safe-area-inset-top, 0px));
@@ -1577,6 +1657,26 @@ watch(
 	}
 	.control-btn {
 		min-width: 44px;
+	}
+}
+@media (max-width: 520px) {
+	.entry-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+	.entry-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.entry-amounts {
+		align-items: flex-start;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

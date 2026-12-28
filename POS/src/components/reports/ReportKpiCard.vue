@@ -105,7 +105,7 @@ defineProps({
 	font-size: 11.5px;
 	color: #475569;
 	line-height: 1.3;
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
 }
 @media (max-width: 640px) {
 	.report-kpi-card {

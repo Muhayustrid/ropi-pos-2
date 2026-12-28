@@ -1,9 +1,5 @@
 <template>
 	<div class="auth-body login-shell">
-		<div class="auth-bg-shape auth-bg-shape-1" aria-hidden="true"></div>
-		<div class="auth-bg-shape auth-bg-shape-2" aria-hidden="true"></div>
-		<div class="auth-bg-shape auth-bg-shape-3" aria-hidden="true"></div>
-
 		<div class="auth-form-wrap">
 			<div class="auth-card">
 				<h1 class="auth-title">{{ t("login.title", { app: appName }) }}</h1>
@@ -346,6 +342,11 @@ onMounted(async () => {
 @media (min-width: 768px) and (max-width: 1023px) {
 	.auth-form-wrap {
 		max-width: 480px;
+	}
+}
+@media (pointer: coarse) {
+	.login-input {
+		font-size: 16px;
 	}
 }
 </style>

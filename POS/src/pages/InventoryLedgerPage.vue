@@ -123,72 +123,71 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<template v-else>
-					<DataTable
-						:rows="movementRows"
-						:columns="columns"
-						row-key="product"
-						:clickable="true"
-						:row-attributes="(row) => ({ 'data-movement-row': row.product })"
-						@row-click="openMovementDetail"
-					>
-						<template #cell-product_name="{ row }">
-							<div class="product-cell">
-								<strong class="cell-primary">{{ row.product_name || row.product }}</strong>
-								<span v-if="row.sku" class="cell-sub tabular-nums">{{ row.sku }}</span>
-							</div>
-						</template>
-						<template #cell-category_name="{ row }">
-							<span>{{ row.category_name || "-" }}</span>
-						</template>
-						<template #cell-unit_name="{ row }">
-							<span>{{ row.unit_name || "-" }}</span>
-						</template>
-						<template #cell-current_stock="{ row }">
-							<span class="tabular-nums cell-primary">{{ formatQuantity(row.current_stock) }}</span>
-						</template>
-						<template #cell-qty_in="{ row }">
-							<span
-								class="tabular-nums"
-								:class="toFiniteNumber(row.qty_in) > 0 ? 'qty-positive' : 'qty-zero'"
-							>
-								{{ formatQuantity(row.qty_in) }}
-							</span>
-						</template>
-						<template #cell-qty_out="{ row }">
-							<span
-								class="tabular-nums"
-								:class="toFiniteNumber(row.qty_out) > 0 ? 'qty-negative' : 'qty-zero'"
-							>
-								{{ formatQuantity(row.qty_out) }}
-							</span>
-						</template>
-						<template #cell-hpp="{ row }">
-							<span class="tabular-nums nowrap-cell">{{ formatRupiah(row.hpp) }}</span>
-						</template>
-						<template #cell-price="{ row }">
-							<span class="tabular-nums nowrap-cell">{{ formatRupiah(row.price) }}</span>
-						</template>
-						<template #cell-stock_value="{ row }">
-							<strong class="tabular-nums cell-primary nowrap-cell">{{ formatRupiah(rowStockValue(row)) }}</strong>
-						</template>
-						<template #cell-status="{ row }">
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+			<div v-else-if="!movementRows.length" class="panel-card">
+				<EmptyState
+					icon="swap_horiz"
+					:title="t('inventory.emptyLedgerTitle')"
+					:message="t('inventory.emptyLedgerBody')"
+				/>
+			</div>
+			<div v-else class="card-list">
+				<article
+					v-for="row in movementRows"
+					:key="row.product"
+					class="panel-card ledger-card"
+					:data-movement-row="row.product"
+					tabindex="0"
+					role="button"
+					@click="openMovementDetail(row)"
+					@keydown.enter.prevent="openMovementDetail(row)"
+					@keydown.space.prevent="openMovementDetail(row)"
+				>
+					<div class="ledger-main">
+						<div class="ledger-head">
+							<strong class="cell-primary">{{ row.product_name || row.product }}</strong>
 							<StatusBadge
 								:label="rowStatusMeta(row).label"
 								:tone="rowStatusMeta(row).tone"
 							/>
-						</template>
-						<template #empty>
-							<EmptyState
-								icon="swap_horiz"
-								:title="t('inventory.emptyLedgerTitle')"
-								:message="t('inventory.emptyLedgerBody')"
-							/>
-						</template>
-					</DataTable>
-				</template>
+						</div>
+						<div class="ledger-sub">
+							<span v-if="row.sku" class="tabular-nums">{{ row.sku }}</span>
+							<span v-if="row.category_name">{{ row.category_name }}</span>
+							<span v-if="row.unit_name">{{ row.unit_name }}</span>
+						</div>
+						<div class="ledger-chips tabular-nums">
+							<span class="meta-pill">
+								{{ t("reports.colCurrentStock") }}:
+								<strong>{{ formatQuantity(row.current_stock) }}</strong>
+							</span>
+							<span class="meta-pill">
+								{{ t("reports.colQtyIn") }}:
+								<strong :class="toFiniteNumber(row.qty_in) > 0 ? 'qty-positive' : 'qty-zero'">
+									{{ formatQuantity(row.qty_in) }}
+								</strong>
+							</span>
+							<span class="meta-pill">
+								{{ t("reports.colQtyOut") }}:
+								<strong :class="toFiniteNumber(row.qty_out) > 0 ? 'qty-negative' : 'qty-zero'">
+									{{ formatQuantity(row.qty_out) }}
+								</strong>
+							</span>
+							<span class="meta-pill">
+								{{ t("reports.colPrice") }}: {{ formatRupiah(row.price) }}
+							</span>
+						</div>
+					</div>
+					<div class="ledger-side">
+						<div class="ledger-val tabular-nums">
+							<span class="ledger-val-label">{{ t("inventory.colStockValue") }}</span>
+							<strong class="cell-primary">{{ formatRupiah(rowStockValue(row)) }}</strong>
+						</div>
+						<span class="row-chevron" aria-hidden="true">
+							<span class="ms">chevron_right</span>
+						</span>
+					</div>
+				</article>
 			</div>
 		</template>
 
@@ -1484,6 +1483,102 @@ onBeforeUnmount(() => {
 	color: var(--v2-muted, #64748b);
 }
 
+@media (hover: hover) and (pointer: fine) {
+	.ledger-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+}
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.ledger-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.ledger-card:active {
+	background: #f8fafc;
+}
+.ledger-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.ledger-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.ledger-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.ledger-sub {
+	display: flex;
+	align-items: center;
+	gap: 4px 10px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+}
+.ledger-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 500;
+}
+.ledger-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.ledger-val {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+}
+.ledger-val-label {
+	font-size: 11px;
+	color: #475569;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
+}
+
 @media (max-width: 1024px) {
 	.stats-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1499,9 +1594,29 @@ onBeforeUnmount(() => {
 	}
 }
 @media (max-width: 560px) {
+	.ledger-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+	.ledger-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.ledger-val {
+		align-items: flex-start;
+	}
+}
+@media (max-width: 350px) {
 	.stats-grid,
 	.sc-summary-grid {
 		grid-template-columns: 1fr;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

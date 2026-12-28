@@ -940,90 +940,110 @@ onBeforeUnmount(() => {
 <style scoped>
 .master-page {
 	width: 100%;
-	max-width: 1120px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .page-toolbar {
 	display: flex;
 	align-items: center;
-	margin-bottom: 14px;
 }
 .page-tabs {
-	display: inline-flex;
+	display: flex;
 	align-items: center;
-	gap: 6px;
-	padding: 4px;
-	border-radius: 12px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-	flex-wrap: wrap;
+	gap: 3px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
+	scrollbar-width: none;
+	max-width: 100%;
+}
+.page-tabs::-webkit-scrollbar {
+	display: none;
 }
 .tab-btn {
-	min-height: 40px;
-	padding: 0 14px;
+	min-height: 36px;
+	padding: 0 12px;
 	border: 0;
-	border-radius: 9px;
+	border-radius: 7px;
 	background: transparent;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font: inherit;
-	font-size: 13.5px;
-	font-weight: 600;
+	font-size: 13px;
+	font-weight: 500;
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
+	justify-content: center;
+	gap: 6px;
 	cursor: pointer;
+	white-space: nowrap;
+	flex-shrink: 0;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .tab-btn.active {
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .tab-btn:focus-visible {
 	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 1px;
+	outline-offset: -2px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
+	border-radius: 14px;
+	padding: 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
 .section-header {
-	margin-bottom: 18px;
+	margin-bottom: 16px;
 }
 .section-heading {
 	margin: 0 0 4px;
-	font-size: 16px;
+	font-size: 15.5px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
 .section-subtitle {
 	margin: 0;
 	font-size: 13px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .settings-form {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 14px;
 }
 .form-grid-2 {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 14px;
+	gap: 12px;
 }
 .form-grid-3 {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 14px;
+	gap: 12px;
 }
 .adapter-extra {
 	display: flex;
@@ -1058,7 +1078,7 @@ onBeforeUnmount(() => {
 }
 .chip-meta {
 	font-size: 11.5px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .form-field {
 	display: flex;
@@ -1079,6 +1099,8 @@ onBeforeUnmount(() => {
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;
@@ -1087,7 +1109,7 @@ onBeforeUnmount(() => {
 }
 .field-control,
 .action-btn {
-	min-height: 40px;
+	min-height: 42px;
 }
 .action-btn {
 	display: inline-flex;
@@ -1108,7 +1130,13 @@ onBeforeUnmount(() => {
 	border-top: 1px solid var(--v2-border, #e8eef6);
 }
 @media (max-width: 767px) {
-	.tab-btn,
+	.page-tabs {
+		width: 100%;
+	}
+	.tab-btn {
+		flex: 1 0 auto;
+		min-height: 40px;
+	}
 	.field-control,
 	.action-btn,
 	.checkbox-control,
@@ -1122,6 +1150,11 @@ onBeforeUnmount(() => {
 	.form-actions .action-btn {
 		width: 100%;
 		justify-content: center;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

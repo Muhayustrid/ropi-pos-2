@@ -77,57 +77,57 @@
 			</template>
 		</FilterBar>
 
-		<div class="panel-card table-card">
-			<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-			<DataTable
-				v-else
-				:rows="filteredUsers"
-				:columns="columns"
-				row-key="user"
-				clickable
-				:row-attributes="userRowAttributes"
-				@row-click="openDetailDrawer"
+		<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+		<div v-else-if="!filteredUsers.length" class="panel-card">
+			<EmptyState
+				icon="people"
+				:title="t('users.emptyTitle')"
+				:message="t('users.emptyBody')"
+			/>
+		</div>
+		<div v-else class="card-list">
+			<article
+				v-for="row in filteredUsers"
+				:key="row.user"
+				v-bind="userRowAttributes(row)"
+				class="panel-card user-card"
+				:class="{ 'is-inactive': !row.is_active }"
+				tabindex="0"
+				role="button"
+				@click="openDetailDrawer(row)"
+				@keydown.enter.prevent="openDetailDrawer(row)"
+				@keydown.space.prevent="openDetailDrawer(row)"
 			>
-				<template #cell-user="{ row }">
-					<div class="user-cell">
-						<div class="user-name-row">
-							<strong class="cell-primary">{{ row.full_name || row.user }}</strong>
-							<StatusBadge
-								v-if="row.is_self"
-								:label="t('users.selfBadge')"
-								tone="primary"
-							/>
-						</div>
-						<span class="cell-meta">{{ row.email || row.user }}</span>
+				<div class="user-main">
+					<div class="user-name-row">
+						<strong class="cell-primary">{{ row.full_name || row.user }}</strong>
+						<StatusBadge
+							v-if="row.is_self"
+							:label="t('users.selfBadge')"
+							tone="primary"
+						/>
+						<StatusBadge
+							:label="row.is_active ? t('common.active') : t('common.inactive')"
+							:tone="row.is_active ? 'success' : 'gray'"
+						/>
 					</div>
-				</template>
-				<template #cell-role_level="{ row }">
-					<span>{{ formatUserRole(row) }}</span>
-				</template>
-				<template #cell-outlets="{ row }">
-					<StatusBadge
-						v-if="row.all_outlets"
-						:label="t('users.allOutletsBadge')"
-						tone="primary"
-					/>
-					<span v-else class="cell-outlets">
-						{{ (row.outlets || []).join(", ") || "-" }}
-					</span>
-				</template>
-				<template #cell-status="{ row }">
-					<StatusBadge
-						:label="row.is_active ? t('common.active') : t('common.inactive')"
-						:tone="row.is_active ? 'success' : 'gray'"
-					/>
-				</template>
-				<template #empty>
-					<EmptyState
-						icon="people"
-						:title="t('users.emptyTitle')"
-						:message="t('users.emptyBody')"
-					/>
-				</template>
-			</DataTable>
+					<span class="cell-meta">{{ row.email || row.user }}</span>
+					<div class="user-chips">
+						<span class="meta-pill">{{ formatUserRole(row) }}</span>
+						<StatusBadge
+							v-if="row.all_outlets"
+							:label="t('users.allOutletsBadge')"
+							tone="primary"
+						/>
+						<span v-else-if="(row.outlets || []).length" class="meta-pill">
+							{{ (row.outlets || []).join(", ") }}
+						</span>
+					</div>
+				</div>
+				<span class="row-chevron" aria-hidden="true">
+					<span class="ms">chevron_right</span>
+				</span>
+			</article>
 		</div>
 
 		<SlideOverDrawer
@@ -1040,26 +1040,25 @@ onBeforeUnmount(() => {
 <style scoped>
 .master-page {
 	width: 100%;
-	max-width: 1120px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
 .filter-fields {
@@ -1067,29 +1066,85 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	gap: 12px;
 }
-.user-cell {
+.card-list {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 8px;
+}
+.user-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.user-card:active {
+	background: #f8fafc;
+}
+.user-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.user-card.is-inactive {
+	opacity: 0.72;
+}
+.user-main {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 	min-width: 0;
+	flex: 1;
 }
 .user-name-row {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px 8px;
 	flex-wrap: wrap;
 }
 .cell-primary {
-	font-weight: 600;
+	font-size: 14.5px;
+	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .cell-meta {
-	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	font-size: 12.5px;
+	color: #475569;
+	overflow-wrap: anywhere;
 }
-.cell-outlets {
-	font-size: 13px;
-	color: var(--v2-ink, #0f172a);
+.user-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	margin-top: 2px;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
 }
 .action-btn,
 .control-btn,
@@ -1099,6 +1154,8 @@ onBeforeUnmount(() => {
 }
 .control-btn {
 	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
 }
 .info-card {
@@ -1117,7 +1174,7 @@ onBeforeUnmount(() => {
 	font-size: 13.5px;
 }
 .info-label {
-	color: #64748b;
+	color: #475569;
 	flex-shrink: 0;
 }
 .info-val {
@@ -1134,10 +1191,10 @@ onBeforeUnmount(() => {
 	flex-wrap: wrap;
 }
 .info-status.tone-success {
-	color: #16a34a;
+	color: #15803d;
 }
 .info-status.tone-muted {
-	color: #64748b;
+	color: #475569;
 }
 .detail-section {
 	display: flex;
@@ -1148,7 +1205,7 @@ onBeforeUnmount(() => {
 	margin: 0;
 	font-size: 13px;
 	font-weight: 600;
-	color: #64748b;
+	color: #475569;
 }
 .outlet-chip-list {
 	list-style: none;
@@ -1233,7 +1290,13 @@ onBeforeUnmount(() => {
 .field-hint {
 	margin: 0;
 	font-size: 12.5px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
+}
+@media (hover: hover) and (pointer: fine) {
+	.user-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
 }
 @media (max-width: 767px) {
 	.action-btn,
@@ -1244,6 +1307,11 @@ onBeforeUnmount(() => {
 	}
 	.control-btn {
 		min-width: 44px;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

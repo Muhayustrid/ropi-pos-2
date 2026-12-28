@@ -111,58 +111,68 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="receipts" :columns="columns" row-key="name">
-					<template #cell-receipt_no="{ row }">
-						<strong class="cell-primary tabular-nums">{{ row.receipt_no || row.name }}</strong>
-					</template>
-					<template #cell-receipt_date="{ row }">
-						<span class="tabular-nums">{{ formatPurchasingDate(row.receipt_date) }}</span>
-					</template>
-					<template #cell-purchase_order="{ row }">
-						<span v-if="row.purchase_order" class="tabular-nums">
-							{{ row.po_no || row.purchase_order }}
-						</span>
-						<StatusBadge v-else :label="t('purchasing.standaloneBadge')" tone="gray" />
-					</template>
-					<template #cell-grand_total="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
-					</template>
-					<template #cell-outstanding_amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.outstanding_amount) }}</span>
-					</template>
-					<template #cell-payment_status="{ row }">
-						<StatusBadge
-							:label="paymentStatusMeta(row.payment_status).label"
-							:tone="paymentStatusMeta(row.payment_status).tone"
-						/>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="receiptDocStatusMeta(row.status).label"
-							:tone="receiptDocStatusMeta(row.status).tone"
-						/>
-					</template>
-					<template #cell-actions="{ row }">
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+			<div v-else-if="!receipts.length" class="panel-card">
+				<EmptyState
+					icon="inventory_2"
+					:title="t('purchasing.emptyReceiptsTitle')"
+					:message="t('purchasing.emptyReceiptsBody')"
+				/>
+			</div>
+			<div v-else class="card-list">
+				<article
+					v-for="row in receipts"
+					:key="row.name"
+					class="panel-card receipt-card"
+					:data-receipt-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="openDetailDialog(row)"
+					@keydown.enter.prevent="openDetailDialog(row)"
+					@keydown.space.prevent="openDetailDialog(row)"
+				>
+					<div class="receipt-main">
+						<div class="receipt-head">
+							<strong class="cell-primary tabular-nums">{{ row.receipt_no || row.name }}</strong>
+							<StatusBadge
+								:label="receiptDocStatusMeta(row.status).label"
+								:tone="receiptDocStatusMeta(row.status).tone"
+							/>
+							<StatusBadge
+								:label="paymentStatusMeta(row.payment_status).label"
+								:tone="paymentStatusMeta(row.payment_status).tone"
+							/>
+						</div>
+						<div class="receipt-meta">
+							<span>{{ row.supplier_name || row.supplier }}</span>
+							<span class="tabular-nums">{{ formatPurchasingDate(row.receipt_date) }}</span>
+							<span v-if="row.purchase_order" class="meta-pill tabular-nums">
+								PO: {{ row.po_no || row.purchase_order }}
+							</span>
+							<StatusBadge v-else :label="t('purchasing.standaloneBadge')" tone="gray" />
+						</div>
+					</div>
+					<div class="receipt-side" @click.stop>
+						<div class="receipt-amounts tabular-nums">
+							<strong class="cell-primary">{{ formatRupiah(row.grand_total) }}</strong>
+							<span
+								v-if="Number(row.outstanding_amount) > 0"
+								class="receipt-outstanding"
+							>
+								{{ t("purchasing.outstandingShort", { amount: formatRupiah(row.outstanding_amount) }) }}
+							</span>
+						</div>
 						<button
 							type="button"
 							class="btn btn-secondary action-btn row-btn"
 							:data-receipt-detail="row.name"
-							@click="openDetailDialog(row)"
+							@click.stop="openDetailDialog(row)"
 						>
 							<span class="ms" aria-hidden="true">visibility</span>
 							<span>{{ t("inventory.actionDetail") }}</span>
 						</button>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="inventory_2"
-							:title="t('purchasing.emptyReceiptsTitle')"
-							:message="t('purchasing.emptyReceiptsBody')"
-						/>
-					</template>
-				</DataTable>
+					</div>
+				</article>
 			</div>
 		</template>
 
@@ -671,30 +681,103 @@ watch(
 <style scoped>
 .purchasing-page {
 	width: 100%;
-	max-width: 1280px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .toolbar-select-wrap {
-	flex: 1 1 220px;
-	min-width: 180px;
+	flex: 1 1 200px;
+	min-width: 0;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
+	border-radius: 14px;
+	padding: 16px;
 }
-.table-card {
-	padding: 0;
-	overflow: hidden;
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.receipt-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.receipt-card:active {
+	background: #f8fafc;
+}
+.receipt-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.receipt-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.receipt-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.receipt-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 10px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+	overflow-wrap: anywhere;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.receipt-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	flex-shrink: 0;
+}
+.receipt-amounts {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+}
+.receipt-outstanding {
+	font-size: 12px;
+	font-weight: 600;
+	color: #b45309;
+	white-space: nowrap;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
 .filter-fields,
@@ -795,6 +878,12 @@ watch(
 	font-weight: 600;
 	color: #0e7490;
 }
+@media (hover: hover) and (pointer: fine) {
+	.receipt-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+}
 @media (max-width: 767px) {
 	.detail-meta-grid {
 		grid-template-columns: minmax(0, 1fr);
@@ -806,6 +895,26 @@ watch(
 	}
 	.control-btn {
 		min-width: 44px;
+	}
+}
+@media (max-width: 560px) {
+	.receipt-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+	.receipt-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.receipt-amounts {
+		align-items: flex-start;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

@@ -98,57 +98,59 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					:rows="filteredOutlets"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-outlet-row': row.outlet_code || row.name })"
-					@row-click="openEditDialog"
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+			<div v-else-if="!filteredOutlets.length" class="panel-card">
+				<EmptyState
+					icon="storefront"
+					:title="t('outlets.emptyTitle')"
+					:message="t('outlets.emptyBody')"
+				/>
+			</div>
+			<div v-else class="card-list">
+				<article
+					v-for="row in filteredOutlets"
+					:key="row.name"
+					class="panel-card outlet-card"
+					:class="{ 'is-inactive': !Number(row.is_active) }"
+					:data-outlet-row="row.outlet_code || row.name"
+					tabindex="0"
+					role="button"
+					@click="openEditDialog(row)"
+					@keydown.enter.prevent="openEditDialog(row)"
+					@keydown.space.prevent="openEditDialog(row)"
 				>
-					<template #cell-outlet="{ row }">
-						<div class="outlet-cell">
-							<div class="outlet-title-row">
-								<strong class="cell-primary">{{ row.outlet_name }}</strong>
-								<StatusBadge
-									v-if="Number(row.is_training)"
-									:label="t('outlets.trainingBadge')"
-									tone="warning"
-								/>
-							</div>
-							<span class="cell-meta">{{ row.outlet_code || row.name }}</span>
-							<span v-if="row.address" class="cell-meta cell-address">{{ row.address }}</span>
+					<div class="outlet-main">
+						<div class="outlet-title-row">
+							<strong class="cell-primary">{{ row.outlet_name }}</strong>
+							<StatusBadge
+								v-if="Number(row.is_training)"
+								:label="t('outlets.trainingBadge')"
+								tone="warning"
+							/>
+							<StatusBadge
+								:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
+								:tone="Number(row.is_active) ? 'success' : 'gray'"
+							/>
 						</div>
-					</template>
-					<template #cell-phone="{ row }">
-						<span class="tabular-nums">{{ row.phone || "-" }}</span>
-					</template>
-					<template #cell-receipt_paper_width="{ row }">
-						<span class="tabular-nums">{{ row.receipt_paper_width || "58mm" }}</span>
-					</template>
-					<template #cell-hq_bridge_mode="{ row }">
-						<StatusBadge
-							:label="hqModeLabel(row.hq_bridge_mode)"
-							:tone="row.hq_bridge_mode && row.hq_bridge_mode !== 'Off' ? 'primary' : 'gray'"
-						/>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="storefront"
-							:title="t('outlets.emptyTitle')"
-							:message="t('outlets.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+						<div class="outlet-sub">
+							<span class="tabular-nums">{{ row.outlet_code || row.name }}</span>
+							<span v-if="row.phone" class="tabular-nums">{{ row.phone }}</span>
+							<span v-if="row.address" class="outlet-address">{{ row.address }}</span>
+						</div>
+						<div class="outlet-chips">
+							<span class="meta-pill tabular-nums">
+								{{ row.receipt_paper_width || "58mm" }}
+							</span>
+							<StatusBadge
+								:label="hqModeLabel(row.hq_bridge_mode)"
+								:tone="row.hq_bridge_mode && row.hq_bridge_mode !== 'Off' ? 'primary' : 'gray'"
+							/>
+						</div>
+					</div>
+					<span class="row-chevron" aria-hidden="true">
+						<span class="ms">chevron_right</span>
+					</span>
+				</article>
 			</div>
 		</template>
 
@@ -194,59 +196,59 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="frcLoading && !frcLoaded" class="loading-box">{{ t("common.loading") }}</div>
+			<div v-if="frcLoading && !frcLoaded" class="panel-card loading-box">{{ t("common.loading") }}</div>
+			<div v-else-if="frcLoaded && !frcAvailable" class="panel-card">
 				<EmptyState
-					v-else-if="frcLoaded && !frcAvailable"
 					icon="storefront"
 					:title="t('outlets.frcUnavailableTitle')"
 					:message="t('outlets.frcUnavailableBody')"
 				/>
-				<DataTable
-					v-else
-					:rows="filteredFrcItems"
-					:columns="frcColumns"
-					row-key="customer_id"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-frc-row': row.customer_id })"
-					@row-click="openFrcDetail"
+			</div>
+			<div v-else-if="!filteredFrcItems.length" class="panel-card">
+				<EmptyState
+					icon="storefront"
+					:title="t('outlets.frcEmptyTitle')"
+					:message="t('outlets.frcEmptyBody')"
+				/>
+			</div>
+			<div v-else class="card-list">
+				<article
+					v-for="row in filteredFrcItems"
+					:key="row.customer_id"
+					class="panel-card outlet-card"
+					:data-frc-row="row.customer_id"
+					tabindex="0"
+					role="button"
+					@click="openFrcDetail(row)"
+					@keydown.enter.prevent="openFrcDetail(row)"
+					@keydown.space.prevent="openFrcDetail(row)"
 				>
-					<template #cell-customer="{ row }">
-						<div class="outlet-cell">
-							<div class="outlet-title-row">
-								<strong class="cell-primary">{{ row.customer_name }}</strong>
-								<StatusBadge
-									v-if="Number(row.erpnext_disabled)"
-									:label="t('outlets.frcDisabledErpnext')"
-									tone="warning"
-								/>
-							</div>
-							<span class="cell-meta tabular-nums">
+					<div class="outlet-main">
+						<div class="outlet-title-row">
+							<strong class="cell-primary">{{ row.customer_name }}</strong>
+							<StatusBadge
+								v-if="Number(row.erpnext_disabled)"
+								:label="t('outlets.frcDisabledErpnext')"
+								tone="warning"
+							/>
+							<StatusBadge
+								:label="frcStatusLabel(row.pos_status)"
+								:tone="frcStatusTone(row.pos_status)"
+							/>
+						</div>
+						<div class="outlet-sub">
+							<span class="tabular-nums">
 								{{ row.customer_id }}{{ row.territory ? ` · ${row.territory}` : "" }}
 							</span>
+							<span v-if="row.outlet" class="tabular-nums">
+								{{ row.outlet.outlet_code }} ({{ hqModeLabel(row.outlet.hq_bridge_mode) }})
+							</span>
 						</div>
-					</template>
-					<template #cell-pos_outlet="{ row }">
-						<div v-if="row.outlet" class="outlet-cell">
-							<span class="cell-primary tabular-nums">{{ row.outlet.outlet_code }}</span>
-							<span class="cell-meta">{{ hqModeLabel(row.outlet.hq_bridge_mode) }}</span>
-						</div>
-						<span v-else class="cell-meta">-</span>
-					</template>
-					<template #cell-pos_status="{ row }">
-						<StatusBadge
-							:label="frcStatusLabel(row.pos_status)"
-							:tone="frcStatusTone(row.pos_status)"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="storefront"
-							:title="t('outlets.frcEmptyTitle')"
-							:message="t('outlets.frcEmptyBody')"
-						/>
-					</template>
-				</DataTable>
+					</div>
+					<span class="row-chevron" aria-hidden="true">
+						<span class="ms">chevron_right</span>
+					</span>
+				</article>
 			</div>
 		</template>
 
@@ -2415,54 +2417,137 @@ onBeforeUnmount(() => {
 <style scoped>
 .master-page {
 	width: 100%;
-	max-width: 1120px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .outlet-tabs {
 	display: inline-flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	padding: 4px;
-	margin-bottom: 16px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
+	align-items: center;
+	gap: 3px;
+	padding: 3px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
+	align-self: flex-start;
+	max-width: 100%;
 }
 .outlet-tab-btn {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
-	padding: 8px 14px;
+	justify-content: center;
+	gap: 6px;
+	min-height: 36px;
+	padding: 0 12px;
 	border: 0;
-	border-radius: 8px;
+	border-radius: 7px;
 	background: transparent;
-	color: var(--v2-text-muted, #64748b);
+	color: #475569;
 	font-size: 13px;
-	font-weight: 600;
+	font-weight: 500;
 	cursor: pointer;
-	transition: background-color 0.15s ease, color 0.15s ease;
-}
-.outlet-tab-btn:hover {
-	color: var(--v2-text, #0f172a);
-	background: var(--v2-surface-alt, #f8fafc);
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .outlet-tab-btn.active {
-	background: var(--v2-primary-soft, #eff6ff);
-	color: var(--v2-primary, #0070cc);
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .tab-count {
-	font-size: 11px;
-	font-weight: 600;
-	padding: 2px 7px;
+	font-size: 11.5px;
+	font-weight: 700;
+	padding: 1px 6px;
 	border-radius: 999px;
-	background: rgba(15, 23, 42, 0.06);
-	color: inherit;
+	background: rgba(255, 255, 255, 0.72);
+	color: #475569;
 }
 .outlet-tab-btn.active .tab-count {
-	background: rgba(0, 112, 204, 0.14);
+	background: #eef2f6;
+	color: #0f172a;
+}
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.outlet-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.outlet-card:active {
+	background: #f8fafc;
+}
+.outlet-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.outlet-card.is-inactive {
+	opacity: 0.72;
+}
+.outlet-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.outlet-sub {
+	display: flex;
+	align-items: center;
+	gap: 4px 10px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+}
+.outlet-address {
+	overflow-wrap: anywhere;
+}
+.outlet-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
 }
 .detail-grid {
 	display: grid;
@@ -2708,7 +2793,27 @@ onBeforeUnmount(() => {
 	color: var(--v2-muted, #64748b);
 	line-height: 1.45;
 }
+@media (hover: hover) and (pointer: fine) {
+	.outlet-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+	.outlet-tab-btn:hover:not(.active) {
+		color: #0f172a;
+		background: rgba(255, 255, 255, 0.55);
+	}
+}
 @media (max-width: 767px) {
+	.outlet-tabs {
+		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.outlet-tab-btn {
+		min-height: 40px;
+		padding: 0 8px;
+		font-size: 12.5px;
+	}
 	.action-btn,
 	.control-btn,
 	.row-action-btn,
@@ -2723,11 +2828,17 @@ onBeforeUnmount(() => {
 	.form-grid-2,
 	.form-grid-3,
 	.checkbox-grid,
-	.summary-columns {
+	.summary-columns,
+	.detail-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.btn-text-desktop {
 		display: none;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

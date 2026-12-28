@@ -112,28 +112,50 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="balanceLoading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					:rows="balanceRows"
-					:columns="balanceColumns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-stock-row': row.name })"
-					@row-click="openBalanceDetail"
+			<div v-if="balanceLoading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+			<div v-else-if="!balanceRows.length" class="panel-card">
+				<EmptyState
+					icon="inventory_2"
+					:title="t('inventory.emptyBalanceTitle')"
+					:message="t('inventory.emptyBalanceBody')"
+				/>
+			</div>
+			<div v-else class="card-list">
+				<article
+					v-for="row in balanceRows"
+					:key="row.name"
+					class="panel-card stock-card"
+					:data-stock-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="openBalanceDetail(row)"
+					@keydown.enter.prevent="openBalanceDetail(row)"
+					@keydown.space.prevent="openBalanceDetail(row)"
 				>
-					<template #cell-product_name="{ row }">
-						<strong class="cell-primary">{{ row.product_name }}</strong>
-					</template>
-					<template #cell-sku="{ row }">
-						<span class="tabular-nums">{{ row.sku || "-" }}</span>
-					</template>
-					<template #cell-category_name="{ row }">
-						<span>{{ row.category_name || row.category || "-" }}</span>
-					</template>
-					<template #cell-current_stock="{ row }">
-						<span v-if="Number(row.has_components) === 1 && row.component_mode !== 'Batch'" class="comp-stock-tag tabular-nums">
+					<div class="stock-main">
+						<div class="stock-head">
+							<strong class="cell-primary">{{ row.product_name }}</strong>
+							<StatusBadge
+								:label="stockStatusMeta(row).label"
+								:tone="stockStatusMeta(row).tone"
+							/>
+						</div>
+						<div class="stock-meta">
+							<span v-if="row.sku" class="tabular-nums">{{ row.sku }}</span>
+							<span v-if="row.category_name || row.category">
+								{{ row.category_name || row.category }}
+							</span>
+							<span class="tabular-nums">HPP: {{ formatRupiah(row.hpp) }}</span>
+							<span class="tabular-nums">
+								{{ t("inventory.colStockValue") }}: {{ formatRupiah(row.stock_value) }}
+							</span>
+						</div>
+					</div>
+					<div class="stock-side">
+						<span
+							v-if="Number(row.has_components) === 1 && row.component_mode !== 'Batch'"
+							class="comp-stock-tag tabular-nums"
+						>
 							{{
 								t("inventory.followComponentsStock", {
 									stock: formatQuantityWithUnit(row.available_from_components ?? 0, row.unit_name || row.unit),
@@ -146,27 +168,11 @@
 								{{ t("inventory.batchBadge") }}
 							</span>
 						</span>
-					</template>
-					<template #cell-hpp="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.hpp) }}</span>
-					</template>
-					<template #cell-stock_value="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.stock_value) }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="stockStatusMeta(row).label"
-							:tone="stockStatusMeta(row).tone"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="inventory_2"
-							:title="t('inventory.emptyBalanceTitle')"
-							:message="t('inventory.emptyBalanceBody')"
-						/>
-					</template>
-				</DataTable>
+						<span class="row-chevron" aria-hidden="true">
+							<span class="ms">chevron_right</span>
+						</span>
+					</div>
+				</article>
 			</div>
 		</template>
 
@@ -602,9 +608,10 @@ onBeforeUnmount(() => {
 .inventory-page {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
 	width: 100%;
-	max-width: 1440px;
+	max-width: 1040px;
+	margin: 0 auto;
 }
 .page-notice {
 	margin: 0;
@@ -612,7 +619,75 @@ onBeforeUnmount(() => {
 .stats-grid {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 10px;
+}
+.panel-card {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 14px;
+	padding: 16px;
+}
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.stock-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
 	gap: 12px;
+	padding: 13px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.stock-card:active {
+	background: #f8fafc;
+}
+.stock-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.stock-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.stock-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.stock-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+}
+.stock-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
 }
 .filter-fields {
 	display: flex;
@@ -788,15 +863,18 @@ onBeforeUnmount(() => {
 .modal-ledger-btn .ms {
 	font-size: 18px;
 }
+@media (hover: hover) and (pointer: fine) {
+	.stock-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+}
 @media (max-width: 1023px) {
 	.stats-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
 @media (max-width: 767px) {
-	.stats-grid {
-		grid-template-columns: minmax(0, 1fr);
-	}
 	.control-btn,
 	.checkbox-control,
 	.field-control {
@@ -804,6 +882,28 @@ onBeforeUnmount(() => {
 	}
 	.control-btn {
 		min-width: 44px;
+	}
+}
+@media (max-width: 520px) {
+	.stock-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+	.stock-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+}
+@media (max-width: 350px) {
+	.stats-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

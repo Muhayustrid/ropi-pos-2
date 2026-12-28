@@ -821,6 +821,9 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sales-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
@@ -845,10 +848,11 @@ onBeforeUnmount(() => {
 .status-tabs {
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 2px;
 	border-bottom: 1px solid var(--v2-border, #e8eef6);
-	padding: 0 2px;
 	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	-webkit-overflow-scrolling: touch;
 	scrollbar-width: none;
 }
 .status-tabs::-webkit-scrollbar {
@@ -857,19 +861,21 @@ onBeforeUnmount(() => {
 .status-tab {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	justify-content: center;
+	gap: 5px;
 	min-height: 40px;
-	padding: 8px 12px;
+	padding: 8px 10px;
 	border: none;
 	border-bottom: 2px solid transparent;
 	margin-bottom: -1px;
 	background: transparent;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font: inherit;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 500;
 	cursor: pointer;
 	white-space: nowrap;
+	flex-shrink: 0;
 	transition: color 120ms ease-out;
 }
 .status-tab.is-active {
@@ -879,11 +885,23 @@ onBeforeUnmount(() => {
 }
 .status-tab-count {
 	font-size: 12px;
-	color: #94a3b8;
+	color: #475569;
 	font-weight: 600;
 }
 .status-tab.is-active .status-tab-count {
 	color: var(--primary, #0070cc);
+}
+@media (max-width: 520px) {
+	.status-tab {
+		flex: 1 0 auto;
+		min-height: 42px;
+		padding: 8px 5px;
+		font-size: 12px;
+		gap: 3px;
+	}
+	.status-tab-count {
+		font-size: 11px;
+	}
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
