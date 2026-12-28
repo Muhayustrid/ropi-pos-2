@@ -407,10 +407,9 @@ async function handleLogout() {
 	padding: 20px;
 }
 .more-sections {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	display: flex;
+	flex-direction: column;
 	gap: 14px;
-	align-items: start;
 }
 .more-section {
 	background: var(--v2-surface, #ffffff);
@@ -567,11 +566,6 @@ async function handleLogout() {
 @media (pointer: coarse) {
 	.more-search-input {
 		font-size: 16px;
-	}
-}
-@media (max-width: 820px) {
-	.more-sections {
-		grid-template-columns: minmax(0, 1fr);
 	}
 }
 @media (max-width: 640px) {
