@@ -227,11 +227,18 @@ describe("FreeKasir Inventory Mandiri Pages & 1-Step PO Receipt", () => {
 		await wrapper.find("[data-start-opname]").trigger("click")
 		await flushPromises()
 
+		expect(wrapper.find("[data-opname-sticky-bar]").exists()).toBe(true)
 		const qtyEl = wrapper.find('[data-opname-qty="P1"]')
 		await qtyEl.setValue("7")
 		await flushPromises()
 		expect(wrapper.find('[data-opname-diff="P1"]').text()).toBe("-3")
 		expect(wrapper.find("[data-opname-discrepancy-count]").text()).toContain("1")
+
+		// Quick stepper adjusts actual qty cleanly on touch/desktop.
+		await wrapper.find('[aria-label="Tambah stok fisik Roti Kopi"]').trigger("click")
+		expect(wrapper.find('[data-opname-diff="P1"]').text()).toBe("-2")
+		await wrapper.find('[aria-label="Kurangi stok fisik Roti Kopi"]').trigger("click")
+		expect(wrapper.find('[data-opname-diff="P1"]').text()).toBe("-3")
 
 		await wrapper.find("[data-opname-finalize]").trigger("click")
 		await flushPromises()

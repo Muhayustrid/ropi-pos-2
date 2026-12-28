@@ -248,10 +248,14 @@ describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 		await flushPromises()
 
 		expect(gudangWrapper.find("[data-desk-admin-card]").exists()).toBe(false)
+		expect(gudangWrapper.find("[data-more-search]").exists()).toBe(false)
+		expect(gudangWrapper.find("[data-more-account]").text()).toContain("Siti Rahma")
 		expect(gudangWrapper.find('[data-more-link="/inventory/in"]').exists()).toBe(true)
 		expect(gudangWrapper.find('[data-more-link="/inventory/opname"]').exists()).toBe(true)
 		expect(gudangWrapper.find('[data-more-link="/printer"]').exists()).toBe(true)
 		expect(gudangWrapper.find('[data-more-link="/cashier"]').exists()).toBe(false)
+		expect(gudangWrapper.find('[data-more-link="/transactions"]').exists()).toBe(false)
+		expect(gudangWrapper.find('[data-more-link="/catalog/products"]').exists()).toBe(false)
 		expect(gudangWrapper.find('[data-more-link="/finance/expenses"]').exists()).toBe(false)
 		expect(gudangWrapper.find('[data-more-link="/users"]').exists()).toBe(false)
 		gudangWrapper.unmount()
@@ -290,5 +294,16 @@ describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 		expect(adminOutletWrapper.find('[data-more-link="/users"]').exists()).toBe(true)
 		expect(adminOutletWrapper.find('[data-more-link="/settings"]').exists()).toBe(false)
 		expect(adminOutletWrapper.find('[data-more-link="/inventory/production"]').exists()).toBe(false)
+		// Bottom-nav primary items are excluded from Lainnya to avoid duplicate navigation.
+		expect(adminOutletWrapper.find('[data-more-link="/cashier"]').exists()).toBe(false)
+		expect(adminOutletWrapper.find('[data-more-link="/transactions"]').exists()).toBe(false)
+		expect(adminOutletWrapper.find('[data-more-link="/catalog/products"]').exists()).toBe(false)
+
+		// Quick search appears when >= 8 items exist and filters sections live.
+		const searchInput = adminOutletWrapper.find("[data-more-search]")
+		expect(searchInput.exists()).toBe(true)
+		await searchInput.setValue("Opname")
+		expect(adminOutletWrapper.find('[data-more-link="/inventory/opname"]').exists()).toBe(true)
+		expect(adminOutletWrapper.find('[data-more-link="/users"]').exists()).toBe(false)
 	})
 })

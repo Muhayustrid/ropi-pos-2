@@ -2528,6 +2528,21 @@ const MESSAGES = {
 	"products.clearSearch": "Bersihkan pencarian",
 	"stockIn.showMore": "Tampilkan lebih banyak ({count} lagi)",
 	"stockOut.showMore": "Tampilkan lebih banyak ({count} lagi)",
+	"more.searchPlaceholder": "Cari menu atau pengaturan...",
+	"more.clearSearch": "Bersihkan pencarian",
+	"more.noSearchResults": "Menu tidak ditemukan",
+	"more.noSearchResultsBody": "Coba kata kunci lain untuk menemukan menu yang dicari.",
+	"more.accountSection": "Akun & Sesi",
+	"more.openFrappeDeskShort": "Buka Frappe Desk",
+	"stockOpname.showMore": "Tampilkan lebih banyak ({count} lagi)",
+	"stockOpname.systemShort": "Sistem",
+	"stockOpname.diffShort": "Selisih",
+	"stockOpname.exportShort": "Export CSV",
+	"stockOpname.decrementAria": "Kurangi stok fisik {name}",
+	"stockOpname.incrementAria": "Tambah stok fisik {name}",
+	"stockOpname.noMatchTitle": "Produk tidak ditemukan",
+	"stockOpname.noMatchBody": "Ubah kata kunci pencarian atau matikan filter selisih.",
+	"stockOpname.clearSearch": "Bersihkan pencarian",
 }
 
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("id-ID", {
