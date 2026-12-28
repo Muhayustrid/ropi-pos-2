@@ -527,24 +527,24 @@ describe("CatalogProductsPage", () => {
 		const wrapper = mount(CatalogProductsPage, {
 			global: {
 				plugins: [pinia],
-				stubs: { Teleport: true },
+				stubs: { Teleport: true, RouterLink: true },
 			},
 		})
 		await flushPromises()
 
 		const firstRow = wrapper.find('[data-product-row="PROD-1"]')
 		expect(firstRow.text()).toContain("Roti Coklat")
-		expect(firstRow.text()).not.toContain("SKU-1")
-		expect(firstRow.find(".product-thumb").exists()).toBe(false)
-		expect(firstRow.find("[data-stock-tracked]").text()).toContain("Lacak stok")
-		expect(firstRow.find("[data-stock-tracked]").text()).not.toContain("15")
+		expect(firstRow.text()).toContain("SKU: RC-01")
+		expect(firstRow.find(".product-thumb").exists()).toBe(true)
+		expect(firstRow.find("[data-product-category-chip]").text()).toContain("Roti Manis")
+		expect(firstRow.find("[data-stock-tracked]").text()).toContain("Stok: 15 Pcs")
+		expect(firstRow.find("[data-product-hpp-cell]").text()).toContain("Rp 12.000")
+		expect(firstRow.find("[data-product-margin-cell]").text()).toContain("Rp 8.000")
+		expect(firstRow.find("[data-product-margin-cell]").text()).toContain("40,0%")
 		expect(wrapper.text()).toContain("Rp 20.000")
-		expect(wrapper.text()).toContain("Rp 12.000")
-		expect(wrapper.text()).toContain("Rp 8.000")
-		expect(wrapper.text()).toContain("40,0%")
 		expect(wrapper.find('[data-product-row="PROD-FREE"]').text()).toContain("Rp 0")
+		expect(wrapper.find('[data-product-row="PROD-FREE"] [data-stock-untracked]').text()).toContain("Tanpa stok")
 		expect(wrapper.find('[data-product-row="PROD-UNPRICED"]').text()).toContain("-")
-		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Aksi")
 
 		// Non-HQ outlet never renders HQ badge or confusing HQ sync link box.
 		expect(wrapper.find('[data-product-row="PROD-1"] [data-product-hq-badge]').exists()).toBe(false)
@@ -554,11 +554,15 @@ describe("CatalogProductsPage", () => {
 		expect(wrapper.find("[data-product-hq-linked]").exists()).toBe(false)
 		expect(wrapper.find("[data-hq-picker-toggle]").exists()).toBe(false)
 		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("tautan HQ")
-		expect(wrapper.find('[data-delete-product="PROD-1"]').exists()).toBe(true)
+		expect(wrapper.find('[data-product-sheet] [data-delete-product="PROD-1"]').exists()).toBe(true)
 		expect(wrapper.find("[data-product-price]").exists()).toBe(true)
-		expect(wrapper.find("[data-margin-preview]").exists()).toBe(false)
 		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("Urutan")
-		expect(wrapper.text()).toContain("15")
+		expect(wrapper.find("[data-product-sheet]").text()).toContain("15")
+
+		// Copy-from-SKU fills barcode in one tap.
+		await wrapper.find("[data-copy-sku-barcode]").trigger("click")
+		expect(wrapper.find("[data-product-barcode]").element.value).toBe("RC-01")
+
 		const priceInput = wrapper.find("[data-product-price]")
 		priceInput.element.value = "22000"
 		priceInput.element.setSelectionRange(5, 5)
@@ -579,6 +583,7 @@ describe("CatalogProductsPage", () => {
 		expect(payload.outlet).toBe("OUT-1")
 		expect(payload.data.price).toBe(22000)
 		expect(payload.data.hpp).toBe(10000)
+		expect(payload.data.barcode).toBe("RC-01")
 		expect(typeof payload.data.hpp).toBe("number")
 		expect(Object.hasOwn(payload.data, "sort_order")).toBe(false)
 		expect(Object.hasOwn(payload.data, "current_stock")).toBe(false)
@@ -588,7 +593,78 @@ describe("CatalogProductsPage", () => {
 
 		expect(wrapper.text()).toContain("Donat Gula")
 		expect(wrapper.text()).not.toContain("Roti Coklat")
-		expect(wrapper.text()).toContain("Tidak dilacak")
+		expect(wrapper.text()).toContain("Tanpa stok")
+	})
+
+	test("renders strict read-only product cards for Cashier without HPP, Margin, add/edit/delete, or restricted taxonomy calls", async () => {
+		const auth = useAuthStore()
+		auth.applyContext({
+			user: {
+				name: "cashier@example.com",
+				full_name: "Kasir Uji",
+				role_level: "POS 2 Cashier",
+			},
+			outlets: [{ name: "OUT-1", outlet_name: "Outlet Satu", enable_inventory: 1 }],
+			active_outlet: { name: "OUT-1", outlet_name: "Outlet Satu", enable_inventory: 1 },
+			csrf_token: "csrf-cashier-ro",
+		})
+		const calledMethods = []
+		fetch.mockImplementation((url) => {
+			const method = parseMethodFromUrl(url)
+			calledMethods.push(method)
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return Promise.resolve(
+					jsonResponse({
+						message: [
+							{
+								name: "PROD-RO-1",
+								product_name: "Roti Kopi Spesial",
+								sku: "RKS-01",
+								category: "CAT-1",
+								category_name: "Roti Manis",
+								category_color: "#0070cc",
+								unit: "U-1",
+								unit_name: "Pcs",
+								active_price: 18000,
+								track_stock: 1,
+								current_stock: 8,
+								show_in_pos: 1,
+								is_active: 1,
+							},
+						],
+					}),
+				)
+			}
+			return Promise.reject(new Error(`Cashier must not call ${method}`))
+		})
+
+		const wrapper = mount(CatalogProductsPage, {
+			global: {
+				plugins: [pinia],
+				stubs: { Teleport: true, RouterLink: true },
+			},
+		})
+		await flushPromises()
+
+		expect(calledMethods).toEqual(["ropi_pos_2.api.catalog.list_products"])
+		expect(wrapper.find("[data-add-product]").exists()).toBe(false)
+		expect(wrapper.find("[data-product-stock-tabs]").exists()).toBe(false)
+		expect(wrapper.find("[data-product-tab]").exists()).toBe(false)
+		expect(wrapper.find("[data-filter-inactive]").exists()).toBe(false)
+
+		const row = wrapper.find('[data-product-row="PROD-RO-1"]')
+		expect(row.text()).toContain("Roti Kopi Spesial")
+		expect(row.text()).toContain("Rp 18.000")
+		expect(row.text()).toContain("Stok: 8 Pcs")
+		expect(row.find("[data-product-category-chip]").text()).toContain("Roti Manis")
+		expect(row.find("[data-product-hpp-cell]").exists()).toBe(false)
+		expect(row.find("[data-product-margin-cell]").exists()).toBe(false)
+		expect(row.find('[data-edit-product="PROD-RO-1"]').exists()).toBe(false)
+		expect(row.find('[data-delete-product="PROD-RO-1"]').exists()).toBe(false)
+		expect(wrapper.find("[data-filter-category]").text()).toContain("Roti Manis")
+
+		await row.trigger("click")
+		expect(wrapper.find("[data-product-sheet]").exists()).toBe(false)
 	})
 
 	test("ignores late Outlet A response after activeOutlet becomes empty", async () => {
@@ -613,7 +689,7 @@ describe("CatalogProductsPage", () => {
 		const wrapper = mount(CatalogProductsPage, {
 			global: {
 				plugins: [pinia],
-				stubs: { Teleport: true },
+				stubs: { Teleport: true, RouterLink: true },
 			},
 		})
 		await flushPromises()
@@ -717,7 +793,7 @@ describe("CatalogProductsPage", () => {
 		})
 
 		const wrapper = mount(CatalogProductsPage, {
-			global: { plugins: [pinia], stubs: { Teleport: true } },
+			global: { plugins: [pinia], stubs: { Teleport: true, RouterLink: true } },
 		})
 		await flushPromises()
 
@@ -847,7 +923,7 @@ describe("CatalogProductsPage", () => {
 		})
 
 		const wrapper = mount(CatalogProductsPage, {
-			global: { plugins: [pinia], stubs: { Teleport: true } },
+			global: { plugins: [pinia], stubs: { Teleport: true, RouterLink: true } },
 		})
 		await flushPromises()
 
@@ -944,7 +1020,7 @@ describe("CatalogProductsPage", () => {
 		})
 
 		const wrapper = mount(CatalogProductsPage, {
-			global: { stubs: { Teleport: true } },
+			global: { stubs: { Teleport: true, RouterLink: true } },
 		})
 		await flushPromises()
 
@@ -1010,7 +1086,7 @@ describe("CatalogProductsPage", () => {
 		})
 
 		const wrapper = mount(CatalogProductsPage, {
-			global: { stubs: { Teleport: true } },
+			global: { stubs: { Teleport: true, RouterLink: true } },
 		})
 		await flushPromises()
 

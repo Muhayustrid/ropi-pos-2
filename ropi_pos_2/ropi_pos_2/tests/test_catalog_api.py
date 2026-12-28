@@ -264,12 +264,14 @@ class TestCatalogApi(IntegrationTestCase):
 		self.assertEqual(p1_updated["price"], 13000)
 		self.assertEqual(p1_updated["current_stock"], 12)
 
-		# Cashier reads products without hpp and cannot write/delete/upload.
+		# Cashier reads products with category metadata, without hpp, and cannot write/delete/upload.
 		frappe.set_user(self.cashier_a.name)
 		cashier_rows = catalog.list_products(self.outlet_a.name)
 		self.assertEqual([r["name"] for r in cashier_rows], [p2["name"], p1["name"]])
 		for row in cashier_rows:
 			self.assertNotIn("hpp", row)
+		by_name = {r["name"]: r for r in cashier_rows}
+		self.assertEqual(by_name[p1["name"]]["category_name"], cat1.category_name)
 
 		with self.assertRaises(frappe.PermissionError):
 			catalog.save_product(self.outlet_a.name, {"product_name": "Illegal", "price": 1000})

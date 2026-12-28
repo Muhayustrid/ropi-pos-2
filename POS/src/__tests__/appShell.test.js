@@ -103,7 +103,7 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 		expect(wrapper.find("#app-header").exists()).toBe(true)
 	})
 
-	test("renders FreeKasir 5-tab bottom navbar with center CTA and Lainnya (/more) active states per role", async () => {
+	test("renders FreeKasir 5-tab bottom navbar with Produk tab, center CTA, and Lainnya (/more) active states per role", async () => {
 		const simpleCashier = await mountShell(
 			"POS 2 Cashier",
 			{
@@ -114,15 +114,15 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 					enable_inventory: 0,
 				},
 			},
-			"/daily-stock",
+			"/catalog/products",
 		)
 		expect(
 			simpleCashier.wrapper
 				.findAll("[data-bottom-nav-item]")
 				.map((el) => el.attributes("data-bottom-nav-item")),
-		).toEqual(["home", "daily-stock", "cashier", "sales", "more"])
+		).toEqual(["home", "products", "cashier", "sales", "more"])
 		expect(
-			simpleCashier.wrapper.find('[data-bottom-nav-item="daily-stock"]').classes(),
+			simpleCashier.wrapper.find('[data-bottom-nav-item="products"]').classes(),
 		).toContain("active")
 		expect(
 			simpleCashier.wrapper.find('[data-bottom-nav-item="cashier"]').classes(),
@@ -133,25 +133,30 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 			fullCashier.wrapper
 				.findAll("[data-bottom-nav-item]")
 				.map((el) => el.attributes("data-bottom-nav-item")),
-		).toEqual(["home", "printer", "cashier", "sales", "more"])
+		).toEqual(["home", "products", "cashier", "sales", "more"])
 		expect(
-			fullCashier.wrapper.find('[data-bottom-nav-item="printer"]').classes(),
+			fullCashier.wrapper.find('[data-bottom-nav-item="more"]').classes(),
 		).toContain("active")
 
-		const adminOutlet = await mountShell("POS 2 Outlet Admin", {}, "/catalog/products")
+		const adminOutlet = await mountShell("POS 2 Outlet Admin", {}, "/inventory/in")
 		expect(
 			adminOutlet.wrapper
 				.findAll("[data-bottom-nav-item]")
 				.map((el) => el.attributes("data-bottom-nav-item")),
-		).toEqual(["home", "stock", "cashier", "sales", "more"])
-		expect(adminOutlet.wrapper.find('[data-bottom-nav-item="more"]').classes()).toContain(
+		).toEqual(["home", "products", "cashier", "sales", "more"])
+		expect(adminOutlet.wrapper.find('[data-bottom-nav-item="products"]').classes()).toContain(
 			"active",
 		)
 		expect(adminOutlet.wrapper.find('[data-bottom-nav-item="more"]').attributes("href")).toBe(
 			"/more",
 		)
 
-		// Inventory-only custom role gets Opname as center CTA and Stock Report tab.
+		const adminTaxonomy = await mountShell("POS 2 Outlet Admin", {}, "/catalog/taxonomy")
+		expect(adminTaxonomy.wrapper.find('[data-bottom-nav-item="more"]').classes()).toContain(
+			"active",
+		)
+
+		// Inventory-only custom role gets Produk tab, Opname as center CTA, and Stock Report tab.
 		const gudang = await mountShell(
 			"POS 2 Manager",
 			{
@@ -170,7 +175,7 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 			gudang.wrapper
 				.findAll("[data-bottom-nav-item]")
 				.map((el) => el.attributes("data-bottom-nav-item")),
-		).toEqual(["home", "stock", "opname", "stock-report", "more"])
+		).toEqual(["home", "products", "opname", "stock-report", "more"])
 		expect(gudang.wrapper.find('[data-bottom-nav-item="opname"]').classes()).toContain(
 			"is-primary-tab",
 		)

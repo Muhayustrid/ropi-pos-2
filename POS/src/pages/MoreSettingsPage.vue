@@ -75,7 +75,6 @@ const SECTION_DEFS = [
 			{ path: "/transactions", icon: "receipt_long", subtitleKey: "more.subTransactions" },
 			{ path: "/sales/refund-codes", icon: "key", subtitleKey: "more.subRefundCodes" },
 			{ path: "/promotions", icon: "sell", subtitleKey: "more.subPromotions" },
-			{ path: "/daily-stock", icon: "inventory_2", subtitleKey: "more.subDailyStock" },
 		],
 	},
 	{
@@ -153,9 +152,6 @@ function isRouteVisible(path) {
 		return false
 	}
 	if (route.meta?.requiresSupplierPayables && !auth.isSupplierPayablesEnabled) {
-		return false
-	}
-	if (route.meta?.requiresSimpleMode && auth.isInventoryEnabled) {
 		return false
 	}
 	return true

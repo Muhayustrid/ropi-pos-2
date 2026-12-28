@@ -15,6 +15,8 @@
 			</template>
 		</PageHeader>
 
+		<ProductStockTabs active="out" />
+
 		<NoticeBanner
 			v-if="notice.message"
 			:type="notice.type"
@@ -33,7 +35,9 @@
 				<select
 					v-model="reasonFilter"
 					class="form-input form-select toolbar-select"
+					:aria-label="t('stockOut.allReasons')"
 					data-filter-reason
+					@change="renderLimit = PAGE_BATCH"
 				>
 					<option value="">{{ t("stockOut.allReasons") }}</option>
 					<option v-for="r in STOCK_OUT_REASONS" :key="r" :value="r">{{ r }}</option>
@@ -49,7 +53,9 @@
 				</button>
 			</div>
 
-			<p class="count-caption">{{ t("stockOut.count", { count: filteredEntries.length }) }}</p>
+			<p class="count-caption tabular-nums">
+				{{ t("stockOut.count", { count: formatCount(filteredEntries.length) }) }}
+			</p>
 
 			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
 
@@ -63,7 +69,7 @@
 
 			<div v-else class="entry-list">
 				<article
-					v-for="entry in filteredEntries"
+					v-for="entry in renderedEntries"
 					:key="entry.name"
 					class="panel-card entry-card"
 					:data-stock-out-row="entry.name"
@@ -86,6 +92,16 @@
 						<span class="entry-date tabular-nums">{{ formatDateTime(entry.posting_datetime) }}</span>
 					</div>
 				</article>
+
+				<button
+					v-if="remainingCount > 0"
+					type="button"
+					class="btn btn-secondary show-more-btn"
+					data-stock-out-show-more
+					@click="renderLimit += PAGE_BATCH"
+				>
+					{{ t("stockOut.showMore", { count: formatCount(remainingCount) }) }}
+				</button>
 			</div>
 		</template>
 
@@ -190,6 +206,7 @@
 						id="so-notes"
 						v-model="form.notes"
 						type="text"
+						maxlength="240"
 						class="form-input field-control"
 						data-stock-out-notes
 						:placeholder="t('stockOut.notesPlaceholder')"
@@ -203,6 +220,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
+import ProductStockTabs from "@/components/catalog/ProductStockTabs.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
@@ -213,6 +231,8 @@ import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, t } from "@/utils/i18n"
 import { formatQuantity, toFiniteNumber } from "@/utils/inventoryHelpers"
+
+const PAGE_BATCH = 60
 
 const STOCK_OUT_REASONS = [
 	"Rusak",
@@ -234,6 +254,7 @@ const loading = ref(false)
 const dialogOpen = ref(false)
 const saving = ref(false)
 const formError = ref("")
+const renderLimit = ref(PAGE_BATCH)
 const notice = reactive({ type: "info", message: "" })
 const form = reactive({ product: "", qty: 0, reason: "", notes: "" })
 
@@ -259,6 +280,12 @@ const filteredEntries = computed(() => {
 	if (!reasonFilter.value) return entries.value
 	return entries.value.filter((e) => (e.reason || "Lainnya") === reasonFilter.value)
 })
+const renderedEntries = computed(() =>
+	filteredEntries.value.slice(0, renderLimit.value),
+)
+const remainingCount = computed(() =>
+	Math.max(0, filteredEntries.value.length - renderedEntries.value.length),
+)
 
 const remainingStock = computed(() => {
 	if (!selectedProduct.value) return 0
@@ -269,7 +296,20 @@ const blocksNegativeStock = computed(
 	() => !allowNegativeStock.value && Boolean(selectedProduct.value) && remainingStock.value < 0,
 )
 
-watch(activeOutlet, () => loadAll(), { immediate: true })
+watch(
+	activeOutlet,
+	() => {
+		dialogOpen.value = false
+		reasonFilter.value = ""
+		renderLimit.value = PAGE_BATCH
+		loadAll()
+	},
+	{ immediate: true },
+)
+
+function formatCount(value) {
+	return Math.max(0, Math.round(Number(value) || 0)).toLocaleString("id-ID")
+}
 
 function entryPrimaryProduct(entry) {
 	const list = entry?.items_preview || []
@@ -306,6 +346,7 @@ async function loadAll() {
 	}
 	const seq = ++loadSeq
 	loading.value = true
+	renderLimit.value = PAGE_BATCH
 	try {
 		const [entryRows, prodRows] = await Promise.all([
 			callMethod("ropi_pos_2.api.inventory.list_stock_entries", {
@@ -373,34 +414,54 @@ async function handleSave() {
 
 <style scoped>
 .stock-flow-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
+}
+.page-notice {
+	margin: 0;
 }
 .toolbar-row {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 }
 .toolbar-select {
 	flex: 1;
+	min-width: 0;
 	max-width: 280px;
+	min-height: 42px;
+}
+.action-btn {
+	min-height: 40px;
+}
+.control-btn {
+	min-height: 42px;
+	min-width: 42px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
 }
 .count-caption {
 	margin: 0;
 	font-size: 13px;
-	color: #64748b;
+	font-weight: 500;
+	color: #475569;
 }
 .entry-list {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: 8px;
 }
 .entry-card {
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 16px;
+	gap: 14px;
 	padding: 14px 16px;
 }
 .entry-main {
@@ -415,10 +476,13 @@ async function handleSave() {
 	align-items: center;
 	gap: 8px;
 	flex-wrap: wrap;
+	min-width: 0;
 }
 .entry-title {
-	font-size: 15px;
-	color: #0f172a;
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .qty-pill.is-out {
 	display: inline-flex;
@@ -429,24 +493,35 @@ async function handleSave() {
 	font-weight: 700;
 	background: #fee2e2;
 	color: #b91c1c;
+	flex-shrink: 0;
+	white-space: nowrap;
 }
 .entry-meta {
 	display: flex;
-	gap: 12px;
+	gap: 6px 12px;
+	flex-wrap: wrap;
 	font-size: 12.5px;
-	color: #64748b;
+	color: #475569;
+	min-width: 0;
 }
 .entry-notes {
 	margin: 0;
 	font-size: 13px;
 	color: #475569;
+	overflow-wrap: anywhere;
 }
 .entry-side {
 	flex-shrink: 0;
 }
 .entry-date {
 	font-size: 12px;
-	color: #64748b;
+	color: #475569;
+	white-space: nowrap;
+}
+.show-more-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
 }
 .dialog-form {
 	display: flex;
@@ -457,6 +532,9 @@ async function handleSave() {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 12px;
+}
+.field-control {
+	min-height: 42px;
 }
 .preview-card {
 	border: 1px solid #e2e8f0;
@@ -475,6 +553,8 @@ async function handleSave() {
 	display: flex;
 	justify-content: space-between;
 	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
 	font-size: 13.5px;
 	color: #334155;
 }
@@ -487,11 +567,41 @@ async function handleSave() {
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: #64748b;
+	color: #475569;
+}
+@media (pointer: coarse) {
+	.toolbar-select,
+	.field-control {
+		font-size: 16px;
+	}
 }
 @media (max-width: 640px) {
+	.toolbar-select {
+		max-width: none;
+		min-height: 44px;
+	}
+	.action-btn,
+	.control-btn,
+	.field-control {
+		min-height: 44px;
+	}
+	.control-btn {
+		min-width: 44px;
+	}
 	.form-grid-2 {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (max-width: 520px) {
+	.entry-card {
+		flex-direction: column;
+		gap: 8px;
+		padding: 12px 14px;
+	}
+	.entry-side {
+		width: 100%;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
 	}
 }
 </style>

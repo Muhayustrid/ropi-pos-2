@@ -316,29 +316,19 @@ const bottomNavItems = computed(() => {
 		},
 	]
 
-	if (auth.hasCapability("can_manage_inventory")) {
-		items.push({
-			key: "stock",
-			path: "/inventory/in",
-			label: t("shell.navStock"),
-			icon: "inventory_2",
-			matchPrefixes: ["/inventory"],
-		})
-	} else if (auth.hasCapability("can_manage_catalog")) {
+	if (
+		auth.hasAnyCapability([
+			"can_sell",
+			"can_manage_catalog",
+			"can_manage_inventory",
+		])
+	) {
 		items.push({
 			key: "products",
 			path: "/catalog/products",
 			label: t("shell.navProducts"),
-			icon: "inventory",
-			matchPrefixes: ["/catalog"],
-		})
-	} else if (!auth.isInventoryEnabled) {
-		items.push({
-			key: "daily-stock",
-			path: "/daily-stock",
-			label: t("shell.navDailyStock"),
 			icon: "inventory_2",
-			matchPrefixes: ["/daily-stock"],
+			matchPrefixes: ["/catalog/products", "/inventory/in", "/inventory/out"],
 		})
 	} else {
 		items.push({
@@ -431,10 +421,7 @@ async function handleOutletChange(event) {
 	shellError.value = ""
 	try {
 		await auth.switchOutlet(nextOutlet)
-		if (
-			(route.meta?.requiresInventory && !auth.isInventoryEnabled) ||
-			(route.meta?.requiresSimpleMode && auth.isInventoryEnabled)
-		) {
+		if (route.meta?.requiresInventory && !auth.isInventoryEnabled) {
 			await router.replace("/")
 		}
 	} catch (error) {

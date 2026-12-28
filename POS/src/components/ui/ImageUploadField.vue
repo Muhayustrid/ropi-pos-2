@@ -5,12 +5,15 @@
 		</label>
 
 		<div class="img-upload-row">
-			<div class="img-upload-preview" :class="{ 'has-image': Boolean(modelValue) }">
+			<div class="img-upload-preview" :class="{ 'has-image': Boolean(modelValue && !imageFailed) }">
 				<img
-					v-if="modelValue"
+					v-if="modelValue && !imageFailed"
 					:src="modelValue"
 					:alt="resolvedLabel"
+					width="80"
+					height="80"
 					class="img-upload-thumb"
+					@error="imageFailed = true"
 				/>
 				<span v-else class="ms img-upload-placeholder-icon" aria-hidden="true">
 					image
@@ -98,6 +101,7 @@ const emit = defineEmits(["update:modelValue", "uploading"])
 const inputId = useId()
 const fileInput = ref(null)
 const uploading = ref(false)
+const imageFailed = ref(false)
 const errorMessage = ref("")
 
 let uploadSeq = 0
@@ -113,6 +117,13 @@ function invalidatePendingUpload() {
 		emit("uploading", false)
 	}
 }
+
+watch(
+	() => props.modelValue,
+	() => {
+		imageFailed.value = false
+	},
+)
 
 watch(
 	[() => props.outlet, () => props.attachedToDoctype, () => props.attachedToName],

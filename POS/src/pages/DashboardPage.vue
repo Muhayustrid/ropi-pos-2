@@ -346,8 +346,8 @@ const restockPath = computed(() => {
 	if (auth.hasCapability("can_manage_inventory")) {
 		return "/inventory/in"
 	}
-	if (!auth.isInventoryEnabled && auth.hasCapability("can_sell")) {
-		return "/daily-stock"
+	if (auth.hasAnyCapability(["can_sell", "can_manage_catalog"])) {
+		return "/catalog/products"
 	}
 	return ""
 })

@@ -107,7 +107,7 @@ describe("FreeKasir Inventory Mandiri Pages & 1-Step PO Receipt", () => {
 			return Promise.resolve(jsonResponse({ message: [] }))
 		})
 
-		const wrapper = mount(StockInPage, { global: { plugins: [pinia], stubs: { Teleport: true } } })
+		const wrapper = mount(StockInPage, { global: { plugins: [pinia], stubs: { Teleport: true, RouterLink: true } } })
 		await flushPromises()
 
 		expect(wrapper.find('[data-stock-in-row="SE-1"]').text()).toContain("Tepung Jaya")
@@ -159,7 +159,7 @@ describe("FreeKasir Inventory Mandiri Pages & 1-Step PO Receipt", () => {
 			return Promise.resolve(jsonResponse({ message: [] }))
 		})
 
-		const wrapper = mount(StockOutPage, { global: { plugins: [pinia], stubs: { Teleport: true } } })
+		const wrapper = mount(StockOutPage, { global: { plugins: [pinia], stubs: { Teleport: true, RouterLink: true } } })
 		await flushPromises()
 
 		await wrapper.find("[data-open-stock-out]").trigger("click")

@@ -15,6 +15,8 @@
 			</template>
 		</PageHeader>
 
+		<ProductStockTabs active="in" />
+
 		<NoticeBanner
 			v-if="notice.message"
 			:type="notice.type"
@@ -50,7 +52,9 @@
 				</button>
 			</div>
 
-			<p class="count-caption">{{ t("stockIn.count", { count: entries.length }) }}</p>
+			<p class="count-caption tabular-nums">
+				{{ t("stockIn.count", { count: formatCount(entries.length) }) }}
+			</p>
 
 			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
 
@@ -64,7 +68,7 @@
 
 			<div v-else class="entry-list">
 				<article
-					v-for="entry in entries"
+					v-for="entry in renderedEntries"
 					:key="entry.name"
 					class="panel-card entry-card"
 					:data-stock-in-row="entry.name"
@@ -79,7 +83,7 @@
 						<div class="entry-meta">
 							<span v-if="entry.supplier_name" class="meta-chip">
 								<span class="ms meta-ico" aria-hidden="true">local_shipping</span>
-								<span>{{ entry.supplier_name }}</span>
+								<span class="meta-chip-text">{{ entry.supplier_name }}</span>
 							</span>
 							<span class="tabular-nums">{{ entry.entry_no || entry.name }}</span>
 							<span v-if="entryPrimaryCost(entry) > 0" class="tabular-nums">
@@ -93,6 +97,16 @@
 						<strong class="entry-amount tabular-nums">{{ formatRupiah(entry.total_amount) }}</strong>
 					</div>
 				</article>
+
+				<button
+					v-if="remainingCount > 0"
+					type="button"
+					class="btn btn-secondary show-more-btn"
+					data-stock-in-show-more
+					@click="renderLimit += PAGE_BATCH"
+				>
+					{{ t("stockIn.showMore", { count: formatCount(remainingCount) }) }}
+				</button>
 			</div>
 		</template>
 
@@ -209,6 +223,7 @@
 						id="si-notes"
 						v-model="form.notes"
 						type="text"
+						maxlength="240"
 						class="form-input field-control"
 						data-stock-in-notes
 						:placeholder="t('stockIn.notesPlaceholder')"
@@ -222,6 +237,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
+import ProductStockTabs from "@/components/catalog/ProductStockTabs.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
@@ -231,6 +247,8 @@ import SearchableSelect from "@/components/ui/SearchableSelect.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
 import { computeWeightedAverageHpp, formatQuantity, toFiniteNumber } from "@/utils/inventoryHelpers"
+
+const PAGE_BATCH = 60
 
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
@@ -243,10 +261,16 @@ const loading = ref(false)
 const dialogOpen = ref(false)
 const saving = ref(false)
 const formError = ref("")
+const renderLimit = ref(PAGE_BATCH)
 const notice = reactive({ type: "info", message: "" })
 const form = reactive({ product: "", supplier: "", qty: 0, unit_cost: 0, notes: "" })
 
 let loadSeq = 0
+
+const renderedEntries = computed(() => entries.value.slice(0, renderLimit.value))
+const remainingCount = computed(() =>
+	Math.max(0, entries.value.length - renderedEntries.value.length),
+)
 
 const trackedProducts = computed(() =>
 	products.value.filter((p) => Number(p.track_stock) === 1 && Number(p.is_active ?? 1) === 1),
@@ -300,7 +324,20 @@ watch(
 	},
 )
 
-watch(activeOutlet, () => loadAll(), { immediate: true })
+watch(
+	activeOutlet,
+	() => {
+		dialogOpen.value = false
+		supplierFilter.value = ""
+		renderLimit.value = PAGE_BATCH
+		loadAll()
+	},
+	{ immediate: true },
+)
+
+function formatCount(value) {
+	return Math.max(0, Math.round(Number(value) || 0)).toLocaleString("id-ID")
+}
 
 function entryPrimaryProduct(entry) {
 	const list = entry?.items_preview || []
@@ -344,6 +381,7 @@ async function loadAll() {
 	}
 	const seq = ++loadSeq
 	loading.value = true
+	renderLimit.value = PAGE_BATCH
 	try {
 		const [entryRows, prodRows, supRows] = await Promise.all([
 			callMethod("ropi_pos_2.api.inventory.list_stock_entries", {
@@ -374,6 +412,7 @@ async function loadEntries() {
 	if (!outlet) return
 	const seq = ++loadSeq
 	loading.value = true
+	renderLimit.value = PAGE_BATCH
 	try {
 		const rows = await callMethod("ropi_pos_2.api.inventory.list_stock_entries", {
 			outlet,
@@ -441,34 +480,53 @@ async function handleSave() {
 
 <style scoped>
 .stock-flow-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
+}
+.page-notice {
+	margin: 0;
 }
 .toolbar-row {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 }
 .toolbar-select {
 	flex: 1;
+	min-width: 0;
 	max-width: 340px;
+}
+.action-btn {
+	min-height: 40px;
+}
+.control-btn {
+	min-height: 42px;
+	min-width: 42px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
 }
 .count-caption {
 	margin: 0;
 	font-size: 13px;
-	color: #64748b;
+	font-weight: 500;
+	color: #475569;
 }
 .entry-list {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: 8px;
 }
 .entry-card {
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 16px;
+	gap: 14px;
 	padding: 14px 16px;
 }
 .entry-main {
@@ -481,12 +539,15 @@ async function handleSave() {
 .entry-head {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	flex-wrap: wrap;
+	min-width: 0;
 }
 .entry-title {
-	font-size: 15px;
-	color: #0f172a;
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .qty-pill {
 	display: inline-flex;
@@ -495,33 +556,42 @@ async function handleSave() {
 	border-radius: 999px;
 	font-size: 12px;
 	font-weight: 700;
+	flex-shrink: 0;
+	white-space: nowrap;
 }
 .qty-pill.is-in {
 	background: #dcfce7;
-	color: #15803d;
+	color: #166534;
 }
 .entry-meta {
 	display: flex;
 	align-items: center;
-	gap: 12px;
+	gap: 6px 12px;
 	flex-wrap: wrap;
 	font-size: 12.5px;
-	color: #64748b;
+	color: #475569;
+	min-width: 0;
 }
 .meta-chip {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
 	color: #334155;
-	font-weight: 500;
+	font-weight: 600;
+	min-width: 0;
+}
+.meta-chip-text {
+	overflow-wrap: anywhere;
 }
 .meta-ico {
 	font-size: 15px;
+	flex-shrink: 0;
 }
 .entry-notes {
 	margin: 0;
 	font-size: 13px;
 	color: #475569;
+	overflow-wrap: anywhere;
 }
 .entry-side {
 	display: flex;
@@ -532,11 +602,19 @@ async function handleSave() {
 }
 .entry-date {
 	font-size: 12px;
-	color: #64748b;
+	color: #475569;
+	white-space: nowrap;
 }
 .entry-amount {
-	font-size: 15px;
-	color: #0f172a;
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	white-space: nowrap;
+}
+.show-more-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
 }
 .dialog-form {
 	display: flex;
@@ -547,6 +625,9 @@ async function handleSave() {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 12px;
+}
+.field-control {
+	min-height: 42px;
 }
 .preview-card {
 	border: 1px solid #e2e8f0;
@@ -561,22 +642,55 @@ async function handleSave() {
 	display: flex;
 	justify-content: space-between;
 	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
 	font-size: 13.5px;
 	color: #475569;
 }
 .preview-row.is-highlight {
 	padding-top: 8px;
 	border-top: 1px dashed #cbd5e1;
-	color: #0f172a;
+	color: var(--v2-ink, #0f172a);
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: #64748b;
+	color: #475569;
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
+	}
 }
 @media (max-width: 640px) {
+	.toolbar-select {
+		max-width: none;
+	}
+	.action-btn,
+	.control-btn,
+	.field-control {
+		min-height: 44px;
+	}
+	.control-btn {
+		min-width: 44px;
+	}
 	.form-grid-2 {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (max-width: 520px) {
+	.entry-card {
+		flex-direction: column;
+		gap: 10px;
+		padding: 12px 14px;
+	}
+	.entry-side {
+		width: 100%;
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
 	}
 }
 </style>

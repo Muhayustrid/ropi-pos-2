@@ -128,7 +128,6 @@ describe("SPA router and role guards", () => {
 		}
 
 		for (const allowed of [
-			"/daily-stock",
 			"/inventory/in",
 			"/inventory/out",
 			"/inventory/opname",
@@ -142,16 +141,18 @@ describe("SPA router and role guards", () => {
 			expect(router.currentRoute.value.path, allowed).toBe(allowed)
 		}
 
-		// Cashiers can also access /daily-stock in simple mode.
+		// Legacy /daily-stock redirects cleanly to /catalog/products across roles and modes.
+		await router.push("/daily-stock")
+		expect(router.currentRoute.value.path).toBe("/catalog/products")
+
 		auth.applyContext(
 			makeContextResponse("POS 2 Cashier", {
 				active_outlet: { enable_inventory: 0 },
 			}),
 		)
 		await router.push("/daily-stock")
-		expect(router.currentRoute.value.path).toBe("/daily-stock")
+		expect(router.currentRoute.value.path).toBe("/catalog/products")
 
-		// Full inventory mode hides /daily-stock and redirects to /.
 		await router.push("/")
 		auth.applyContext(
 			makeContextResponse("POS 2 Admin", {
@@ -159,7 +160,7 @@ describe("SPA router and role guards", () => {
 			}),
 		)
 		await router.push("/daily-stock")
-		expect(router.currentRoute.value.path).toBe("/")
+		expect(router.currentRoute.value.path).toBe("/catalog/products")
 	})
 
 	test("test_unauthenticated_deep_link_redirects_once", async () => {
@@ -212,7 +213,6 @@ describe("SPA router and role guards", () => {
 			"/users",
 			"/purchasing/suppliers",
 			"/settings",
-			"/catalog/products",
 			"/sales/refund-codes",
 			"/promotions",
 		]
@@ -221,7 +221,7 @@ describe("SPA router and role guards", () => {
 			expect(router.currentRoute.value.path, target).toBe("/")
 		}
 
-		for (const allowed of ["/", "/cashier", "/more", "/transactions", "/printer"]) {
+		for (const allowed of ["/", "/catalog/products", "/cashier", "/more", "/transactions", "/printer"]) {
 			await router.push(allowed)
 			expect(router.currentRoute.value.path, allowed).toBe(allowed)
 		}
@@ -254,11 +254,11 @@ describe("SPA router and role guards", () => {
 		)
 
 		const router = createAppRouter(createMemoryHistory())
-		for (const allowed of ["/", "/more", "/inventory/in", "/inventory/out", "/inventory/opname", "/inventory/report", "/printer"]) {
+		for (const allowed of ["/", "/more", "/catalog/products", "/inventory/in", "/inventory/out", "/inventory/opname", "/inventory/report", "/printer"]) {
 			await router.push(allowed)
 			expect(router.currentRoute.value.path, allowed).toBe(allowed)
 		}
-		for (const blocked of ["/cashier", "/transactions", "/finance/expenses", "/catalog/products", "/purchasing/orders", "/reports/sales", "/users", "/settings"]) {
+		for (const blocked of ["/cashier", "/transactions", "/finance/expenses", "/catalog/taxonomy", "/purchasing/orders", "/reports/sales", "/users", "/settings"]) {
 			await router.push(blocked)
 			expect(router.currentRoute.value.path, blocked).toBe("/")
 		}

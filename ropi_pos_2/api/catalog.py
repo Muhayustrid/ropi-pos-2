@@ -254,9 +254,22 @@ def list_products(
 			limit=len(unit_ids),
 		)
 		unit_names = {u.name: u.unit_name for u in unit_rows}
+	category_ids = list(dict.fromkeys(row.category for row in rows if row.category))
+	category_map: dict[str, dict] = {}
+	if category_ids:
+		category_rows = frappe.get_all(
+			"POS 2 Category",
+			filters={"outlet": clean_outlet, "name": ["in", category_ids]},
+			fields=["name", "category_name", "color"],
+			limit=len(category_ids),
+		)
+		category_map = {c.name: c for c in category_rows}
 	_, active_prod_overrides, _ = load_active_price_list_overrides(clean_outlet)
 	for row in rows:
 		row["unit_name"] = unit_names.get(row.unit, row.unit) if row.unit else None
+		cat = category_map.get(row.category) if row.category else None
+		row["category_name"] = cat.category_name if cat else None
+		row["category_color"] = (cat.color or "").strip() if cat else ""
 		row["purchase_uom"] = (row.get("purchase_uom") or "").strip()
 		row["purchase_conversion_factor"] = flt(row.get("purchase_conversion_factor") or 1.0) or 1.0
 		resolved, price_source = resolve_product_selling_price(row, active_prod_overrides)

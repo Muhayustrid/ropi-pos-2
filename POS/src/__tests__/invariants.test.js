@@ -65,7 +65,9 @@ describe("SPA router and mode-gating invariants", () => {
 		expect(byPath.get("/inventory/production")?.meta?.requiresProductionBom).toBe(true)
 		expect(byPath.get("/purchasing/payables")?.meta?.requiresSupplierPayables).toBe(true)
 		const dailyStock = byPath.get("/daily-stock")
-		expect(dailyStock?.meta?.requiresSimpleMode).toBe(true)
+		expect(dailyStock?.redirect).toBe("/catalog/products")
+		const products = byPath.get("/catalog/products")
+		expect(products?.meta?.roles).toContain(ROLE_CASHIER)
 	})
 
 	test("isPlainObject rejects arrays, null, and primitives while accepting plain API objects", () => {

@@ -16,7 +16,6 @@ const LoginPage = () => import("@/pages/LoginPage.vue")
 const DashboardPage = () => import("@/pages/DashboardPage.vue")
 const CashierPage = () => import("@/pages/CashierPage.vue")
 const MoreSettingsPage = () => import("@/pages/MoreSettingsPage.vue")
-const DailyStockPage = () => import("@/pages/DailyStockPage.vue")
 const TransactionsPage = () => import("@/pages/TransactionsPage.vue")
 const RefundCodesPage = () => import("@/pages/RefundCodesPage.vue")
 const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
@@ -119,14 +118,7 @@ export const appRoutes = [
 	{
 		path: "/daily-stock",
 		name: "DailyStock",
-		component: DailyStockPage,
-		meta: {
-			roles: ALL_ROLES,
-			anyCapability: ["can_sell", "can_manage_inventory"],
-			title: "Stok Harian",
-			group: "TRANSAKSI",
-			requiresSimpleMode: true,
-		},
+		redirect: "/catalog/products",
 	},
 	{
 		path: "/inventory/in",
@@ -332,9 +324,9 @@ export const appRoutes = [
 		name: "CatalogProducts",
 		component: CatalogProductsPage,
 		meta: {
-			roles: MANAGER_ADMIN,
-			capability: "can_manage_catalog",
-			title: "Produk & HPP",
+			roles: ALL_ROLES,
+			anyCapability: ["can_sell", "can_manage_catalog", "can_manage_inventory"],
+			title: "Produk",
 			group: "MANAJEMEN",
 			parent: "Katalog",
 		},
@@ -510,10 +502,6 @@ export function createAppRouter(history = createWebHistory("/ropi-pos-2")) {
 		}
 
 		if (to.meta?.requiresSupplierPayables && !auth.isSupplierPayablesEnabled) {
-			return to.path === "/" ? true : "/"
-		}
-
-		if (to.meta?.requiresSimpleMode && auth.isInventoryEnabled) {
 			return to.path === "/" ? true : "/"
 		}
 
