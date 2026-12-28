@@ -48,16 +48,18 @@ body {
 	vertical-align: middle;
 }
 
-/* ROPI POS 2 design tokens (override template green everywhere). */
+/* ROPI POS 2 design tokens (POS Next Invenza blue palette). */
 :root {
 	--primary: #0070cc;
 	--primary-dark: #005ba6;
 	--primary-light: #eaf2fb;
-	--v2-bg: #f7f9fc;
+	--v2-bg: #f6f8fa;
 	--v2-surface: #ffffff;
 	--v2-ink: #0f172a;
 	--v2-muted: #64748b;
-	--v2-border: #e8eef6;
+	--v2-border: #e8edf1;
+	--v2-primary-dark: #0059a8;
+	--v2-primary-tint: #eef6ff;
 	--v2-radius: 16px;
 }
 

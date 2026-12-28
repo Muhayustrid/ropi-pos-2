@@ -15,7 +15,18 @@
 			</div>
 
 			<div class="success-head">
-				<span class="ms success-icon" aria-hidden="true">check_circle</span>
+				<svg
+					class="pn-pay-check success-icon"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2.6"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M5 12.5l4.2 4.2L19 7" />
+				</svg>
 				<div>
 					<strong class="success-title">{{ t("checkout.successTitle") }}</strong>
 					<div class="success-order-no tabular-nums">
@@ -166,7 +177,10 @@
 					<div class="summary-total-box">
 						<span class="summary-total-label">{{ t("checkout.grandTotal") }}</span>
 						<strong class="summary-total-value tabular-nums" data-checkout-grand-total>
-							{{ formatRupiah(roundedGrandTotal) }}
+							<AnimatedNumber
+								:text="formatRupiah(roundedGrandTotal)"
+								:value="roundedGrandTotal"
+							/>
 						</strong>
 					</div>
 				</section>
@@ -177,7 +191,21 @@
 						<p v-if="!activePaymentMethods.length" class="muted-note">
 							{{ t("checkout.noPaymentMethods") }}
 						</p>
-						<div v-else class="payment-grid" role="group" :aria-label="t('checkout.paymentMethodLabel')">
+						<div
+							v-else
+							ref="paymentGridRef"
+							class="payment-grid"
+							:class="{ 'has-indicator': payMethodIndicator.visible.value }"
+							role="group"
+							:aria-label="t('checkout.paymentMethodLabel')"
+						>
+							<span
+								v-show="payMethodIndicator.visible.value"
+								class="checkout-pay-indicator"
+								:class="{ 'is-ready': payMethodIndicator.ready.value }"
+								:style="payMethodIndicator.style.value"
+								aria-hidden="true"
+							/>
 							<button
 								v-for="pm in activePaymentMethods"
 								:key="pm.name"
@@ -196,65 +224,67 @@
 					</section>
 
 					<section v-if="selectedMethod" class="payment-detail-card">
-						<template v-if="isCash">
-							<label :for="tenderId" class="tender-label">{{ t("checkout.tenderAmountLabel") }}</label>
-							<IndonesianNumberInput
-								:id="tenderId"
-								:model-value="tenderAmount"
-								class="tender-input"
-								placeholder="0"
-								:disabled="submitting"
-								data-checkout-tender
-								@update:model-value="handleTenderUpdate"
-							/>
-							<div class="denom-grid" :class="{ 'is-single': quickDenominations.length === 1 }">
-								<button
-									v-for="denom in quickDenominations"
-									:key="denom.key"
-									type="button"
-									class="denom-btn tabular-nums"
-									:class="{ 'is-active': parsedTender === denom.value }"
+						<Transition :name="paymentDirection" mode="out-in">
+							<div v-if="isCash" key="cash" class="payment-detail-stage">
+								<label :for="tenderId" class="tender-label">{{ t("checkout.tenderAmountLabel") }}</label>
+								<IndonesianNumberInput
+									:id="tenderId"
+									:model-value="tenderAmount"
+									class="tender-input"
+									placeholder="0"
 									:disabled="submitting"
-									:data-quick-denom="denom.key"
-									@click="handleTenderUpdate(denom.value)"
-								>
-									{{ denom.label }}
-								</button>
-							</div>
-							<div
-								class="cash-status-box"
-								:class="cashStatusTone"
-								aria-live="polite"
-								data-cash-status
-							>
-								<div v-if="tenderInvalid" class="cash-status-copy">
-									<span class="cash-status-label">{{ t("checkout.tenderNegativeError") }}</span>
+									data-checkout-tender
+									@update:model-value="handleTenderUpdate"
+								/>
+								<div class="denom-grid" :class="{ 'is-single': quickDenominations.length === 1 }">
+									<button
+										v-for="denom in quickDenominations"
+										:key="denom.key"
+										type="button"
+										class="denom-btn tabular-nums"
+										:class="{ 'is-active': parsedTender === denom.value }"
+										:disabled="submitting"
+										:data-quick-denom="denom.key"
+										@click="handleTenderUpdate(denom.value)"
+									>
+										{{ denom.label }}
+									</button>
 								</div>
-								<template v-else-if="cashDiff !== null && cashDiff >= 0">
-									<div class="cash-status-copy">
-										<span class="cash-status-label">{{ t("checkout.changeLabel") }}</span>
-										<strong class="cash-status-amount tabular-nums">
-											{{ formatRupiah(cashDiff) }}
-										</strong>
+								<div
+									class="cash-status-box"
+									:class="cashStatusTone"
+									aria-live="polite"
+									data-cash-status
+								>
+									<div v-if="tenderInvalid" class="cash-status-copy">
+										<span class="cash-status-label">{{ t("checkout.tenderNegativeError") }}</span>
 									</div>
-									<span class="ms cash-status-icon" aria-hidden="true">check_circle</span>
-								</template>
-								<template v-else-if="shortfallAmount > 0">
-									<div class="cash-status-copy">
-										<span class="cash-status-label">{{ t("checkout.shortfallTitle") }}</span>
-										<strong class="cash-status-amount tabular-nums">
-											{{ formatRupiah(shortfallAmount) }}
-										</strong>
-									</div>
-									<span class="ms cash-status-icon" aria-hidden="true">error_outline</span>
-								</template>
-								<span v-else class="muted-note">{{ t("checkout.tenderHint") }}</span>
+									<template v-else-if="cashDiff !== null && cashDiff >= 0">
+										<div class="cash-status-copy">
+											<span class="cash-status-label">{{ t("checkout.changeLabel") }}</span>
+											<strong class="cash-status-amount tabular-nums">
+												{{ formatRupiah(cashDiff) }}
+											</strong>
+										</div>
+										<span class="ms cash-status-icon" aria-hidden="true">check_circle</span>
+									</template>
+									<template v-else-if="shortfallAmount > 0">
+										<div class="cash-status-copy">
+											<span class="cash-status-label">{{ t("checkout.shortfallTitle") }}</span>
+											<strong class="cash-status-amount tabular-nums">
+												{{ formatRupiah(shortfallAmount) }}
+											</strong>
+										</div>
+										<span class="ms cash-status-icon" aria-hidden="true">error_outline</span>
+									</template>
+									<span v-else class="muted-note">{{ t("checkout.tenderHint") }}</span>
+								</div>
 							</div>
-						</template>
-						<div v-else class="non-cash-box tabular-nums">
-							<span class="ms" aria-hidden="true">check_circle</span>
-							<span>{{ t("checkout.nonCashNotice", { amount: formatRupiah(roundedGrandTotal) }) }}</span>
-						</div>
+							<div v-else :key="selectedMethod.name" class="non-cash-box tabular-nums">
+								<span class="ms" aria-hidden="true">check_circle</span>
+								<span>{{ t("checkout.nonCashNotice", { amount: formatRupiah(roundedGrandTotal) }) }}</span>
+							</div>
+						</Transition>
 					</section>
 
 					<div class="order-note-wrap">
@@ -322,6 +352,18 @@
 					:disabled="submitDisabled"
 					@click="handleSubmit"
 				>
+					<svg
+						v-if="submitting"
+						class="pn-pay-spinner"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2.6"
+						stroke-linecap="round"
+						aria-hidden="true"
+					>
+						<circle cx="12" cy="12" r="9" stroke-dasharray="40 20" />
+					</svg>
 					<span>{{ submitting ? t("checkout.submitting") : t("checkout.submit") }}</span>
 				</button>
 			</template>
@@ -332,9 +374,11 @@
 <script setup>
 import { computed, ref, useId, watch } from "vue"
 import { callMethod } from "@/api/client"
+import AnimatedNumber from "@/components/ui/AnimatedNumber.vue"
 import CashierDialog from "@/components/ui/CashierDialog.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import { useSlidingIndicator } from "@/composables/useSlidingIndicator"
 import { PAYMENT_CATEGORY_ICONS } from "@/constants/icons"
 import { PENDING_ATTEMPT_KEY, useCartStore } from "@/stores/cart"
 import { formatRupiah, t } from "@/utils/i18n"
@@ -361,6 +405,8 @@ const tenderId = `${uid}-tender`
 const orderNoteId = `${uid}-order-note`
 
 const selectedMethodName = ref("")
+const paymentGridRef = ref(null)
+const paymentDirection = ref("pn-pay-next")
 const tenderAmount = ref("")
 const orderNote = ref("")
 const completedOrder = ref(null)
@@ -385,6 +431,12 @@ const selectedMethod = computed(
 		activePaymentMethods.value.find(
 			(pm) => pm.name === selectedMethodName.value,
 		) || null,
+)
+const payMethodIndicator = useSlidingIndicator(
+	paymentGridRef,
+	".payment-card.is-selected",
+	[selectedMethodName, activePaymentMethods, () => props.open],
+	{ trackY: true, trackHeight: true },
 )
 const isCash = computed(() => selectedMethod.value?.payment_category === "Tunai")
 const previewData = computed(
@@ -710,6 +762,15 @@ function openExistingRecovery() {
 function selectPaymentMethod(pm) {
 	if (submitting.value) {
 		return
+	}
+	const prevIdx = activePaymentMethods.value.findIndex(
+		(item) => item.name === selectedMethodName.value,
+	)
+	const nextIdx = activePaymentMethods.value.findIndex(
+		(item) => item.name === pm.name,
+	)
+	if (prevIdx >= 0 && nextIdx >= 0 && prevIdx !== nextIdx) {
+		paymentDirection.value = nextIdx > prevIdx ? "pn-pay-next" : "pn-pay-prev"
 	}
 	selectedMethodName.value = pm.name
 	cart.paymentMethod = pm.name
@@ -1152,6 +1213,11 @@ watch(activePaymentMethods, (methods) => {
 	border-radius: 14px;
 	border: 1px solid #e2e8f0;
 	background: #ffffff;
+}
+.payment-detail-stage {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .tender-label {
 	font-size: 13px;

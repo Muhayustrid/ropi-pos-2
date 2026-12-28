@@ -208,7 +208,7 @@
 							class="form-input form-select field-control select-grow"
 							data-product-category
 						>
-							<option value="">{{ t("common.noneOption") }}</option>
+							<option value=""></option>
 							<option v-for="cat in categories" :key="cat.name" :value="cat.name">
 								{{ formatOptionLabel(cat.category_name, cat.is_active) }}
 							</option>
@@ -360,7 +360,7 @@
 							data-product-unit
 							@change="form.hq_unit_name = ''"
 						>
-							<option value="">{{ t("common.noneOption") }}</option>
+							<option value=""></option>
 							<option v-for="unit in units" :key="unit.name" :value="unit.name">
 								{{ formatOptionLabel(unit.unit_name, unit.is_active) }}
 							</option>

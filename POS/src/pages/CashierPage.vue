@@ -54,10 +54,19 @@
 					</div>
 
 					<div
+						ref="viewToggleRef"
 						class="catalog-view-toggle"
+						:class="{ 'has-indicator': viewIndicator.visible.value }"
 						role="group"
 						:aria-label="t('cashier.viewModeLabel')"
 					>
+						<span
+							v-show="viewIndicator.visible.value"
+							class="catalog-view-indicator"
+							:class="{ 'is-ready': viewIndicator.ready.value }"
+							:style="viewIndicator.style.value"
+							aria-hidden="true"
+						/>
 						<button
 							type="button"
 							class="catalog-view-btn"
@@ -84,10 +93,19 @@
 				</div>
 
 				<div
+					ref="categoryStripRef"
 					class="catalog-categories"
+					:class="{ 'has-indicator': categoryIndicator.visible.value }"
 					role="group"
 					:aria-label="t('cashier.categoryFilterLabel')"
 				>
+					<span
+						v-show="categoryIndicator.visible.value"
+						class="catalog-category-indicator"
+						:class="{ 'is-ready': categoryIndicator.ready.value }"
+						:style="categoryIndicator.style.value"
+						aria-hidden="true"
+					/>
 					<button
 						type="button"
 						class="catalog-sort-btn"
@@ -216,7 +234,7 @@
 							:class="{ disabled: isProductDisabled(product) }"
 							:data-product-card="product.name"
 							:disabled="isProductDisabled(product)"
-							@click="handleAddProduct(product)"
+							@click="handleAddProduct(product, $event)"
 						>
 							<div class="catalog-card-media">
 								<img
@@ -286,13 +304,15 @@
 				</div>
 			</section>
 
-			<div
-				v-if="mobileCartOpen"
-				class="mobile-cart-backdrop"
-				data-mobile-cart-backdrop
-				aria-hidden="true"
-				@click="mobileCartOpen = false"
-			/>
+			<Transition name="pn-fade">
+				<div
+					v-if="mobileCartOpen"
+					class="mobile-cart-backdrop"
+					data-mobile-cart-backdrop
+					aria-hidden="true"
+					@click="mobileCartOpen = false"
+				/>
+			</Transition>
 
 			<CashierCartPanel
 				:outlet="activeOutlet"
@@ -445,6 +465,8 @@ import PackageBuilderDialog from "@/components/cashier/PackageBuilderDialog.vue"
 import PendingRecoveryDialog from "@/components/cashier/PendingRecoveryDialog.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import { useFlyToCart } from "@/composables/useFlyToCart"
+import { useSlidingIndicator } from "@/composables/useSlidingIndicator"
 import { useAuthStore } from "@/stores/auth"
 import { useCartStore } from "@/stores/cart"
 import { formatRupiah, t } from "@/utils/i18n"
@@ -470,7 +492,22 @@ const searchQuery = ref("")
 const selectedCategory = ref("ALL")
 const viewMode = ref("grid")
 const sortDir = ref("asc")
+const viewToggleRef = ref(null)
+const categoryStripRef = ref(null)
 const brokenImages = ref({})
+const flyToCart = useFlyToCart()
+
+const viewIndicator = useSlidingIndicator(
+	viewToggleRef,
+	".catalog-view-btn.active",
+	[viewMode],
+)
+const categoryIndicator = useSlidingIndicator(
+	categoryStripRef,
+	".catalog-cat-pill.active",
+	[selectedCategory, () => categories.value.length, () => packages.value.length],
+	{ trackHeight: true },
+)
 const mobileCartOpen = ref(false)
 const stockNotice = ref("")
 const notice = ref({ type: "info", message: "" })
@@ -731,7 +768,22 @@ function resetCatalogState() {
 	recoveryAttempt.value = null
 }
 
-function handleAddProduct(product) {
+function resolveCartLandingTarget() {
+	if (typeof document === "undefined") {
+		return null
+	}
+	const mobileBar = document.querySelector("[data-mobile-cart-bar]")
+	if (mobileBar && mobileBar.getBoundingClientRect().width > 0) {
+		return mobileBar
+	}
+	const cartPane = document.querySelector("[data-cashier-cart-pane]")
+	if (cartPane && cartPane.getBoundingClientRect().width > 0) {
+		return cartPane
+	}
+	return null
+}
+
+function handleAddProduct(product, event) {
 	if (shiftRequiredAndClosed.value) {
 		return
 	}
@@ -743,7 +795,26 @@ function handleAddProduct(product) {
 		return
 	}
 	stockNotice.value = ""
+	const sourceEl = event?.currentTarget || null
+	const lineKey = `prod:${product.name}`
 	cart.addProduct(product, 1)
+	if (sourceEl) {
+		flyToCart.launch({
+			sourceEl,
+			getTargetEl: () =>
+				document.querySelector(`[data-cart-line="${CSS?.escape ? CSS.escape(lineKey) : lineKey}"]`) ||
+				resolveCartLandingTarget(),
+			imageSrc:
+				product.image && !brokenImages.value[product.name] ? product.image : "",
+			onLand: () => {
+				const target =
+					document.querySelector(
+						`[data-cart-line="${CSS?.escape ? CSS.escape(lineKey) : lineKey}"]`,
+					) || resolveCartLandingTarget()
+				flyToCart.pulseTarget(target)
+			},
+		})
+	}
 }
 
 function handleSearchEnter() {

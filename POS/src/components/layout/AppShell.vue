@@ -108,41 +108,43 @@
 								</span>
 							</button>
 
-							<div
-								v-if="userMenuOpen"
-								class="shell-user-dropdown"
-								role="menu"
-								data-user-menu
-							>
-								<div class="shell-user-dropdown-head">
-									<strong>{{ userDisplayName }}</strong>
-									<small>{{ auth.user?.email || auth.user?.name }}</small>
-									<span v-if="roleLabel" class="badge badge-info">{{ roleLabel }}</span>
+							<Transition name="pn-popover">
+								<div
+									v-if="userMenuOpen"
+									class="shell-user-dropdown"
+									role="menu"
+									data-user-menu
+								>
+									<div class="shell-user-dropdown-head">
+										<strong>{{ userDisplayName }}</strong>
+										<small>{{ auth.user?.email || auth.user?.name }}</small>
+										<span v-if="roleLabel" class="badge badge-info">{{ roleLabel }}</span>
+									</div>
+									<a
+										v-if="auth.allowDeskAccess"
+										href="/desk/ropi-pos-2"
+										class="shell-desk-link-btn"
+										role="menuitem"
+										data-user-menu-desk
+									>
+										<span class="ms" aria-hidden="true">admin_panel_settings</span>
+										<span>{{ t("shell.openDesk") }}</span>
+									</a>
+									<button
+										type="button"
+										class="shell-logout-btn"
+										role="menuitem"
+										data-logout-btn
+										:disabled="loggingOut"
+										@click="handleLogout"
+									>
+										<span class="ms" aria-hidden="true">logout</span>
+										<span>{{
+											loggingOut ? t("shell.loggingOut") : t("shell.logout")
+										}}</span>
+									</button>
 								</div>
-								<a
-									v-if="auth.allowDeskAccess"
-									href="/desk/ropi-pos-2"
-									class="shell-desk-link-btn"
-									role="menuitem"
-									data-user-menu-desk
-								>
-									<span class="ms" aria-hidden="true">admin_panel_settings</span>
-									<span>{{ t("shell.openDesk") }}</span>
-								</a>
-								<button
-									type="button"
-									class="shell-logout-btn"
-									role="menuitem"
-									data-logout-btn
-									:disabled="loggingOut"
-									@click="handleLogout"
-								>
-									<span class="ms" aria-hidden="true">logout</span>
-									<span>{{
-										loggingOut ? t("shell.loggingOut") : t("shell.logout")
-									}}</span>
-								</button>
-							</div>
+							</Transition>
 						</div>
 					</div>
 				</div>
@@ -167,7 +169,18 @@
 			data-bottom-nav
 			:aria-label="t('shell.bottomNav')"
 		>
-			<div class="shell-bottom-nav-inner">
+			<div
+				ref="bottomNavInnerRef"
+				class="shell-bottom-nav-inner"
+				:class="{ 'has-indicator': navIndicator.visible.value }"
+			>
+				<span
+					v-show="navIndicator.visible.value"
+					class="pn-bottom-nav-indicator"
+					:class="{ 'is-ready': navIndicator.ready.value }"
+					:style="navIndicator.style.value"
+					aria-hidden="true"
+				/>
 				<router-link
 					v-for="item in bottomNavItems"
 					:key="item.key"
@@ -204,6 +217,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import { useSlidingIndicator } from "@/composables/useSlidingIndicator"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, t } from "@/utils/i18n"
 
@@ -219,6 +233,7 @@ const switchingOutlet = ref(false)
 const loggingOut = ref(false)
 const shellError = ref("")
 const userMenuWrap = ref(null)
+const bottomNavInnerRef = ref(null)
 const avatarFailed = ref(false)
 const logoFailed = ref(false)
 const nowMs = ref(auth.serverNowMs())
@@ -391,6 +406,13 @@ const bottomNavItems = computed(() => {
 
 const primaryBottomNavItems = computed(() =>
 	bottomNavItems.value.filter((item) => !item.isMore),
+)
+
+const navIndicator = useSlidingIndicator(
+	bottomNavInnerRef,
+	".pn-bottom-nav-item.active:not(.is-primary-tab)",
+	[() => route.path, bottomNavItems],
+	{ insetX: 4 },
 )
 
 function openShiftDialog() {

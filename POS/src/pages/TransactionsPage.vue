@@ -64,7 +64,20 @@
 				data-kpi-limit-notice
 			/>
 
-			<div class="status-tabs" role="tablist" :aria-label="t('transactions.filterStatus')">
+			<div
+				ref="statusTabsRef"
+				class="status-tabs"
+				:class="{ 'has-indicator': tabsIndicator.visible.value }"
+				role="tablist"
+				:aria-label="t('transactions.filterStatus')"
+			>
+				<span
+					v-show="tabsIndicator.visible.value"
+					class="status-tabs-indicator"
+					:class="{ 'is-ready': tabsIndicator.ready.value }"
+					:style="tabsIndicator.style.value"
+					aria-hidden="true"
+				/>
 				<button
 					v-for="tab in statusTabs"
 					:key="tab.key"
@@ -236,6 +249,7 @@ import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import PeriodBar from "@/components/ui/PeriodBar.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
+import { useSlidingIndicator } from "@/composables/useSlidingIndicator"
 import { useAuthStore } from "@/stores/auth"
 import { applyErpFilters } from "@/utils/erpFilters"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
@@ -269,8 +283,15 @@ const exporting = ref(false)
 const searchQuery = ref("")
 const filterConditions = ref([])
 const activeStatusTab = ref("all")
+const statusTabsRef = ref(null)
 const visibleLimit = ref(PAGE_STEP)
 const notice = reactive({ type: "info", message: "" })
+
+const tabsIndicator = useSlidingIndicator(
+	statusTabsRef,
+	".status-tab.is-active",
+	[activeStatusTab, () => orders.value.length],
+)
 
 const detailOpen = ref(false)
 const detailOrderNo = ref("")

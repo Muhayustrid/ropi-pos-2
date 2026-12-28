@@ -48,45 +48,47 @@
 			</div>
 		</div>
 
-		<div
-			v-if="isOpen"
-			:id="listboxId"
-			ref="menuEl"
-			class="ss-menu"
-			role="listbox"
-			data-combobox-menu
-			:style="menuStyle"
-		>
-			<button
-				v-for="(opt, idx) in filteredOptions"
-				:id="optionDomId(idx)"
-				:key="`${idx}-${opt.value}`"
-				type="button"
-				role="option"
-				class="ss-option"
-				:class="{
-					'is-highlighted': idx === highlightedIndex,
-					'is-selected': opt.value === modelValue,
-					'is-empty-opt': opt.value === '',
-				}"
-				:aria-selected="String(opt.value === modelValue)"
-				:data-combobox-option="opt.value"
-				@mousedown.prevent="selectOption(opt)"
-				@mouseenter="highlightedIndex = idx"
+		<Transition name="pn-popover">
+			<div
+				v-if="isOpen"
+				:id="listboxId"
+				ref="menuEl"
+				class="ss-menu"
+				role="listbox"
+				data-combobox-menu
+				:style="menuStyle"
 			>
-				<span class="ss-option-label">{{ opt.label }}</span>
-				<span
-					v-if="opt.value === modelValue && opt.value !== ''"
-					class="ss-option-check"
-					aria-hidden="true"
+				<button
+					v-for="(opt, idx) in filteredOptions"
+					:id="optionDomId(idx)"
+					:key="`${idx}-${opt.value}`"
+					type="button"
+					role="option"
+					class="ss-option"
+					:class="{
+						'is-highlighted': idx === highlightedIndex,
+						'is-selected': opt.value === modelValue,
+						'is-empty-opt': opt.value === '',
+					}"
+					:aria-selected="String(opt.value === modelValue)"
+					:data-combobox-option="opt.value"
+					@mousedown.prevent="selectOption(opt)"
+					@mouseenter="highlightedIndex = idx"
 				>
-					<span class="ms">check_circle</span>
-				</span>
-			</button>
-			<div v-if="!filteredOptions.length" class="ss-empty" data-combobox-empty>
-				{{ noResultsText || t("common.noResults") }}
+					<span class="ss-option-label">{{ opt.label }}</span>
+					<span
+						v-if="opt.value === modelValue && opt.value !== ''"
+						class="ss-option-check"
+						aria-hidden="true"
+					>
+						<span class="ms">check_circle</span>
+					</span>
+				</button>
+				<div v-if="!filteredOptions.length" class="ss-empty" data-combobox-empty>
+					{{ noResultsText || t("common.noResults") }}
+				</div>
 			</div>
-		</div>
+		</Transition>
 	</div>
 </template>
 
@@ -497,8 +499,8 @@ function cleanupListeners() {
 	background: var(--subtle-bg, #f1f5f9);
 }
 .ss-option.is-selected {
-	background: var(--primary-light, #eaf8f1);
-	color: var(--primary-dark, #15945a);
+	background: var(--primary-light, #eaf2fb);
+	color: var(--primary-dark, #005ba6);
 	font-weight: 600;
 }
 .ss-option.is-empty-opt {
@@ -514,7 +516,7 @@ function cleanupListeners() {
 	flex-shrink: 0;
 	display: inline-flex;
 	align-items: center;
-	color: var(--primary-dark, #15945a);
+	color: var(--primary-dark, #005ba6);
 }
 .ss-option-check .ms {
 	font-size: 16px;

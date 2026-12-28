@@ -118,7 +118,6 @@ const MESSAGES = {
 	"common.deleteFailed": "Gagal menghapus data. Silakan coba lagi.",
 	"common.archivedNotice": "{name}: Diarsipkan karena sudah digunakan.",
 	"common.deletedNotice": "{name}: Berhasil dihapus.",
-	"common.noneOption": "Tanpa pilihan",
 	"upload.defaultLabel": "Gambar",
 	"upload.choose": "Unggah Gambar",
 	"upload.change": "Ganti Gambar",

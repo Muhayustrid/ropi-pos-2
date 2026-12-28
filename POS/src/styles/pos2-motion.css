@@ -1,0 +1,1010 @@
+/* ==========================================================================
+   ROPI POS 2 Visual Polish & Motion Layer — ported from local pos_next
+   (shell-chrome.css, pos-motion.css, shift-opening.css, checkout-motion.css,
+   table-card-motion.css) while preserving ROPI POS 2's mobile-first layout.
+   Loaded last in main.js so tokens, colors, and animations win cleanly.
+   ========================================================================== */
+
+:root {
+	--primary: #0070cc;
+	--primary-dark: #005ba6;
+	--primary-light: #eaf2fb;
+	--v2-bg: #f6f8fa;
+	--v2-surface: #ffffff;
+	--v2-ink: #0f172a;
+	--v2-muted: #64748b;
+	--v2-border: #e8edf1;
+	--v2-border-strong: #d7e2ee;
+	--v2-primary: #0070cc;
+	--v2-primary-dark: #0059a8;
+	--v2-primary-tint: #eef6ff;
+	--shadow-sm: 0 1px 4px rgba(15, 23, 42, 0.06);
+	--shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+	--shadow-lg: 0 8px 32px rgba(15, 23, 42, 0.1);
+	--ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+	--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+	--dur-press: 120ms;
+	--dur-ui: 180ms;
+	--dur-nav: 240ms;
+	--dur-drawer: 320ms;
+}
+
+.dark,
+html.dark,
+:root.dark {
+	--primary-light: rgba(0, 112, 204, 0.18);
+}
+
+/* ------------------------------------------- browser surfaces & focus ---- */
+
+::selection {
+	background: rgba(0, 112, 204, 0.16);
+	color: #0f172a;
+}
+
+input,
+textarea {
+	caret-color: var(--primary);
+}
+
+a {
+	text-underline-offset: 3px;
+}
+
+:where(
+	button,
+	a,
+	[role="button"],
+	[role="tab"],
+	summary,
+	input[type="checkbox"],
+	input[type="radio"]
+):focus-visible {
+	outline: 2px solid var(--primary);
+	outline-offset: 2px;
+}
+
+/* Text inputs and selects already render a dedicated primary border + 3px glow on :focus. */
+.form-input:focus-visible,
+.form-select:focus-visible {
+	outline: none;
+}
+
+/* ------------------------------------------- shared tactile press ---- */
+
+.btn {
+	transition:
+		transform var(--dur-press) var(--ease-out),
+		background-color var(--dur-ui) ease,
+		border-color var(--dur-ui) ease,
+		color var(--dur-ui) ease,
+		box-shadow var(--dur-ui) ease;
+}
+
+.btn:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+.btn-primary {
+	box-shadow: 0 1px 2px rgba(0, 91, 166, 0.16);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.btn-primary:hover:not(:disabled) {
+		box-shadow: 0 4px 12px -2px rgba(0, 112, 204, 0.28);
+	}
+	.btn-secondary:hover:not(:disabled) {
+		border-color: #bfdaf5;
+		background: #f8fbff;
+		color: #0059a8;
+	}
+}
+
+/* ------------------------------------------- shared Vue transitions ---- */
+
+.pn-popover-enter-active {
+	transition:
+		opacity var(--dur-ui) var(--ease-out),
+		transform var(--dur-ui) var(--ease-out);
+}
+
+.pn-popover-leave-active {
+	transition:
+		opacity 130ms var(--ease-out),
+		transform 130ms var(--ease-out);
+}
+
+.pn-popover-enter-from {
+	opacity: 0;
+	transform: translateY(-4px) scale(0.96);
+}
+
+.pn-popover-leave-to {
+	opacity: 0;
+	transform: translateY(-3px) scale(0.97);
+}
+
+.pn-fade-enter-active {
+	transition: opacity 200ms var(--ease-out);
+}
+
+.pn-fade-leave-active {
+	transition: opacity 150ms var(--ease-out);
+}
+
+.pn-fade-enter-from,
+.pn-fade-leave-to {
+	opacity: 0;
+}
+
+.pn-reveal-enter-active {
+	transition:
+		opacity 180ms var(--ease-out),
+		transform 200ms var(--ease-out);
+}
+
+.pn-reveal-leave-active {
+	transition:
+		opacity 120ms var(--ease-out),
+		transform 130ms var(--ease-out);
+}
+
+.pn-reveal-enter-from,
+.pn-reveal-leave-to {
+	opacity: 0;
+	transform: translateY(-5px);
+}
+
+/* --------------------------------------------------- shell & bottom nav ---- */
+
+.shell-header {
+	box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04);
+}
+
+.shell-brand-fallback {
+	background: linear-gradient(135deg, #0a78d4 0%, #005ba6 100%) !important;
+	color: #ffffff !important;
+	box-shadow: 0 2px 8px rgba(0, 112, 204, 0.26);
+}
+
+.shell-user-dropdown {
+	transform-origin: top right;
+}
+
+.shell-bottom-nav-inner {
+	position: relative;
+}
+
+.pn-bottom-nav-indicator {
+	position: absolute;
+	top: 4px;
+	bottom: 4px;
+	left: 0;
+	z-index: 0;
+	border-radius: 12px;
+	background: var(--primary-light);
+	pointer-events: none;
+	will-change: transform, width;
+}
+
+.pn-bottom-nav-indicator.is-ready {
+	transition:
+		transform var(--dur-nav) var(--ease-in-out),
+		width var(--dur-nav) var(--ease-in-out),
+		opacity var(--dur-ui) ease;
+}
+
+.shell-bottom-nav-inner .pn-bottom-nav-item {
+	position: relative;
+	z-index: 1;
+	transition:
+		color var(--dur-ui) ease,
+		background-color var(--dur-ui) ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.shell-bottom-nav-inner .pn-bottom-nav-item .shell-nav-icon-wrap {
+	transition:
+		background-color var(--dur-ui) ease,
+		box-shadow var(--dur-ui) ease,
+		transform var(--dur-ui) var(--ease-out);
+}
+
+.shell-bottom-nav-inner.has-indicator
+	.pn-bottom-nav-item.active:not(.is-primary-tab)
+	.shell-nav-icon-wrap {
+	background: transparent;
+}
+
+.shell-bottom-nav-inner
+	.pn-bottom-nav-item.active:not(.is-primary-tab)
+	.shell-nav-icon-wrap {
+	transform: translateY(-1px) scale(1.06);
+}
+
+.shell-bottom-nav-inner .pn-bottom-nav-item.is-primary-tab .shell-nav-icon-wrap {
+	background: linear-gradient(180deg, #0a78d4 0%, #0066bd 100%);
+}
+
+.shell-bottom-nav-inner .pn-bottom-nav-item:active {
+	transform: scale(0.93);
+}
+
+/* ------------------------------------------- dashboard KPI & cards ---- */
+
+.dash-kpi-card {
+	box-shadow: var(--shadow-sm);
+	animation: pn-stat-card-in 260ms var(--ease-out) backwards;
+	transition:
+		border-color var(--dur-ui) ease,
+		box-shadow var(--dur-ui) ease,
+		background-color var(--dur-ui) ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.dash-kpi-card:nth-child(1) {
+	animation-delay: 0ms;
+}
+.dash-kpi-card:nth-child(2) {
+	animation-delay: 35ms;
+}
+.dash-kpi-card:nth-child(3) {
+	animation-delay: 65ms;
+}
+.dash-kpi-card:nth-child(4) {
+	animation-delay: 90ms;
+}
+
+.dash-kpi-card.is-primary {
+	background: linear-gradient(135deg, #0a78d4 0%, #0066bd 100%);
+	border-color: #0066bd;
+	box-shadow: 0 10px 24px -10px rgba(0, 112, 204, 0.42);
+}
+
+@keyframes pn-stat-card-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+.dash-surface,
+.dash-shift-strip,
+.panel-card,
+.more-section {
+	box-shadow: var(--shadow-sm);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	a.dash-kpi-card:not(.is-primary):hover {
+		border-color: #93c5fd;
+		box-shadow: var(--shadow-md);
+		transform: translateY(-1px);
+	}
+	a.dash-kpi-card.is-primary:hover {
+		background: linear-gradient(135deg, #0066bd 0%, #00549e 100%);
+		box-shadow: 0 12px 26px -10px rgba(0, 112, 204, 0.5);
+		transform: translateY(-1px);
+	}
+}
+
+/* ------------------------------------------- PeriodBar & status tabs ---- */
+
+.period-bar {
+	position: relative;
+}
+
+.period-indicator {
+	position: absolute;
+	top: 3px;
+	bottom: 3px;
+	left: 0;
+	z-index: 0;
+	border-radius: 7px;
+	background: #ffffff;
+	box-shadow:
+		0 1px 3px rgba(15, 23, 42, 0.1),
+		0 1px 1px rgba(15, 23, 42, 0.04);
+	pointer-events: none;
+	will-change: transform, width;
+}
+
+.period-indicator.is-ready {
+	transition:
+		transform 220ms var(--ease-in-out),
+		width 220ms var(--ease-in-out),
+		opacity 140ms ease;
+}
+
+.period-bar > .period-btn {
+	position: relative;
+	z-index: 1;
+}
+
+.period-bar.has-indicator > .period-btn.is-active {
+	background: transparent;
+	box-shadow: none;
+	color: var(--v2-primary-dark);
+}
+
+.status-tabs {
+	position: relative;
+}
+
+.status-tabs-indicator {
+	position: absolute;
+	left: 0;
+	bottom: 0;
+	height: 2px;
+	border-radius: 2px 2px 0 0;
+	background: var(--primary);
+	pointer-events: none;
+	z-index: 2;
+	will-change: transform, width;
+}
+
+.status-tabs-indicator.is-ready {
+	transition:
+		transform var(--dur-nav) var(--ease-drawer),
+		width var(--dur-nav) var(--ease-drawer),
+		opacity 140ms ease;
+}
+
+.status-tabs.has-indicator > .status-tab.is-active {
+	border-bottom-color: transparent;
+}
+
+.status-tab {
+	touch-action: manipulation;
+	transition:
+		color 160ms ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.status-tab:active {
+	transform: scale(0.97);
+}
+
+/* --------------------------------------- cashier catalog & fly ghost ---- */
+
+.catalog-view-toggle {
+	position: relative;
+}
+
+.catalog-view-indicator {
+	position: absolute;
+	top: 2px;
+	bottom: 2px;
+	left: 0;
+	z-index: 0;
+	border-radius: 8px;
+	background: var(--v2-surface);
+	box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+	pointer-events: none;
+	will-change: transform, width;
+}
+
+.catalog-view-indicator.is-ready {
+	transition:
+		transform 200ms var(--ease-in-out),
+		width 200ms var(--ease-in-out),
+		opacity 140ms ease;
+}
+
+.catalog-view-toggle > .catalog-view-btn {
+	position: relative;
+	z-index: 1;
+	transition:
+		color var(--dur-ui) ease,
+		background-color var(--dur-ui) ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.catalog-view-toggle > .catalog-view-btn:active {
+	transform: scale(0.92);
+}
+
+.catalog-view-toggle.has-indicator > .catalog-view-btn.active {
+	background: transparent;
+	box-shadow: none;
+}
+
+.catalog-categories {
+	position: relative;
+}
+
+.catalog-category-indicator {
+	position: absolute;
+	top: 4px;
+	left: 0;
+	z-index: 0;
+	border-radius: 10px;
+	background: rgba(0, 112, 204, 0.12);
+	border: 1px solid rgba(0, 112, 204, 0.22);
+	pointer-events: none;
+	will-change: transform, width, height;
+}
+
+.catalog-category-indicator.is-ready {
+	transition:
+		transform 220ms var(--ease-in-out),
+		width 220ms var(--ease-in-out),
+		height 220ms var(--ease-in-out),
+		opacity 140ms ease;
+}
+
+.catalog-categories > .catalog-cat-pill,
+.catalog-categories > .catalog-sort-btn {
+	position: relative;
+	z-index: 1;
+}
+
+.catalog-categories.has-indicator > .catalog-cat-pill.active {
+	background: transparent;
+	border-color: transparent;
+}
+
+.catalog-sort-btn .ms {
+	transition: transform 200ms var(--ease-out);
+}
+
+.catalog-card {
+	transition:
+		border-color 160ms ease,
+		box-shadow 180ms ease,
+		background-color 160ms ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.catalog-card:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+.catalog-card.is-catching {
+	border-color: rgba(0, 112, 204, 0.45);
+	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.14);
+}
+
+.catalog-stock-badge {
+	transition:
+		background-color 180ms ease,
+		color 180ms ease,
+		border-color 180ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.catalog-card:hover:not(:disabled) {
+		border-color: #bfdaf5;
+		box-shadow: 0 10px 24px rgba(15, 23, 42, 0.09);
+		transform: translateY(-2px);
+	}
+	.catalog-categories.has-indicator > .catalog-cat-pill.active:hover {
+		background: transparent;
+		color: var(--v2-primary-dark);
+	}
+}
+
+@media (hover: none) {
+	.catalog-card:hover:not(:disabled) {
+		border-color: var(--v2-border);
+		box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+		transform: none;
+	}
+	.catalog-cat-pill:not(.active):hover {
+		background: #f4f7fb;
+		color: #51627a;
+	}
+	.catalog-cat-pill.active:hover {
+		background: transparent;
+		color: var(--primary);
+	}
+}
+
+/* Fly-to-cart ghost (WAAPI) */
+.pn-fly-x {
+	position: fixed;
+	width: 44px;
+	height: 44px;
+	z-index: 260;
+	pointer-events: none;
+	will-change: transform;
+}
+
+.pn-fly-y {
+	width: 44px;
+	height: 44px;
+	border-radius: 12px;
+	background: var(--v2-surface);
+	border: 1.5px solid rgba(0, 112, 204, 0.35);
+	box-shadow: 0 12px 24px -6px rgba(15, 23, 42, 0.28);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: hidden;
+	will-change: transform, opacity;
+}
+
+.pn-fly-thumb {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	display: block;
+}
+
+.pn-fly-icon {
+	font-size: 22px;
+	color: var(--primary);
+}
+
+/* Shift standby gate (pos_next shift-opening.css ambiance) */
+.shift-inline-gate {
+	background-color: rgba(244, 247, 251, 0.92);
+	background-image:
+		radial-gradient(
+			900px 420px at 50% -10%,
+			rgba(0, 112, 204, 0.1) 0%,
+			rgba(0, 112, 204, 0) 62%
+		),
+		radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px);
+	background-size:
+		100% 100%,
+		20px 20px;
+}
+
+.shift-inline-card {
+	border-radius: 22px;
+	border-color: #dce6f2;
+	box-shadow:
+		0 20px 50px -24px rgba(15, 23, 42, 0.14),
+		0 4px 14px -4px rgba(15, 23, 42, 0.06);
+	animation: pn-gate-enter 260ms var(--ease-out);
+}
+
+@keyframes pn-gate-enter {
+	from {
+		opacity: 0;
+		transform: translateY(10px) scale(0.985);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+/* ------------------------------------------- cart list & mobile sheet ---- */
+
+.cart-line {
+	transform-origin: center left;
+	transition:
+		background-color 180ms ease,
+		border-color 180ms ease;
+}
+
+.cart-line.is-catching {
+	background-color: rgba(0, 112, 204, 0.09);
+	border-color: rgba(0, 112, 204, 0.36);
+}
+
+.mobile-cart-bar {
+	background: linear-gradient(180deg, #0a78d4 0%, #0066bd 100%);
+	box-shadow: 0 10px 24px -6px rgba(0, 112, 204, 0.42);
+	transition:
+		filter 160ms ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.mobile-cart-bar.is-catching {
+	filter: brightness(1.06);
+}
+
+.cart-tool-btn,
+.cart-clear-icon-btn,
+.cart-step-btn {
+	transition:
+		background-color 150ms ease,
+		border-color 150ms ease,
+		color 150ms ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.cart-tool-btn:active,
+.cart-clear-icon-btn:active,
+.cart-step-btn:active:not(:disabled) {
+	transform: scale(0.94);
+}
+
+.pn-cart-item-enter-active {
+	transition:
+		opacity 200ms var(--ease-out),
+		transform 240ms var(--ease-out);
+}
+
+.pn-cart-item-leave-active {
+	transition:
+		opacity 140ms var(--ease-out),
+		transform 160ms var(--ease-out);
+}
+
+.pn-cart-item-move {
+	transition: transform 240ms var(--ease-in-out);
+}
+
+.pn-cart-item-enter-from {
+	opacity: 0;
+	transform: translate3d(-18px, -6px, 0) scale(0.94);
+}
+
+.pn-cart-item-leave-to {
+	opacity: 0;
+	transform: translate3d(-14px, -4px, 0) scale(0.95);
+}
+
+@media (max-width: 1023px) {
+	.cashier-cart-panel.is-mobile-open {
+		animation: pn-sheet-rise 280ms var(--ease-drawer);
+	}
+}
+
+/* ------------------------------------------- dialogs, sheets & checkout ---- */
+
+.cashier-modal-backdrop {
+	background: rgba(15, 23, 42, 0.45);
+	backdrop-filter: blur(3px);
+	-webkit-backdrop-filter: blur(3px);
+	animation: pn-dialog-fade 180ms var(--ease-out);
+}
+
+.cashier-modal-window:not(.form-sheet):not(.drawer) {
+	animation: pn-dialog-pop 240ms var(--ease-out);
+}
+
+.cashier-modal-window.drawer {
+	animation: pn-drawer-slide 260ms var(--ease-drawer);
+}
+
+.cashier-modal-window.form-sheet {
+	border-radius: 24px 24px 0 0 !important;
+	box-shadow: 0 -24px 60px rgba(15, 23, 42, 0.22);
+	animation: pn-sheet-rise 280ms var(--ease-drawer);
+}
+
+.cashier-modal-window.form-sheet .form-sheet-handle span {
+	width: 40px;
+	height: 5px;
+	border-radius: 999px;
+	background: #dbe4ee;
+	opacity: 1;
+}
+
+.form-page-sheet .fps-card-shell {
+	box-shadow: var(--shadow-sm);
+	animation: pn-sheet-page-in 200ms var(--ease-out);
+}
+
+@keyframes pn-dialog-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@keyframes pn-dialog-pop {
+	from {
+		opacity: 0;
+		transform: translateY(10px) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@keyframes pn-sheet-rise {
+	from {
+		opacity: 0;
+		transform: translateY(28px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+@keyframes pn-drawer-slide {
+	from {
+		transform: translateX(100%);
+	}
+	to {
+		transform: translateX(0);
+	}
+}
+
+@keyframes pn-sheet-page-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+/* Checkout sliding payment indicator, directional blur crossfade & button morph */
+.payment-grid {
+	position: relative;
+}
+
+.checkout-pay-indicator {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: 0;
+	border-radius: 12px;
+	background: #eef6ff;
+	border: 2px solid #0070cc;
+	box-shadow: 0 4px 14px -4px rgba(0, 112, 204, 0.22);
+	pointer-events: none;
+	will-change: transform, width, height;
+}
+
+.checkout-pay-indicator.is-ready {
+	transition:
+		transform 260ms var(--ease-drawer),
+		width 260ms var(--ease-drawer),
+		height 260ms var(--ease-drawer),
+		opacity 160ms ease;
+}
+
+.payment-grid > .payment-card {
+	position: relative;
+	z-index: 1;
+	transition:
+		color 180ms ease,
+		border-color 180ms ease,
+		background-color 180ms ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.payment-grid > .payment-card:active:not(:disabled) {
+	transform: scale(0.96);
+}
+
+.payment-grid.has-indicator > .payment-card.is-selected {
+	background: transparent;
+	border-color: transparent;
+	box-shadow: none;
+	color: #0059a8;
+}
+
+.denom-btn {
+	transition:
+		border-color 150ms ease,
+		background-color 150ms ease,
+		color 150ms ease,
+		box-shadow 150ms ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.denom-btn:active:not(:disabled) {
+	transform: scale(0.96);
+}
+
+.denom-btn.is-active {
+	box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.cash-status-box {
+	transition:
+		background-color 200ms ease,
+		border-color 200ms ease,
+		color 200ms ease;
+}
+
+.pn-pay-next-enter-active,
+.pn-pay-prev-enter-active {
+	transition:
+		opacity 220ms var(--ease-out),
+		transform 240ms var(--ease-out),
+		filter 220ms var(--ease-out);
+}
+
+.pn-pay-next-leave-active,
+.pn-pay-prev-leave-active {
+	transition:
+		opacity 130ms var(--ease-out),
+		transform 140ms var(--ease-out),
+		filter 130ms var(--ease-out);
+}
+
+.pn-pay-next-enter-from {
+	opacity: 0;
+	transform: translateX(10px);
+	filter: blur(2px);
+}
+
+.pn-pay-next-leave-to {
+	opacity: 0;
+	transform: translateX(-8px);
+	filter: blur(2px);
+}
+
+.pn-pay-prev-enter-from {
+	opacity: 0;
+	transform: translateX(-10px);
+	filter: blur(2px);
+}
+
+.pn-pay-prev-leave-to {
+	opacity: 0;
+	transform: translateX(8px);
+	filter: blur(2px);
+}
+
+.pn-pay-spinner {
+	width: 18px;
+	height: 18px;
+	flex-shrink: 0;
+	animation: pn-pay-spin 650ms linear infinite;
+}
+
+@keyframes pn-pay-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.pn-pay-check {
+	width: 24px;
+	height: 24px;
+	flex-shrink: 0;
+}
+
+.pn-pay-check path {
+	stroke-dasharray: 28;
+	stroke-dashoffset: 0;
+	animation: pn-check-draw 220ms var(--ease-out);
+}
+
+@keyframes pn-check-draw {
+	from {
+		stroke-dashoffset: 28;
+	}
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+
+/* Shift slot cards tactile press & blue selection */
+.slot-card {
+	transition:
+		border-color 160ms ease,
+		background-color 160ms ease,
+		box-shadow 160ms ease,
+		transform var(--dur-press) var(--ease-out);
+}
+
+.slot-card:active {
+	transform: scale(0.985);
+}
+
+.slot-card.is-selected {
+	border-color: var(--primary);
+	background: #eef6ff;
+	box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.slot-card:hover:not(.is-selected) {
+		border-color: #93c5fd;
+		background: #f8fbff;
+	}
+}
+
+@media (hover: none) {
+	.payment-card:hover:not(.is-selected),
+	.denom-btn:hover:not(.is-active),
+	.slot-card:hover:not(.is-selected) {
+		border-color: #e2e8f0;
+		background: #ffffff;
+	}
+}
+
+/* ----------------------------------------------------- reduced motion ---- */
+
+@media (prefers-reduced-motion: reduce) {
+	.dash-kpi-card,
+	.shift-inline-card,
+	.cashier-modal-backdrop,
+	.cashier-modal-window,
+	.cashier-cart-panel.is-mobile-open,
+	.form-page-sheet .fps-card-shell,
+	.pn-pay-spinner,
+	.pn-pay-check path,
+	.auth-bg-shape {
+		animation: none !important;
+	}
+
+	.pn-bottom-nav-indicator.is-ready,
+	.period-indicator.is-ready,
+	.status-tabs-indicator.is-ready,
+	.catalog-view-indicator.is-ready,
+	.catalog-category-indicator.is-ready,
+	.checkout-pay-indicator.is-ready {
+		transition-duration: 0ms !important;
+	}
+
+	.btn,
+	.pn-bottom-nav-item,
+	.shell-nav-icon-wrap,
+	.dash-kpi-card,
+	.period-btn,
+	.status-tab,
+	.catalog-view-btn,
+	.catalog-cat-pill,
+	.catalog-sort-btn,
+	.catalog-sort-btn .ms,
+	.catalog-card,
+	.cart-tool-btn,
+	.cart-clear-icon-btn,
+	.cart-step-btn,
+	.mobile-cart-bar,
+	.payment-card,
+	.denom-btn,
+	.slot-card,
+	.pn-popover-enter-active,
+	.pn-popover-leave-active,
+	.pn-fade-enter-active,
+	.pn-fade-leave-active,
+	.pn-reveal-enter-active,
+	.pn-reveal-leave-active,
+	.pn-cart-item-enter-active,
+	.pn-cart-item-leave-active,
+	.pn-cart-item-move,
+	.pn-pay-next-enter-active,
+	.pn-pay-next-leave-active,
+	.pn-pay-prev-enter-active,
+	.pn-pay-prev-leave-active {
+		transition-property:
+			opacity, color, background-color, border-color !important;
+		transition-duration: 120ms !important;
+		transition-timing-function: ease !important;
+	}
+
+	.btn:active:not(:disabled),
+	.pn-bottom-nav-item:active,
+	.shell-bottom-nav-inner
+		.pn-bottom-nav-item.active:not(.is-primary-tab)
+		.shell-nav-icon-wrap,
+	.dash-kpi-card:hover,
+	.status-tab:active,
+	.catalog-view-btn:active,
+	.catalog-card:active:not(:disabled),
+	.catalog-card:hover:not(:disabled),
+	.cart-tool-btn:active,
+	.cart-clear-icon-btn:active,
+	.cart-step-btn:active:not(:disabled),
+	.payment-card:active:not(:disabled),
+	.denom-btn:active:not(:disabled),
+	.slot-card:active,
+	.pn-popover-enter-from,
+	.pn-popover-leave-to,
+	.pn-reveal-enter-from,
+	.pn-reveal-leave-to,
+	.pn-cart-item-enter-from,
+	.pn-cart-item-leave-to,
+	.pn-pay-next-enter-from,
+	.pn-pay-next-leave-to,
+	.pn-pay-prev-enter-from,
+	.pn-pay-prev-leave-to {
+		transform: none !important;
+		filter: none !important;
+	}
+}

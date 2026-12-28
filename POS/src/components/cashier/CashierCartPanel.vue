@@ -83,7 +83,13 @@
 				</button>
 			</div>
 
-			<div v-if="activeTool === 'promo'" class="cart-tool-drawer" data-promo-drawer>
+			<Transition name="pn-reveal" mode="out-in">
+				<div
+					v-if="activeTool === 'promo'"
+					key="promo"
+					class="cart-tool-drawer"
+					data-promo-drawer
+				>
 				<div v-if="activePromos.length || manualPromos.length" class="cart-promo-list">
 					<div
 						v-for="promo in activePromos"
@@ -193,39 +199,45 @@
 				</p>
 			</div>
 
-			<div v-else-if="activeTool === 'coupon'" class="cart-tool-drawer" data-coupon-drawer>
-				<div class="cart-coupon-row">
-					<input
-						v-model="couponDraft"
-						type="text"
-						class="form-input cart-disc-input"
-						data-coupon-input
-						:aria-label="t('cashier.couponLabel')"
-						:placeholder="t('cashier.couponPlaceholder')"
-						@keydown.enter.prevent="submitCoupon"
-					/>
-					<button
-						type="button"
-						class="btn btn-secondary cart-disc-btn"
-						data-coupon-apply
-						@click="submitCoupon"
-					>
-						{{ t("cashier.couponApply") }}
-					</button>
-					<button
-						v-if="cart.discountMode === 'coupon'"
-						type="button"
-						class="btn btn-ghost cart-disc-btn cart-disc-clear"
-						data-coupon-clear
-						@click="clearCoupon"
-					>
-						{{ t("cashier.couponClear") }}
-					</button>
+				<div
+					v-else-if="activeTool === 'coupon'"
+					key="coupon"
+					class="cart-tool-drawer"
+					data-coupon-drawer
+				>
+					<div class="cart-coupon-row">
+						<input
+							v-model="couponDraft"
+							type="text"
+							class="form-input cart-disc-input"
+							data-coupon-input
+							:aria-label="t('cashier.couponLabel')"
+							:placeholder="t('cashier.couponPlaceholder')"
+							@keydown.enter.prevent="submitCoupon"
+						/>
+						<button
+							type="button"
+							class="btn btn-secondary cart-disc-btn"
+							data-coupon-apply
+							@click="submitCoupon"
+						>
+							{{ t("cashier.couponApply") }}
+						</button>
+						<button
+							v-if="cart.discountMode === 'coupon'"
+							type="button"
+							class="btn btn-ghost cart-disc-btn cart-disc-clear"
+							data-coupon-clear
+							@click="clearCoupon"
+						>
+							{{ t("cashier.couponClear") }}
+						</button>
+					</div>
+					<p v-if="discountInputError" class="cart-input-error" role="alert">
+						{{ discountInputError }}
+					</p>
 				</div>
-				<p v-if="discountInputError" class="cart-input-error" role="alert">
-					{{ discountInputError }}
-				</p>
-			</div>
+			</Transition>
 
 			<div
 				v-if="
@@ -367,7 +379,12 @@
 				<p class="cart-empty-desc">{{ t("cashier.cartEmptyBody") }}</p>
 			</div>
 
-			<ul v-else class="cart-items-list">
+			<TransitionGroup
+				v-else
+				tag="ul"
+				name="pn-cart-item"
+				class="cart-items-list"
+			>
 				<li
 					v-for="line in cart.items"
 					:key="line.lineKey"
@@ -463,7 +480,7 @@
 						@input="cart.updateNote(line.lineKey, $event.target.value)"
 					/>
 				</li>
-			</ul>
+			</TransitionGroup>
 		</div>
 
 		<div class="cart-footer">
@@ -512,7 +529,10 @@
 				<div class="cart-grand-total">
 					<span>{{ t("cashier.grandTotal") }}</span>
 					<strong class="tabular-nums" data-cart-grand-total>
-						{{ formatRupiah(roundedGrandTotal) }}
+						<AnimatedNumber
+							:text="formatRupiah(roundedGrandTotal)"
+							:value="roundedGrandTotal"
+						/>
 					</strong>
 				</div>
 			</div>
@@ -555,6 +575,7 @@
 <script setup>
 import { computed, ref, watch } from "vue"
 import CashierCustomerPicker from "@/components/cashier/CashierCustomerPicker.vue"
+import AnimatedNumber from "@/components/ui/AnimatedNumber.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { useCartStore } from "@/stores/cart"
@@ -1459,14 +1480,14 @@ watch(
 	background: var(--v2-primary-tint, #eef6ff);
 	border: 1px solid #d7e8fb;
 }
-.cart-grand-total span {
+.cart-grand-total > span {
 	font-size: 12.5px;
 	font-weight: 600;
 	color: #475569;
 }
-.cart-grand-total strong {
+.cart-grand-total > strong {
 	font-size: 20px;
-	font-weight: 600;
+	font-weight: 700;
 	letter-spacing: -0.02em;
 	color: var(--primary, #0070cc);
 	white-space: nowrap;

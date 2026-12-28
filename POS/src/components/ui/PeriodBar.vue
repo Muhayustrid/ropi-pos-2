@@ -1,6 +1,19 @@
 <template>
 	<div class="period-wrap">
-		<div class="period-bar" role="group" :aria-label="ariaLabel">
+		<div
+			ref="periodBarRef"
+			class="period-bar"
+			:class="{ 'has-indicator': periodIndicator.visible.value }"
+			role="group"
+			:aria-label="ariaLabel"
+		>
+			<span
+				v-show="periodIndicator.visible.value"
+				class="period-indicator"
+				:class="{ 'is-ready': periodIndicator.ready.value }"
+				:style="periodIndicator.style.value"
+				aria-hidden="true"
+			/>
 			<button
 				v-for="item in PERIOD_PRESETS"
 				:key="item.key"
@@ -76,6 +89,7 @@
 
 <script setup>
 import { ref, useId, watch } from "vue"
+import { useSlidingIndicator } from "@/composables/useSlidingIndicator"
 import { t } from "@/utils/i18n"
 import { currentMonthIso, PERIOD_PRESETS, resolvePresetRange } from "@/utils/periodPresets"
 
@@ -89,11 +103,18 @@ const props = defineProps({
 const emit = defineEmits(["update:preset", "update:dateFrom", "update:dateTo", "change"])
 
 const uid = useId()
+const periodBarRef = ref(null)
 const monthValue = ref(currentMonthIso())
 const draftFrom = ref(props.dateFrom)
 const draftTo = ref(props.dateTo)
 const customOpen = ref(false)
 const rangeError = ref("")
+
+const periodIndicator = useSlidingIndicator(
+	periodBarRef,
+	".period-btn.is-active",
+	[() => props.preset, customOpen],
+)
 
 watch(
 	() => [props.dateFrom, props.dateTo],

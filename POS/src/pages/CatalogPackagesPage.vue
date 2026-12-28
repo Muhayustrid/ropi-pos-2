@@ -203,7 +203,7 @@
 							class="form-input form-select field-control"
 							data-package-category
 						>
-							<option value="">{{ t("common.noneOption") }}</option>
+							<option value=""></option>
 							<option v-for="cat in categories" :key="cat.name" :value="cat.name">
 								{{ formatOptionLabel(cat.category_name, cat.is_active) }}
 							</option>

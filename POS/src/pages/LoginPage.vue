@@ -1,5 +1,8 @@
 <template>
 	<div class="auth-body login-shell">
+		<div class="auth-bg-shape auth-bg-shape-1" aria-hidden="true" />
+		<div class="auth-bg-shape auth-bg-shape-2" aria-hidden="true" />
+		<div class="auth-bg-shape auth-bg-shape-3" aria-hidden="true" />
 		<div class="auth-form-wrap">
 			<div class="auth-card">
 				<h1 class="auth-title">{{ t("login.title", { app: appName }) }}</h1>

@@ -84,11 +84,12 @@ onBeforeUnmount(() => {
 	position: fixed;
 	inset: 0;
 	z-index: 120;
-	background: rgba(15, 23, 42, 0.36);
-	backdrop-filter: blur(2px);
+	background: rgba(15, 23, 42, 0.45);
+	backdrop-filter: blur(3px);
+	-webkit-backdrop-filter: blur(3px);
 	display: flex;
 	justify-content: flex-end;
-	animation: slideDrawerFadeIn 160ms ease-out;
+	animation: slideDrawerFadeIn 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 .slide-drawer-panel {
 	width: min(480px, 100vw);
@@ -99,7 +100,7 @@ onBeforeUnmount(() => {
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	animation: slideDrawerIn 200ms cubic-bezier(0.22, 1, 0.36, 1);
+	animation: slideDrawerIn 260ms var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
 }
 @keyframes slideDrawerFadeIn {
 	from {
