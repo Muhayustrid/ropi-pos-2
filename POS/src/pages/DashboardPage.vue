@@ -1,44 +1,20 @@
 <template>
 	<section class="dashboard-page">
-		<header class="dash-hero">
-			<div class="dash-hero-copy">
-				<span class="dash-date">{{ formattedToday }}</span>
-				<h1 class="dash-title">{{ greetingText }}</h1>
-				<p v-if="activeOutletLabel" class="dash-subtitle">
-					{{ activeOutletLabel }}
-					<span v-if="roleDisplayName" class="dash-role-pill">{{ roleDisplayName }}</span>
-				</p>
+		<header class="dash-header">
+			<div class="dash-header-copy">
+				<h1 class="dash-title">{{ pageTitle }}</h1>
+				<p class="dash-date">{{ formattedToday }}</p>
 			</div>
 
-			<div class="dash-hero-actions">
-				<select
-					v-if="auth.outlets.length > 1"
-					class="form-input form-select dash-outlet-select"
-					data-dashboard-outlet-switcher
-					:value="activeOutletCode"
-					:disabled="switchingOutlet"
-					:aria-label="t('shell.outletSwitcher')"
-					@change="handleOutletSwitch"
-				>
-					<option
-						v-for="outlet in auth.outlets"
-						:key="outlet.name"
-						:value="outlet.name"
-					>
-						{{ outlet.outlet_name || outlet.name }}
-					</option>
-				</select>
-
-				<router-link
-					v-if="auth.hasCapability('can_sell')"
-					to="/cashier"
-					class="btn btn-primary dash-primary-cta"
-					data-dashboard-open-cashier
-				>
-					<span class="ms" aria-hidden="true">point_of_sale</span>
-					<span>{{ t("dashboard.openCashier") }}</span>
-				</router-link>
-			</div>
+			<router-link
+				v-if="auth.hasCapability('can_sell')"
+				to="/cashier"
+				class="btn btn-primary dash-primary-cta"
+				data-dashboard-open-cashier
+			>
+				<span class="ms" aria-hidden="true">point_of_sale</span>
+				<span>{{ t("dashboard.openCashier") }}</span>
+			</router-link>
 		</header>
 
 		<NoticeBanner
@@ -46,7 +22,6 @@
 			type="error"
 			:inline="true"
 			:message="errorMessage"
-			class="dash-notice"
 			@close="errorMessage = ''"
 		/>
 
@@ -65,9 +40,9 @@
 				data-readiness-card
 			>
 				<div class="dash-readiness-head">
-					<div>
+					<div class="dash-readiness-copy">
 						<h2 class="dash-section-title">{{ t("dashboard.readinessTitle") }}</h2>
-						<p class="dash-section-sub">{{ t("dashboard.readinessSubtitle") }}</p>
+						<p class="dash-readiness-sub">{{ t("dashboard.readinessSubtitle") }}</p>
 					</div>
 					<StatusBadge :label="t('dashboard.readinessPending')" tone="warning" />
 				</div>
@@ -106,76 +81,81 @@
 						<span class="dash-shift-meta">{{ shiftCardSubtitle }}</span>
 					</div>
 				</div>
-				<div class="dash-shift-actions">
+				<div v-if="shiftActionLabel" class="dash-shift-actions">
 					<button
-						v-if="auth.activeShift"
 						type="button"
-						class="btn btn-secondary dash-btn"
-						data-dashboard-close-shift
-						@click="openShiftModal('close')"
+						class="btn btn-secondary dash-shift-btn"
+						:data-dashboard-close-shift="auth.activeShift ? '' : undefined"
+						:data-dashboard-join-shift="
+							!auth.activeShift && otherCashierOpenShift ? '' : undefined
+						"
+						:data-dashboard-start-shift="
+							!auth.activeShift && !otherCashierOpenShift ? '' : undefined
+						"
+						@click="triggerShiftDialog"
 					>
-						<span class="ms" aria-hidden="true">lock_clock</span>
-						<span>{{ t("dashboard.manageShift") }}</span>
-					</button>
-					<button
-						v-else-if="otherCashierOpenShift && auth.hasCapability('can_join_shift')"
-						type="button"
-						class="btn btn-secondary dash-btn"
-						data-dashboard-join-shift
-						@click="openShiftModal('open')"
-					>
-						<span class="ms" aria-hidden="true">people</span>
-						<span>{{ t("dashboard.joinShift") }}</span>
-					</button>
-					<button
-						v-else-if="auth.hasCapability('can_sell')"
-						type="button"
-						class="btn btn-secondary dash-btn"
-						data-dashboard-start-shift
-						@click="openShiftModal('open')"
-					>
-						<span class="ms" aria-hidden="true">play_arrow</span>
-						<span>{{ t("dashboard.startShift") }}</span>
+						<span class="ms" aria-hidden="true">{{ shiftActionIcon }}</span>
+						<span>{{ shiftActionLabel }}</span>
 					</button>
 				</div>
 			</section>
 
-			<div class="dash-kpi-grid" data-dashboard-kpis>
-				<router-link to="/transactions" class="dash-kpi-card" data-kpi-sales>
+			<div
+				class="dash-kpi-grid"
+				:class="{ 'is-single': !canSeeExpenses }"
+				data-dashboard-kpis
+			>
+				<router-link
+					to="/transactions"
+					class="dash-kpi-card is-primary"
+					data-kpi-sales
+				>
 					<span class="dash-kpi-label">{{ t("dashboard.kpiSales") }}</span>
-					<strong class="dash-kpi-value tabular-nums">{{ formatRupiah(kpis.today_sales) }}</strong>
-					<span class="dash-kpi-sub">{{ t("dashboard.kpiTodaySub") }}</span>
-				</router-link>
-
-				<router-link to="/transactions" class="dash-kpi-card" data-kpi-orders>
-					<span class="dash-kpi-label">{{ t("dashboard.kpiOrders") }}</span>
-					<strong class="dash-kpi-value tabular-nums">{{ kpis.today_orders }}</strong>
-					<span class="dash-kpi-sub">{{ t("dashboard.kpiOrdersSub") }}</span>
+					<strong class="dash-kpi-value tabular-nums">
+						{{ formatRupiah(kpis.today_sales) }}
+					</strong>
+					<span class="dash-kpi-sub tabular-nums" data-kpi-orders>
+						{{ t("dashboard.kpiPaidCount", { count: formatCount(kpis.today_orders) }) }}
+					</span>
 				</router-link>
 
 				<component
 					:is="auth.hasCapability('can_manage_expenses') ? 'router-link' : 'div'"
+					v-if="canSeeExpenses"
 					:to="auth.hasCapability('can_manage_expenses') ? '/finance/expenses' : undefined"
 					class="dash-kpi-card"
 					data-kpi-expenses
 				>
 					<span class="dash-kpi-label">{{ t("dashboard.kpiExpenses") }}</span>
-					<strong class="dash-kpi-value tabular-nums">{{ formatRupiah(kpis.today_expenses) }}</strong>
-					<span class="dash-kpi-sub">{{ t("dashboard.kpiTodaySub") }}</span>
+					<strong class="dash-kpi-value tabular-nums">
+						{{ formatRupiah(kpis.today_expenses) }}
+					</strong>
+					<span class="dash-kpi-sub">{{ t("dashboard.kpiExpensesSub") }}</span>
 				</component>
-
-				<router-link
-					:to="kpis.pending_drafts > 0 && auth.hasCapability('can_sell') ? '/cashier' : '/transactions'"
-					class="dash-kpi-card"
-					data-kpi-drafts
-				>
-					<span class="dash-kpi-label">{{ t("dashboard.kpiDrafts") }}</span>
-					<strong class="dash-kpi-value tabular-nums">{{ kpis.pending_drafts }}</strong>
-					<span class="dash-kpi-sub">{{ t("dashboard.kpiDraftsSub") }}</span>
-				</router-link>
 			</div>
 
-			<div class="dash-two-col">
+			<router-link
+				v-if="kpis.pending_drafts > 0"
+				:to="auth.hasCapability('can_sell') ? '/cashier' : '/transactions'"
+				class="dash-drafts-banner"
+				data-kpi-drafts
+			>
+				<span class="dash-drafts-icon" aria-hidden="true">
+					<span class="ms">receipt_long</span>
+				</span>
+				<span class="dash-drafts-copy">
+					<strong class="dash-drafts-title tabular-nums">
+						{{ t("dashboard.draftsBannerTitle", { count: formatCount(kpis.pending_drafts) }) }}
+					</strong>
+					<span class="dash-drafts-sub">{{ t("dashboard.draftsBannerBody") }}</span>
+				</span>
+				<span class="dash-drafts-chevron ms" aria-hidden="true">chevron_right</span>
+			</router-link>
+
+			<div
+				class="dash-lists-grid"
+				:class="{ 'has-low-stock': lowStockProducts.length > 0 }"
+			>
 				<section class="dash-surface" data-dashboard-recent-orders>
 					<div class="dash-surface-head">
 						<h2 class="dash-section-title">{{ t("dashboard.recentOrdersTitle") }}</h2>
@@ -188,41 +168,43 @@
 						</router-link>
 					</div>
 
-					<div v-if="loading" class="dash-loading">{{ t("common.loading") }}</div>
-					<EmptyState
-						v-else-if="!recentOrders.length"
-						icon="receipt_long"
-						:title="t('dashboard.noOrdersTitle')"
-						:message="t('dashboard.noOrdersBody')"
-					/>
+					<p v-if="loading" class="dash-quiet-state">{{ t("common.loading") }}</p>
+					<p v-else-if="!recentOrders.length" class="dash-quiet-state" data-recent-orders-empty>
+						{{ t("dashboard.noOrdersTitle") }}
+					</p>
 					<ul v-else class="dash-list">
-						<li
-							v-for="order in recentOrders"
-							:key="order.name"
-							class="dash-list-row"
-							:data-recent-order="order.name"
-							@click="openOrder(order)"
-						>
-							<div class="dash-row-main">
-								<div class="dash-row-title-line">
-									<strong class="dash-row-title">{{ order.order_no || order.name }}</strong>
-									<StatusBadge
-										:label="orderStatusLabel(order.status)"
-										:tone="orderStatusTone(order.status)"
-									/>
-								</div>
-								<span class="dash-row-sub">
-									{{ orderMetaLine(order) }}
+						<li v-for="order in recentOrders" :key="order.name" class="dash-list-item">
+							<button
+								type="button"
+								class="dash-list-row"
+								:data-recent-order="order.name"
+								@click="openOrder(order)"
+							>
+								<span class="dash-row-main">
+									<span class="dash-row-title-line">
+										<strong class="dash-row-title">{{ order.order_no || order.name }}</strong>
+										<StatusBadge
+											:label="orderStatusLabel(order.status)"
+											:tone="orderStatusTone(order.status)"
+										/>
+									</span>
+									<span class="dash-row-sub">
+										{{ orderMetaLine(order) }}
+									</span>
 								</span>
-							</div>
-							<strong class="dash-row-amount tabular-nums">
-								{{ formatRupiah(order.grand_total) }}
-							</strong>
+								<strong class="dash-row-amount tabular-nums">
+									{{ formatRupiah(order.grand_total) }}
+								</strong>
+							</button>
 						</li>
 					</ul>
 				</section>
 
-				<section class="dash-surface" data-dashboard-low-stock>
+				<section
+					v-if="lowStockProducts.length > 0"
+					class="dash-surface"
+					data-dashboard-low-stock
+				>
 					<div class="dash-surface-head">
 						<h2 class="dash-section-title">{{ t("dashboard.lowStockTitle") }}</h2>
 						<router-link
@@ -234,18 +216,11 @@
 						</router-link>
 					</div>
 
-					<div v-if="loading" class="dash-loading">{{ t("common.loading") }}</div>
-					<EmptyState
-						v-else-if="!lowStockProducts.length"
-						icon="inventory_2"
-						:title="t('dashboard.stockHealthyTitle')"
-						:message="t('dashboard.stockHealthyBody')"
-					/>
-					<ul v-else class="dash-list">
+					<ul class="dash-list">
 						<li
 							v-for="prod in lowStockProducts"
 							:key="prod.name"
-							class="dash-list-row"
+							class="dash-list-item dash-stock-row"
 							:data-low-stock-product="prod.name"
 						>
 							<div class="dash-row-main">
@@ -261,14 +236,6 @@
 				</section>
 			</div>
 		</template>
-
-		<ShiftActionDialogs
-			v-model:open="shiftDialogOpen"
-			:mode="shiftDialogMode"
-			:outlet="activeOutletCode"
-			:shift="shiftDialogTarget"
-			:load-opening-context="true"
-		/>
 	</section>
 </template>
 
@@ -276,7 +243,6 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { callGetMethod } from "@/api/client"
-import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
@@ -294,7 +260,6 @@ const auth = useAuthStore()
 const router = useRouter()
 
 const loading = ref(false)
-const switchingOutlet = ref(false)
 const errorMessage = ref("")
 const readiness = ref(auth.readiness)
 const recentOrders = ref([])
@@ -305,41 +270,23 @@ const kpis = reactive({
 	today_expenses: 0,
 	pending_drafts: 0,
 })
-const shiftDialogOpen = ref(false)
-const shiftDialogMode = ref("open")
-const shiftDialogTarget = ref(null)
 
 let isMounted = true
 let loadSeq = 0
 
 const activeOutletCode = computed(() => auth.activeOutlet?.name || "")
-const activeOutletLabel = computed(
-	() => auth.activeOutlet?.outlet_name || auth.activeOutlet?.name || "",
+const pageTitle = computed(
+	() => auth.activeOutlet?.outlet_name || auth.activeOutlet?.name || t("dashboard.greetingDefault"),
 )
-const roleDisplayName = computed(() => {
-	if (auth.roleProfile) {
-		const key = `role.${auth.roleProfile}`
-		const translated = t(key)
-		return translated === key ? auth.roleProfile : translated
-	}
-	if (auth.roleLevel) {
-		const key = `role.${auth.roleLevel}`
-		const translated = t(key)
-		return translated === key ? auth.roleLevel : translated
-	}
-	return ""
-})
-const greetingText = computed(() => {
-	const name = (auth.user?.full_name || auth.user?.name || "").trim().split(/\s+/)[0] || ""
-	return name ? t("dashboard.greetingNamed", { name }) : t("dashboard.greetingDefault")
-})
-const formattedToday = computed(() => DATE_LONG_FORMATTER.format(new Date(auth.serverNowMs())))
-const otherCashierOpenShift = computed(() => {
-	if (auth.activeShift || !auth.outletOpenShift) {
-		return null
-	}
-	return auth.outletOpenShift
-})
+const formattedToday = computed(() =>
+	DATE_LONG_FORMATTER.format(new Date(auth.serverNowMs())),
+)
+const canSeeExpenses = computed(() =>
+	auth.hasAnyCapability(["can_manage_expenses", "can_view_reports"]),
+)
+const otherCashierOpenShift = computed(() =>
+	!auth.activeShift && auth.outletOpenShift ? auth.outletOpenShift : null,
+)
 const shiftStatusTone = computed(() => {
 	if (auth.activeShift) {
 		return "is-open"
@@ -374,6 +321,27 @@ const shiftCardSubtitle = computed(() => {
 	}
 	return t("dashboard.shiftClosedBody")
 })
+const shiftActionLabel = computed(() => {
+	if (auth.activeShift) {
+		return t("dashboard.manageShift")
+	}
+	if (otherCashierOpenShift.value && auth.hasCapability("can_join_shift")) {
+		return t("dashboard.joinShift")
+	}
+	if (auth.hasCapability("can_sell")) {
+		return t("dashboard.startShift")
+	}
+	return ""
+})
+const shiftActionIcon = computed(() => {
+	if (auth.activeShift) {
+		return "lock_clock"
+	}
+	if (otherCashierOpenShift.value) {
+		return "people"
+	}
+	return "play_arrow"
+})
 const restockPath = computed(() => {
 	if (auth.hasCapability("can_manage_inventory")) {
 		return "/inventory/in"
@@ -384,11 +352,29 @@ const restockPath = computed(() => {
 	return ""
 })
 
+function triggerShiftDialog() {
+	auth.requestShiftDialog(auth.activeShift ? "close" : "open")
+}
+
 function canNavigateAction(path) {
 	if (path === "/catalog/payments" || path === "/catalog/products") {
 		return auth.hasCapability("can_manage_catalog")
 	}
 	return true
+}
+
+function openOrder(order) {
+	if (order.status === "Draft" && auth.hasCapability("can_sell")) {
+		router.push({ path: "/cashier", query: { draft: order.name } })
+		return
+	}
+	if (auth.hasAnyCapability(["can_sell", "can_view_reports"])) {
+		router.push("/transactions")
+	}
+}
+
+function formatCount(value) {
+	return Math.max(0, Math.round(Number(value) || 0)).toLocaleString("id-ID")
 }
 
 function orderStatusLabel(status) {
@@ -413,42 +399,6 @@ function orderMetaLine(order) {
 	const timeStr = formatDateTime(order.order_datetime)
 	if (timeStr) parts.push(timeStr)
 	return parts.join(" · ") || "-"
-}
-
-function openOrder(order) {
-	if (order.status === "Draft" && auth.hasCapability("can_sell")) {
-		router.push({ path: "/cashier", query: { draft: order.name } })
-		return
-	}
-	if (auth.hasAnyCapability(["can_sell", "can_view_reports"])) {
-		router.push("/transactions")
-	}
-}
-
-function openShiftModal(mode) {
-	if (!activeOutletCode.value) {
-		return
-	}
-	shiftDialogTarget.value = auth.activeShift ? { ...auth.activeShift } : null
-	shiftDialogMode.value = mode
-	shiftDialogOpen.value = true
-}
-
-async function handleOutletSwitch(event) {
-	const nextOutlet = event.target.value
-	if (!nextOutlet || nextOutlet === activeOutletCode.value) {
-		return
-	}
-	switchingOutlet.value = true
-	errorMessage.value = ""
-	try {
-		await auth.switchOutlet(nextOutlet)
-	} catch (error) {
-		errorMessage.value = error?.message || t("shell.switchOutletError")
-		event.target.value = activeOutletCode.value
-	} finally {
-		switchingOutlet.value = false
-	}
 }
 
 async function loadSummary() {
@@ -498,12 +448,14 @@ watch(activeOutletCode, () => {
 	loadSummary()
 })
 
-watch(shiftDialogOpen, (isOpen, wasOpen) => {
-	if (wasOpen && !isOpen) {
-		shiftDialogTarget.value = null
-		loadSummary()
-	}
-})
+watch(
+	() => auth.shiftDialog.open,
+	(isOpen, wasOpen) => {
+		if (wasOpen && !isOpen) {
+			loadSummary()
+		}
+	},
+)
 
 onMounted(() => {
 	loadSummary()
@@ -518,80 +470,51 @@ onBeforeUnmount(() => {
 <style scoped>
 .dashboard-page {
 	width: 100%;
-	max-width: 1120px;
-	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
-}
-.dash-hero {
-	display: flex;
-	align-items: flex-end;
-	justify-content: space-between;
 	gap: 16px;
+}
+.dash-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
 	flex-wrap: wrap;
 }
-.dash-hero-copy {
+.dash-header-copy {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: 2px;
 	min-width: 0;
-}
-.dash-date {
-	font-size: 13px;
-	font-weight: 500;
-	color: var(--v2-muted, #64748b);
+	flex: 1 1 200px;
 }
 .dash-title {
 	margin: 0;
-	font-size: 24px;
-	line-height: 1.2;
-	font-weight: 700;
-	letter-spacing: -0.02em;
-	color: var(--v2-ink, #0f172a);
-}
-.dash-subtitle {
-	margin: 0;
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
-	font-size: 14px;
-	color: var(--v2-muted, #475569);
-}
-.dash-role-pill {
-	display: inline-flex;
-	align-items: center;
-	padding: 2px 8px;
-	border-radius: 999px;
-	font-size: 12px;
+	font-size: 20px;
+	line-height: 1.25;
 	font-weight: 600;
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+	letter-spacing: -0.015em;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
-.dash-hero-actions {
-	display: flex;
-	align-items: center;
-	gap: 10px;
-	flex-wrap: wrap;
-}
-.dash-outlet-select {
-	min-height: 42px;
-	min-width: 180px;
-	max-width: 240px;
+.dash-date {
+	margin: 0;
+	font-size: 13px;
+	color: var(--v2-muted, #64748b);
 }
 .dash-primary-cta {
 	min-height: 44px;
-	padding: 0 20px;
+	padding: 0 18px;
 	gap: 8px;
 	font-weight: 600;
 	text-decoration: none;
+	flex-shrink: 0;
 }
 .dash-readiness {
 	background: #fffbeb;
 	border: 1px solid #fde68a;
 	border-radius: 16px;
-	padding: 16px 20px;
+	padding: 16px;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
@@ -602,14 +525,17 @@ onBeforeUnmount(() => {
 	justify-content: space-between;
 	gap: 12px;
 }
+.dash-readiness-copy {
+	min-width: 0;
+}
 .dash-section-title {
 	margin: 0;
 	font-size: 15px;
 	line-height: 1.3;
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
 }
-.dash-section-sub {
+.dash-readiness-sub {
 	margin: 2px 0 0;
 	font-size: 13px;
 	color: #78350f;
@@ -624,21 +550,22 @@ onBeforeUnmount(() => {
 }
 .dash-check-row {
 	display: flex;
-	align-items: center;
-	gap: 10px;
-	font-size: 14px;
+	align-items: flex-start;
+	gap: 8px;
+	font-size: 13.5px;
 	color: var(--v2-ink, #0f172a);
 }
 .dash-check-row.is-done {
 	color: var(--v2-muted, #64748b);
 }
 .dash-check-icon {
-	width: 22px;
+	width: 20px;
 	flex-shrink: 0;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	color: #d97706;
+	margin-top: 1px;
 }
 .dash-check-row.is-done .dash-check-icon {
 	color: #16a34a;
@@ -646,27 +573,30 @@ onBeforeUnmount(() => {
 .dash-check-label {
 	flex: 1;
 	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .dash-shift-strip {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 16px;
-	padding: 14px 18px;
+	padding: 14px 16px;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 14px;
+	gap: 12px;
 	flex-wrap: wrap;
 }
 .dash-shift-info {
 	display: flex;
-	align-items: center;
-	gap: 12px;
+	align-items: flex-start;
+	gap: 10px;
 	min-width: 0;
+	flex: 1 1 200px;
 }
 .dash-shift-indicator {
 	width: 10px;
 	height: 10px;
+	margin-top: 5px;
 	border-radius: 999px;
 	flex-shrink: 0;
 	background: #94a3b8;
@@ -684,67 +614,142 @@ onBeforeUnmount(() => {
 	min-width: 0;
 }
 .dash-shift-title {
-	font-size: 14.5px;
+	font-size: 14px;
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .dash-shift-meta {
-	font-size: 13px;
+	font-size: 12.5px;
 	color: var(--v2-muted, #64748b);
+	overflow-wrap: anywhere;
 }
-.dash-btn {
+.dash-shift-actions {
+	flex-shrink: 0;
+}
+.dash-shift-btn {
 	min-height: 40px;
 	gap: 6px;
 }
 .dash-kpi-grid {
 	display: grid;
-	grid-template-columns: repeat(4, minmax(0, 1fr));
+	grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
 	gap: 12px;
 }
+.dash-kpi-grid.is-single {
+	grid-template-columns: minmax(0, 1fr);
+}
 .dash-kpi-card {
+	min-width: 0;
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 16px;
 	padding: 16px 18px;
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
+	gap: 4px;
 	text-decoration: none;
-	color: inherit;
-	transition: border-color 0.15s ease;
+	color: var(--v2-ink, #0f172a);
+	transition:
+		border-color 120ms ease-out,
+		transform 100ms ease-out;
 }
-a.dash-kpi-card:hover {
+.dash-kpi-card.is-primary {
+	background: var(--primary, #0070cc);
 	border-color: var(--primary, #0070cc);
+	color: #ffffff;
+}
+.dash-kpi-card:active {
+	transform: scale(0.99);
 }
 .dash-kpi-label {
 	font-size: 13px;
-	font-weight: 600;
+	font-weight: 500;
 	color: var(--v2-muted, #64748b);
 }
+.dash-kpi-card.is-primary .dash-kpi-label {
+	color: rgba(255, 255, 255, 0.86);
+}
 .dash-kpi-value {
-	font-size: 22px;
-	line-height: 1.2;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
+	font-size: clamp(18px, 4.2vw, 24px);
+	line-height: 1.25;
+	font-weight: 600;
+	letter-spacing: -0.015em;
+	overflow-wrap: anywhere;
 }
 .dash-kpi-sub {
 	font-size: 12.5px;
 	color: var(--v2-muted, #64748b);
 }
-.dash-two-col {
+.dash-kpi-card.is-primary .dash-kpi-sub {
+	color: rgba(255, 255, 255, 0.82);
+}
+.dash-drafts-banner {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 16px;
+	border-radius: 14px;
+	background: #fffbeb;
+	border: 1px solid #fde68a;
+	color: var(--v2-ink, #0f172a);
+	text-decoration: none;
+	transition:
+		background-color 120ms ease-out,
+		transform 100ms ease-out;
+}
+.dash-drafts-banner:active {
+	transform: scale(0.99);
+}
+.dash-drafts-icon {
+	width: 36px;
+	height: 36px;
+	border-radius: 10px;
+	background: #fef3c7;
+	color: #b45309;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.dash-drafts-copy {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+.dash-drafts-title {
+	font-size: 14px;
+	font-weight: 600;
+	color: #78350f;
+}
+.dash-drafts-sub {
+	font-size: 12.5px;
+	color: #92400e;
+}
+.dash-drafts-chevron {
+	color: #b45309;
+	flex-shrink: 0;
+}
+.dash-lists-grid {
 	display: grid;
-	grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+	grid-template-columns: minmax(0, 1fr);
 	gap: 16px;
 	align-items: start;
 }
+.dash-lists-grid.has-low-stock {
+	grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
 .dash-surface {
+	min-width: 0;
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 16px;
-	padding: 18px 20px;
+	padding: 16px;
 	display: flex;
 	flex-direction: column;
-	gap: 12px;
+	gap: 10px;
 }
 .dash-surface-head {
 	display: flex;
@@ -758,14 +763,12 @@ a.dash-kpi-card:hover {
 	color: var(--primary, #0070cc);
 	text-decoration: none;
 	flex-shrink: 0;
+	white-space: nowrap;
 }
-.dash-inline-link:hover {
-	text-decoration: underline;
-}
-.dash-loading {
-	padding: 20px 0;
-	text-align: center;
-	font-size: 14px;
+.dash-quiet-state {
+	margin: 0;
+	padding: 8px 0 4px;
+	font-size: 13.5px;
 	color: var(--v2-muted, #64748b);
 }
 .dash-list {
@@ -775,70 +778,116 @@ a.dash-kpi-card:hover {
 	display: flex;
 	flex-direction: column;
 }
+.dash-list-item {
+	border-bottom: 1px solid #f1f5f9;
+}
+.dash-list-item:last-child {
+	border-bottom: 0;
+}
 .dash-list-row {
+	width: 100%;
+	padding: 12px 4px;
+	border: 0;
+	border-radius: 10px;
+	background: transparent;
+	font: inherit;
+	color: inherit;
+	text-align: left;
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 12px;
+	cursor: pointer;
+	transition: background-color 120ms ease-out;
+}
+.dash-list-row:active {
+	background: #f1f5f9;
+}
+.dash-stock-row {
+	display: flex;
+	align-items: flex-start;
 	justify-content: space-between;
 	gap: 12px;
 	padding: 10px 4px;
-	border-bottom: 1px solid var(--v2-border, #f1f5f9);
-	cursor: pointer;
-}
-.dash-list-row:last-child {
-	border-bottom: 0;
-	padding-bottom: 2px;
 }
 .dash-row-main {
 	display: flex;
 	flex-direction: column;
 	gap: 3px;
 	min-width: 0;
+	flex: 1 1 auto;
 }
 .dash-row-title-line {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	flex-wrap: wrap;
+	min-width: 0;
 }
 .dash-row-title {
 	font-size: 14px;
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .dash-row-sub {
 	font-size: 12.5px;
 	color: var(--v2-muted, #64748b);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 .dash-row-amount {
 	font-size: 14px;
-	font-weight: 700;
+	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
 	flex-shrink: 0;
+	white-space: nowrap;
 }
-@media (max-width: 900px) {
+
+@media (hover: hover) and (pointer: fine) {
+	a.dash-kpi-card:not(.is-primary):hover {
+		border-color: var(--primary, #0070cc);
+	}
+	a.dash-kpi-card.is-primary:hover {
+		background: var(--primary-dark, #005ba6);
+		border-color: var(--primary-dark, #005ba6);
+	}
+	.dash-drafts-banner:hover {
+		background: #fef3c7;
+	}
+	.dash-inline-link:hover {
+		text-decoration: underline;
+	}
+	.dash-list-row:hover {
+		background: #f8fafc;
+	}
+}
+
+@media (max-width: 767px) {
+	.dash-lists-grid.has-low-stock {
+		grid-template-columns: minmax(0, 1fr);
+	}
 	.dash-kpi-grid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	.dash-two-col {
-		grid-template-columns: minmax(0, 1fr);
+	.dash-kpi-card {
+		padding: 14px;
 	}
 }
-@media (max-width: 520px) {
-	.dash-hero {
-		align-items: stretch;
-	}
-	.dash-hero-actions {
-		width: 100%;
-	}
+
+@media (max-width: 420px) {
 	.dash-primary-cta {
-		flex: 1;
+		width: 100%;
 		justify-content: center;
 	}
-	.dash-kpi-value {
-		font-size: 18px;
+	.dash-shift-actions {
+		width: 100%;
+	}
+	.dash-shift-btn {
+		width: 100%;
+		justify-content: center;
+	}
+	.dash-kpi-grid {
+		grid-template-columns: minmax(0, 1fr);
 	}
 }
 </style>

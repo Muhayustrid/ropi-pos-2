@@ -71,7 +71,7 @@ function seedAuth({
 	return auth
 }
 
-describe("Tahap 4 — DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
+describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 	beforeEach(() => {
 		setActivePinia(createPinia())
 		vi.stubGlobal("fetch", vi.fn())
@@ -82,13 +82,12 @@ describe("Tahap 4 — DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /mor
 		vi.unstubAllGlobals()
 	})
 
-	test("DashboardPage renders readiness checklist, KPIs, low stock, recent orders, and multi-outlet switcher for Cashier", async () => {
+	test("DashboardPage distills UI for Cashier: outlet title (no greeting/duplicate switcher), merged Sales+Orders, hidden Expenses, conditional Drafts banner, and shared shift dialog trigger", async () => {
 		const auth = seedAuth({
 			roleLevel: "POS 2 Cashier",
 			roleProfile: "Cashier",
 			allowDeskAccess: false,
 		})
-		const switchSpy = vi.spyOn(auth, "switchOutlet").mockResolvedValueOnce(null)
 
 		fetch.mockImplementation(async (url) => {
 			const method = parseMethodFromUrl(url)
@@ -149,28 +148,78 @@ describe("Tahap 4 — DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /mor
 		})
 		await flushPromises()
 
-		expect(wrapper.text()).toContain("Halo, Siti")
+		// Outlet title replaces greeting slop; duplicate outlet dropdown removed.
+		expect(wrapper.find(".dash-title").text()).toBe("Outlet Utama")
+		expect(wrapper.text()).not.toContain("Halo, Siti")
+		expect(wrapper.find("[data-dashboard-outlet-switcher]").exists()).toBe(false)
+
 		expect(wrapper.find("[data-dashboard-open-cashier]").attributes("href")).toBe("/cashier")
-		expect(wrapper.find("[data-dashboard-outlet-switcher]").exists()).toBe(true)
 		expect(wrapper.find("[data-readiness-card]").exists()).toBe(true)
+
+		// Sales and transaction count are unified; Expenses hidden for Cashier without capability.
 		expect(wrapper.find("[data-kpi-sales]").text()).toContain("Rp 245.000")
-		expect(wrapper.find("[data-kpi-orders]").text()).toContain("12")
-		expect(wrapper.find("[data-kpi-expenses]").text()).toContain("Rp 30.000")
-		expect(wrapper.find("[data-kpi-drafts]").text()).toContain("2")
+		expect(wrapper.find("[data-kpi-orders]").text()).toContain("12 transaksi lunas")
+		expect(wrapper.find("[data-kpi-expenses]").exists()).toBe(false)
+		expect(wrapper.find("[data-kpi-drafts]").text()).toContain("2 draf tertunda")
 		expect(wrapper.find('[data-low-stock-product="PROD-1"]').text()).toContain("Roti Coklat")
+
+		// Shift button triggers the centralized auth.shiftDialog seam (no duplicate ShiftActionDialogs).
+		await wrapper.find("[data-dashboard-start-shift]").trigger("click")
+		expect(auth.shiftDialog.open).toBe(true)
+		expect(auth.shiftDialog.mode).toBe("open")
 
 		// Clicking a Draft order in Beranda jumps straight to /cashier?draft=<name>.
 		await wrapper.find('[data-recent-order="DRF-001"]').trigger("click")
 		await flushPromises()
 		expect(router.currentRoute.value.fullPath).toBe("/cashier?draft=DRF-001")
+	})
 
-		// Multi-outlet switcher calls auth.switchOutlet for Cashier assigned to 2 outlets.
-		await wrapper.find("[data-dashboard-outlet-switcher]").setValue("OUT-2")
-		expect(switchSpy).toHaveBeenCalledWith("OUT-2")
+	test("DashboardPage shows Expenses for Admin Outlet and hides Drafts banner & Low Stock card when empty", async () => {
+		seedAuth({
+			roleLevel: "POS 2 Outlet Admin",
+			roleProfile: "Admin Outlet",
+			allowDeskAccess: true,
+		})
+
+		fetch.mockResolvedValueOnce(
+			jsonResponse({
+				message: {
+					outlet: "OUT-1",
+					today: "2026-12-28",
+					server_now: "2026-12-28 10:15:00",
+					readiness: { outlet: "OUT-1", ready: true, checks: [] },
+					active_shift: null,
+					outlet_open_shift: null,
+					kpis: {
+						today_sales: 1250000,
+						today_orders: 45,
+						today_expenses: 85000,
+						pending_drafts: 0,
+					},
+					low_stock_products: [],
+					recent_orders: [],
+				},
+			}),
+		)
+
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/")
+		await router.isReady()
+
+		const wrapper = mount(DashboardPage, {
+			global: { plugins: [router] },
+		})
+		await flushPromises()
+
+		expect(wrapper.find("[data-kpi-expenses]").text()).toContain("Rp 85.000")
+		expect(wrapper.find("[data-kpi-drafts]").exists()).toBe(false)
+		expect(wrapper.find("[data-dashboard-low-stock]").exists()).toBe(false)
+		expect(wrapper.find("[data-recent-orders-empty]").text()).toContain(
+			"Belum ada transaksi hari ini",
+		)
 	})
 
 	test("MoreSettingsPage dynamically filters items by custom role capabilities and gates Frappe Desk Admin card by allowDeskAccess", async () => {
-		// 1. Custom SPA-only role "Staff Gudang" (inventory only, allow_desk_access = false).
 		seedAuth({
 			roleLevel: "POS 2 Manager",
 			roleProfile: "Staff Gudang",
@@ -207,7 +256,6 @@ describe("Tahap 4 — DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /mor
 		expect(gudangWrapper.find('[data-more-link="/users"]').exists()).toBe(false)
 		gudangWrapper.unmount()
 
-		// 2. Admin Outlet (allow_desk_access = true) sees native Frappe Desk Admin card + outlet admin routes (no /settings).
 		seedAuth({
 			roleLevel: "POS 2 Outlet Admin",
 			roleProfile: "Admin Outlet",

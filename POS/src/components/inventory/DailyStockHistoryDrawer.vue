@@ -128,7 +128,7 @@ const summaryText = computed(() => {
 	font-weight: 600;
 	text-align: right;
 	min-width: 0;
-	word-break: break-word;
+	overflow-wrap: anywhere;
 }
 .info-notes {
 	font-weight: 500;
@@ -146,11 +146,9 @@ const summaryText = computed(() => {
 }
 .section-label {
 	margin: 0;
-	font-size: 12.5px;
-	font-weight: 700;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	color: #64748b;
+	font-size: 13px;
+	font-weight: 600;
+	color: #475569;
 }
 .item-card-list {
 	list-style: none;
@@ -162,7 +160,7 @@ const summaryText = computed(() => {
 }
 .item-card {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	justify-content: space-between;
 	gap: 12px;
 	padding: 12px 14px;
@@ -179,9 +177,10 @@ const summaryText = computed(() => {
 }
 .item-name {
 	font-size: 14px;
-	font-weight: 700;
+	font-weight: 600;
 	color: #0f172a;
 	line-height: 1.3;
+	overflow-wrap: anywhere;
 }
 .item-flow {
 	font-size: 12.5px;

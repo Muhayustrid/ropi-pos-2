@@ -1,11 +1,172 @@
 /*
- * Native mobile and tablet layer.
+ * Mobile-first platform layer & unified FreeKasir bottom-nav shell.
  *
- * Below 1024px the management surface stops behaving like a desktop page in a
- * frame: it fills the viewport, dialogs fill the screen, and the navigation
- * moves to a thumb-reachable bottom bar (phone) or a rail (tablet). Desktop
- * keeps the existing shell and dialog sizing.
+ * Applies native touch ergonomics (tap highlight, 100dvh, overscroll, 16px
+ * coarse-pointer inputs, safe areas) and keeps the FreeKasir-style bottom
+ * navigation bar consistent across phone, tablet, and desktop without a sidebar.
  */
+
+:root {
+	--sidebar-width: 0px;
+	--header-height: 56px;
+}
+
+html {
+	-webkit-tap-highlight-color: transparent;
+	-webkit-text-size-adjust: 100%;
+	overscroll-behavior: none;
+}
+
+body {
+	overscroll-behavior: none;
+	min-height: 100vh;
+	min-height: 100dvh;
+}
+
+button,
+a,
+[role="button"],
+.pn-bottom-nav-item,
+.view-tab,
+.quick-chip,
+.stepper-btn,
+.track-toggle-btn {
+	touch-action: manipulation;
+}
+
+button,
+[role="button"],
+.pn-bottom-nav-item,
+.view-tab,
+.quick-chip,
+.stepper-btn,
+.track-toggle-btn {
+	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+}
+
+@media (pointer: coarse) {
+	input:not([type="checkbox"]):not([type="radio"]),
+	textarea,
+	select {
+		font-size: 16px;
+	}
+}
+
+.cashier-modal-body,
+.dialog-content,
+.slide-drawer-body,
+.fps-body {
+	overscroll-behavior: contain;
+}
+
+#main-wrapper {
+	margin-left: 0 !important;
+	min-height: 100vh;
+	min-height: 100dvh;
+}
+
+/* Unified bottom navigation across phone, tablet, and desktop (FreeKasir style). */
+.pn-bottom-nav {
+	position: fixed;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	z-index: 70;
+	display: flex;
+	align-items: stretch;
+	min-height: 64px;
+	padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+	background: rgba(255, 255, 255, 0.96);
+	backdrop-filter: blur(12px);
+	-webkit-backdrop-filter: blur(12px);
+	border-top: 1px solid var(--v2-border, #e8eef6);
+	box-shadow: 0 -2px 12px rgba(15, 23, 42, 0.05);
+}
+
+.pn-bottom-nav-item {
+	position: relative;
+	display: flex;
+	flex: 1 1 0;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 3px;
+	min-width: 0;
+	min-height: 52px;
+	padding: 4px 2px;
+	border: 0;
+	border-radius: 12px;
+	background: transparent;
+	color: var(--v2-muted, #64748b);
+	font: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.1;
+	text-align: center;
+	text-decoration: none;
+	cursor: pointer;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		transform 100ms ease-out;
+}
+
+.pn-bottom-nav-item .ms {
+	position: relative;
+	z-index: 1;
+	font-size: 22px;
+}
+
+.pn-bottom-nav-item > span:last-child {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pn-bottom-nav-item.active {
+	color: var(--primary, #0070cc);
+	background: var(--primary-light, #eaf2fb);
+	font-weight: 700;
+}
+
+@media (hover: hover) and (pointer: fine) {
+	.pn-bottom-nav-item:not(.active):not(.is-primary-tab):hover {
+		color: var(--v2-ink, #0f172a);
+		background: #f1f5f9;
+	}
+}
+
+.pn-bottom-nav-item:active {
+	transform: scale(0.96);
+}
+
+.has-bottom-nav {
+	--bottom-nav-space: calc(68px + env(safe-area-inset-bottom, 0px));
+}
+
+.template-application.has-bottom-nav:has(.cashier-main) #main-wrapper {
+	height: calc(100dvh - var(--bottom-nav-space)) !important;
+}
+
+.template-application.has-bottom-nav .cashier-main {
+	height: calc(
+		100dvh - var(--header-height, 56px) - env(safe-area-inset-top, 0px) -
+			var(--bottom-nav-space)
+	) !important;
+}
+
+.template-application.has-bottom-nav
+	.cashier-workspace[data-mobile-view="catalogue"]
+	.cashier-mobile-floating-bar {
+	bottom: calc(12px + var(--bottom-nav-space)) !important;
+}
+
+.template-application.is-keyboard-open .pn-bottom-nav {
+	display: none;
+}
 
 /* Section tabs carry the page name on phone and tablet. */
 .template-application.has-section-tabs
@@ -464,102 +625,6 @@
 	to {
 		opacity: 1;
 	}
-}
-
-@media (max-width: 1023px) {
-	.pn-bottom-nav {
-		position: fixed;
-		right: 0;
-		bottom: 0;
-		left: 0;
-		z-index: 70;
-		display: flex;
-		align-items: stretch;
-		min-height: 64px;
-		padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
-		background: var(--surface);
-		border-top: 1px solid var(--border);
-		box-shadow: 0 -2px 14px rgba(15, 23, 42, 0.06);
-	}
-
-	.pn-bottom-nav-item {
-		position: relative;
-		display: flex;
-		flex: 1 1 0;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 3px;
-		min-width: 0;
-		min-height: 56px;
-		padding: 4px 2px;
-		border: 0;
-		border-radius: 12px;
-		background: transparent;
-		color: var(--muted);
-		font: inherit;
-		font-size: 11px;
-		font-weight: 500;
-		line-height: 1.1;
-		text-align: center;
-		text-decoration: none;
-		cursor: pointer;
-		-webkit-tap-highlight-color: transparent;
-		transition:
-			background 0.16s ease,
-			color 0.16s ease;
-	}
-
-	.pn-bottom-nav-item .ms {
-		position: relative;
-		z-index: 1;
-		font-size: 22px;
-	}
-
-	.pn-bottom-nav-item > span:last-child {
-		max-width: 100%;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.pn-bottom-nav-item.active {
-		color: var(--primary);
-		background: var(--primary-light);
-		font-weight: 700;
-	}
-
-	.pn-bottom-nav-item:active {
-		background: var(--primary-light);
-	}
-
-	/* The cashier keeps its own full-width canvas but must sit above the
-	   shared bottom bar. The floating cart shortcut moves up with it. */
-	.template-application.has-bottom-nav {
-		--bottom-nav-space: calc(72px + env(safe-area-inset-bottom));
-	}
-
-	.template-application.has-bottom-nav:has(.cashier-main) #main-wrapper {
-		height: calc(100dvh - var(--bottom-nav-space)) !important;
-	}
-
-	.template-application.has-bottom-nav
-		.cashier-workspace[data-mobile-view="catalogue"]
-		.cashier-mobile-floating-bar {
-		bottom: calc(12px + var(--bottom-nav-space)) !important;
-	}
-
-	/* Hide the fixed bottom bar only while the soft keyboard actually shrinks
-	   the visual viewport — never when a select/checkbox/dismissed input merely
-	   retains DOM focus. */
-	.template-application.is-keyboard-open .pn-bottom-nav {
-		display: none;
-	}
-}
-
-/* A modal sheet owns the bottom edge, including 1024px touch tablets. */
-.template-application:has(.form-sheet-backdrop) .pn-bottom-nav {
-	display: none;
 }
 
 @media (max-width: 1023px) {

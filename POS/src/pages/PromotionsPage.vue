@@ -1503,14 +1503,14 @@ watch(
 	align-items: center;
 	gap: 10px;
 }
-/* Full content-body sheet: fills main body flush without covering sidebar or top header. */
+/* Full content-body sheet: fills main body flush below the top header. */
 .promo-sheet-overlay {
 	position: fixed;
-	top: var(--header-height, 64px);
+	top: calc(var(--header-height, 56px) + env(safe-area-inset-top, 0px));
 	right: 0;
 	bottom: 0;
-	left: var(--sidebar-width, 260px);
-	z-index: 25;
+	left: 0;
+	z-index: 92;
 	background: var(--v2-surface, #ffffff);
 	display: flex;
 	flex-direction: column;

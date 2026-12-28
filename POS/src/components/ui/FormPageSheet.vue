@@ -95,16 +95,15 @@ onBeforeUnmount(() => {
 /* Full content-body sheet with a single unified card so header actions sit cleanly inside the card. */
 .form-page-sheet {
 	position: fixed;
-	top: var(--header-height, 64px);
+	top: calc(var(--header-height, 56px) + env(safe-area-inset-top, 0px));
 	right: 0;
 	bottom: 0;
-	left: var(--shell-sidebar-offset, var(--sidebar-width, 260px));
-	z-index: 25;
+	left: 0;
+	z-index: 92;
 	background: var(--v2-bg, #f7f9fc);
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
-	transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .fps-scroll {
 	flex: 1;

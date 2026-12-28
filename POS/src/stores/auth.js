@@ -68,7 +68,29 @@ export const useAuthStore = defineStore("auth", () => {
 	const readiness = ref(null)
 	const serverTimeOffsetMs = ref(0)
 	const contextError = ref(null)
+	const shiftDialog = ref({ open: false, mode: "open", shift: null })
 	let contextSeq = 0
+
+	function requestShiftDialog(mode = null, shift = undefined) {
+		if (!activeOutlet.value) {
+			return
+		}
+		const target =
+			shift !== undefined
+				? shift
+				: activeShift.value
+					? { ...activeShift.value }
+					: null
+		const resolvedMode = mode || (activeShift.value ? "close" : "open")
+		shiftDialog.value = { open: true, mode: resolvedMode, shift: target }
+	}
+
+	function closeShiftDialog() {
+		if (!shiftDialog.value.open && !shiftDialog.value.shift) {
+			return
+		}
+		shiftDialog.value = { open: false, mode: "open", shift: null }
+	}
 
 	function syncServerTime(serverNow) {
 		if (!serverNow) {
@@ -156,6 +178,7 @@ export const useAuthStore = defineStore("auth", () => {
 		readiness.value = null
 		serverTimeOffsetMs.value = 0
 		contextError.value = null
+		closeShiftDialog()
 		settings.value = {
 			...settings.value,
 			min_supported_apk_version_code: 1,
@@ -234,6 +257,7 @@ export const useAuthStore = defineStore("auth", () => {
 
 	async function switchOutlet(outlet) {
 		const seq = ++contextSeq
+		closeShiftDialog()
 		const payload = await callMethod("ropi_pos_2.api.auth.switch_outlet", {
 			outlet,
 		})
@@ -319,6 +343,9 @@ export const useAuthStore = defineStore("auth", () => {
 		activeShift,
 		outletOpenShift,
 		readiness,
+		shiftDialog,
+		requestShiftDialog,
+		closeShiftDialog,
 		serverTimeOffsetMs,
 		syncServerTime,
 		serverNowMs,

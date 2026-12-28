@@ -326,4 +326,46 @@ describe("DailyStockPage", () => {
 		// Newly tracked product now appears directly in Input Stok list.
 		expect(wrapper.find('[data-daily-stock-row="PROD-KOPI"]').exists()).toBe(true)
 	})
+
+	test("progressively reveals large tracked product lists without mounting all rows at once", async () => {
+		const manyItems = Array.from({ length: 75 }, (_, i) => ({
+			name: `PROD-${i + 1}`,
+			product_name: `Roti Varian ${i + 1}`,
+			sku: `RV-${i + 1}`,
+			barcode: "",
+			category: "CAT-ROTI",
+			category_name: "Roti",
+			unit: "UNIT-PCS",
+			unit_name: "Pcs",
+			track_stock: 1,
+			current_stock: i,
+		}))
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () =>
+				jsonResponse({
+					message: makeDailyStockPayload({ canToggle: false, items: manyItems }),
+				}),
+			),
+		)
+
+		const auth = useAuthStore()
+		auth.activeOutlet = { name: "OUT-1", outlet_name: "Outlet 1", enable_inventory: 0 }
+		auth.user = { name: "kasir@outlet.id", role_level: "POS 2 Cashier" }
+
+		const wrapper = mount(DailyStockPage, {
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.findAll("[data-daily-stock-row]")).toHaveLength(60)
+		const showMoreBtn = wrapper.find("[data-daily-stock-show-more]")
+		expect(showMoreBtn.exists()).toBe(true)
+		expect(showMoreBtn.text()).toContain("15")
+
+		await showMoreBtn.trigger("click")
+		expect(wrapper.findAll("[data-daily-stock-row]")).toHaveLength(75)
+		expect(wrapper.find("[data-daily-stock-show-more]").exists()).toBe(false)
+	})
 })

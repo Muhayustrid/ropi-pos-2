@@ -1166,8 +1166,11 @@ onBeforeUnmount(() => {
 <style scoped>
 .cashier-page {
 	position: relative;
-	margin: -20px;
-	height: calc(100dvh - var(--header-height, 64px));
+	margin: 0;
+	height: calc(
+		100dvh - var(--header-height, 56px) - env(safe-area-inset-top, 0px) -
+			var(--bottom-nav-space, 68px)
+	);
 	min-height: 0;
 	display: flex;
 	flex-direction: column;
