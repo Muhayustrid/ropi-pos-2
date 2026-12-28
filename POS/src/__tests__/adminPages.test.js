@@ -1496,6 +1496,7 @@ describe("SettingsPage", () => {
 				default_receipt_footer: "Terima kasih sudah belanja",
 				min_supported_apk_version_code: 2,
 				sku_prefixes: [],
+				shift_slots: [],
 			},
 		})
 		expect(loadBrandingSpy).toHaveBeenCalledTimes(1)
@@ -1755,5 +1756,130 @@ describe("SettingsPage", () => {
 			{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1 },
 			{ prefix: "MNM", label: "Minuman", separator: "", digits: 3, is_default: 0 },
 		])
+	})
+
+	test("manages global shift slots in SettingsPage and outlet override + copy-from-global in OutletsPage", async () => {
+		seedContext({
+			roleLevel: "POS 2 Admin",
+			isGlobalAdmin: true,
+			allOutlets: true,
+			user: "Administrator",
+		})
+		let savedSettingsPayload = null
+
+		fetch.mockImplementation(async (url, options = {}) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.admin.get_site_settings") {
+				return jsonResponse({
+					message: {
+						app_name: "ROPI POS 2",
+						app_logo: "",
+						default_receipt_footer: "",
+						min_supported_apk_version_code: 1,
+						sku_prefixes: [],
+						shift_slots: [
+							{
+								slot_name: "Shift 1",
+								start_time: "07:00",
+								end_time: "15:00",
+								require_opening_cash: 1,
+								sort_order: 10,
+							},
+						],
+					},
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.update_site_settings") {
+				savedSettingsPayload = JSON.parse(options.body).data
+				return jsonResponse({ message: savedSettingsPayload })
+			}
+			if (method === "ropi_pos_2.api.auth.get_branding") {
+				return jsonResponse({ message: { app_name: "ROPI POS 2", app_logo: "" } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const settingsWrapper = mount(SettingsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+		await settingsWrapper.find('[data-tab="branding"]').trigger("click")
+
+		await settingsWrapper.find("[data-add-shift-slot]").trigger("click")
+		await settingsWrapper.find('[data-shift-slot-name="1"]').setValue("Shift 2")
+		await settingsWrapper.find('[data-shift-slot-start="1"]').setValue("15:00")
+		await settingsWrapper.find('[data-shift-slot-end="1"]').setValue("22:00")
+		await settingsWrapper.find('[data-shift-slot-require-cash="1"]').setValue(false)
+		await settingsWrapper.find("[data-branding-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		expect(savedSettingsPayload.shift_slots).toEqual([
+			{
+				slot_name: "Shift 1",
+				start_time: "07:00",
+				end_time: "15:00",
+				require_opening_cash: 1,
+				sort_order: 10,
+			},
+			{
+				slot_name: "Shift 2",
+				start_time: "15:00",
+				end_time: "22:00",
+				require_opening_cash: 0,
+				sort_order: 20,
+			},
+		])
+
+		// OutletsPage inherits global slots when enable_shift_slots=0, and copies + overrides when enabled.
+		let savedOutletPayload = null
+		fetch.mockImplementation(async (url, options = {}) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({
+					message: [
+						{
+							name: "OUT-A",
+							outlet_code: "OUT-A",
+							outlet_name: "Outlet Mall",
+							is_active: 1,
+							enable_shift_slots: 0,
+							shift_slots: [],
+							global_shift_slots: savedSettingsPayload.shift_slots,
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.admin.list_hq_price_lists") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.admin.update_outlet") {
+				savedOutletPayload = JSON.parse(options.body)
+				return jsonResponse({ message: { name: "OUT-A", ...savedOutletPayload.data } })
+			}
+			if (method === "ropi_pos_2.api.auth.get_context") {
+				return jsonResponse({ message: {} })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const outletsWrapper = mount(OutletsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await outletsWrapper.find('[data-outlet-row="OUT-A"]').trigger("click")
+		await flushPromises()
+		expect(outletsWrapper.find("[data-outlet-shift-inherit-hint]").text()).toContain("Shift 1 (07:00 - 15:00)")
+
+		await outletsWrapper.find("[data-outlet-shift-slots]").setValue(true)
+		await outletsWrapper.find("[data-copy-global-shift-slots]").trigger("click")
+		await outletsWrapper.find('[data-shift-slot-name="0"]').setValue("Mall Sesi 1")
+		await outletsWrapper.find("[data-outlet-form]").trigger("submit.prevent")
+		await flushPromises()
+
+		expect(savedOutletPayload.outlet).toBe("OUT-A")
+		expect(savedOutletPayload.data.enable_shift_slots).toBe(1)
+		expect(savedOutletPayload.data.shift_slots[0].slot_name).toBe("Mall Sesi 1")
+		expect(savedOutletPayload.data.shift_slots).toHaveLength(2)
 	})
 })

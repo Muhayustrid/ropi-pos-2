@@ -9,7 +9,9 @@
   "default_receipt_footer",
   "min_supported_apk_version_code",
   "sku_section",
-  "sku_prefixes"
+  "sku_prefixes",
+  "shift_section",
+  "shift_slots"
  ],
  "fields": [
   {
@@ -45,6 +47,17 @@
    "fieldtype": "Table",
    "label": "Daftar Prefix SKU",
    "options": "POS 2 SKU Prefix"
+  },
+  {
+   "fieldname": "shift_section",
+   "fieldtype": "Section Break",
+   "label": "Jadwal Shift Default (Global)"
+  },
+  {
+   "fieldname": "shift_slots",
+   "fieldtype": "Table",
+   "label": "Daftar Shift Default",
+   "options": "POS 2 Shift Slot"
   }
  ],
  "issingle": 1,

@@ -416,14 +416,14 @@ describe("ShiftActionDialogs", () => {
 		return { wrapper, auth }
 	}
 
-	test("open mode sets preset label, calls open_shift, and updates auth.activeShift", async () => {
+	test("open mode has no hardcoded presets when slots are empty, submits label, and updates auth.activeShift", async () => {
 		const created = makeShiftSummary({ name: "SHIFT-009", shift_label: "Malam", opening_cash: 250000 })
 		fetch.mockResolvedValueOnce(jsonResponse({ message: created }))
 		const { wrapper, auth } = mountDialog({ mode: "open" })
 
-		await wrapper.find('[data-shift-preset="Malam"]').trigger("click")
-		expect(wrapper.find('[data-shift-preset="Malam"]').attributes("aria-pressed")).toBe("true")
-		expect(wrapper.find('[data-shift-preset="Pagi"]').attributes("aria-pressed")).toBe("false")
+		expect(wrapper.find("[data-shift-preset]").exists()).toBe(false)
+		expect(wrapper.find("[data-no-slots-hint]").exists()).toBe(true)
+		await wrapper.find("[data-shift-label]").setValue("Malam")
 		await wrapper.find("[data-opening-cash]").setValue("250.000")
 		expect(wrapper.find("[data-shift-submit]").attributes("form")).toBe(
 			wrapper.find("[data-shift-form]").attributes("id"),

@@ -142,7 +142,7 @@
 						>
 							<span class="slot-name">{{ slot.slot_name }}</span>
 							<small v-if="slot.start_time && slot.end_time" class="slot-time tabular-nums">
-								{{ slot.start_time }}–{{ slot.end_time }}
+								{{ slot.start_time }} - {{ slot.end_time }}
 							</small>
 							<span v-if="slot.is_suggested" class="slot-suggested-chip">
 								{{ t("shifts.slotSuggested") }}
@@ -154,6 +154,10 @@
 				<div class="form-field">
 					<label :for="openingCashId" class="form-label">
 						{{ t("shifts.openingCashLabel") }}
+						<span v-if="isOpeningCashRequired" class="required">*</span>
+						<span v-else-if="shiftSlots.length" class="optional-tag">
+							{{ t("shifts.openingCashOptionalTag") }}
+						</span>
 					</label>
 					<IndonesianNumberInput
 						:id="openingCashId"
@@ -169,24 +173,10 @@
 					</div>
 				</div>
 
-				<div class="form-field">
+				<div v-if="!shiftSlots.length" class="form-field" data-shift-label-field>
 					<label :for="shiftLabelId" class="form-label">
 						{{ t("shifts.shiftLabel") }}
 					</label>
-					<div v-if="!shiftSlots.length" class="preset-row">
-						<button
-							v-for="preset in SHIFT_PRESETS"
-							:key="preset.value"
-							type="button"
-							class="btn preset-btn"
-							:class="shiftLabel === preset.value ? 'btn-primary' : 'btn-secondary'"
-							:aria-pressed="String(shiftLabel === preset.value)"
-							:data-shift-preset="preset.value"
-							@click="shiftLabel = preset.value"
-						>
-							{{ t(preset.key) }}
-						</button>
-					</div>
 					<input
 						:id="shiftLabelId"
 						v-model="shiftLabel"
@@ -195,6 +185,9 @@
 						data-shift-label
 						:placeholder="t('shifts.shiftLabelPlaceholder')"
 					/>
+					<p class="field-hint" data-no-slots-hint>
+						{{ t("shifts.noSlotsConfiguredHint") }}
+					</p>
 				</div>
 			</form>
 		</div>
@@ -439,12 +432,6 @@ import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
 import { getDevicePrintSettings, printShiftClosing } from "@/utils/print/printService"
 
-const SHIFT_PRESETS = [
-	{ value: "Pagi", key: "shifts.presetMorning" },
-	{ value: "Siang", key: "shifts.presetAfternoon" },
-	{ value: "Malam", key: "shifts.presetEvening" },
-]
-
 const props = defineProps({
 	open: { type: Boolean, default: false },
 	mode: {
@@ -502,6 +489,12 @@ const handoverInfo = computed(() => effectiveOpeningCtx.value?.handover || null)
 const shiftSlots = computed(() =>
 	Array.isArray(effectiveOpeningCtx.value?.slots) ? effectiveOpeningCtx.value.slots : [],
 )
+const selectedSlotObj = computed(
+	() => shiftSlots.value.find((slot) => slot.slot_name === selectedSlot.value) || null,
+)
+const isOpeningCashRequired = computed(() =>
+	Boolean(selectedSlotObj.value && Number(selectedSlotObj.value.require_opening_cash ?? 1) === 1),
+)
 const transferredDraftsCount = computed(() =>
 	Number(effectiveOpeningCtx.value?.pending_transferred_drafts || 0),
 )
@@ -536,7 +529,7 @@ const handoverDiff = computed(() => {
 	if (!handoverInfo.value) {
 		return null
 	}
-	const current = parseNonNegativeCash(openingCash.value, true)
+	const current = parseNonNegativeCash(openingCash.value, !isOpeningCashRequired.value)
 	if (current === null) {
 		return null
 	}
@@ -621,6 +614,10 @@ function toneClassForValue(value) {
 function selectShiftSlot(slot) {
 	selectedSlot.value = slot.slot_name
 	shiftLabel.value = slot.slot_name
+	errorMessage.value = ""
+	if (Number(slot.require_opening_cash ?? 1) === 1 && !handoverInfo.value && openingCash.value === 0) {
+		openingCash.value = ""
+	}
 }
 
 function applyHandoverCash() {
@@ -641,11 +638,12 @@ function applyOpeningDefaults(ctx) {
 	if (slots.length && !selectedSlot.value) {
 		const suggested = slots.find((s) => s.is_suggested) || slots[0]
 		selectedSlot.value = suggested.slot_name
-		if (!shiftLabel.value) {
-			shiftLabel.value = suggested.slot_name
+		shiftLabel.value = suggested.slot_name
+		if (Number(suggested.require_opening_cash ?? 1) === 1 && !ctx.handover) {
+			openingCash.value = ""
 		}
 	}
-	if (ctx.handover && Number(openingCash.value || 0) === 0) {
+	if (ctx.handover && (openingCash.value === "" || Number(openingCash.value || 0) === 0)) {
 		openingCash.value = Number(ctx.handover.closing_cash || 0)
 	}
 }
@@ -771,9 +769,20 @@ async function submitOpen() {
 	if (submitting.value || !props.outlet) {
 		return
 	}
-	const cash = parseNonNegativeCash(openingCash.value, true)
+	if (shiftSlots.value.length && !selectedSlot.value) {
+		errorMessage.value = t("shifts.slotSelectRequired")
+		return
+	}
+	const rawCash = openingCash.value
+	if (isOpeningCashRequired.value && (rawCash === "" || rawCash === null || rawCash === undefined)) {
+		errorMessage.value = t("shifts.openingCashRequired")
+		return
+	}
+	const cash = parseNonNegativeCash(rawCash, !isOpeningCashRequired.value)
 	if (cash === null) {
-		errorMessage.value = t("shifts.openingCashInvalid")
+		errorMessage.value = isOpeningCashRequired.value
+			? t("shifts.openingCashRequired")
+			: t("shifts.openingCashInvalid")
 		return
 	}
 	const seq = loadSeq
@@ -782,12 +791,14 @@ async function submitOpen() {
 	errorMessage.value = ""
 	try {
 		const args = { outlet: targetOutlet, opening_cash: cash }
-		const cleanLabel = shiftLabel.value.trim()
-		if (cleanLabel) {
-			args.shift_label = cleanLabel
-		}
-		if (selectedSlot.value) {
+		if (shiftSlots.value.length) {
 			args.shift_slot = selectedSlot.value
+			args.shift_label = selectedSlot.value
+		} else {
+			const cleanLabel = shiftLabel.value.trim()
+			if (cleanLabel) {
+				args.shift_label = cleanLabel
+			}
 		}
 		const result = await callMethod("ropi_pos_2.api.shifts.open_shift", args)
 		if (result?.server_now) {
@@ -1161,6 +1172,18 @@ watch(
 	font-size: 12.5px;
 	color: #b91c1c;
 }
+.field-hint {
+	margin: 4px 0 0;
+	font-size: 12.5px;
+	color: #475569;
+	line-height: 1.45;
+}
+.optional-tag {
+	font-weight: 500;
+	font-size: 12px;
+	color: #475569;
+	margin-left: 4px;
+}
 .closed-banner {
 	display: flex;
 	align-items: flex-start;
@@ -1204,7 +1227,7 @@ watch(
 	font-variant-numeric: tabular-nums;
 }
 @media (max-width: 767px) {
-	.preset-btn,
+	.slot-card,
 	.field-control,
 	.action-btn {
 		min-height: 44px;

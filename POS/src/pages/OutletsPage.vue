@@ -527,6 +527,22 @@
 								: t("outlets.enableInventoryOffHint")
 						}}
 					</p>
+
+					<div class="outlet-shift-slots-box" data-outlet-shift-slots-box>
+						<ShiftSlotsEditor
+							v-if="form.enable_shift_slots"
+							v-model="form.shift_slots"
+							:title="t('outlets.shiftSlotsTitle')"
+							:hint="t('outlets.shiftSlotsHint')"
+							:empty-message="t('outlets.shiftSlotsEmpty')"
+							:copy-source="globalShiftSlots"
+							:disabled="saving"
+						/>
+						<p v-else class="field-hint shift-inherit-hint" data-outlet-shift-inherit-hint>
+							{{ outletShiftInheritText }}
+						</p>
+					</div>
+
 					<div class="form-grid-2">
 						<div class="form-field">
 							<label for="outlet-max-discount" class="form-label">
@@ -1308,6 +1324,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
 import { callMethod } from "@/api/client"
 import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
+import ShiftSlotsEditor from "@/components/shifts/ShiftSlotsEditor.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
@@ -1319,6 +1336,7 @@ import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
 import { parseStrictNonNegative } from "@/utils/masterHelpers"
+import { makeShiftSlotRow, validateAndNormalizeShiftSlots } from "@/utils/shiftSlots"
 
 const STAT_LABEL_KEYS = Object.freeze({
 	units: "outlets.statUnits",
@@ -1437,6 +1455,31 @@ const showDiscountFailClosedWarning = computed(
 		Boolean(form.allow_cashier_manual_discount) &&
 		Number(form.max_cashier_discount_pct || 0) === 0,
 )
+const globalShiftSlots = computed(() => {
+	const fromEditing = editingOutlet.value?.global_shift_slots
+	if (Array.isArray(fromEditing)) {
+		return fromEditing
+	}
+	const fromList = outlets.value.find((row) => Array.isArray(row?.global_shift_slots))
+		?.global_shift_slots
+	return Array.isArray(fromList) ? fromList : []
+})
+const outletShiftInheritText = computed(() => {
+	if (!globalShiftSlots.value.length) {
+		return t("outlets.shiftSlotsNoGlobal")
+	}
+	const names = globalShiftSlots.value
+		.map((slot) =>
+			slot.start_time && slot.end_time
+				? `${slot.slot_name} (${slot.start_time} - ${slot.end_time})`
+				: slot.slot_name,
+		)
+		.join(", ")
+	return t("outlets.shiftSlotsInheritGlobal", {
+		count: globalShiftSlots.value.length,
+		names,
+	})
+})
 const activeFilterCount = computed(() => (includeInactive.value ? 1 : 0))
 const frcActiveFilterCount = computed(() => (frcStatusFilter.value !== "all" ? 1 : 0))
 
@@ -1508,6 +1551,7 @@ function emptyForm() {
 		receipt_paper_width: "58mm",
 		require_shift: true,
 		enable_shift_slots: false,
+		shift_slots: [],
 		enable_blind_closing: false,
 		enable_inventory: false,
 		enable_production_bom: false,
@@ -1853,6 +1897,9 @@ function openEditDialog(row) {
 		receipt_paper_width: row.receipt_paper_width || "58mm",
 		require_shift: Boolean(Number(row.require_shift ?? 1)),
 		enable_shift_slots: Boolean(Number(row.enable_shift_slots ?? 0)),
+		shift_slots: Array.isArray(row.shift_slots)
+			? row.shift_slots.map((slot, idx) => makeShiftSlotRow(slot, idx))
+			: [],
 		enable_blind_closing: Boolean(Number(row.enable_blind_closing ?? 0)),
 		enable_inventory: Boolean(Number(row.enable_inventory ?? 0)),
 		enable_production_bom: Boolean(Number(row.enable_production_bom ?? 0)),
@@ -1988,6 +2035,22 @@ function buildOutletPayload(creating) {
 		return null
 	}
 
+	let normalizedShiftSlots = null
+	if (form.enable_shift_slots) {
+		const slotsValidation = validateAndNormalizeShiftSlots(form.shift_slots, {
+			nameRequired: t("shifts.slotNameRequired"),
+			duplicate: t("shifts.slotDuplicate"),
+			timePair: t("shifts.slotTimePair"),
+			timeInvalid: t("shifts.slotTimeInvalid"),
+			sortInvalid: t("shifts.slotSortInvalid"),
+		})
+		if (!slotsValidation.ok) {
+			formError.value = slotsValidation.error
+			return null
+		}
+		normalizedShiftSlots = slotsValidation.rows
+	}
+
 	const data = {
 		outlet_name: outletName,
 		address: String(form.address || "").trim(),
@@ -2001,6 +2064,7 @@ function buildOutletPayload(creating) {
 		enable_production_bom: form.enable_production_bom ? 1 : 0,
 		enable_supplier_payables: form.enable_supplier_payables ? 1 : 0,
 		allow_negative_stock: form.allow_negative_stock ? 1 : 0,
+		...(normalizedShiftSlots !== null ? { shift_slots: normalizedShiftSlots } : {}),
 		enable_queue_number: form.enable_queue_number ? 1 : 0,
 		enable_kitchen_slip: form.enable_kitchen_slip ? 1 : 0,
 		allow_cashier_void: form.allow_cashier_void ? 1 : 0,
@@ -2791,6 +2855,18 @@ onBeforeUnmount(() => {
 	margin: 0;
 	font-size: 13px;
 	color: var(--v2-muted, #64748b);
+	line-height: 1.45;
+}
+.outlet-shift-slots-box {
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid #e2e8f0;
+	background: #ffffff;
+}
+.shift-inherit-hint {
+	margin: 0;
+	font-size: 13px;
+	color: #475569;
 	line-height: 1.45;
 }
 @media (hover: hover) and (pointer: fine) {

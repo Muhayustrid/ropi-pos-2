@@ -55,7 +55,7 @@
 						<div class="dash-readiness-title-row">
 							<span class="dash-readiness-lead-icon" aria-hidden="true">
 								<span class="ms">
-									{{ readinessAllDone ? "verified" : readiness.ready ? "task_alt" : "checklist" }}
+									{{ readinessAllDone ? "verified" : readiness.ready ? "task_alt" : "fact_check" }}
 								</span>
 							</span>
 							<h2 class="dash-section-title">{{ t("dashboard.readinessTitle") }}</h2>

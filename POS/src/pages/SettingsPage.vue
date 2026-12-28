@@ -563,6 +563,16 @@
 					</div>
 				</div>
 
+				<div class="sku-config-section" data-shift-slots-section>
+					<ShiftSlotsEditor
+						v-model="siteForm.shift_slots"
+						:title="t('settings.shiftSlotsTitle')"
+						:hint="t('settings.shiftSlotsHint')"
+						:empty-message="t('settings.shiftSlotsEmpty')"
+						:disabled="siteSaving || siteLoading || !siteLoaded"
+					/>
+				</div>
+
 				<div class="form-actions">
 					<button
 						type="submit"
@@ -598,6 +608,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ApkReleasesTab from "@/components/settings/ApkReleasesTab.vue"
 import NativeUpdateCard from "@/components/settings/NativeUpdateCard.vue"
+import ShiftSlotsEditor from "@/components/shifts/ShiftSlotsEditor.vue"
 import ImageUploadField from "@/components/ui/ImageUploadField.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
@@ -606,6 +617,7 @@ import { t } from "@/utils/i18n"
 import { parseCleanInteger } from "@/utils/masterHelpers"
 import { getCapacitorPlugin, isNativeAndroid } from "@/utils/native/nativeApp"
 import { DEVICE_SETTINGS_KEY } from "@/utils/print/printService"
+import { makeShiftSlotRow, validateAndNormalizeShiftSlots } from "@/utils/shiftSlots"
 
 const VALID_ADAPTERS = new Set([
 	"browser",
@@ -667,6 +679,7 @@ const siteForm = reactive({
 	default_receipt_footer: "",
 	min_supported_apk_version_code: 1,
 	sku_prefixes: [],
+	shift_slots: [],
 })
 
 const SKU_PREFIX_RE = /^[A-Z0-9]{1,16}$/
@@ -996,6 +1009,9 @@ async function loadSiteSettings() {
 		siteForm.sku_prefixes = Array.isArray(res?.sku_prefixes)
 			? res.sku_prefixes.map((row) => makeSkuRow(row))
 			: []
+		siteForm.shift_slots = Array.isArray(res?.shift_slots)
+			? res.shift_slots.map((row, idx) => makeShiftSlotRow(row, idx))
+			: []
 		siteLoaded.value = true
 	} catch (error) {
 		if (!isMounted || seq !== siteSeq) {
@@ -1064,6 +1080,18 @@ async function saveSiteSettings() {
 		})
 	}
 
+	const slotsValidation = validateAndNormalizeShiftSlots(siteForm.shift_slots, {
+		nameRequired: t("shifts.slotNameRequired"),
+		duplicate: t("shifts.slotDuplicate"),
+		timePair: t("shifts.slotTimePair"),
+		timeInvalid: t("shifts.slotTimeInvalid"),
+		sortInvalid: t("shifts.slotSortInvalid"),
+	})
+	if (!slotsValidation.ok) {
+		siteError.value = slotsValidation.error
+		return
+	}
+
 	const seq = ++siteSeq
 	const isCurrent = () => isMounted && seq === siteSeq
 
@@ -1076,6 +1104,7 @@ async function saveSiteSettings() {
 				default_receipt_footer: String(siteForm.default_receipt_footer || "").trim(),
 				min_supported_apk_version_code: minApkVersion,
 				sku_prefixes: normalizedPrefixes,
+				shift_slots: slotsValidation.rows,
 			},
 		})
 		if (!isCurrent()) {
@@ -1083,6 +1112,9 @@ async function saveSiteSettings() {
 		}
 		if (Array.isArray(saved?.sku_prefixes)) {
 			siteForm.sku_prefixes = saved.sku_prefixes.map((row) => makeSkuRow(row))
+		}
+		if (Array.isArray(saved?.shift_slots)) {
+			siteForm.shift_slots = saved.shift_slots.map((row, idx) => makeShiftSlotRow(row, idx))
 		}
 		await auth.loadBranding()
 		if (!isCurrent()) {

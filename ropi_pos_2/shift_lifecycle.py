@@ -1,9 +1,9 @@
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 import frappe
 from frappe import _
-from frappe.utils import cint, get_datetime, getdate, now_datetime
+from frappe.utils import cint, getdate, now_datetime
 
 from ropi_pos_2.api.common import (
 	next_document_number,
@@ -24,6 +24,10 @@ from ropi_pos_2.primitives import (
 	fetch_user_full_names,
 	money,
 	to_decimal as _to_decimal,
+)
+from ropi_pos_2.shift_slot_policy import (
+	coerce_time as _coerce_time,
+	resolve_effective_shift_slots,
 )
 from ropi_pos_2.validation import normalize_code
 
@@ -191,7 +195,11 @@ def get_opening_context(outlet: str, user: str | None = None, access: dict | Non
 		open_shift["is_joined"] = is_joined
 
 	handover = _find_today_handover(clean_outlet, now_dt)
-	slots = _load_outlet_shift_slots(clean_outlet, now_dt) if cint(outlet_info.get("enable_shift_slots")) else []
+	slots, slot_source = resolve_effective_shift_slots(
+		clean_outlet,
+		enable_shift_slots=outlet_info.get("enable_shift_slots"),
+		now_dt=now_dt,
+	)
 	pending_transferred_drafts = frappe.db.count(
 		"POS 2 Order",
 		{"outlet": clean_outlet, "status": "Draft", "shift": ["in", ["", None]]},
@@ -206,6 +214,7 @@ def get_opening_context(outlet: str, user: str | None = None, access: dict | Non
 		"can_force_close": bool(open_shift and has_capability(resolved_access, "can_join_shift")),
 		"handover": handover,
 		"slots": slots,
+		"slot_source": slot_source,
 		"pending_transferred_drafts": cint(pending_transferred_drafts),
 	}
 
@@ -275,7 +284,6 @@ def open_or_join_shift(
 			frappe.ValidationError,
 		)
 
-	cash_amount = parse_non_negative_cash(opening_cash, "Modal awal")
 	clean_label = optional_str(shift_label, "Label shift") or ""
 	clean_slot = optional_str(shift_slot, "Slot shift") or ""
 	now_dt = now_datetime()
@@ -283,17 +291,38 @@ def open_or_join_shift(
 	schedule_start = None
 	schedule_end = None
 	schedule_deadline = None
-	if cint(outlet_row.enable_shift_slots):
-		slot_meta = _resolve_shift_slot(clean_outlet, clean_slot, now_dt)
-		if slot_meta:
-			clean_slot = slot_meta["slot_name"]
-			if not clean_label:
-				clean_label = slot_meta["slot_name"]
-			schedule_start = slot_meta["schedule_start"]
-			schedule_end = slot_meta["schedule_end"]
-			schedule_deadline = slot_meta["schedule_deadline"]
+	slot_meta = _resolve_shift_slot(
+		clean_outlet,
+		clean_slot,
+		now_dt,
+		enable_shift_slots=outlet_row.enable_shift_slots,
+	)
+	if slot_meta:
+		clean_slot = slot_meta["slot_name"]
+		# Enforce configured slot name when shift slots are active so free-text cannot override it.
+		clean_label = slot_meta["slot_name"]
+		schedule_start = slot_meta["schedule_start"]
+		schedule_end = slot_meta["schedule_end"]
+		schedule_deadline = slot_meta["schedule_deadline"]
+		if slot_meta.get("require_opening_cash") and (
+			opening_cash is None or (isinstance(opening_cash, str) and not opening_cash.strip())
+		):
+			frappe.throw(
+				_("Modal awal wajib diisi untuk shift '{0}'.").format(clean_slot),
+				frappe.ValidationError,
+			)
 	elif clean_slot and not clean_label:
 		clean_label = clean_slot
+
+	if (
+		slot_meta
+		and not slot_meta.get("require_opening_cash")
+		and isinstance(opening_cash, str)
+		and not opening_cash.strip()
+	):
+		cash_amount = 0.0
+	else:
+		cash_amount = parse_non_negative_cash(opening_cash, "Modal awal")
 
 	handover = _find_today_handover(clean_outlet, now_dt)
 	handover_from = handover["shift"] if handover else None
@@ -875,39 +904,17 @@ def _find_today_handover(outlet: str, now_dt) -> dict | None:
 	}
 
 
-def _load_outlet_shift_slots(outlet: str, now_dt) -> list[dict]:
-	rows = frappe.get_all(
-		"POS 2 Shift Slot",
-		filters={"parent": outlet, "parenttype": "POS 2 Outlet", "parentfield": "shift_slots"},
-		fields=["slot_name", "start_time", "end_time", "require_opening_cash", "sort_order", "idx"],
-		order_by="sort_order asc, idx asc",
-		limit=0,
-	)
-	current_t = get_datetime(now_dt).time()
-	slots: list[dict] = []
-	for row in rows:
-		start_t = _coerce_time(row.start_time)
-		end_t = _coerce_time(row.end_time)
-		suggested = _is_time_in_slot(current_t, start_t, end_t) if (start_t and end_t) else False
-		slots.append(
-			{
-				"slot_name": (row.slot_name or "").strip(),
-				"start_time": _format_time_hm(start_t),
-				"end_time": _format_time_hm(end_t),
-				"require_opening_cash": cint(row.require_opening_cash),
-				"is_suggested": suggested,
-			}
-		)
-	return slots
-
-
-def _resolve_shift_slot(outlet: str, slot_name: str, now_dt) -> dict | None:
-	slots = frappe.get_all(
-		"POS 2 Shift Slot",
-		filters={"parent": outlet, "parenttype": "POS 2 Outlet", "parentfield": "shift_slots"},
-		fields=["slot_name", "start_time", "end_time", "require_opening_cash", "sort_order", "idx"],
-		order_by="sort_order asc, idx asc",
-		limit=0,
+def _resolve_shift_slot(
+	outlet: str,
+	slot_name: str,
+	now_dt,
+	*,
+	enable_shift_slots: int | bool = 1,
+) -> dict | None:
+	slots, _source = resolve_effective_shift_slots(
+		outlet,
+		enable_shift_slots=enable_shift_slots,
+		now_dt=now_dt,
 	)
 	if not slots:
 		return None
@@ -915,7 +922,7 @@ def _resolve_shift_slot(outlet: str, slot_name: str, now_dt) -> dict | None:
 	if slot_name:
 		needle = slot_name.strip().lower()
 		for row in slots:
-			if (row.slot_name or "").strip().lower() == needle:
+			if (row["slot_name"] or "").strip().lower() == needle:
 				chosen = row
 				break
 		if not chosen:
@@ -924,23 +931,23 @@ def _resolve_shift_slot(outlet: str, slot_name: str, now_dt) -> dict | None:
 				frappe.ValidationError,
 			)
 	else:
-		current_t = get_datetime(now_dt).time()
 		for row in slots:
-			if _is_time_in_slot(current_t, _coerce_time(row.start_time), _coerce_time(row.end_time)):
+			if row.get("is_suggested"):
 				chosen = row
 				break
 		chosen = chosen or slots[0]
 
 	base_date = getdate(now_dt)
-	start_t = _coerce_time(chosen.start_time)
-	end_t = _coerce_time(chosen.end_time)
+	start_t = _coerce_time(chosen.get("start_time"))
+	end_t = _coerce_time(chosen.get("end_time"))
 	sched_start = datetime.combine(base_date, start_t) if start_t else None
 	sched_end = datetime.combine(base_date, end_t) if end_t else None
 	if sched_start and sched_end and sched_end <= sched_start:
 		sched_end += timedelta(days=1)
 	sched_deadline = (sched_end + timedelta(minutes=30)) if sched_end else None
 	return {
-		"slot_name": (chosen.slot_name or "").strip(),
+		"slot_name": (chosen["slot_name"] or "").strip(),
+		"require_opening_cash": cint(chosen.get("require_opening_cash", 1)),
 		"schedule_start": sched_start,
 		"schedule_end": sched_end,
 		"schedule_deadline": sched_deadline,
@@ -990,35 +997,3 @@ def _handle_pending_drafts_on_close(outlet: str, shift_name: str, draft_action: 
 			)
 		return {"action": "transfer_next_shift", "count": len(draft_rows)}
 	return {"action": "none", "count": 0}
-
-
-def _coerce_time(raw) -> time | None:
-	if raw is None or raw == "":
-		return None
-	if isinstance(raw, time):
-		return raw
-	if isinstance(raw, timedelta):
-		total_sec = int(raw.total_seconds()) % 86400
-		return time(total_sec // 3600, (total_sec % 3600) // 60, total_sec % 60)
-	text = str(raw).strip()
-	parts = text.split(":")
-	if len(parts) >= 2:
-		try:
-			return time(int(parts[0]), int(parts[1]), int(parts[2]) if len(parts) > 2 else 0)
-		except ValueError:
-			return None
-	return None
-
-
-def _format_time_hm(value: time | None) -> str:
-	if not value:
-		return ""
-	return f"{value.hour:02d}:{value.minute:02d}"
-
-
-def _is_time_in_slot(current_t: time, start_t: time | None, end_t: time | None) -> bool:
-	if not start_t or not end_t:
-		return False
-	if start_t <= end_t:
-		return start_t <= current_t <= end_t
-	return current_t >= start_t or current_t <= end_t

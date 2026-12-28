@@ -139,6 +139,8 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		expect(wrapper.find("[data-handover-card]").text()).toContain("Rp 175.000")
 		expect(wrapper.find("[data-transferred-drafts-notice]").text()).toContain("2")
 		expect(wrapper.find('[data-shift-slot="Shift Sore"]').attributes("aria-pressed")).toBe("true")
+		// Free-text shift label input is hidden when configured shift slots are active.
+		expect(wrapper.find("[data-shift-label]").exists()).toBe(false)
 
 		await wrapper.find("[data-shift-form]").trigger("submit")
 		await flushPromises()
@@ -151,6 +153,92 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 			shift_slot: "Shift Sore",
 		})
 		expect(auth.activeShift?.name).toBe("SHF-SORE")
+	})
+
+	test("ShiftActionDialogs enforces require_opening_cash per configured slot and allows blank when optional", async () => {
+		const calls = []
+		fetch.mockImplementation((url, init) => {
+			const method = parseUrlMethod(url)
+			const body = parseBody(init)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.shifts.get_opening_context") {
+				return Promise.resolve(
+					jsonResponse({
+						message: {
+							outlet: { name: "OUT-1", outlet_name: "Outlet Utama", enable_shift_slots: 0 },
+							server_now: "2026-12-28 08:15:00",
+							active_shift: null,
+							can_open: true,
+							can_join: false,
+							handover: null,
+							slot_source: "global",
+							slots: [
+								{
+									slot_name: "Shift 1",
+									start_time: "07:00",
+									end_time: "15:00",
+									require_opening_cash: 1,
+									is_suggested: true,
+								},
+								{
+									slot_name: "Shift Malam",
+									start_time: "22:00",
+									end_time: "06:00",
+									require_opening_cash: 0,
+									is_suggested: false,
+								},
+							],
+							pending_transferred_drafts: 0,
+						},
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.shifts.open_shift") {
+				return Promise.resolve(
+					jsonResponse({
+						message: {
+							name: "SHF-OPT",
+							outlet: "OUT-1",
+							shift_label: body.shift_slot,
+							shift_slot: body.shift_slot,
+							opening_cash: body.opening_cash,
+							status: "Open",
+						},
+					}),
+				)
+			}
+			return Promise.resolve(jsonResponse({ message: {} }))
+		})
+
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const auth = useAuthStore()
+		auth.applyContext(makeAuthContext("POS 2 Cashier"))
+
+		const wrapper = mount(ShiftActionDialogs, {
+			props: { open: true, mode: "open", outlet: "OUT-1", loadOpeningContext: true },
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Shift 1 has require_opening_cash=1 and no handover -> blank cash blocks submission.
+		expect(wrapper.find("[data-shift-label]").exists()).toBe(false)
+		await wrapper.find("[data-shift-form]").trigger("submit")
+		await flushPromises()
+		expect(calls.some((c) => c.method === "ropi_pos_2.api.shifts.open_shift")).toBe(false)
+		expect(wrapper.text()).toContain("Modal awal wajib diisi")
+
+		// Switching to Shift Malam (require_opening_cash=0) allows blank cash (defaults to 0).
+		await wrapper.find('[data-shift-slot="Shift Malam"]').trigger("click")
+		await wrapper.find("[data-shift-form]").trigger("submit")
+		await flushPromises()
+		const openCall = calls.find((c) => c.method === "ropi_pos_2.api.shifts.open_shift")
+		expect(openCall.body).toEqual({
+			outlet: "OUT-1",
+			opening_cash: 0,
+			shift_label: "Shift Malam",
+			shift_slot: "Shift Malam",
+		})
 	})
 
 	test("ShiftActionDialogs open mode shows Join Active Shift for Admin Outlet when drawer is occupied", async () => {

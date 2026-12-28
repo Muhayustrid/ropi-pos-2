@@ -3,6 +3,7 @@ from frappe.model.document import Document
 from frappe.utils import cint
 
 from ropi_pos_2.provisioning import after_outlet_saved, validate_outlet_invariants
+from ropi_pos_2.shift_slot_policy import normalize_shift_slot_rows
 from ropi_pos_2.validation import normalize_code, validate_pct
 
 VALID_ROUNDING_STEPS = ("0", "100", "500", "1000")
@@ -27,6 +28,8 @@ class POS2Outlet(Document):
 		validate_pct(self.service_charge_pct, "Service charge (%)")
 		self._validate_hq_bridge()
 		self._validate_active_price_list()
+		if self.get("shift_slots"):
+			self.set("shift_slots", normalize_shift_slot_rows(self.get("shift_slots")))
 
 	def after_insert(self):
 		after_outlet_saved(self, is_new=True)

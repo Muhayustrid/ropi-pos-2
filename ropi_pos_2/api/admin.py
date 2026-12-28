@@ -44,6 +44,12 @@ from ropi_pos_2.access_policy import (
 	require_global_admin,
 )
 from ropi_pos_2.security import validate_user_access_actor
+from ropi_pos_2.shift_slot_policy import (
+	fetch_outlet_shift_slots_map,
+	load_global_shift_slots,
+	normalize_shift_slot_rows,
+	serialize_shift_slot_row,
+)
 from ropi_pos_2.sku_policy import normalize_sku_prefix_rows, serialize_sku_prefix_row
 from ropi_pos_2.suppliers import ensure_default_hq_supplier
 from ropi_pos_2.validation import normalize_code
@@ -205,12 +211,16 @@ def list_outlets(include_inactive: int = 0) -> list:
 		if include_hq and rows
 		else set()
 	)
+	shift_slots_map = fetch_outlet_shift_slots_map([row.name for row in rows]) if rows else {}
+	global_shift_slots = load_global_shift_slots()
 	return [
 		_serialize_outlet_row(
 			row,
 			include_hq=include_hq,
 			has_hq_secret=row.name in secret_names,
 			has_hq_webhook_secret=row.name in webhook_secret_names,
+			shift_slots=shift_slots_map.get(row.name, []),
+			global_shift_slots=global_shift_slots,
 		)
 		for row in rows
 	]
@@ -717,6 +727,10 @@ def update_site_settings(data: dict | str) -> dict:
 		raw_prefixes = payload["sku_prefixes"]
 		parsed_prefixes = [] if raw_prefixes in (None, "") else parse_list_arg(raw_prefixes, "Daftar Prefix SKU")
 		settings.set("sku_prefixes", normalize_sku_prefix_rows(parsed_prefixes))
+	if "shift_slots" in payload:
+		raw_slots = payload["shift_slots"]
+		parsed_slots = [] if raw_slots in (None, "") else parse_list_arg(raw_slots, "Daftar Shift Default")
+		settings.set("shift_slots", normalize_shift_slot_rows(parsed_slots))
 	settings.save()
 	return _serialize_site_settings(settings)
 
@@ -794,6 +808,10 @@ def _apply_outlet_operational_fields(doc, outlet_code: str, payload: dict) -> No
 			doc.set(fieldname, parse_float(payload[fieldname], label))
 	if "logo" in payload:
 		doc.logo = validate_outlet_media_url(outlet_code, payload["logo"], "Logo outlet")
+	if "shift_slots" in payload:
+		raw_slots = payload["shift_slots"]
+		parsed_slots = [] if raw_slots in (None, "") else parse_list_arg(raw_slots, "Daftar Slot Shift")
+		doc.set("shift_slots", normalize_shift_slot_rows(parsed_slots))
 
 
 def _apply_outlet_global_fields(doc, payload: dict) -> None:
@@ -882,8 +900,21 @@ def _serialize_outlet_row(
 	include_hq: bool,
 	has_hq_secret: bool,
 	has_hq_webhook_secret: bool = False,
+	shift_slots: list[dict] | None = None,
+	global_shift_slots: list[dict] | None = None,
 ) -> dict:
 	data = {field: row.get(field) for field in OUTLET_OPERATIONAL_READ_FIELDS}
+	if shift_slots is not None:
+		data["shift_slots"] = shift_slots
+	else:
+		data["shift_slots"] = [
+			serialize_shift_slot_row(slot)
+			for slot in (row.get("shift_slots") or [])
+			if (slot.get("slot_name") or "").strip()
+		]
+	data["global_shift_slots"] = (
+		list(global_shift_slots) if global_shift_slots is not None else load_global_shift_slots()
+	)
 	if include_hq:
 		for field in OUTLET_HQ_READ_FIELDS:
 			data[field] = row.get(field)
@@ -1081,5 +1112,10 @@ def _serialize_site_settings(settings) -> dict:
 		serialize_sku_prefix_row(row)
 		for row in (settings.get("sku_prefixes") or [])
 		if row.get("prefix")
+	]
+	data["shift_slots"] = [
+		serialize_shift_slot_row(row)
+		for row in (settings.get("shift_slots") or [])
+		if (row.get("slot_name") or "").strip()
 	]
 	return data
