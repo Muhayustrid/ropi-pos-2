@@ -16,6 +16,7 @@ from ropi_pos_2.ropi_pos_2.tests.test_transaction_doctypes import make_order, ma
 
 EXPECTED_SCOPED_DOCTYPES = (
 	"POS 2 Outlet",
+	"POS 2 Role Profile",
 	"POS 2 User Access",
 	"POS 2 APK Release",
 	"POS 2 Unit",
@@ -635,11 +636,21 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 		)
 
 		frappe.set_user(self.scoped_admin_a.name)
-		for fieldname, new_value in (("is_training", 1), ("is_active", 0)):
-			doc = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
-			setattr(doc, fieldname, new_value)
-			with self.assertRaises(frappe.PermissionError):
-				doc.save()
+		# is_active (permlevel 0) is rejected directly by validate().
+		sadmin_active = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
+		sadmin_active.is_active = 0
+		with self.assertRaises(frappe.PermissionError):
+			sadmin_active.save()
+		# is_training (permlevel 1) is stripped on save() for Admin Outlet and rejected if validate() runs directly.
+		sadmin_training = frappe.get_doc("POS 2 Outlet", self.outlet_a.name)
+		sadmin_training.is_training = 1
+		sadmin_training.save()
+		self.assertEqual(
+			frappe.db.get_value("POS 2 Outlet", self.outlet_a.name, "is_training"), 0
+		)
+		sadmin_training.is_training = 1
+		with self.assertRaises(frappe.PermissionError):
+			sadmin_training.validate()
 
 		frappe.set_user(self.manager_a.name)
 		# is_active (permlevel 0) is rejected directly by validate().
@@ -691,7 +702,9 @@ class TestSecurityAndDeskGuard(IntegrationTestCase):
 
 		self.assertTrue(is_pos2_desk_blocked(self.cashier_a.name))
 		self.assertTrue(is_pos2_desk_blocked(self.manager_a.name))
-		self.assertTrue(is_pos2_desk_blocked(self.scoped_admin_a.name))
+		# ADR-0002: Admin & Admin Outlet profiles allow Desk access (scoped to module Ropi POS 2).
+		self.assertFalse(is_pos2_desk_blocked(self.scoped_admin_a.name))
+		self.assertFalse(is_pos2_desk_blocked(self.global_admin.name))
 		self.assertFalse(is_pos2_desk_blocked("Administrator"))
 		self.assertFalse(is_pos2_desk_blocked(self.sys_mgr.name))
 		self.assertFalse(is_pos2_desk_blocked("Guest"))

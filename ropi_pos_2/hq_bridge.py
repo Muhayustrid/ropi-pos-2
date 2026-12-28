@@ -1,11 +1,15 @@
+from collections.abc import Callable
 from contextlib import contextmanager
+from contextvars import ContextVar
 import ipaddress
 import json
 import math
 import re
+from typing import Any, Protocol, runtime_checkable
 from urllib.parse import quote, urlparse
 
 import frappe
+from frappe import _
 import requests
 from frappe.utils import cint, flt, now_datetime, today
 
@@ -41,11 +45,151 @@ class HQBridgeError(Exception):
 		self.hq_so_status = (hq_so_status or "").strip() or None
 
 
+@runtime_checkable
+class HQAdapter(Protocol):
+	"""Transport contract between POS 2 HQ orchestration and an ERPNext HQ backend."""
+
+	def sync(
+		self,
+		po_doc: Any,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> tuple[dict, bool]: ...
+
+	def pull_status(self, so_name: str) -> dict: ...
+
+	def revise(
+		self,
+		so_name: str,
+		live_so: dict,
+		po_doc: Any,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> dict: ...
+
+	def cancel(self, so_name: str, live_so: dict) -> str: ...
+
+	def list_warehouses(self) -> list[dict]: ...
+
+	def list_catalog_items(
+		self,
+		*,
+		item_groups: list[str],
+		price_list: str,
+		customer: str = "",
+		search: str,
+		limit: int,
+	) -> list[dict]: ...
+
+	def fetch_items_by_codes(
+		self,
+		*,
+		item_codes: list[str],
+		price_list: str,
+		customer: str = "",
+	) -> list[dict]: ...
+
+
+_ADAPTER_OVERRIDE: ContextVar[HQAdapter | Callable[[Any, str], HQAdapter] | None] = ContextVar(
+	"pos2_hq_adapter_override",
+	default=None,
+)
+
+
+@contextmanager
+def use_hq_adapter(adapter: HQAdapter | Callable[[Any, str], HQAdapter]):
+	"""Temporarily route all HQ Bridge calls in this context through a custom adapter."""
+	token = _ADAPTER_OVERRIDE.set(adapter)
+	try:
+		yield adapter
+	finally:
+		_ADAPTER_OVERRIDE.reset(token)
+
+
+def get_hq_adapter_override() -> HQAdapter | Callable[[Any, str], HQAdapter] | None:
+	return _ADAPTER_OVERRIDE.get()
+
+
+def get_hq_adapter(outlet_doc, mode: str) -> HQAdapter:
+	override = _ADAPTER_OVERRIDE.get()
+	if override is not None:
+		return override(outlet_doc, mode) if callable(override) else override
+
+	auto_submit = bool(cint(outlet_doc.hq_auto_submit_so))
+	if mode == "Same-Site":
+		return SameSiteAdapter(auto_submit=auto_submit)
+
+	base_url = _validate_hq_base_url(outlet_doc.hq_base_url)
+	api_key = (outlet_doc.hq_api_key or "").strip()
+	api_secret = (outlet_doc.get_password("hq_api_secret", raise_exception=False) or "").strip()
+	if not api_key or not api_secret:
+		frappe.throw(
+			_("API Key dan API Secret HQ wajib diisi untuk mode Remote REST API."),
+			frappe.ValidationError,
+		)
+	return RemoteHttpAdapter(base_url, api_key, api_secret, auto_submit=auto_submit)
+
+
+def extract_outlet_hq_secrets(outlet_doc) -> tuple[str, ...]:
+	api_key = (getattr(outlet_doc, "hq_api_key", None) or "").strip()
+	get_pwd = getattr(outlet_doc, "get_password", None)
+	api_secret = (get_pwd("hq_api_secret", raise_exception=False) or "").strip() if callable(get_pwd) else ""
+	webhook_secret = (
+		(get_pwd("hq_webhook_secret", raise_exception=False) or "").strip() if callable(get_pwd) else ""
+	)
+	return (
+		f"{api_key}:{api_secret}" if (api_key and api_secret) else "",
+		api_key,
+		api_secret,
+		webhook_secret,
+	)
+
+
+def check_hq_connection(outlet_doc) -> dict:
+	"""Verify an outlet's HQ Bridge connectivity and return sanitized diagnostics."""
+	mode = (getattr(outlet_doc, "hq_bridge_mode", None) or "Off").strip()
+	if mode not in ALLOWED_BRIDGE_MODES:
+		return {
+			"ok": False,
+			"mode": mode,
+			"warehouse_count": 0,
+			"sample_item_count": 0,
+			"price_list": "",
+			"error": _("HQ Bridge belum diaktifkan pada outlet ini."),
+		}
+	secrets = extract_outlet_hq_secrets(outlet_doc)
+	price_list = resolve_hq_price_list(outlet_doc, mode=mode)
+	try:
+		warehouses = list_hq_warehouses(outlet_doc)
+		items = list_hq_catalog_items(outlet_doc, limit=5)
+	except (HQBridgeError, frappe.ValidationError) as exc:
+		return {
+			"ok": False,
+			"mode": mode,
+			"warehouse_count": 0,
+			"sample_item_count": 0,
+			"price_list": price_list,
+			"error": scrub_hq_error(str(exc), secrets=secrets),
+		}
+	return {
+		"ok": True,
+		"mode": mode,
+		"warehouse_count": len(warehouses),
+		"sample_item_count": len(items),
+		"price_list": price_list,
+		"error": "",
+	}
+
+
 def sync_purchase_order_to_hq(outlet_doc, po_doc) -> dict:
 	mode = _validate_bridge_mode(outlet_doc)
 	customer, items = _validate_po_for_sync(outlet_doc, po_doc)
 	selling_price_list = resolve_hq_price_list(outlet_doc, mode=mode)
-	adapter = _build_adapter(outlet_doc, mode)
+	adapter = get_hq_adapter(outlet_doc, mode)
 	so_data, already_existed = adapter.sync(po_doc, customer, items, selling_price_list=selling_price_list)
 	return {
 		"hq_sales_order": so_data["name"],
@@ -60,7 +204,7 @@ def sync_purchase_order_to_hq(outlet_doc, po_doc) -> dict:
 def pull_purchase_order_hq_status(outlet_doc, po_doc) -> dict:
 	mode = _validate_bridge_mode(outlet_doc)
 	so_name = _validate_hq_sales_order_name((po_doc.hq_sales_order or "").strip())
-	adapter = _build_adapter(outlet_doc, mode)
+	adapter = get_hq_adapter(outlet_doc, mode)
 	so_data = adapter.pull_status(so_name)
 	_validate_pulled_so_identity(so_name, so_data, outlet_doc, po_doc)
 	return {
@@ -76,7 +220,7 @@ def revise_purchase_order_in_hq(outlet_doc, po_doc) -> dict:
 	customer, items = _validate_po_for_sync(outlet_doc, po_doc)
 	so_name = _validate_hq_sales_order_name((po_doc.hq_sales_order or "").strip())
 	selling_price_list = resolve_hq_price_list(outlet_doc, mode=mode)
-	adapter = _build_adapter(outlet_doc, mode)
+	adapter = get_hq_adapter(outlet_doc, mode)
 	live_so = adapter.pull_status(so_name)
 	_validate_pulled_so_identity(so_name, live_so, outlet_doc, po_doc)
 	_assert_so_mutable(so_name, live_so, "direvisi")
@@ -100,7 +244,7 @@ def revise_purchase_order_in_hq(outlet_doc, po_doc) -> dict:
 def cancel_purchase_order_in_hq(outlet_doc, po_doc) -> dict:
 	mode = _validate_bridge_mode(outlet_doc)
 	so_name = _validate_hq_sales_order_name((po_doc.hq_sales_order or "").strip())
-	adapter = _build_adapter(outlet_doc, mode)
+	adapter = get_hq_adapter(outlet_doc, mode)
 	live_so = adapter.pull_status(so_name)
 	_validate_pulled_so_identity(so_name, live_so, outlet_doc, po_doc)
 	_assert_so_mutable(so_name, live_so, "dibatalkan")
@@ -116,14 +260,14 @@ def cancel_purchase_order_in_hq(outlet_doc, po_doc) -> dict:
 def list_hq_warehouses(outlet_doc) -> list[dict]:
 	"""Read-only ERPNext Warehouse query for HQ PO fulfillment selection."""
 	mode = _validate_bridge_mode(outlet_doc)
-	adapter = _build_adapter(outlet_doc, mode)
+	adapter = get_hq_adapter(outlet_doc, mode)
 	return adapter.list_warehouses()
 
 
 def list_hq_catalog_items(outlet_doc, search: str | None = None, limit: int = 50) -> list[dict]:
 	"""Read-only ERPNext Item catalog query for an outlet's configured HQ bridge."""
 	mode = _validate_bridge_mode(outlet_doc)
-	adapter = _build_adapter(outlet_doc, mode)
+	adapter = get_hq_adapter(outlet_doc, mode)
 	item_groups = _parse_hq_item_groups(getattr(outlet_doc, "hq_item_groups", None))
 	price_list = resolve_hq_price_list(outlet_doc, mode=mode)
 	customer = (getattr(outlet_doc, "hq_customer_name", None) or "").strip()
@@ -144,7 +288,7 @@ def fetch_hq_items_by_codes(outlet_doc, item_codes: list[str]) -> dict[str, dict
 	if not clean_codes:
 		return {}
 	mode = _validate_bridge_mode(outlet_doc)
-	adapter = _build_adapter(outlet_doc, mode)
+	adapter = get_hq_adapter(outlet_doc, mode)
 	price_list = resolve_hq_price_list(outlet_doc, mode=mode)
 	customer = (getattr(outlet_doc, "hq_customer_name", None) or "").strip()
 	rows = adapter.fetch_items_by_codes(item_codes=clean_codes, price_list=price_list, customer=customer)
@@ -153,6 +297,9 @@ def fetch_hq_items_by_codes(outlet_doc, item_codes: list[str]) -> dict[str, dict
 
 def list_samesite_price_lists() -> list[str]:
 	"""Return enabled selling Price List names on a Same-Site ERPNext instance."""
+	override = _ADAPTER_OVERRIDE.get()
+	if override is not None and not callable(override) and getattr(override, "price_lists", None) is not None:
+		return override.list_price_lists()
 	if not frappe.db.exists("DocType", "Price List"):
 		return []
 	rows = frappe.get_all(
@@ -167,6 +314,22 @@ def list_samesite_price_lists() -> list[str]:
 
 def detect_default_hq_price_list(customer_name: str | None = None) -> str:
 	"""Pick the best selling Price List for an FRC outlet on Same-Site ERPNext."""
+	override = _ADAPTER_OVERRIDE.get()
+	if override is not None and not callable(override) and getattr(override, "price_lists", None) is not None:
+		enabled_lists = override.list_price_lists()
+		if not enabled_lists:
+			return ""
+		by_lower = {name.lower(): name for name in enabled_lists}
+		clean_customer = (customer_name or "").strip()
+		if clean_customer and hasattr(override, "get_customer_price_list"):
+			cust_pl = (override.get_customer_price_list(clean_customer) or "").strip()
+			if cust_pl and cust_pl.lower() in by_lower:
+				return by_lower[cust_pl.lower()]
+		for preferred in _PREFERRED_HQ_PRICE_LISTS:
+			if preferred in by_lower:
+				return by_lower[preferred]
+		return enabled_lists[0]
+
 	if not frappe.db.exists("DocType", "Price List"):
 		return ""
 	enabled_lists = list_samesite_price_lists()
@@ -219,12 +382,23 @@ def scrub_hq_error(message: str, secrets: tuple[str, ...] = ()) -> str:
 	return text.strip()[:_MAX_ERROR_LEN]
 
 
-class _RemoteRestAdapter:
-	def __init__(self, base_url: str, api_key: str, api_secret: str, auto_submit: bool):
-		self.base_url = base_url
+class RemoteHttpAdapter:
+	"""HTTP REST adapter talking to a remote ERPNext HQ site over Frappe's REST API."""
+
+	def __init__(
+		self,
+		base_url: str,
+		api_key: str,
+		api_secret: str,
+		auto_submit: bool,
+		*,
+		http_client: Callable[..., Any] | None = None,
+	):
+		self.base_url = base_url.rstrip("/")
 		self.api_key = api_key
 		self.api_secret = api_secret
 		self.auto_submit = auto_submit
+		self._http_client = http_client
 		self.secrets = (f"{api_key}:{api_secret}", api_key, api_secret)
 
 	def sync(
@@ -552,8 +726,9 @@ class _RemoteRestAdapter:
 			"Accept": "application/json",
 			"Content-Type": "application/json",
 		}
+		request_fn = self._http_client or requests.request
 		try:
-			resp = requests.request(
+			resp = request_fn(
 				method,
 				url,
 				timeout=_REQUEST_TIMEOUT_SECONDS,
@@ -586,7 +761,9 @@ class _RemoteRestAdapter:
 		return data
 
 
-class _SameSiteAdapter:
+class SameSiteAdapter:
+	"""Direct Frappe ORM adapter when ERPNext HQ lives on the same Frappe site."""
+
 	def __init__(self, auto_submit: bool):
 		self.auto_submit = auto_submit
 
@@ -873,20 +1050,367 @@ class _SameSiteAdapter:
 		return [_normalize_catalog_item(row, price_entries, uom_cf_map) for row in valid_rows]
 
 
-def _build_adapter(outlet_doc, mode: str):
-	auto_submit = bool(cint(outlet_doc.hq_auto_submit_so))
-	if mode == "Same-Site":
-		return _SameSiteAdapter(auto_submit=auto_submit)
+class InMemoryHQAdapter:
+	"""Deterministic in-memory HQAdapter for contract tests without HTTP or live ERPNext."""
 
-	base_url = _validate_hq_base_url(outlet_doc.hq_base_url)
-	api_key = (outlet_doc.hq_api_key or "").strip()
-	api_secret = (outlet_doc.get_password("hq_api_secret", raise_exception=False) or "").strip()
-	if not api_key or not api_secret:
-		frappe.throw(
-			"API Key dan API Secret HQ wajib diisi untuk mode Remote REST API.",
-			frappe.ValidationError,
+	def __init__(
+		self,
+		*,
+		warehouses: list[dict] | None = None,
+		items: list[dict] | None = None,
+		item_prices: list[dict] | None = None,
+		uom_conversions: list[dict] | None = None,
+		frc_customers: list[dict] | None = None,
+		price_lists: list[str] | None = None,
+		auto_submit: bool = True,
+		fail_on_submit: bool = False,
+		fail_on_request: str | None = None,
+	):
+		self.warehouses = [dict(row) for row in (warehouses or [])]
+		self.items = [dict(row) for row in (items or [])]
+		self.item_prices = [dict(row) for row in (item_prices or [])]
+		self.uom_conversions = [dict(row) for row in (uom_conversions or [])]
+		self.frc_customers = [dict(row) for row in frc_customers] if frc_customers is not None else None
+		self.price_lists = list(price_lists) if price_lists is not None else None
+		self.auto_submit = bool(auto_submit)
+		self.fail_on_submit = bool(fail_on_submit)
+		self.fail_on_request = fail_on_request
+		self.sales_orders: dict[str, dict] = {}
+		self.calls: list[tuple[str, dict]] = []
+		self._seq = 0
+
+	def sync(
+		self,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> tuple[dict, bool]:
+		self.calls.append(
+			("sync", {"po_no": po_doc.po_no, "customer": customer, "selling_price_list": selling_price_list})
 		)
-	return _RemoteRestAdapter(base_url, api_key, api_secret, auto_submit=auto_submit)
+		self._check_request_failure()
+		existing = self._find_open_so(po_doc.po_no, customer)
+		if existing is not None:
+			if self.auto_submit and cint(existing.get("docstatus", 0)) == 0:
+				self._submit_so_record(
+					existing,
+					error_prefix="masih berstatus Draft namun gagal di-submit",
+				)
+			return _row_to_so_dict(existing), True
+
+		created = self._create_so_record(
+			po_doc,
+			customer,
+			items,
+			selling_price_list=selling_price_list,
+		)
+		if self.auto_submit:
+			self._submit_so_record(
+				created,
+				error_prefix="dibuat sebagai Draft namun gagal di-submit",
+			)
+		return _row_to_so_dict(created), False
+
+	def pull_status(self, so_name: str) -> dict:
+		self.calls.append(("pull_status", {"so_name": so_name}))
+		self._check_request_failure()
+		so = self.sales_orders.get(so_name)
+		if so is None:
+			raise HQBridgeError(f"Sales Order HQ '{so_name}' tidak ditemukan.")
+		return _row_to_so_dict(so)
+
+	def revise(
+		self,
+		so_name: str,
+		live_so: dict,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+	) -> dict:
+		self.calls.append(("revise", {"so_name": so_name, "po_no": po_doc.po_no}))
+		self._check_request_failure()
+		so = self.sales_orders.get(so_name)
+		if so is None:
+			raise HQBridgeError(f"Sales Order HQ '{so_name}' tidak ditemukan.")
+		docstatus = cint(live_so.get("docstatus", so.get("docstatus", 0)))
+		if docstatus == 0:
+			payload = _build_so_payload(po_doc, customer, items, selling_price_list=selling_price_list)
+			so.update(payload)
+			if self.auto_submit:
+				self._submit_so_record(
+					so,
+					error_prefix="diperbarui sebagai Draft namun gagal di-submit",
+				)
+			return _row_to_so_dict(so)
+
+		if docstatus == 1:
+			so["docstatus"] = 2
+			so["status"] = "Cancelled"
+
+		amended = self._create_so_record(
+			po_doc,
+			customer,
+			items,
+			selling_price_list=selling_price_list,
+			amended_from=so_name,
+		)
+		if self.auto_submit:
+			self._submit_so_record(
+				amended,
+				error_prefix="revisi dibuat sebagai Draft namun gagal di-submit",
+			)
+		return _row_to_so_dict(amended)
+
+	def cancel(self, so_name: str, live_so: dict) -> str:
+		self.calls.append(("cancel", {"so_name": so_name}))
+		self._check_request_failure()
+		so = self.sales_orders.get(so_name)
+		if so is None:
+			raise HQBridgeError(f"Sales Order HQ '{so_name}' tidak ditemukan.")
+		docstatus = cint(live_so.get("docstatus", so.get("docstatus", 0)))
+		if docstatus == 2:
+			return "Cancelled"
+		if docstatus == 0:
+			self.sales_orders.pop(so_name, None)
+			return "Dihapus (Draft)"
+		so["docstatus"] = 2
+		so["status"] = "Cancelled"
+		return "Cancelled"
+
+	def list_warehouses(self) -> list[dict]:
+		self.calls.append(("list_warehouses", {}))
+		self._check_request_failure()
+		active = [
+			row
+			for row in self.warehouses
+			if not cint(row.get("is_group", 0)) and not cint(row.get("disabled", 0))
+		]
+		return _select_hq_warehouses(active)
+
+	def list_catalog_items(
+		self,
+		*,
+		item_groups: list[str],
+		price_list: str,
+		customer: str = "",
+		search: str,
+		limit: int,
+	) -> list[dict]:
+		self.calls.append(
+			(
+				"list_catalog_items",
+				{"item_groups": list(item_groups), "price_list": price_list, "search": search, "limit": limit},
+			)
+		)
+		self._check_request_failure()
+		group_set = set(item_groups)
+		needle = (search or "").strip().lower()
+		matched: list[dict] = []
+		for row in self.items:
+			if cint(row.get("disabled", 0)) == 1:
+				continue
+			if cint(row.get("is_sales_item", 1)) != 1:
+				continue
+			if group_set and (row.get("item_group") or "").strip() not in group_set:
+				continue
+			if needle:
+				code = (row.get("item_code") or "").lower()
+				name = (row.get("item_name") or "").lower()
+				if needle not in code and needle not in name:
+					continue
+			matched.append(row)
+		matched.sort(key=lambda r: ((r.get("item_name") or "").lower(), (r.get("item_code") or "").lower()))
+		hydrated = self._hydrate_items(matched[:limit], price_list, customer=customer)
+		if price_list and any(item["hq_rate"] > 0 for item in hydrated):
+			return [item for item in hydrated if item["hq_rate"] > 0]
+		return hydrated
+
+	def fetch_items_by_codes(
+		self,
+		*,
+		item_codes: list[str],
+		price_list: str,
+		customer: str = "",
+	) -> list[dict]:
+		self.calls.append(("fetch_items_by_codes", {"item_codes": list(item_codes), "price_list": price_list}))
+		self._check_request_failure()
+		wanted = {code.strip().lower() for code in item_codes if (code or "").strip()}
+		matched = [
+			row
+			for row in self.items
+			if cint(row.get("disabled", 0)) != 1 and (row.get("item_code") or "").strip().lower() in wanted
+		]
+		return self._hydrate_items(matched, price_list, customer=customer)
+
+	def update_so_progress(
+		self,
+		so_name: str,
+		*,
+		per_delivered: float | None = None,
+		per_billed: float | None = None,
+		status: str | None = None,
+	) -> dict:
+		so = self.sales_orders.get(so_name)
+		if so is None:
+			raise KeyError(f"Unknown in-memory Sales Order: {so_name}")
+		if per_delivered is not None:
+			so["per_delivered"] = float(per_delivered)
+		if per_billed is not None:
+			so["per_billed"] = float(per_billed)
+		if status is not None:
+			so["status"] = status
+		elif cint(so.get("docstatus", 0)) == 1:
+			delivered = _to_safe_pct(so.get("per_delivered"))
+			billed = _to_safe_pct(so.get("per_billed"))
+			if delivered >= 100 and billed >= 100:
+				so["status"] = "Completed"
+			elif delivered >= 100:
+				so["status"] = "To Bill"
+			elif billed >= 100:
+				so["status"] = "To Deliver"
+			else:
+				so["status"] = "To Deliver and Bill"
+		return _row_to_so_dict(so)
+
+	def get_sales_order(self, so_name: str) -> dict | None:
+		so = self.sales_orders.get(so_name)
+		return dict(so) if so is not None else None
+
+	def list_price_lists(self) -> list[str]:
+		if self.price_lists is None:
+			return []
+		return sorted({name.strip() for name in self.price_lists if (name or "").strip()})
+
+	def get_customer_price_list(self, customer_name: str) -> str:
+		if self.frc_customers is None:
+			return ""
+		for row in self.frc_customers:
+			if (row.get("name") or "").strip() == customer_name:
+				return (row.get("default_price_list") or "").strip()
+		return ""
+
+	def list_frc_customers(self, search: str = "") -> list[dict]:
+		if self.frc_customers is None:
+			return []
+		needle = (search or "").strip().lower()
+		rows: list[dict] = []
+		for row in self.frc_customers:
+			cust_name = (row.get("customer_name") or "").strip()
+			if "FRC" not in cust_name.upper():
+				continue
+			haystack = " ".join(
+				[str(row.get("name") or ""), cust_name, str(row.get("territory") or "")]
+			).lower()
+			if needle and needle not in haystack:
+				continue
+			rows.append(
+				{
+					"name": (row.get("name") or "").strip(),
+					"customer_name": cust_name,
+					"customer_group": (row.get("customer_group") or "").strip(),
+					"territory": (row.get("territory") or "").strip(),
+					"mobile_no": (row.get("mobile_no") or "").strip(),
+					"disabled": cint(row.get("disabled", 0)),
+				}
+			)
+		rows.sort(key=lambda r: (r["customer_name"].lower(), r["name"].lower()))
+		return rows
+
+	def get_frc_customer(self, customer_id: str) -> dict | None:
+		if self.frc_customers is None:
+			return None
+		for row in self.frc_customers:
+			if (row.get("name") or "").strip() == customer_id:
+				return frappe._dict(
+					name=(row.get("name") or "").strip(),
+					customer_name=(row.get("customer_name") or "").strip(),
+					mobile_no=(row.get("mobile_no") or "").strip(),
+					disabled=cint(row.get("disabled", 0)),
+				)
+		return None
+
+	def _check_request_failure(self) -> None:
+		if self.fail_on_request:
+			raise HQBridgeError(self.fail_on_request)
+
+	def _find_open_so(self, po_no: str, customer: str) -> dict | None:
+		for so in self.sales_orders.values():
+			if so.get("po_no") == po_no and so.get("customer") == customer and cint(so.get("docstatus", 0)) < 2:
+				return so
+		return None
+
+	def _create_so_record(
+		self,
+		po_doc,
+		customer: str,
+		items: list[dict],
+		*,
+		selling_price_list: str | None = None,
+		amended_from: str | None = None,
+	) -> dict:
+		self._seq += 1
+		name = f"SO-MEM-{self._seq:04d}"
+		record = {
+			"name": name,
+			"docstatus": 0,
+			"status": "Draft",
+			"per_delivered": 0.0,
+			"per_billed": 0.0,
+			**_build_so_payload(
+				po_doc,
+				customer,
+				items,
+				selling_price_list=selling_price_list,
+				amended_from=amended_from,
+			),
+		}
+		self.sales_orders[name] = record
+		return record
+
+	def _submit_so_record(self, so: dict, *, error_prefix: str) -> None:
+		if self.fail_on_submit:
+			raise HQBridgeError(
+				f"Sales Order HQ '{so['name']}' {error_prefix}: simulated submit failure",
+				hq_sales_order=so["name"],
+				hq_so_status=so.get("status") or "Draft",
+			)
+		so["docstatus"] = 1
+		so["status"] = "To Deliver and Bill"
+
+	def _hydrate_items(self, rows: list[dict], price_list: str, *, customer: str = "") -> list[dict]:
+		valid_rows = [row for row in rows if (row.get("item_code") or "").strip()]
+		if not valid_rows:
+			return []
+		price_entries: dict[str, list[dict]] = {}
+		if price_list:
+			codes = {(row.get("item_code") or "").strip().lower() for row in valid_rows}
+			filtered_prices = [
+				row
+				for row in self.item_prices
+				if (row.get("price_list") or price_list) == price_list
+				and cint(row.get("selling", 1)) == 1
+				and (row.get("item_code") or "").strip().lower() in codes
+			]
+			price_entries = _resolve_item_price_entries(filtered_prices, today(), customer=customer)
+
+		need_cf_codes = {code.lower() for code in _items_needing_uom_conversion(valid_rows, price_entries)}
+		cf_rows = [
+			row
+			for row in self.uom_conversions
+			if (row.get("parent") or "").strip().lower() in need_cf_codes
+		]
+		uom_cf_map = _build_uom_conversion_map(cf_rows) if cf_rows else {}
+		return [_normalize_catalog_item(row, price_entries, uom_cf_map) for row in valid_rows]
+
+
+# Legacy aliases preserved for backward compatibility with older callers/tests.
+_RemoteRestAdapter = RemoteHttpAdapter
+_SameSiteAdapter = SameSiteAdapter
+_build_adapter = get_hq_adapter
 
 
 def _validate_bridge_mode(outlet_doc) -> str:
@@ -1240,7 +1764,7 @@ def _resolve_samesite_actor(po_doc=None) -> str | None:
 
 def _stamp_samesite_so_actor(so_name: str, actor: str | None, *, set_owner: bool) -> None:
 	"""Preserve the real FRC user as owner/modified_by after elevated Same-Site SO writes."""
-	if not so_name or not actor:
+	if not so_name or not actor or not frappe.db.table_exists("Sales Order"):
 		return
 	so_table = frappe.qb.DocType("Sales Order")
 	so_query = frappe.qb.update(so_table).set(so_table.modified_by, actor)
@@ -1248,11 +1772,12 @@ def _stamp_samesite_so_actor(so_name: str, actor: str | None, *, set_owner: bool
 		so_query = so_query.set(so_table.owner, actor)
 	so_query.where(so_table.name == so_name).run()
 
-	item_table = frappe.qb.DocType("Sales Order Item")
-	item_query = frappe.qb.update(item_table).set(item_table.modified_by, actor)
-	if set_owner:
-		item_query = item_query.set(item_table.owner, actor)
-	item_query.where(item_table.parent == so_name).run()
+	if frappe.db.table_exists("Sales Order Item"):
+		item_table = frappe.qb.DocType("Sales Order Item")
+		item_query = frappe.qb.update(item_table).set(item_table.modified_by, actor)
+		if set_owner:
+			item_query = item_query.set(item_table.owner, actor)
+		item_query.where(item_table.parent == so_name).run()
 
 
 @contextmanager

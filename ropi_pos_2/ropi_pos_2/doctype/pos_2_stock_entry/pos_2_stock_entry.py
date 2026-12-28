@@ -1,11 +1,13 @@
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
+from ropi_pos_2.suppliers import is_supplier_allowed_for_outlet
 from ropi_pos_2.validation import validate_non_negative, validate_same_outlet, validate_same_outlet_batch
 
 VALID_STOCK_ENTRY_TYPES = ("Stock In", "Stock Out", "Adjustment", "Production")
-VALID_STOCK_ENTRY_STATUSES = ("Posted", "Cancelled")
+VALID_STOCK_ENTRY_STATUSES = ("Draft", "Posted", "Cancelled")
 
 
 def on_doctype_update():
@@ -25,9 +27,32 @@ class POS2StockEntry(Document):
 			self.created_by = frappe.session.user
 
 		if self.entry_type not in VALID_STOCK_ENTRY_TYPES:
-			frappe.throw(f"Tipe transaksi stok tidak valid: {self.entry_type}.", frappe.ValidationError)
+			frappe.throw(
+				_("Tipe transaksi stok tidak valid: {0}.").format(self.entry_type),
+				frappe.ValidationError,
+			)
 		if self.status not in VALID_STOCK_ENTRY_STATUSES:
-			frappe.throw(f"Status transaksi stok tidak valid: {self.status}.", frappe.ValidationError)
+			frappe.throw(
+				_("Status transaksi stok tidak valid: {0}.").format(self.status),
+				frappe.ValidationError,
+			)
+		if self.supplier:
+			supplier_row = frappe.db.get_value(
+				"POS 2 Supplier",
+				self.supplier,
+				["name", "outlet", "is_global", "is_hq_supplier"],
+				as_dict=True,
+			)
+			if not supplier_row:
+				frappe.throw(
+					_("Supplier '{0}' tidak ditemukan.").format(self.supplier),
+					frappe.ValidationError,
+				)
+			if not is_supplier_allowed_for_outlet(supplier_row, self.outlet):
+				frappe.throw(
+					_("Supplier '{0}' tidak tersedia untuk outlet {1}.").format(self.supplier, self.outlet),
+					frappe.PermissionError,
+				)
 
 		validate_non_negative(self.total_amount, "Total nilai transaksi stok")
 		if self.output_product:

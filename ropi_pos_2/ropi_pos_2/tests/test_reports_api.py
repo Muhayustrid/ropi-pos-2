@@ -45,7 +45,11 @@ class TestReportsApi(IntegrationTestCase):
 			[self.outlet_a.name, self.outlet_tr.name],
 			all_outlets=0,
 		)
-		make_user_access(self.empty_admin.name, ROLE_ADMIN, [], all_outlets=0)
+		empty_access = make_user_access(self.empty_admin.name, ROLE_ADMIN, [self.outlet_a.name], all_outlets=0)
+		frappe.db.delete(
+			"POS 2 User Access Outlet",
+			{"parent": empty_access.name, "parenttype": "POS 2 User Access"},
+		)
 		make_user_access(self.global_admin.name, ROLE_ADMIN, [], all_outlets=1)
 		make_user_access(self.inactive_admin.name, ROLE_ADMIN, [], all_outlets=1, is_active=0)
 

@@ -13,6 +13,9 @@
   "client_request_id",
   "is_training_order",
   "status",
+  "table_label",
+  "draft_printed",
+  "transferred_from_shift",
   "is_return",
   "return_against",
   "restore_stock_on_return",
@@ -101,8 +104,25 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Paid\nVoided\nReturned",
+   "options": "Draft\nPaid\nVoided\nReturned",
    "reqd": 1
+  },
+  {
+   "fieldname": "table_label",
+   "fieldtype": "Data",
+   "label": "Label Meja / Pesanan"
+  },
+  {
+   "default": "0",
+   "fieldname": "draft_printed",
+   "fieldtype": "Check",
+   "label": "Draf Sudah Dicetak"
+  },
+  {
+   "fieldname": "transferred_from_shift",
+   "fieldtype": "Link",
+   "label": "Dipindahkan Dari Shift",
+   "options": "POS 2 Shift"
   },
   {
    "default": "0",
@@ -338,6 +358,19 @@
    "permlevel": 1,
    "read": 1,
    "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Outlet Admin",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "POS 2 Outlet Admin",
    "write": 1
   },
   {

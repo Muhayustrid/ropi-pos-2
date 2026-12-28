@@ -13,21 +13,23 @@ from frappe.utils import cint, now_datetime, nowdate
 
 from ropi_pos_2.api.common import escape_spreadsheet_cell, optional_str, parse_flag, parse_optional_int
 from ropi_pos_2.api.finance import (
-	_datetime_bounds,
-	_fetch_outlet_label_map,
-	_fetch_user_full_names,
-	_margin_pct,
-	_money,
-	_parse_optional_date_range,
-	_parse_required_date,
-	_parse_required_date_range,
 	_require_manager_outlet,
-	_to_decimal,
 	_validate_optional_outlet_doc,
 	build_cashflow_summary,
 	build_pnl_report,
 )
-from ropi_pos_2.security import ROLE_ADMIN, get_user_access
+from ropi_pos_2.primitives import (
+	datetime_bounds as _datetime_bounds,
+	fetch_outlet_label_map as _fetch_outlet_label_map,
+	fetch_user_full_names as _fetch_user_full_names,
+	margin_pct as _margin_pct,
+	money as _money,
+	parse_optional_date_range as _parse_optional_date_range,
+	parse_required_date as _parse_required_date,
+	parse_required_date_range as _parse_required_date_range,
+	to_decimal as _to_decimal,
+)
+from ropi_pos_2.access_policy import get_user_access, has_capability
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
@@ -1473,9 +1475,9 @@ def _serialize_totals_payload(
 
 def _require_admin_access() -> dict:
 	access = get_user_access()
-	if not access or access["role_level"] != ROLE_ADMIN:
+	if not access or not has_capability(access, "can_manage_outlet_settings"):
 		frappe.throw(
-			"Ringkasan lintas outlet hanya diizinkan untuk Admin POS 2.",
+			frappe._("Ringkasan lintas outlet hanya diizinkan untuk Admin POS 2."),
 			frappe.PermissionError,
 		)
 	return access

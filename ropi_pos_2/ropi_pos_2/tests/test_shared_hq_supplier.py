@@ -52,6 +52,7 @@ class TestSharedHQSupplier(FrappeTestCase):
 		hq_bridge_mode: str = "Off",
 		hq_customer_name: str = "",
 		enable_inventory: int = 0,
+		enable_supplier_payables: int = 0,
 	):
 		return frappe.get_doc(
 			{
@@ -60,25 +61,34 @@ class TestSharedHQSupplier(FrappeTestCase):
 				"outlet_name": name,
 				"is_active": 1,
 				"enable_inventory": enable_inventory,
+				"enable_supplier_payables": enable_supplier_payables,
 				"hq_bridge_mode": hq_bridge_mode,
 				"hq_customer_name": hq_customer_name,
 			}
 		).insert(ignore_permissions=True)
 
 	def _create_product(self, outlet: str, name: str, *, price: float = 15000):
-		unit = frappe.get_doc(
-			{"doctype": "POS 2 Unit", "outlet": outlet, "unit_name": "Pcs", "is_active": 1}
-		).insert(ignore_permissions=True)
-		cat = frappe.get_doc(
-			{"doctype": "POS 2 Category", "outlet": outlet, "category_name": "Roti", "is_active": 1}
-		).insert(ignore_permissions=True)
+		existing_unit = frappe.db.get_value("POS 2 Unit", {"outlet": outlet, "unit_name": "pcs"}, "name")
+		if existing_unit:
+			unit_name = existing_unit
+		else:
+			unit_name = frappe.get_doc(
+				{"doctype": "POS 2 Unit", "outlet": outlet, "unit_name": "Pcs", "is_active": 1}
+			).insert(ignore_permissions=True).name
+		existing_cat = frappe.db.get_value("POS 2 Category", {"outlet": outlet, "category_name": "Roti"}, "name")
+		if existing_cat:
+			cat_name = existing_cat
+		else:
+			cat_name = frappe.get_doc(
+				{"doctype": "POS 2 Category", "outlet": outlet, "category_name": "Roti", "is_active": 1}
+			).insert(ignore_permissions=True).name
 		return frappe.get_doc(
 			{
 				"doctype": "POS 2 Product",
 				"outlet": outlet,
 				"product_name": name,
-				"category": cat.name,
-				"unit": unit.name,
+				"category": cat_name,
+				"unit": unit_name,
 				"price": price,
 				"cost_price": 8000,
 				"track_stock": 1,
@@ -260,7 +270,11 @@ class TestSharedHQSupplier(FrappeTestCase):
 
 	def test_purchasing_lifecycle_revocation_safety_and_delete_archive(self):
 		outlet_a = self._create_outlet(
-			"SHQ-TX-A", "Outlet Transaksi A", hq_bridge_mode="Off", enable_inventory=1
+			"SHQ-TX-A",
+			"Outlet Transaksi A",
+			hq_bridge_mode="Off",
+			enable_inventory=1,
+			enable_supplier_payables=1,
 		)
 		outlet_b = self._create_outlet("SHQ-TX-B", "Outlet Transaksi B", hq_bridge_mode="Off")
 		prod_a = self._create_product(outlet_a.name, "Roti Keju A")

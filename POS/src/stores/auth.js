@@ -31,6 +31,32 @@ function syncCsrfToken(token) {
 	window.boot.csrf_token = typeof token === "string" ? token : ""
 }
 
+function fallbackCapabilityForRole(roleLevel, isGlobalAdmin, capability) {
+	if (!roleLevel) {
+		return false
+	}
+	if (isGlobalAdmin) {
+		return true
+	}
+	if (capability === "can_manage_global_admin") {
+		return false
+	}
+	if (
+		capability === "can_manage_outlet_settings" ||
+		capability === "can_manage_outlet_users"
+	) {
+		return roleLevel === "POS 2 Admin" || roleLevel === "POS 2 Outlet Admin"
+	}
+	if (capability === "can_sell") {
+		return true
+	}
+	return (
+		roleLevel === "POS 2 Manager" ||
+		roleLevel === "POS 2 Outlet Admin" ||
+		roleLevel === "POS 2 Admin"
+	)
+}
+
 export const useAuthStore = defineStore("auth", () => {
 	const initialized = ref(false)
 	const user = ref(null)
@@ -38,13 +64,53 @@ export const useAuthStore = defineStore("auth", () => {
 	const activeOutlet = ref(null)
 	const settings = ref({ ...DEFAULT_BRANDING })
 	const activeShift = ref(null)
+	const outletOpenShift = ref(null)
+	const readiness = ref(null)
+	const serverTimeOffsetMs = ref(0)
 	const contextError = ref(null)
 	let contextSeq = 0
 
+	function syncServerTime(serverNow) {
+		if (!serverNow) {
+			return
+		}
+		const parsed = new Date(String(serverNow).trim().replace(" ", "T")).getTime()
+		if (Number.isFinite(parsed)) {
+			serverTimeOffsetMs.value = parsed - Date.now()
+		}
+	}
+
+	function serverNowMs() {
+		return Date.now() + serverTimeOffsetMs.value
+	}
+
 	const roleLevel = computed(() => user.value?.role_level ?? null)
+	const roleProfile = computed(() => user.value?.role_profile ?? null)
+	const capabilities = computed(() =>
+		user.value?.capabilities && typeof user.value.capabilities === "object"
+			? user.value.capabilities
+			: null,
+	)
 	const allOutlets = computed(() => Boolean(user.value?.all_outlets))
 	const isGlobalAdmin = computed(() => Boolean(user.value?.is_global_admin))
+	const allowDeskAccess = computed(() => {
+		if (!user.value) {
+			return false
+		}
+		if (Object.hasOwn(user.value, "allow_desk_access")) {
+			return Boolean(user.value.allow_desk_access)
+		}
+		return (
+			isGlobalAdmin.value ||
+			roleLevel.value === "POS 2 Admin" ||
+			roleLevel.value === "POS 2 Outlet Admin"
+		)
+	})
 	const isInventoryEnabled = computed(() => Boolean(Number(activeOutlet.value?.enable_inventory)))
+	const isProductionBomEnabled = computed(() => Boolean(Number(activeOutlet.value?.enable_production_bom)))
+	const isSupplierPayablesEnabled = computed(() =>
+		Boolean(Number(activeOutlet.value?.enable_supplier_payables)),
+	)
 
 	function applyContext(payload) {
 		contextSeq += 1
@@ -52,6 +118,11 @@ export const useAuthStore = defineStore("auth", () => {
 		outlets.value = Array.isArray(payload?.outlets) ? payload.outlets : []
 		activeOutlet.value = payload?.active_outlet ?? null
 		activeShift.value = payload?.active_shift ?? null
+		outletOpenShift.value = payload?.outlet_open_shift ?? null
+		readiness.value = payload?.readiness ?? null
+		if (payload?.server_now) {
+			syncServerTime(payload.server_now)
+		}
 		if (payload?.branding || payload?.settings) {
 			const current = settings.value || DEFAULT_BRANDING
 			const nextMin =
@@ -81,6 +152,9 @@ export const useAuthStore = defineStore("auth", () => {
 		outlets.value = []
 		activeOutlet.value = null
 		activeShift.value = null
+		outletOpenShift.value = null
+		readiness.value = null
+		serverTimeOffsetMs.value = 0
 		contextError.value = null
 		settings.value = {
 			...settings.value,
@@ -170,11 +244,50 @@ export const useAuthStore = defineStore("auth", () => {
 		return payload
 	}
 
-	function canAccess(roles) {
+	function hasCapability(capability) {
+		if (!capability) {
+			return true
+		}
+		if (!user.value) {
+			return false
+		}
+		if (isGlobalAdmin.value) {
+			return true
+		}
+		if (capabilities.value && Object.hasOwn(capabilities.value, capability)) {
+			return Boolean(capabilities.value[capability])
+		}
+		return fallbackCapabilityForRole(roleLevel.value, isGlobalAdmin.value, capability)
+	}
+
+	function hasAnyCapability(list) {
+		if (!Array.isArray(list) || list.length === 0) {
+			return true
+		}
+		return list.some((cap) => hasCapability(cap))
+	}
+
+	function canAccess(roles, capability = null) {
+		if (capability) {
+			return hasCapability(capability)
+		}
 		if (!Array.isArray(roles) || roles.length === 0) {
 			return true
 		}
 		return Boolean(roleLevel.value && roles.includes(roleLevel.value))
+	}
+
+	function canAccessRoute(meta) {
+		if (!meta || meta.public) {
+			return true
+		}
+		if (meta.capability) {
+			return hasCapability(meta.capability)
+		}
+		if (Array.isArray(meta.anyCapability) && meta.anyCapability.length > 0) {
+			return hasAnyCapability(meta.anyCapability)
+		}
+		return canAccess(meta.roles)
 	}
 
 	function patchActiveOutlet(patch) {
@@ -192,13 +305,23 @@ export const useAuthStore = defineStore("auth", () => {
 		initialized,
 		user,
 		roleLevel,
+		roleProfile,
+		capabilities,
 		allOutlets,
 		isGlobalAdmin,
+		allowDeskAccess,
 		isInventoryEnabled,
+		isProductionBomEnabled,
+		isSupplierPayablesEnabled,
 		outlets,
 		activeOutlet,
 		settings,
 		activeShift,
+		outletOpenShift,
+		readiness,
+		serverTimeOffsetMs,
+		syncServerTime,
+		serverNowMs,
 		contextError,
 		applyContext,
 		clearSession,
@@ -208,6 +331,9 @@ export const useAuthStore = defineStore("auth", () => {
 		logout,
 		switchOutlet,
 		patchActiveOutlet,
+		hasCapability,
+		hasAnyCapability,
 		canAccess,
+		canAccessRoute,
 	}
 })

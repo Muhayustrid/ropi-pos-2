@@ -1,27 +1,15 @@
 import hmac
 import re
-from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 from frappe.query_builder import Order
 from frappe.utils import cint, get_datetime, getdate, now_datetime, today
 
 from ropi_pos_2 import hq_bridge
-from ropi_pos_2.api.catalog import (
-	LIST_LIMIT,
-	_apply_common_flags,
-	_apply_optional_text,
-	_apply_required_name,
-	_escape_like,
-	_get_or_new_doc,
-	_parse_flag,
-	_require_scoped_record,
-	ensure_outlet_unit,
-)
+from ropi_pos_2.api.catalog import ensure_outlet_unit
 from ropi_pos_2.api.common import (
 	delete_or_archive,
-	is_inventory_enabled,
 	next_document_number,
 	optional_str,
 	parse_dict_arg,
@@ -30,31 +18,50 @@ from ropi_pos_2.api.common import (
 	parse_list_arg,
 	parse_optional_int,
 	reattach_outlet_file,
-	require_inventory_enabled,
 	require_str,
 	validate_outlet_media_url,
+)
+from ropi_pos_2.primitives import (
+	MASTER_LIST_LIMIT as LIST_LIMIT,
+	apply_common_flags as _apply_common_flags,
+	apply_optional_text as _apply_optional_text,
+	apply_required_name as _apply_required_name,
+	escape_like as _escape_like,
+	fetch_outlet_label_map as _fetch_label_map,
+	fetch_user_full_names as _fetch_user_full_names,
+	get_or_new_outlet_doc as _get_or_new_doc,
+	parse_optional_date as _parse_optional_date,
+	parse_optional_date_range as _parse_date_range,
+	require_scoped_record as _require_scoped_record,
+	round_idr as _round_idr,
+	to_decimal as _to_decimal,
+	validate_db_bounds as _validate_db_bounds,
 )
 from ropi_pos_2.hq_bridge import (
 	ALLOWED_BRIDGE_MODES,
 	HQBridgeError,
 	cancel_purchase_order_in_hq,
+	extract_outlet_hq_secrets as _extract_outlet_hq_secrets,
 	pull_purchase_order_hq_status,
 	revise_purchase_order_in_hq,
 	scrub_hq_error,
 	sync_purchase_order_to_hq,
 )
 from ropi_pos_2.inventory_engine import apply_stock_movements
+from ropi_pos_2.inventory_policy import require_supplier_payables_enabled
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_purchase_order.pos_2_purchase_order import (
 	VALID_PAYMENT_STATUSES,
 	VALID_PO_STATUSES,
 )
-from ropi_pos_2.security import ROLE_MANAGER, require_global_admin, require_outlet_access
+from ropi_pos_2.access_policy import require_any_capability, require_capability, require_global_admin
 from ropi_pos_2.suppliers import (
 	get_allowed_global_supplier_names,
 	get_supplier_allowed_outlets_map,
 	is_supplier_allowed_for_outlet,
 )
 from ropi_pos_2.validation import normalize_code
+
+_parse_flag = parse_flag
 
 SUPPLIER_FIELDS = (
 	"name",
@@ -174,7 +181,7 @@ def list_suppliers(
 	include_all_global: int = 0,
 ) -> list:
 	clean_outlet = require_str(outlet, "Outlet")
-	access = require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	access = require_any_capability(clean_outlet, ("can_manage_purchasing", "can_manage_inventory"))
 	is_admin = bool(access and access.get("is_global_admin"))
 	show_inactive = bool(_parse_flag(include_inactive, "Tampilkan nonaktif"))
 	show_all_global = is_admin and bool(_parse_flag(include_all_global, "Tampilkan semua supplier global"))
@@ -232,7 +239,7 @@ def list_suppliers(
 def save_supplier(outlet: str, data: dict | str) -> dict:
 	require_global_admin()
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_purchasing")
 	payload = parse_dict_arg(data, "Data supplier")
 
 	doc = _load_or_new_supplier_doc(clean_outlet, payload)
@@ -262,13 +269,13 @@ def save_supplier(outlet: str, data: dict | str) -> dict:
 def delete_supplier(outlet: str, name: str) -> dict:
 	require_global_admin()
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_purchasing")
 	clean_name = require_str(name, "Supplier")
 	row = frappe.db.get_value("POS 2 Supplier", clean_name, ["name", "outlet", "is_global"], as_dict=True)
 	if not row:
 		frappe.throw(f"Supplier '{clean_name}' tidak ditemukan.", frappe.DoesNotExistError)
 	if not cint(row.is_global):
-		_require_scoped_record("POS 2 Supplier", clean_outlet, clean_name, "Supplier")
+		_require_scoped_record("POS 2 Supplier", clean_outlet, clean_name, "Supplier", capability="can_manage_purchasing")
 	reference_checks = [
 		("POS 2 Purchase Order", {"supplier": clean_name}),
 		("POS 2 Purchase Receipt", {"supplier": clean_name}),
@@ -661,11 +668,8 @@ def close_po_with_shortage(outlet: str, name: str, reason: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
-	inventory_enabled = is_inventory_enabled(clean_outlet)
 	payload = parse_dict_arg(data, "Data penerimaan barang")
 	spec = _parse_receipt_payload(payload)
-	if not inventory_enabled and not spec["purchase_order"]:
-		require_inventory_enabled(clean_outlet)
 	proof_url = (
 		validate_outlet_media_url(clean_outlet, spec["proof_file"], "Bukti penerimaan", purpose="proof")
 		if spec["proof_file"]
@@ -692,11 +696,6 @@ def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 			supplier_name = _resolve_receipt_supplier_from_po(clean_outlet, po_doc, spec["supplier"])
 			child_items, movements, grand_total = _build_po_receipt_items(clean_outlet, po_doc, spec["items"])
 			new_receipt_status = _compute_po_receipt_status(po_doc.get("items") or [])
-			if not inventory_enabled and new_receipt_status != "Penuh" and not spec["notes"]:
-				frappe.throw(
-					"Catatan kendala wajib diisi jika jumlah barang yang diterima kurang dari pesanan.",
-					frappe.ValidationError,
-				)
 			po_updates = {"receipt_status": new_receipt_status}
 			if new_receipt_status == "Penuh":
 				po_updates["status"] = "Completed"
@@ -726,7 +725,7 @@ def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 				"paid_amount": 0.0,
 				"outstanding_amount": float(grand_total),
 				"proof_file": proof_url,
-				"skip_stock_update": 0 if inventory_enabled else 1,
+				"skip_stock_update": 0,
 				"notes": spec["notes"],
 				"created_by": frappe.session.user,
 				"items": child_items,
@@ -740,24 +739,23 @@ def create_purchase_receipt(outlet: str, data: dict | str) -> dict:
 				rcpt_doc.name,
 				purpose="proof",
 			)
-		if inventory_enabled:
-			posting_dt = (
-				now_datetime()
-				if spec["receipt_date"] == getdate(today())
-				else get_datetime(f"{spec['receipt_date'].isoformat()} 00:00:00")
-			)
-			apply_stock_movements(
-				clean_outlet,
-				movements,
-				voucher_type="POS 2 Purchase Receipt",
-				voucher_no=rcpt_doc.name,
-				posting_datetime=posting_dt,
-				allow_negative=False,
-				update_hpp=True,
-				hpp_source="Purchase Receipt",
-				notes=spec["notes"],
-				created_by=frappe.session.user,
-			)
+		posting_dt = (
+			now_datetime()
+			if spec["receipt_date"] == getdate(today())
+			else get_datetime(f"{spec['receipt_date'].isoformat()} 00:00:00")
+		)
+		apply_stock_movements(
+			clean_outlet,
+			movements,
+			voucher_type="POS 2 Purchase Receipt",
+			voucher_no=rcpt_doc.name,
+			posting_datetime=posting_dt,
+			allow_negative=False,
+			update_hpp=True,
+			hpp_source="Purchase Receipt",
+			notes=spec["notes"],
+			created_by=frappe.session.user,
+		)
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
 		raise
@@ -776,6 +774,7 @@ def list_purchase_payments(
 	limit: bool | int | str = 50,
 ) -> list:
 	clean_outlet = _require_manager_outlet(outlet)
+	require_supplier_payables_enabled(clean_outlet)
 	clean_supplier = _validate_optional_outlet_supplier(clean_outlet, supplier)
 	clean_po = _validate_optional_outlet_doc(
 		clean_outlet, "POS 2 Purchase Order", purchase_order, "Purchase Order"
@@ -819,6 +818,7 @@ def list_purchase_payments(
 @frappe.whitelist(methods=["POST"])
 def create_purchase_payment(outlet: str, data: dict | str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
+	require_supplier_payables_enabled(clean_outlet)
 	payload = parse_dict_arg(data, "Data pembayaran pembelian")
 	spec = _parse_payment_payload(payload)
 
@@ -909,6 +909,7 @@ def list_payables(
 	limit: bool | int | str = 100,
 ) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
+	require_supplier_payables_enabled(clean_outlet)
 	clean_supplier = _validate_optional_outlet_supplier(clean_outlet, supplier)
 	clean_payment_status = _validate_optional_enum(
 		payment_status, VALID_PAYMENT_STATUSES, "Status pembayaran"
@@ -1880,13 +1881,13 @@ def _serialize_payment_row(
 
 def _require_manager_outlet(outlet: str) -> str:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	# Check access before querying so foreign managers cannot probe nonexistent outlets.
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	# Check access before querying so foreign users cannot probe nonexistent outlets.
+	require_capability(clean_outlet, "can_manage_purchasing")
 	canonical = frappe.db.get_value("POS 2 Outlet", clean_outlet, "name")
 	if not canonical:
-		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+		frappe.throw(frappe._("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
 	if canonical != clean_outlet:
-		require_outlet_access(canonical, min_role=ROLE_MANAGER)
+		require_capability(canonical, "can_manage_purchasing")
 	return canonical
 
 
@@ -2128,7 +2129,7 @@ def _apply_authoritative_hq_prices(
 
 	try:
 		hq_meta_by_code = hq_bridge.fetch_hq_items_by_codes(outlet_doc, codes)
-	except HQBridgeError as exc:
+	except (HQBridgeError, frappe.ValidationError) as exc:
 		if fail_closed:
 			secrets = _extract_outlet_hq_secrets(outlet_doc)
 			frappe.throw(
@@ -2426,44 +2427,6 @@ def _persist_backfilled_hq_item_codes(items: list, codes_before: dict[str, str])
 			frappe.db.set_value("POS 2 Purchase Order Item", row.name, "hq_item_code", new_code)
 
 
-def _extract_outlet_hq_secrets(outlet_doc) -> tuple[str, ...]:
-	api_key = (outlet_doc.hq_api_key or "").strip()
-	api_secret = (outlet_doc.get_password("hq_api_secret", raise_exception=False) or "").strip()
-	webhook_secret = (outlet_doc.get_password("hq_webhook_secret", raise_exception=False) or "").strip()
-	return (
-		f"{api_key}:{api_secret}" if (api_key and api_secret) else "",
-		api_key,
-		api_secret,
-		webhook_secret,
-	)
-
-
-def _fetch_label_map(doctype: str, outlet: str, names: list[str | None], label_field: str) -> dict[str, str]:
-	unique_names = list(dict.fromkeys(name for name in names if name))
-	if not unique_names:
-		return {}
-	rows = frappe.get_all(
-		doctype,
-		filters={"outlet": outlet, "name": ["in", unique_names]},
-		fields=["name", label_field],
-		limit=len(unique_names),
-	)
-	return {row.name: row.get(label_field) or row.name for row in rows}
-
-
-def _fetch_user_full_names(users: list[str | None]) -> dict[str, str]:
-	unique_users = list(dict.fromkeys(user for user in users if user))
-	if not unique_users:
-		return {}
-	rows = frappe.get_all(
-		"User",
-		filters={"name": ["in", unique_users]},
-		fields=["name", "full_name"],
-		limit=len(unique_users),
-	)
-	return {row.name: (row.full_name or row.name) for row in rows}
-
-
 def _validate_optional_enum(value: str | None, allowed: tuple[str, ...], label: str) -> str | None:
 	cleaned = optional_str(value, label)
 	if cleaned and cleaned not in allowed:
@@ -2479,37 +2442,11 @@ def _apply_date_range(query, column, parsed_from, parsed_to):
 	return query
 
 
-def _parse_date_range(date_from: str | None, date_to: str | None):
-	parsed_from = _parse_optional_date(date_from, "Tanggal mulai")
-	parsed_to = _parse_optional_date(date_to, "Tanggal berakhir")
-	if parsed_from and parsed_to and parsed_to < parsed_from:
-		frappe.throw(
-			"Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.",
-			frappe.ValidationError,
-		)
-	return parsed_from, parsed_to
-
-
 def _parse_required_date(value: str | None, label: str, *, default: str, allow_future: bool = False):
 	cleaned = optional_str(value, label)
 	parsed = _parse_optional_date(cleaned or default, label)
 	if not allow_future and parsed and parsed > getdate(today()):
 		frappe.throw(f"{label} tidak boleh melewati tanggal hari ini.", frappe.ValidationError)
-	return parsed
-
-
-def _parse_optional_date(value: str | None, field_label: str):
-	cleaned = optional_str(value, field_label)
-	if not cleaned:
-		return None
-	if not _ISO_DATE_RE.fullmatch(cleaned):
-		frappe.throw(f"{field_label} harus berformat YYYY-MM-DD.", frappe.ValidationError)
-	try:
-		parsed = getdate(cleaned)
-	except Exception:
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
-	if not parsed or parsed == date(1, 1, 1):
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
 	return parsed
 
 
@@ -2536,35 +2473,3 @@ def _parse_cost_decimal(value, label: str) -> Decimal:
 
 def _to_qty_decimal(value, label: str = "Qty") -> Decimal:
 	return _to_decimal(value, label).quantize(_QTY_QUANT, rounding=ROUND_HALF_UP)
-
-
-def _validate_db_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_DB_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum penyimpanan yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _to_decimal(value, label: str = "Nominal") -> Decimal:
-	if isinstance(value, bool):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	if isinstance(value, Decimal):
-		return _validate_decimal_bounds(value, label)
-	try:
-		parsed = Decimal(str(0 if (value is None or value == "") else value))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	return _validate_decimal_bounds(parsed, label)
-
-
-def _round_idr(value: Decimal, label: str = "Nominal") -> Decimal:
-	_validate_decimal_bounds(value, label)
-	try:
-		return value.quantize(_ONE, rounding=ROUND_HALF_UP)
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)

@@ -2,7 +2,7 @@ import io
 import re
 from collections import defaultdict
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 import openpyxl
@@ -10,14 +10,7 @@ from frappe.utils import cint, getdate
 from openpyxl.styles import Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from ropi_pos_2.api.catalog import (
-	_apply_common_flags,
-	_apply_required_name,
-	_get_or_new_doc,
-	_list_simple_master,
-	_require_scoped_record,
-	_serialize_doc,
-)
+from ropi_pos_2.access_policy import require_capability
 from ropi_pos_2.api.common import (
 	delete_or_archive,
 	escape_spreadsheet_cell,
@@ -31,7 +24,24 @@ from ropi_pos_2.api.common import (
 	require_str,
 	validate_outlet_media_url,
 )
-from ropi_pos_2.security import ROLE_MANAGER, require_outlet_access
+from ropi_pos_2.primitives import (
+	apply_common_flags as _apply_common_flags,
+	apply_required_name as _apply_required_name,
+	datetime_bounds as _datetime_bounds,
+	escape_like as _escape_like,
+	fetch_outlet_label_map as _fetch_outlet_label_map,
+	fetch_user_full_names as _fetch_user_full_names,
+	get_or_new_outlet_doc as _get_or_new_doc,
+	list_simple_master as _list_simple_master,
+	margin_pct as _margin_pct,
+	money as _money,
+	parse_optional_date_range as _parse_optional_date_range,
+	parse_required_date as _parse_required_date,
+	parse_required_date_range as _parse_required_date_range,
+	require_scoped_record as _require_scoped_record,
+	serialize_doc_fields as _serialize_doc,
+	to_decimal as _to_decimal,
+)
 from ropi_pos_2.validation import normalize_code
 
 EXPENSE_CATEGORY_FIELDS = ("name", "outlet", "category_name", "sort_order", "is_active")
@@ -39,11 +49,14 @@ EXPENSE_FIELDS = (
 	"name",
 	"expense_no",
 	"outlet",
+	"shift",
 	"expense_date",
 	"category",
 	"description",
 	"amount",
 	"payment_method_name",
+	"payment_category",
+	"deduct_from_drawer",
 	"proof_file",
 	"created_by",
 )
@@ -66,8 +79,7 @@ _HEADER_BORDER = Border(bottom=Side(style="thin", color="BFD3E6"))
 
 @frappe.whitelist(methods=["GET", "POST"])
 def list_expense_categories(outlet: str, include_inactive: int = 0) -> list:
-	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	clean_outlet = _require_expense_outlet(outlet)
 	return _list_simple_master(
 		"POS 2 Expense Category",
 		clean_outlet,
@@ -79,8 +91,7 @@ def list_expense_categories(outlet: str, include_inactive: int = 0) -> list:
 
 @frappe.whitelist(methods=["POST"])
 def save_expense_category(outlet: str, data: dict | str) -> dict:
-	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	clean_outlet = _require_expense_outlet(outlet)
 	payload = parse_dict_arg(data, "Data kategori pengeluaran")
 	doc = _get_or_new_doc(
 		"POS 2 Expense Category",
@@ -101,6 +112,7 @@ def delete_expense_category(outlet: str, name: str) -> dict:
 		outlet,
 		name,
 		"Kategori pengeluaran",
+		capability="can_manage_expenses",
 	)
 	return delete_or_archive(
 		"POS 2 Expense Category",
@@ -113,21 +125,25 @@ def delete_expense_category(outlet: str, name: str) -> dict:
 def list_expenses(
 	outlet: str,
 	category: str | None = None,
+	shift: str | None = None,
 	date_from: str | None = None,
 	date_to: str | None = None,
 	search: str | None = None,
 	# Include bool so Frappe's Pydantic layer does not coerce True/False before parse_optional_int.
 	limit: bool | int | str = 100,
 ) -> dict:
-	clean_outlet = _require_manager_outlet(outlet)
+	clean_outlet = _require_expense_outlet(outlet)
 	clean_category = _validate_optional_outlet_doc(
 		clean_outlet, "POS 2 Expense Category", category, "Kategori pengeluaran"
 	)
+	clean_shift = _validate_optional_outlet_doc(clean_outlet, "POS 2 Shift", shift, "Shift")
 	parsed_from, parsed_to = _parse_optional_date_range(date_from, date_to)
 	clean_search = optional_str(search, "Pencarian")
 	clamped_limit = max(1, min(500, parse_optional_int(limit, "Batas data", default=100)))
 
-	where_sql, params = _build_expense_where(clean_outlet, clean_category, parsed_from, parsed_to, clean_search)
+	where_sql, params = _build_expense_where(
+		clean_outlet, clean_category, clean_shift, parsed_from, parsed_to, clean_search
+	)
 	agg = frappe.db.sql(
 		f"SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total_amount "
 		f"FROM `tabPOS 2 Expense` WHERE {where_sql}",
@@ -157,7 +173,7 @@ def list_expenses(
 
 @frappe.whitelist(methods=["POST"])
 def save_expense(outlet: str, data: dict | str) -> dict:
-	clean_outlet = _require_manager_outlet(outlet)
+	clean_outlet = _require_expense_outlet(outlet)
 	payload = parse_dict_arg(data, "Data pengeluaran")
 	spec = _parse_expense_payload(payload)
 
@@ -183,7 +199,7 @@ def save_expense(outlet: str, data: dict | str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def delete_expense(outlet: str, name: str) -> dict:
-	clean_outlet = _require_manager_outlet(outlet)
+	clean_outlet = _require_expense_outlet(outlet)
 	clean_name = require_str(name, "Pengeluaran")
 
 	savepoint = "pos2_delete_expense"
@@ -402,6 +418,7 @@ def build_cashflow_summary(clean_outlet: str, parsed_from: date, parsed_to: date
 
 def _create_expense_locked(clean_outlet: str, spec: dict):
 	_require_outlet_category(clean_outlet, spec["category"])
+	clean_shift = _validate_optional_outlet_doc(clean_outlet, "POS 2 Shift", spec["shift"], "Shift")
 	expense_no = next_document_number(
 		"POS 2 Expense", "expense_no", clean_outlet, "EXP", spec["expense_date"]
 	)
@@ -415,11 +432,14 @@ def _create_expense_locked(clean_outlet: str, spec: dict):
 			"doctype": "POS 2 Expense",
 			"expense_no": expense_no,
 			"outlet": clean_outlet,
+			"shift": clean_shift,
 			"expense_date": spec["expense_date"],
 			"category": spec["category"],
 			"description": spec["description"],
 			"amount": float(spec["amount"]),
 			"payment_method_name": spec["payment_method_name"],
+			"payment_category": spec["payment_category"],
+			"deduct_from_drawer": spec["deduct_from_drawer"],
 			"proof_file": proof_url,
 			"created_by": frappe.session.user,
 		}
@@ -432,18 +452,34 @@ def _create_expense_locked(clean_outlet: str, spec: dict):
 def _update_expense_locked(clean_outlet: str, spec: dict):
 	row = _lock_scoped_expense(clean_outlet, spec["name"])
 	_require_outlet_category(clean_outlet, spec["category"], current_category=row.category)
+	clean_shift = (
+		_validate_optional_outlet_doc(clean_outlet, "POS 2 Shift", spec["shift"], "Shift")
+		if spec["has_shift_key"]
+		else row.get("shift")
+	)
 	old_proof_url = (row.proof_file or "").strip() or None
 	new_proof_url = spec["proof_file"] if spec["has_proof_key"] else old_proof_url
 	if spec["has_proof_key"] and new_proof_url:
 		new_proof_url = validate_outlet_media_url(
 			clean_outlet, new_proof_url, "Bukti pengeluaran", purpose="proof"
 		)
+	payment_category = spec["payment_category"] or row.get("payment_category") or "Tunai"
+	deduct_from_drawer = (
+		spec["deduct_from_drawer"]
+		if spec["has_deduct_key"]
+		else (1 if payment_category == "Tunai" and cint(row.get("deduct_from_drawer", 1)) else 0)
+	)
+	if payment_category != "Tunai":
+		deduct_from_drawer = 0
 	updates = {
+		"shift": clean_shift,
 		"expense_date": spec["expense_date"],
 		"category": spec["category"],
 		"description": spec["description"],
 		"amount": float(spec["amount"]),
 		"payment_method_name": spec["payment_method_name"],
+		"payment_category": payment_category,
+		"deduct_from_drawer": deduct_from_drawer,
 		"proof_file": new_proof_url,
 	}
 	frappe.db.set_value("POS 2 Expense", row.name, updates)
@@ -458,13 +494,22 @@ def _update_expense_locked(clean_outlet: str, spec: dict):
 
 def _parse_expense_payload(payload: dict) -> dict:
 	has_proof_key = "proof_file" in payload
+	has_shift_key = "shift" in payload
+	has_deduct_key = "deduct_from_drawer" in payload
+	payment_category = optional_str(payload.get("payment_category"), "Kategori pembayaran")
+	deduct = parse_flag(payload.get("deduct_from_drawer"), "Potong kas laci") if has_deduct_key else 1
 	return {
 		"name": optional_str(payload.get("name"), "Pengeluaran"),
 		"category": require_str(payload.get("category"), "Kategori pengeluaran"),
+		"shift": optional_str(payload.get("shift"), "Shift") if has_shift_key else None,
+		"has_shift_key": has_shift_key,
 		"expense_date": _parse_required_date(payload.get("expense_date"), "Tanggal pengeluaran"),
 		"description": require_str(payload.get("description"), "Deskripsi pengeluaran"),
 		"amount": _parse_positive_amount(payload.get("amount"), "Nominal pengeluaran"),
 		"payment_method_name": require_str(payload.get("payment_method_name"), "Metode pembayaran"),
+		"payment_category": payment_category,
+		"deduct_from_drawer": deduct,
+		"has_deduct_key": has_deduct_key,
 		"has_proof_key": has_proof_key,
 		"proof_file": optional_str(payload.get("proof_file"), "Bukti pengeluaran") if has_proof_key else None,
 	}
@@ -473,6 +518,7 @@ def _parse_expense_payload(payload: dict) -> dict:
 def _build_expense_where(
 	clean_outlet: str,
 	clean_category: str | None,
+	clean_shift: str | None,
 	parsed_from: date | None,
 	parsed_to: date | None,
 	clean_search: str | None,
@@ -482,6 +528,9 @@ def _build_expense_where(
 	if clean_category:
 		conditions.append("category = %s")
 		params.append(clean_category)
+	if clean_shift:
+		conditions.append("shift = %s")
+		params.append(clean_shift)
 	if parsed_from:
 		conditions.append("expense_date >= %s")
 		params.append(parsed_from)
@@ -850,7 +899,7 @@ def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None
 		"service_charge_amount, tax_amount, rounding_adjustment, grand_total, total_hpp, "
 		"gross_profit, order_note, void_reason, return_reason "
 		"FROM `tabPOS 2 Order` "
-		"WHERE outlet = %s AND order_datetime >= %s AND order_datetime <= %s "
+		"WHERE outlet = %s AND status != 'Draft' AND order_datetime >= %s AND order_datetime <= %s "
 		"ORDER BY order_datetime DESC, creation DESC, name DESC LIMIT %s",
 		(clean_outlet, dt_start, dt_end, _EXPORT_LIMIT),
 		as_dict=True,
@@ -1121,6 +1170,9 @@ def _serialize_expense_row(row, category_names: dict[str, str], user_names: dict
 	data["expense_no"] = data["expense_no"] or ""
 	data["description"] = data["description"] or ""
 	data["payment_method_name"] = data["payment_method_name"] or ""
+	data["payment_category"] = data.get("payment_category") or "Tunai"
+	data["deduct_from_drawer"] = cint(data.get("deduct_from_drawer", 1))
+	data["shift"] = data.get("shift") or None
 	data["proof_file"] = data["proof_file"] or None
 	data["amount"] = _money(_to_decimal(data["amount"]))
 	data["category_name"] = category_names.get(data["category"], data["category"])
@@ -1130,15 +1182,26 @@ def _serialize_expense_row(row, category_names: dict[str, str], user_names: dict
 	return data
 
 
-def _require_manager_outlet(outlet: str) -> str:
+def _require_expense_outlet(outlet: str) -> str:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	# Check access before querying so foreign managers cannot probe nonexistent outlets.
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_expenses")
 	canonical = frappe.db.get_value("POS 2 Outlet", clean_outlet, "name")
 	if not canonical:
-		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+		frappe.throw(frappe._("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
 	if canonical != clean_outlet:
-		require_outlet_access(canonical, min_role=ROLE_MANAGER)
+		require_capability(canonical, "can_manage_expenses")
+	return canonical
+
+
+def _require_manager_outlet(outlet: str) -> str:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	# Check access before querying so foreign users cannot probe nonexistent outlets.
+	require_capability(clean_outlet, "can_view_reports")
+	canonical = frappe.db.get_value("POS 2 Outlet", clean_outlet, "name")
+	if not canonical:
+		frappe.throw(frappe._("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
+	if canonical != clean_outlet:
+		require_capability(canonical, "can_view_reports")
 	return canonical
 
 
@@ -1254,87 +1317,6 @@ def _find_other_proof_reference(file_url: str, expense_name: str, outlet: str) -
 	return None
 
 
-def _fetch_outlet_label_map(doctype: str, outlet: str, names: list[str | None], fieldname: str) -> dict[str, str]:
-	unique_names = list(dict.fromkeys(name for name in names if name))
-	if not unique_names:
-		return {}
-	rows = frappe.get_all(
-		doctype,
-		filters={"outlet": outlet, "name": ["in", unique_names]},
-		fields=["name", fieldname],
-		limit=len(unique_names),
-	)
-	return {row.name: row.get(fieldname) or row.name for row in rows}
-
-
-def _fetch_user_full_names(users: list[str | None]) -> dict[str, str]:
-	unique_users = list(dict.fromkeys(user for user in users if user))
-	if not unique_users:
-		return {}
-	rows = frappe.get_all(
-		"User",
-		filters={"name": ["in", unique_users]},
-		fields=["name", "full_name"],
-		limit=len(unique_users),
-	)
-	return {row.name: (row.full_name or row.name) for row in rows}
-
-
-def _parse_optional_date_range(date_from: str | None, date_to: str | None) -> tuple[date | None, date | None]:
-	parsed_from = _parse_optional_date(date_from, "Tanggal mulai")
-	parsed_to = _parse_optional_date(date_to, "Tanggal berakhir")
-	if parsed_from and parsed_to and parsed_to < parsed_from:
-		frappe.throw(
-			"Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.",
-			frappe.ValidationError,
-		)
-	return parsed_from, parsed_to
-
-
-def _parse_required_date_range(date_from: str, date_to: str) -> tuple[date, date]:
-	parsed_from = _parse_required_date(date_from, "Tanggal mulai")
-	parsed_to = _parse_required_date(date_to, "Tanggal berakhir")
-	if parsed_to < parsed_from:
-		frappe.throw(
-			"Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.",
-			frappe.ValidationError,
-		)
-	return parsed_from, parsed_to
-
-
-def _parse_required_date(value: str | None, field_label: str) -> date:
-	cleaned = require_str(value, field_label)
-	return _parse_iso_date(cleaned, field_label)
-
-
-def _parse_optional_date(value: str | None, field_label: str) -> date | None:
-	cleaned = optional_str(value, field_label)
-	if not cleaned:
-		return None
-	return _parse_iso_date(cleaned, field_label)
-
-
-def _parse_iso_date(cleaned: str, field_label: str) -> date:
-	if not _ISO_DATE_RE.fullmatch(cleaned):
-		frappe.throw(f"{field_label} harus berformat YYYY-MM-DD.", frappe.ValidationError)
-	try:
-		parsed = date.fromisoformat(cleaned)
-	except ValueError:
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
-	if parsed == _MIN_DATE:
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
-	return parsed
-
-
-def _datetime_bounds(parsed_from: date, parsed_to: date) -> tuple[str, str]:
-	# Inclusive microsecond upper bound avoids date.max overflow on 9999-12-31.
-	return f"{parsed_from.isoformat()} 00:00:00", f"{parsed_to.isoformat()} 23:59:59.999999"
-
-
-def _escape_like(value: str) -> str:
-	return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _parse_positive_amount(value, label: str) -> Decimal:
 	parse_float(value, label)
 	raw = value.strip() if isinstance(value, str) else value
@@ -1349,35 +1331,3 @@ def _parse_positive_amount(value, label: str) -> Decimal:
 	if quantized > _MAX_DB_DECIMAL:
 		frappe.throw(f"{label} melebihi batas maksimum penyimpanan yang diizinkan.", frappe.ValidationError)
 	return quantized
-
-
-def _margin_pct(profit: Decimal, net_sales_excl: Decimal) -> float:
-	if net_sales_excl <= _ZERO:
-		return 0.0
-	return float((profit / net_sales_excl * _HUNDRED).quantize(_CENT, rounding=ROUND_HALF_UP))
-
-
-def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _to_decimal(value, label: str = "Nominal") -> Decimal:
-	if isinstance(value, bool):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	if isinstance(value, Decimal):
-		return _validate_decimal_bounds(value, label)
-	try:
-		parsed = Decimal(str(0 if (value is None or value == "") else value))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	return _validate_decimal_bounds(parsed, label)
-
-
-def _money(value: Decimal, label: str = "Nominal") -> float:
-	_validate_decimal_bounds(value, label)
-	try:
-		return float(value.quantize(_CENT, rounding=ROUND_HALF_UP))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)

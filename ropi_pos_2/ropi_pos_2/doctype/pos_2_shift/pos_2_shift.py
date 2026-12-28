@@ -1,11 +1,16 @@
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now_datetime
 
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method import (
 	VALID_PAYMENT_CATEGORIES,
 )
-from ropi_pos_2.validation import validate_non_negative, validate_same_outlet_batch
+from ropi_pos_2.validation import (
+	validate_non_negative,
+	validate_same_outlet,
+	validate_same_outlet_batch,
+)
 
 VALID_SHIFT_STATUSES = ("Open", "Closed")
 
@@ -20,11 +25,12 @@ def on_doctype_update():
 class POS2Shift(Document):
 	def validate(self):
 		self.shift_label = (self.shift_label or "").strip()
+		self.shift_slot = (self.shift_slot or "").strip()
 		self.closing_notes = (self.closing_notes or "").strip()
 		self.status = self.status or "Open"
 		if self.status not in VALID_SHIFT_STATUSES:
 			frappe.throw(
-				f"Status shift tidak valid: {self.status}.",
+				_("Status shift tidak valid: {0}.").format(self.status),
 				frappe.ValidationError,
 			)
 		if not self.opened_at:
@@ -36,6 +42,10 @@ class POS2Shift(Document):
 				self.closed_at = now_datetime()
 
 		validate_non_negative(self.opening_cash, "Modal awal")
+		if self.get("total_cash_expenses") is not None:
+			validate_non_negative(self.total_cash_expenses, "Total pengeluaran kas shift")
+		if self.get("handover_from"):
+			validate_same_outlet(self.outlet, "POS 2 Shift", self.handover_from, "Shift serah terima")
 		self._validate_single_open_shift()
 		self._validate_force_close_notes()
 		self._validate_payments()
@@ -43,19 +53,29 @@ class POS2Shift(Document):
 	def _validate_single_open_shift(self):
 		if self.status != "Open":
 			return
+		# Single-drawer model (ADR-0003): at most one Open shift per outlet at any time.
 		existing = frappe.db.get_value(
 			"POS 2 Shift",
 			{
 				"outlet": self.outlet,
-				"cashier": self.cashier,
 				"status": "Open",
 				"name": ("!=", self.name or ""),
 			},
-			"name",
+			["name", "cashier"],
+			as_dict=True,
 		)
 		if existing:
+			if existing.cashier == self.cashier:
+				frappe.throw(
+					_("Kasir {0} masih memiliki shift terbuka ({1}) di outlet {2}.").format(
+						self.cashier, existing.name, self.outlet
+					),
+					frappe.ValidationError,
+				)
 			frappe.throw(
-				f"Kasir {self.cashier} masih memiliki shift terbuka ({existing}) di outlet {self.outlet}.",
+				_("Outlet {0} masih memiliki shift terbuka oleh {1} ({2}). Tutup shift tersebut terlebih dahulu.").format(
+					self.outlet, existing.cashier, existing.name
+				),
 				frappe.ValidationError,
 			)
 
@@ -67,7 +87,7 @@ class POS2Shift(Document):
 			and not self.closing_notes
 		):
 			frappe.throw(
-				"Catatan penutupan wajib diisi saat shift ditutup paksa oleh pengguna lain.",
+				_("Catatan penutupan wajib diisi saat shift ditutup paksa oleh pengguna lain."),
 				frappe.ValidationError,
 			)
 
@@ -82,6 +102,6 @@ class POS2Shift(Document):
 		for row in rows:
 			if row.payment_category and row.payment_category not in VALID_PAYMENT_CATEGORIES:
 				frappe.throw(
-					f"Kategori pembayaran shift tidak valid: {row.payment_category}.",
+					_("Kategori pembayaran shift tidak valid: {0}.").format(row.payment_category),
 					frappe.ValidationError,
 				)

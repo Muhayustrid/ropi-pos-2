@@ -8,6 +8,7 @@
   "entry_no",
   "outlet",
   "entry_type",
+  "supplier",
   "posting_datetime",
   "reason",
   "notes",
@@ -44,6 +45,12 @@
    "reqd": 1
   },
   {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "POS 2 Supplier"
+  },
+  {
    "fieldname": "posting_datetime",
    "fieldtype": "Datetime",
    "in_list_view": 1,
@@ -65,7 +72,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Posted\nCancelled",
+   "options": "Draft\nPosted\nCancelled",
    "reqd": 1
   },
   {
@@ -124,6 +131,13 @@
    "delete": 1,
    "read": 1,
    "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Outlet Admin",
    "write": 1
   },
   {

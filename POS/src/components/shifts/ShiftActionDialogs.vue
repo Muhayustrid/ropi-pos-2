@@ -7,15 +7,25 @@
 		:dismissible="!isMandatoryOpen"
 		:size="mode === 'open' ? 'compact' : 'medium'"
 		:title="dialogTitle"
-		:busy="submitting || printing"
+		:busy="submitting || printing || joining"
 		@close="closeDialog"
 	>
 		<div v-if="closedShift" class="closed-step">
-			<div class="closed-banner">
-				<span class="ms closed-icon" aria-hidden="true">check_circle</span>
+			<div class="closed-banner" :class="{ 'is-print-failed': Boolean(printError) }">
+				<span class="ms closed-icon" aria-hidden="true">
+					{{ printError ? "print_disabled" : "check_circle" }}
+				</span>
 				<div>
-					<strong>{{ t("shifts.closedSuccessTitle") }}</strong>
-					<p>{{ t("shifts.closedSuccessBody", { name: closedShift.name }) }}</p>
+					<strong>
+						{{ printError ? t("shifts.printRecoveryTitle") : t("shifts.closedSuccessTitle") }}
+					</strong>
+					<p>
+						{{
+							printError
+								? t("shifts.printRecoveryBody")
+								: t("shifts.closedSuccessBody", { name: closedShift.name })
+						}}
+					</p>
 				</div>
 			</div>
 
@@ -23,6 +33,7 @@
 				v-if="printError"
 				type="error"
 				:inline="true"
+				data-print-recovery-panel
 				:message="printError"
 				@close="printError = ''"
 			/>
@@ -30,13 +41,7 @@
 			<ShiftSummaryMetrics :shift="closedShift" :show-closing-result="true" />
 		</div>
 
-		<form
-			v-else-if="mode === 'open'"
-			:id="formId"
-			data-shift-form
-			class="dialog-form"
-			@submit.prevent="submitOpen"
-		>
+		<div v-else-if="mode === 'open'" class="dialog-form">
 			<NoticeBanner
 				v-if="isMandatoryOpen"
 				type="warning"
@@ -53,46 +58,146 @@
 				@close="errorMessage = ''"
 			/>
 
-			<div class="form-field">
-				<label :for="openingCashId" class="form-label">
-					{{ t("shifts.openingCashLabel") }}
-				</label>
-				<IndonesianNumberInput
-					:id="openingCashId"
-					v-model="openingCash"
-					class="field-control"
-					data-opening-cash
-				/>
-			</div>
-
-			<div class="form-field">
-				<label :for="shiftLabelId" class="form-label">
-					{{ t("shifts.shiftLabel") }}
-				</label>
-				<div class="preset-row">
+			<div v-if="occupiedShift" class="occupied-card" data-occupied-shift-card>
+				<div class="occupied-head">
+					<span class="ms" aria-hidden="true">lock_clock</span>
+					<div>
+						<strong>{{ t("shifts.occupiedTitle") }}</strong>
+						<p>
+							{{
+								t("shifts.occupiedBy", {
+									cashier: occupiedShift.cashier_name || occupiedShift.cashier,
+									label: occupiedShift.shift_label || occupiedShift.shift_slot || occupiedShift.name,
+								})
+							}}
+						</p>
+					</div>
+				</div>
+				<div v-if="canJoinOccupied" class="occupied-actions">
 					<button
-						v-for="preset in SHIFT_PRESETS"
-						:key="preset.value"
 						type="button"
-						class="btn preset-btn"
-						:class="shiftLabel === preset.value ? 'btn-primary' : 'btn-secondary'"
-						:aria-pressed="String(shiftLabel === preset.value)"
-						:data-shift-preset="preset.value"
-						@click="shiftLabel = preset.value"
+						class="btn btn-primary action-btn"
+						data-join-active-shift
+						:disabled="joining"
+						@click="submitJoin"
 					>
-						{{ t(preset.key) }}
+						<span class="ms" aria-hidden="true">login</span>
+						<span>{{ joining ? t("shifts.joining") : t("shifts.joinShiftAction") }}</span>
 					</button>
 				</div>
-				<input
-					:id="shiftLabelId"
-					v-model="shiftLabel"
-					type="text"
-					class="form-input field-control"
-					data-shift-label
-					:placeholder="t('shifts.shiftLabelPlaceholder')"
-				/>
+				<p v-else class="occupied-hint">{{ t("shifts.occupiedBlockedHint") }}</p>
 			</div>
-		</form>
+
+			<form
+				v-else
+				:id="formId"
+				data-shift-form
+				class="dialog-form"
+				@submit.prevent="submitOpen"
+			>
+				<div v-if="handoverInfo" class="handover-card" data-handover-card>
+					<div class="handover-copy">
+						<strong>{{ t("shifts.handoverTitle") }}</strong>
+						<p>
+							{{
+								t("shifts.handoverBody", {
+									label: handoverInfo.shift_label || handoverInfo.shift,
+									cashier: handoverInfo.cashier_name || handoverInfo.cashier,
+									amount: formatRupiah(handoverInfo.closing_cash),
+								})
+							}}
+						</p>
+					</div>
+					<button
+						type="button"
+						class="btn btn-secondary btn-sm"
+						data-use-handover-cash
+						@click="applyHandoverCash"
+					>
+						{{ t("shifts.handoverUseBtn") }}
+					</button>
+				</div>
+
+				<NoticeBanner
+					v-if="transferredDraftsCount > 0"
+					type="info"
+					:inline="true"
+					:dismissible="false"
+					data-transferred-drafts-notice
+					:message="t('shifts.transferredDraftsInfo', { count: transferredDraftsCount })"
+				/>
+
+				<div v-if="shiftSlots.length" class="form-field" data-shift-slots-section>
+					<span class="form-label">{{ t("shifts.slotLabel") }}</span>
+					<div class="slot-grid">
+						<button
+							v-for="slot in shiftSlots"
+							:key="slot.slot_name"
+							type="button"
+							class="slot-card"
+							:class="{ 'is-selected': selectedSlot === slot.slot_name }"
+							:data-shift-slot="slot.slot_name"
+							:aria-pressed="String(selectedSlot === slot.slot_name)"
+							@click="selectShiftSlot(slot)"
+						>
+							<span class="slot-name">{{ slot.slot_name }}</span>
+							<small v-if="slot.start_time && slot.end_time" class="slot-time tabular-nums">
+								{{ slot.start_time }}–{{ slot.end_time }}
+							</small>
+							<span v-if="slot.is_suggested" class="slot-suggested-chip">
+								{{ t("shifts.slotSuggested") }}
+							</span>
+						</button>
+					</div>
+				</div>
+
+				<div class="form-field">
+					<label :for="openingCashId" class="form-label">
+						{{ t("shifts.openingCashLabel") }}
+					</label>
+					<IndonesianNumberInput
+						:id="openingCashId"
+						v-model="openingCash"
+						class="field-control"
+						data-opening-cash
+					/>
+					<div v-if="handoverDiff !== null" class="live-diff-row" data-handover-diff>
+						<span>{{ t("shifts.handoverDiffLabel") }}</span>
+						<strong class="tabular-nums" :class="toneClassForValue(handoverDiff)">
+							{{ formatSignedRupiah(handoverDiff) }}
+						</strong>
+					</div>
+				</div>
+
+				<div class="form-field">
+					<label :for="shiftLabelId" class="form-label">
+						{{ t("shifts.shiftLabel") }}
+					</label>
+					<div v-if="!shiftSlots.length" class="preset-row">
+						<button
+							v-for="preset in SHIFT_PRESETS"
+							:key="preset.value"
+							type="button"
+							class="btn preset-btn"
+							:class="shiftLabel === preset.value ? 'btn-primary' : 'btn-secondary'"
+							:aria-pressed="String(shiftLabel === preset.value)"
+							:data-shift-preset="preset.value"
+							@click="shiftLabel = preset.value"
+						>
+							{{ t(preset.key) }}
+						</button>
+					</div>
+					<input
+						:id="shiftLabelId"
+						v-model="shiftLabel"
+						type="text"
+						class="form-input field-control"
+						data-shift-label
+						:placeholder="t('shifts.shiftLabelPlaceholder')"
+					/>
+				</div>
+			</form>
+		</div>
 
 		<div v-else class="dialog-form">
 			<NoticeBanner
@@ -122,6 +227,81 @@
 
 				<ShiftSummaryMetrics :shift="summary" />
 
+				<div v-if="summaryCashExpenses.length" class="collapsible-card" data-closing-expenses-list>
+					<div class="collapsible-head-static">
+						<span>{{ t("shifts.cashExpensesHeading", { count: summaryCashExpenses.length }) }}</span>
+						<strong class="tabular-nums">-{{ formatRupiah(summary.total_cash_expenses) }}</strong>
+					</div>
+					<ul class="mini-list">
+						<li v-for="exp in summaryCashExpenses" :key="exp.name" class="mini-list-row">
+							<span>{{ exp.description }} <small>({{ exp.category_name }})</small></span>
+							<strong class="tabular-nums">{{ formatRupiah(exp.amount) }}</strong>
+						</li>
+					</ul>
+				</div>
+
+				<div v-if="summaryOrders.length" class="collapsible-card">
+					<button
+						type="button"
+						class="collapsible-toggle"
+						data-closing-orders-toggle
+						:aria-expanded="String(ordersExpanded)"
+						@click="ordersExpanded = !ordersExpanded"
+					>
+						<span>{{ t("shifts.ordersCollapsible", { count: summaryOrders.length }) }}</span>
+						<span class="ms" aria-hidden="true">
+							{{ ordersExpanded ? "expand_less" : "expand_more" }}
+						</span>
+					</button>
+					<ul v-if="ordersExpanded" class="mini-list" data-closing-orders-list>
+						<li v-for="ord in summaryOrders" :key="ord.name" class="mini-list-row">
+							<span class="tabular-nums">
+								{{ ord.order_no || ord.name }}
+								<small>{{ ord.payment_method_name || ord.status }}</small>
+							</span>
+							<strong class="tabular-nums">{{ formatRupiah(ord.grand_total) }}</strong>
+						</li>
+					</ul>
+				</div>
+
+				<div v-if="pendingDrafts.length" class="pending-drafts-card" data-pending-drafts-panel>
+					<div class="pending-drafts-head">
+						<span class="ms" aria-hidden="true">receipt_long</span>
+						<div>
+							<strong>{{ t("shifts.pendingDraftsTitle", { count: pendingDrafts.length }) }}</strong>
+							<p>{{ t("shifts.pendingDraftsBody") }}</p>
+						</div>
+					</div>
+					<ul class="mini-list">
+						<li v-for="draft in pendingDrafts" :key="draft.name" class="mini-list-row">
+							<span>{{ draft.table_label || draft.buyer_name || draft.order_no }}</span>
+							<strong class="tabular-nums">{{ formatRupiah(draft.grand_total) }}</strong>
+						</li>
+					</ul>
+					<div class="draft-action-group" role="radiogroup" :aria-label="t('shifts.pendingDraftsBody')">
+						<button
+							type="button"
+							class="btn btn-sm draft-action-btn"
+							:class="draftAction === 'transfer_next_shift' ? 'btn-primary' : 'btn-secondary'"
+							data-draft-action="transfer_next_shift"
+							:aria-pressed="String(draftAction === 'transfer_next_shift')"
+							@click="draftAction = 'transfer_next_shift'"
+						>
+							{{ t("shifts.draftActionTransfer") }}
+						</button>
+						<button
+							type="button"
+							class="btn btn-sm draft-action-btn"
+							:class="draftAction === 'cancel_all' ? 'btn-danger' : 'btn-secondary'"
+							data-draft-action="cancel_all"
+							:aria-pressed="String(draftAction === 'cancel_all')"
+							@click="draftAction = 'cancel_all'"
+						>
+							{{ t("shifts.draftActionCancelAll") }}
+						</button>
+					</div>
+				</div>
+
 				<form
 					:id="formId"
 					data-shift-form
@@ -138,7 +318,7 @@
 							class="field-control"
 							data-closing-cash
 						/>
-						<div class="live-diff-row" data-cash-diff>
+						<div v-if="!isBlindClosing" class="live-diff-row" data-cash-diff>
 							<span>{{ t("shifts.cashDiffLabel") }}</span>
 							<strong class="tabular-nums" :class="diffToneClass">
 								{{ formattedLiveDiff }}
@@ -185,10 +365,11 @@
 				<button
 					type="button"
 					class="btn btn-secondary action-btn"
+					data-close-after-shift
 					:disabled="printing"
 					@click="closeDialog"
 				>
-					{{ t("common.close") }}
+					{{ printError ? t("shifts.closeWithoutPrint") : t("common.close") }}
 				</button>
 				<button
 					type="button"
@@ -198,7 +379,25 @@
 					@click="handlePrintClosing"
 				>
 					<span class="ms" aria-hidden="true">print</span>
-					<span>{{ printing ? t("shifts.printing") : t("shifts.printClosing") }}</span>
+					<span>
+						{{
+							printing
+								? t("shifts.printing")
+								: printError
+									? t("shifts.printRetry")
+									: t("shifts.printClosing")
+						}}
+					</span>
+				</button>
+			</template>
+			<template v-else-if="mode === 'open' && occupiedShift">
+				<button
+					type="button"
+					class="btn btn-secondary action-btn"
+					:disabled="joining"
+					@click="closeDialog"
+				>
+					{{ t("common.close") }}
 				</button>
 			</template>
 			<template v-else>
@@ -231,14 +430,14 @@
 
 <script setup>
 import { computed, ref, useId, watch } from "vue"
-import { callMethod } from "@/api/client"
+import { callGetMethod, callMethod } from "@/api/client"
 import ShiftSummaryMetrics from "@/components/shifts/ShiftSummaryMetrics.vue"
 import CashierDialog from "@/components/ui/CashierDialog.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
-import { printShiftClosing } from "@/utils/print/printService"
+import { getDevicePrintSettings, printShiftClosing } from "@/utils/print/printService"
 
 const SHIFT_PRESETS = [
 	{ value: "Pagi", key: "shifts.presetMorning" },
@@ -255,6 +454,8 @@ const props = defineProps({
 	},
 	outlet: { type: String, default: "" },
 	shift: { type: Object, default: null },
+	openingContext: { type: Object, default: null },
+	loadOpeningContext: { type: Boolean, default: false },
 	mandatory: { type: Boolean, default: false },
 	inline: { type: Boolean, default: false },
 })
@@ -271,25 +472,57 @@ const closingNotesErrorId = `${formId}-closing-notes-error`
 
 const openingCash = ref(0)
 const shiftLabel = ref("")
+const selectedSlot = ref("")
+const fetchedOpeningCtx = ref(null)
 const closingCash = ref(0)
 const closingNotes = ref("")
+const draftAction = ref("")
+const ordersExpanded = ref(false)
 const summary = ref(null)
 const closedShift = ref(null)
 const loadingSummary = ref(false)
 const submitting = ref(false)
+const joining = ref(false)
 const printing = ref(false)
 const errorMessage = ref("")
 const printError = ref("")
 
 let loadSeq = 0
 
+const effectiveOpeningCtx = computed(() => props.openingContext || fetchedOpeningCtx.value)
+const occupiedShift = computed(() => {
+	const active = effectiveOpeningCtx.value?.active_shift
+	if (!active || active.is_owner || active.is_joined) {
+		return null
+	}
+	return active
+})
+const canJoinOccupied = computed(() => Boolean(effectiveOpeningCtx.value?.can_join))
+const handoverInfo = computed(() => effectiveOpeningCtx.value?.handover || null)
+const shiftSlots = computed(() =>
+	Array.isArray(effectiveOpeningCtx.value?.slots) ? effectiveOpeningCtx.value.slots : [],
+)
+const transferredDraftsCount = computed(() =>
+	Number(effectiveOpeningCtx.value?.pending_transferred_drafts || 0),
+)
+
 const isMandatoryOpen = computed(
 	() => props.mandatory && props.mode === "open" && !closedShift.value,
+)
+const isBlindClosing = computed(() => Boolean(summary.value?.blind_closing))
+const summaryCashExpenses = computed(() =>
+	Array.isArray(summary.value?.cash_expenses) ? summary.value.cash_expenses : [],
+)
+const summaryOrders = computed(() =>
+	Array.isArray(summary.value?.orders) ? summary.value.orders : [],
+)
+const pendingDrafts = computed(() =>
+	Array.isArray(summary.value?.pending_drafts) ? summary.value.pending_drafts : [],
 )
 
 const dialogTitle = computed(() => {
 	if (closedShift.value) {
-		return t("shifts.closedSuccessTitle")
+		return printError.value ? t("shifts.printRecoveryTitle") : t("shifts.closedSuccessTitle")
 	}
 	if (props.mode === "open") {
 		return props.mandatory ? t("cashier.shiftGateTitle") : t("shifts.openTitle")
@@ -299,7 +532,21 @@ const dialogTitle = computed(() => {
 		: t("shifts.closeTitle")
 })
 
+const handoverDiff = computed(() => {
+	if (!handoverInfo.value) {
+		return null
+	}
+	const current = parseNonNegativeCash(openingCash.value, true)
+	if (current === null) {
+		return null
+	}
+	return Math.round(current - Number(handoverInfo.value.closing_cash || 0))
+})
+
 const liveDiff = computed(() => {
+	if (isBlindClosing.value) {
+		return null
+	}
 	const actual = parseNonNegativeCash(closingCash.value, false)
 	if (actual === null || !summary.value) {
 		return null
@@ -311,18 +558,10 @@ const formattedLiveDiff = computed(() => {
 	if (liveDiff.value === null) {
 		return "-"
 	}
-	if (liveDiff.value > 0) {
-		return `+${formatRupiah(liveDiff.value)}`
-	}
-	return formatRupiah(liveDiff.value)
+	return formatSignedRupiah(liveDiff.value)
 })
 
-const diffToneClass = computed(() => {
-	if (liveDiff.value === null || liveDiff.value === 0) {
-		return "diff-zero"
-	}
-	return liveDiff.value > 0 ? "diff-positive" : "diff-negative"
-})
+const diffToneClass = computed(() => toneClassForValue(liveDiff.value))
 
 const isForceCloseNotesMissing = computed(
 	() => props.mode === "force-close" && !closingNotes.value.trim(),
@@ -333,12 +572,15 @@ const submitDisabled = computed(() => {
 		return true
 	}
 	if (props.mode === "open") {
-		return !props.outlet
+		return !props.outlet || Boolean(occupiedShift.value)
 	}
 	if (loadingSummary.value || !summary.value) {
 		return true
 	}
 	if (parseNonNegativeCash(closingCash.value, false) === null) {
+		return true
+	}
+	if (pendingDrafts.value.length > 0 && !draftAction.value) {
 		return true
 	}
 	if (props.mode === "force-close" && !closingNotes.value.trim()) {
@@ -359,19 +601,93 @@ const submitLabel = computed(() => {
 		: t("shifts.closeSubmit")
 })
 
+function formatSignedRupiah(value) {
+	if (value === null || value === undefined) {
+		return "-"
+	}
+	if (value > 0) {
+		return `+${formatRupiah(value)}`
+	}
+	return formatRupiah(value)
+}
+
+function toneClassForValue(value) {
+	if (value === null || value === 0) {
+		return "diff-zero"
+	}
+	return value > 0 ? "diff-positive" : "diff-negative"
+}
+
+function selectShiftSlot(slot) {
+	selectedSlot.value = slot.slot_name
+	shiftLabel.value = slot.slot_name
+}
+
+function applyHandoverCash() {
+	if (!handoverInfo.value) {
+		return
+	}
+	openingCash.value = Number(handoverInfo.value.closing_cash || 0)
+}
+
+function applyOpeningDefaults(ctx) {
+	if (!ctx) {
+		return
+	}
+	if (ctx.server_now) {
+		auth.syncServerTime(ctx.server_now)
+	}
+	const slots = Array.isArray(ctx.slots) ? ctx.slots : []
+	if (slots.length && !selectedSlot.value) {
+		const suggested = slots.find((s) => s.is_suggested) || slots[0]
+		selectedSlot.value = suggested.slot_name
+		if (!shiftLabel.value) {
+			shiftLabel.value = suggested.slot_name
+		}
+	}
+	if (ctx.handover && Number(openingCash.value || 0) === 0) {
+		openingCash.value = Number(ctx.handover.closing_cash || 0)
+	}
+}
+
 function resetState() {
 	loadSeq += 1
 	openingCash.value = 0
 	shiftLabel.value = ""
+	selectedSlot.value = ""
+	fetchedOpeningCtx.value = null
 	closingCash.value = 0
 	closingNotes.value = ""
+	draftAction.value = ""
+	ordersExpanded.value = false
 	summary.value = null
 	closedShift.value = null
 	loadingSummary.value = false
 	submitting.value = false
+	joining.value = false
 	printing.value = false
 	errorMessage.value = ""
 	printError.value = ""
+}
+
+async function fetchOpeningContext() {
+	if (!props.outlet || props.openingContext || !props.loadOpeningContext) {
+		applyOpeningDefaults(props.openingContext)
+		return
+	}
+	const seq = ++loadSeq
+	try {
+		const ctx = await callGetMethod("ropi_pos_2.api.shifts.get_opening_context", {
+			outlet: props.outlet,
+		})
+		if (seq !== loadSeq) {
+			return
+		}
+		fetchedOpeningCtx.value = ctx
+		applyOpeningDefaults(ctx)
+	} catch {
+		// Opening context is progressive enhancement; basic open form remains usable.
+	}
 }
 
 async function loadSummary() {
@@ -392,11 +708,17 @@ async function loadSummary() {
 		if (shiftName) {
 			args.shift = shiftName
 		}
+		if (props.mode === "force-close") {
+			args.force = 1
+		}
 		const result = await callMethod("ropi_pos_2.api.shifts.get_shift_summary", args)
 		if (seq !== loadSeq) {
 			return
 		}
 		summary.value = result
+		if (result?.server_now) {
+			auth.syncServerTime(result.server_now)
+		}
 	} catch (error) {
 		if (seq !== loadSeq) {
 			return
@@ -405,6 +727,42 @@ async function loadSummary() {
 	} finally {
 		if (seq === loadSeq) {
 			loadingSummary.value = false
+		}
+	}
+}
+
+async function submitJoin() {
+	if (joining.value || !props.outlet) {
+		return
+	}
+	const seq = loadSeq
+	const targetOutlet = props.outlet
+	joining.value = true
+	errorMessage.value = ""
+	try {
+		const result = await callMethod("ropi_pos_2.api.shifts.join_shift", {
+			outlet: targetOutlet,
+		})
+		if (result?.server_now) {
+			auth.syncServerTime(result.server_now)
+		}
+		if (targetOutlet === auth.activeOutlet?.name) {
+			auth.activeShift = result
+			auth.outletOpenShift = result
+		}
+		if (seq !== loadSeq) {
+			return
+		}
+		emit("completed", result)
+		emit("update:open", false)
+	} catch (error) {
+		if (seq !== loadSeq) {
+			return
+		}
+		errorMessage.value = error?.message || t("shifts.joinFailed")
+	} finally {
+		if (seq === loadSeq) {
+			joining.value = false
 		}
 	}
 }
@@ -428,9 +786,16 @@ async function submitOpen() {
 		if (cleanLabel) {
 			args.shift_label = cleanLabel
 		}
+		if (selectedSlot.value) {
+			args.shift_slot = selectedSlot.value
+		}
 		const result = await callMethod("ropi_pos_2.api.shifts.open_shift", args)
+		if (result?.server_now) {
+			auth.syncServerTime(result.server_now)
+		}
 		if (targetOutlet === auth.activeOutlet?.name) {
 			auth.activeShift = result
+			auth.outletOpenShift = result
 		}
 		if (seq !== loadSeq) {
 			return
@@ -458,6 +823,10 @@ async function submitClose() {
 		errorMessage.value = t("shifts.closingCashInvalid")
 		return
 	}
+	if (pendingDrafts.value.length > 0 && !draftAction.value) {
+		errorMessage.value = t("shifts.draftActionRequired")
+		return
+	}
 	const notes = closingNotes.value.trim()
 	if (props.mode === "force-close" && !notes) {
 		errorMessage.value = t("shifts.forceCloseNotesRequired")
@@ -478,6 +847,9 @@ async function submitClose() {
 	if (notes) {
 		args.closing_notes = notes
 	}
+	if (draftAction.value) {
+		args.draft_action = draftAction.value
+	}
 
 	submitting.value = true
 	errorMessage.value = ""
@@ -486,11 +858,18 @@ async function submitClose() {
 		if (shiftName === auth.activeShift?.name) {
 			auth.activeShift = null
 		}
+		if (shiftName === auth.outletOpenShift?.name) {
+			auth.outletOpenShift = null
+		}
 		if (seq !== loadSeq) {
 			return
 		}
 		closedShift.value = result
 		emit("completed", result)
+		const devicePrint = getDevicePrintSettings(result?.outlet_info || auth.activeOutlet)
+		if (devicePrint.auto_print_receipt) {
+			await handlePrintClosing()
+		}
 	} catch (error) {
 		if (seq !== loadSeq) {
 			return
@@ -528,7 +907,7 @@ async function handlePrintClosing() {
 }
 
 function closeDialog() {
-	if (isMandatoryOpen.value || submitting.value || printing.value) {
+	if (isMandatoryOpen.value || submitting.value || printing.value || joining.value) {
 		return
 	}
 	emit("update:open", false)
@@ -549,7 +928,6 @@ watch(
 	() => [props.open, props.mode, props.outlet, props.shift?.name],
 	([isOpen, mode, outlet, shiftName], prev = []) => {
 		const [wasOpen, prevMode, prevOutlet, prevShiftName] = prev
-		// Keep confirmation/in-flight state intact when parent clears shift ref after closing.
 		const onlyShiftChangedWhileOpen =
 			isOpen &&
 			wasOpen &&
@@ -560,7 +938,12 @@ watch(
 			return
 		}
 		resetState()
-		if (isOpen && (mode === "close" || mode === "force-close")) {
+		if (!isOpen) {
+			return
+		}
+		if (mode === "open") {
+			fetchOpeningContext()
+		} else if (mode === "close" || mode === "force-close") {
 			loadSummary()
 		}
 	},
@@ -584,6 +967,137 @@ watch(
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px;
+}
+.slot-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+	gap: 8px;
+}
+.slot-card {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 3px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	border: 1.5px solid var(--v2-border, #e2e8f0);
+	background: #ffffff;
+	cursor: pointer;
+	text-align: left;
+}
+.slot-card.is-selected {
+	border-color: var(--primary, #0070cc);
+	background: var(--primary-light, #eaf2fb);
+}
+.slot-name {
+	font-size: 13.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.slot-time {
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
+}
+.slot-suggested-chip {
+	margin-top: 2px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: #dcfce7;
+	color: #166534;
+	font-size: 11px;
+	font-weight: 600;
+}
+.handover-card,
+.occupied-card,
+.pending-drafts-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid var(--v2-border, #e2e8f0);
+	background: var(--v2-bg, #f8fafc);
+}
+.handover-card {
+	border-color: #bfdaf5;
+	background: var(--primary-light, #eaf2fb);
+}
+.pending-drafts-card {
+	border-color: #fde68a;
+	background: #fffbeb;
+}
+.handover-copy strong,
+.occupied-head strong,
+.pending-drafts-head strong {
+	display: block;
+	font-size: 13.5px;
+	color: var(--v2-ink, #0f172a);
+}
+.handover-copy p,
+.occupied-head p,
+.occupied-hint,
+.pending-drafts-head p {
+	margin: 2px 0 0;
+	font-size: 12.5px;
+	color: var(--v2-muted, #475569);
+}
+.occupied-head,
+.pending-drafts-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+.occupied-actions,
+.draft-action-group {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.draft-action-btn {
+	flex: 1 1 0;
+	min-height: 38px;
+}
+.collapsible-card {
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 12px;
+	overflow: hidden;
+}
+.collapsible-toggle,
+.collapsible-head-static {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 10px 14px;
+	background: var(--v2-bg, #f7f9fc);
+	border: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.collapsible-toggle {
+	cursor: pointer;
+}
+.mini-list {
+	list-style: none;
+	margin: 0;
+	padding: 8px 14px;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.mini-list-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 12.5px;
+	color: var(--v2-ink, #0f172a);
+}
+.mini-list-row small {
+	color: var(--v2-muted, #64748b);
+	margin-left: 4px;
 }
 .preset-btn,
 .field-control,
@@ -656,6 +1170,11 @@ watch(
 	background: #ecfdf3;
 	border: 1px solid #bbf7d0;
 	color: #15803d;
+}
+.closed-banner.is-print-failed {
+	background: #fffbeb;
+	border-color: #fde68a;
+	color: #92400e;
 }
 .closed-banner strong {
 	display: block;

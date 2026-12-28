@@ -7,10 +7,16 @@ import { useAuthStore } from "@/stores/auth"
 const EXPECTED_ROUTE_PATHS = [
 	"/login",
 	"/",
+	"/cashier",
+	"/more",
 	"/transactions",
 	"/sales/refund-codes",
 	"/promotions",
 	"/daily-stock",
+	"/inventory/in",
+	"/inventory/out",
+	"/inventory/opname",
+	"/inventory/report",
 	"/inventory/stock",
 	"/inventory/production",
 	"/inventory/ledger",
@@ -52,11 +58,21 @@ function makeContextResponse(roleLevel, overrides = {}) {
 			app_name: "ROPI POS 2",
 			app_logo: null,
 		},
-		outlets: [{ name: "OUT-1", outlet_name: "Outlet 1", enable_inventory: 1 }],
+		outlets: [
+			{
+				name: "OUT-1",
+				outlet_name: "Outlet 1",
+				enable_inventory: 1,
+				enable_production_bom: 1,
+				enable_supplier_payables: 1,
+			},
+		],
 		active_outlet: {
 			name: "OUT-1",
 			outlet_name: "Outlet 1",
 			enable_inventory: 1,
+			enable_production_bom: 1,
+			enable_supplier_payables: 1,
 			...overrides.active_outlet,
 		},
 		active_shift: null,
@@ -77,19 +93,23 @@ describe("SPA router and role guards", () => {
 		vi.unstubAllGlobals()
 	})
 
-	test("registers all 28 spec routes plus catch-all", () => {
+	test("registers all 34 spec routes plus catch-all", () => {
 		const concretePaths = appRoutes
 			.filter((route) => !route.path.includes("pathMatch"))
 			.map((route) => route.path)
-		expect(concretePaths).toHaveLength(28)
+		expect(concretePaths).toHaveLength(34)
 		expect(concretePaths).toEqual(EXPECTED_ROUTE_PATHS)
 	})
 
-	test("redirects inventory-only routes to / when enable_inventory=0 and redirects /daily-stock to / when enable_inventory=1", async () => {
+	test("enforces unified FreeKasir inventory access and optional BOM/payables route gates", async () => {
 		const auth = useAuthStore()
 		auth.applyContext(
 			makeContextResponse("POS 2 Admin", {
-				active_outlet: { enable_inventory: 0 },
+				active_outlet: {
+					enable_inventory: 0,
+					enable_production_bom: 0,
+					enable_supplier_payables: 0,
+				},
 			}),
 		)
 
@@ -107,7 +127,17 @@ describe("SPA router and role guards", () => {
 			expect(router.currentRoute.value.path, blocked).toBe("/")
 		}
 
-		for (const allowed of ["/daily-stock", "/purchasing/orders", "/catalog/products", "/reports/sales", "/outlets"]) {
+		for (const allowed of [
+			"/daily-stock",
+			"/inventory/in",
+			"/inventory/out",
+			"/inventory/opname",
+			"/inventory/report",
+			"/purchasing/orders",
+			"/catalog/products",
+			"/reports/sales",
+			"/outlets",
+		]) {
 			await router.push(allowed)
 			expect(router.currentRoute.value.path, allowed).toBe(allowed)
 		}
@@ -191,12 +221,47 @@ describe("SPA router and role guards", () => {
 			expect(router.currentRoute.value.path, target).toBe("/")
 		}
 
-		for (const allowed of ["/", "/transactions", "/printer"]) {
+		for (const allowed of ["/", "/cashier", "/more", "/transactions", "/printer"]) {
 			await router.push(allowed)
 			expect(router.currentRoute.value.path, allowed).toBe(allowed)
 		}
 		await router.push("/customers")
 		expect(router.currentRoute.value.path).toBe("/")
+	})
+
+	test("custom Staff Gudang role profile unlocks only inventory routes via meta.capability", async () => {
+		const auth = useAuthStore()
+		auth.applyContext(
+			makeContextResponse("POS 2 Manager", {
+				user: {
+					role_profile: "Staff Gudang",
+					allow_desk_access: false,
+					capabilities: {
+						can_sell: false,
+						can_join_shift: false,
+						can_view_hpp: false,
+						can_manage_catalog: false,
+						can_manage_inventory: true,
+						can_manage_purchasing: false,
+						can_manage_expenses: false,
+						can_view_reports: false,
+						can_manage_outlet_settings: false,
+						can_manage_outlet_users: false,
+						can_manage_global_admin: false,
+					},
+				},
+			}),
+		)
+
+		const router = createAppRouter(createMemoryHistory())
+		for (const allowed of ["/", "/more", "/inventory/in", "/inventory/out", "/inventory/opname", "/inventory/report", "/printer"]) {
+			await router.push(allowed)
+			expect(router.currentRoute.value.path, allowed).toBe(allowed)
+		}
+		for (const blocked of ["/cashier", "/transactions", "/finance/expenses", "/catalog/products", "/purchasing/orders", "/reports/sales", "/users", "/settings"]) {
+			await router.push(blocked)
+			expect(router.currentRoute.value.path, blocked).toBe("/")
+		}
 	})
 
 	test("test_manager_blocked_from_multi_outlet_dashboard_and_admin_routes", async () => {

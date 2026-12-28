@@ -26,6 +26,7 @@ website_route_rules = [
 
 _POS2_SCOPED_DOCTYPES = (
 	"POS 2 Outlet",
+	"POS 2 Role Profile",
 	"POS 2 User Access",
 	"POS 2 APK Release",
 	"POS 2 Unit",

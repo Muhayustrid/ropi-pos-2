@@ -1,8 +1,15 @@
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal
 
 import frappe
 from frappe.utils import cint, now_datetime
 
+from ropi_pos_2.primitives import (
+	ZERO as _ZERO,
+	round_idr as _round_idr,
+	to_decimal as _to_decimal,
+	validate_db_bounds as _validate_db_bounds,
+	validate_decimal_bounds as _validate_bounds,
+)
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_hpp_history.pos_2_hpp_history import (
 	VALID_HPP_SOURCES,
 )
@@ -10,12 +17,7 @@ from ropi_pos_2.ropi_pos_2.doctype.pos_2_stock_ledger.pos_2_stock_ledger import 
 	VALID_STOCK_VOUCHER_TYPES,
 )
 
-_ZERO = Decimal("0")
-_ONE = Decimal("1")
 _MIN_QTY = Decimal("0.000000001")
-_MAX_ABS_DECIMAL = Decimal("1e18")
-# Cap below 1e12 so float64 values never round up to decimal(21,9) overflow.
-_MAX_DB_DECIMAL = Decimal("999999999999")
 
 
 def apply_stock_movements(
@@ -285,39 +287,3 @@ def _update_product_row(
 	if hpp_changed:
 		query = query.set(product_table.hpp, float(new_hpp))
 	query.where(product_table.name == product_id).run()
-
-
-def _validate_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _validate_db_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_DB_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum penyimpanan yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _to_decimal(value, label: str = "Nominal", *, allow_none: bool = True) -> Decimal:
-	if isinstance(value, bool):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	if value is None:
-		if allow_none:
-			return _ZERO
-		frappe.throw(f"{label} wajib diisi.", frappe.ValidationError)
-	if isinstance(value, Decimal):
-		return _validate_bounds(value, label)
-	try:
-		parsed = Decimal(str(value))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	return _validate_bounds(parsed, label)
-
-
-def _round_idr(value: Decimal, label: str = "Nominal") -> Decimal:
-	_validate_bounds(value, label)
-	try:
-		return value.quantize(_ONE, rounding=ROUND_HALF_UP)
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)

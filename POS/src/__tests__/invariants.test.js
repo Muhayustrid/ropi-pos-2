@@ -3,20 +3,25 @@ import {
 	ROLE_ADMIN,
 	ROLE_CASHIER,
 	ROLE_MANAGER,
+	ROLE_OUTLET_ADMIN,
 	appRoutes,
 } from "@/router"
 import { isPlainObject } from "@/utils/inventoryHelpers"
 
-const VALID_ROLES = new Set([ROLE_CASHIER, ROLE_MANAGER, ROLE_ADMIN])
+const VALID_ROLES = new Set([ROLE_CASHIER, ROLE_MANAGER, ROLE_OUTLET_ADMIN, ROLE_ADMIN])
 
 const INVENTORY_ONLY_PATHS = [
 	"/inventory/stock",
-	"/inventory/production",
 	"/inventory/ledger",
 	"/inventory/entries",
 	"/purchasing/receipts",
-	"/purchasing/payables",
 	"/reports/stock",
+]
+const UNIFIED_INVENTORY_PATHS = [
+	"/inventory/in",
+	"/inventory/out",
+	"/inventory/opname",
+	"/inventory/report",
 ]
 
 describe("SPA router and mode-gating invariants", () => {
@@ -45,13 +50,20 @@ describe("SPA router and mode-gating invariants", () => {
 		}
 	})
 
-	test("inventory-only routes require enable_inventory and daily stock requires simple mode", () => {
+	test("inventory routes enforce unified access and optional BOM/payables toggles", () => {
 		const byPath = new Map(appRoutes.map((route) => [route.path, route]))
+		for (const path of UNIFIED_INVENTORY_PATHS) {
+			const route = byPath.get(path)
+			expect(route, `missing unified route ${path}`).toBeDefined()
+			expect(route.meta?.requiresInventory, `${path} must stay available without legacy flag`).toBeFalsy()
+		}
 		for (const path of INVENTORY_ONLY_PATHS) {
 			const route = byPath.get(path)
 			expect(route, `missing route ${path}`).toBeDefined()
 			expect(route.meta?.requiresInventory, `${path} must set requiresInventory: true`).toBe(true)
 		}
+		expect(byPath.get("/inventory/production")?.meta?.requiresProductionBom).toBe(true)
+		expect(byPath.get("/purchasing/payables")?.meta?.requiresSupplierPayables).toBe(true)
 		const dailyStock = byPath.get("/daily-stock")
 		expect(dailyStock?.meta?.requiresSimpleMode).toBe(true)
 	})

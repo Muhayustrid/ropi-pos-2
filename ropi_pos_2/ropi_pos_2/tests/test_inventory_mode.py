@@ -174,29 +174,31 @@ class TestInventoryModeBehavior(IntegrationTestCase):
 			},
 		)
 
-	def test_simple_mode_blocks_purchase_receipt_and_stock_entry(self):
+	def test_unified_inventory_allows_purchase_receipt_and_stock_entry_on_fresh_outlet(self):
 		prod = make_product(self.outlet.name, "Roti Simpel", unit=self.unit_pcs.name, track_stock=1, hpp=4000)
 		frappe.set_user(self.manager.name)
 
-		with self.assertRaisesRegex(frappe.ValidationError, "Fitur Inventory tidak aktif"):
-			purchasing.create_purchase_receipt(
-				self.outlet.name,
-				{
-					"supplier": self.supplier.name,
-					"receipt_date": today(),
-					"items": [{"product": prod.name, "qty": 5, "unit_cost": 4000}],
-				},
-			)
+		rcpt = purchasing.create_purchase_receipt(
+			self.outlet.name,
+			{
+				"supplier": self.supplier.name,
+				"receipt_date": today(),
+				"items": [{"product": prod.name, "qty": 5, "unit_cost": 4000}],
+			},
+		)
+		self.assertEqual(cint(rcpt["skip_stock_update"]), 0)
+		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", prod.name, "current_stock")), 5.0)
 
-		with self.assertRaisesRegex(frappe.ValidationError, "Fitur Inventory tidak aktif"):
-			inventory.create_stock_entry(
-				self.outlet.name,
-				{
-					"entry_type": "Stock In",
-					"reason": "Restok",
-					"items": [{"product": prod.name, "qty": 5, "unit_cost": 4000}],
-				},
-			)
+		entry = inventory.create_stock_entry(
+			self.outlet.name,
+			{
+				"entry_type": "Stock In",
+				"reason": "Restok",
+				"items": [{"product": prod.name, "qty": 5, "unit_cost": 4000}],
+			},
+		)
+		self.assertEqual(entry["status"], "Posted")
+		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", prod.name, "current_stock")), 10.0)
 
 	def test_save_product_manual_stock_writes_adjustment_ledger_and_skips_noop(self):
 		frappe.set_user(self.manager.name)
@@ -257,7 +259,7 @@ class TestInventoryModeBehavior(IntegrationTestCase):
 			)
 
 	def test_simple_mode_ignores_saved_components_at_cashier_and_preserves_them(self):
-		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_inventory", 1)
+		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_production_bom", 1)
 		frappe.set_user(self.manager.name)
 		dough = catalog.save_product(
 			self.outlet.name,
@@ -284,8 +286,8 @@ class TestInventoryModeBehavior(IntegrationTestCase):
 		)
 		self._set_price(menu["name"], 12000)
 
-		# Turn Inventory OFF -> manual stock on menu works, Cashier uses own stock & leaves dough untouched.
-		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_inventory", 0)
+		# Turn Production BOM OFF -> manual stock on menu works, Cashier uses own stock & leaves dough untouched.
+		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_production_bom", 0)
 		catalog.save_product(
 			self.outlet.name,
 			{"name": menu["name"], "product_name": "Roti Coklat", "manual_stock": 5},
@@ -310,14 +312,14 @@ class TestInventoryModeBehavior(IntegrationTestCase):
 		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", menu["name"], "current_stock")), 5.0)
 		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", dough["name"], "current_stock")), 10.0)
 
-		# Turn Inventory back ON -> saved Auto components resume automatically!
-		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_inventory", 1)
+		# Turn Production BOM back ON -> saved Auto components resume automatically!
+		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_production_bom", 1)
 		pos_cat_on = cashier.get_catalog(self.outlet.name)
 		pos_item_on = next(p for p in pos_cat_on["products"] if p["name"] == menu["name"])
 		self.assertEqual(flt(pos_item_on["current_stock"]), 10.0)
 
 	def test_inventory_mode_batch_product_uses_own_stock_at_cashier_and_allows_stock_entry(self):
-		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_inventory", 1)
+		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_production_bom", 1)
 		frappe.set_user(self.manager.name)
 		dough = catalog.save_product(
 			self.outlet.name,
@@ -415,6 +417,7 @@ class TestBatchProductionAPI(IntegrationTestCase):
 			"IMPRD-A",
 			"Production Outlet",
 			enable_inventory=1,
+			enable_production_bom=1,
 			require_shift=0,
 			allow_negative_stock=0,
 		)
@@ -598,14 +601,14 @@ class TestBatchProductionAPI(IntegrationTestCase):
 		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", dough["name"], "current_stock")), 1.0)
 		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", batch_menu["name"], "current_stock")), 2.0)
 
-		# Blocked when enable_inventory == 0.
-		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_inventory", 0)
-		with self.assertRaisesRegex(frappe.ValidationError, "Fitur Inventory tidak aktif"):
+		# Blocked when enable_production_bom == 0.
+		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_production_bom", 0)
+		with self.assertRaisesRegex(frappe.ValidationError, "Produksi / Resep BOM tidak aktif"):
 			inventory.create_production_entry(self.outlet.name, {"product": batch_menu["name"], "qty": 1})
 
-		# Allowed to go negative when allow_negative_stock == 1 and enable_inventory == 1.
+		# Allowed to go negative when allow_negative_stock == 1 and enable_production_bom == 1.
 		frappe.db.set_value(
-			"POS 2 Outlet", self.outlet.name, {"enable_inventory": 1, "allow_negative_stock": 1}
+			"POS 2 Outlet", self.outlet.name, {"enable_production_bom": 1, "allow_negative_stock": 1}
 		)
 		neg_run = inventory.create_production_entry(
 			self.outlet.name, {"product": batch_menu["name"], "qty": 5}
@@ -812,14 +815,14 @@ class TestSimpleModeDailyStock(IntegrationTestCase):
 		toggled_off = inventory.toggle_product_track_stock(self.outlet.name, minuman["name"], 0)
 		self.assertEqual(toggled_off["track_stock"], 0)
 
-		# When enable_inventory == 1, save_daily_stock is blocked.
+		# Unified inventory keeps save_daily_stock available regardless of legacy enable_inventory flag.
 		frappe.db.set_value("POS 2 Outlet", self.outlet.name, "enable_inventory", 1)
 		inventory.toggle_product_track_stock(self.outlet.name, minuman["name"], 1)
-		with self.assertRaisesRegex(frappe.ValidationError, "mode Inventory tidak aktif"):
-			inventory.save_daily_stock(
-				self.outlet.name,
-				{"mode": "add", "items": [{"product": minuman["name"], "qty": 5}]},
-			)
+		saved_daily = inventory.save_daily_stock(
+			self.outlet.name,
+			{"mode": "add", "items": [{"product": minuman["name"], "qty": 5}]},
+		)
+		self.assertEqual(flt(saved_daily["items"][0]["current_stock"]), 5.0)
 
 
 class TestSimpleModePoReceiptProof(IntegrationTestCase):
@@ -873,17 +876,6 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 	def test_simple_mode_po_receipt_proof_partial_shortage_and_close(self):
 		frappe.set_user(self.manager.name)
 
-		# 1. Standalone receipt (no PO) stays blocked in Simple Mode.
-		with self.assertRaisesRegex(frappe.ValidationError, "Fitur Inventory tidak aktif"):
-			purchasing.create_purchase_receipt(
-				self.outlet.name,
-				{
-					"supplier": self.supplier.name,
-					"receipt_date": today(),
-					"items": [{"product": self.prod.name, "qty": 2, "unit_cost": 50000}],
-				},
-			)
-
 		# Create Ordered PO for qty 10.
 		po = purchasing.save_purchase_order(
 			self.outlet.name,
@@ -896,18 +888,7 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 		)
 		po_item_ref = po["items"][0]["name"]
 
-		# 2. Partial receipt (8 of 10) without notes must be rejected.
-		with self.assertRaisesRegex(frappe.ValidationError, "Catatan"):
-			purchasing.create_purchase_receipt(
-				self.outlet.name,
-				{
-					"purchase_order": po["name"],
-					"receipt_date": today(),
-					"items": [{"po_item_ref": po_item_ref, "qty": 8}],
-				},
-			)
-
-		# 3. Partial receipt with notes + proof photo succeeds with zero stock/HPP mutation.
+		# 1. Partial receipt (8 of 10) with notes + proof photo posts local Stock In & weighted HPP.
 		proof_url = self._upload_dummy_proof()
 		rcpt = purchasing.create_purchase_receipt(
 			self.outlet.name,
@@ -919,11 +900,11 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 				"items": [{"po_item_ref": po_item_ref, "qty": 8}],
 			},
 		)
-		self.assertEqual(cint(rcpt["skip_stock_update"]), 1)
+		self.assertEqual(cint(rcpt["skip_stock_update"]), 0)
 		self.assertEqual(rcpt["proof_file"], proof_url)
-		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", self.prod.name, "current_stock")), 0.0)
-		self.assertEqual(frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet.name}), 0)
-		self.assertEqual(frappe.db.count("POS 2 HPP History", {"outlet": self.outlet.name}), 0)
+		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", self.prod.name, "current_stock")), 8.0)
+		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", self.prod.name, "hpp")), 50000.0)
+		self.assertEqual(frappe.db.count("POS 2 Stock Ledger", {"outlet": self.outlet.name}), 1)
 
 		po_after_partial = purchasing.get_purchase_order(self.outlet.name, po["name"])
 		self.assertEqual(po_after_partial["status"], "Ordered")
@@ -931,9 +912,9 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 		self.assertEqual(len(po_after_partial["receipts"]), 1)
 		self.assertEqual(po_after_partial["receipts"][0]["proof_file"], proof_url)
 		self.assertEqual(po_after_partial["receipts"][0]["notes"], "Kurang 2 karton, 1 rusak")
-		self.assertEqual(cint(po_after_partial["receipts"][0]["skip_stock_update"]), 1)
+		self.assertEqual(cint(po_after_partial["receipts"][0]["skip_stock_update"]), 0)
 
-		# 4. Close PO with shortage records audit fields and transitions to Completed.
+		# 2. Close PO with shortage records audit fields and transitions to Completed.
 		closed = purchasing.close_po_with_shortage(
 			self.outlet.name, po["name"], "2 karton dikompensasi nota kredit HQ"
 		)
@@ -943,7 +924,7 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 		self.assertEqual(closed["shortage_closed_by"], self.manager.name)
 		self.assertTrue(closed["shortage_closed_at"])
 
-		# 5. Full PO receipt in Simple Mode requires no notes and auto-completes without mutating stock.
+		# 3. Full PO receipt auto-completes and updates stock (+5 -> 13).
 		po2 = purchasing.save_purchase_order(
 			self.outlet.name,
 			{
@@ -961,13 +942,13 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 				"items": [{"po_item_ref": po2["items"][0]["name"], "qty": 5}],
 			},
 		)
-		self.assertEqual(cint(rcpt2["skip_stock_update"]), 1)
+		self.assertEqual(cint(rcpt2["skip_stock_update"]), 0)
 		po2_after = purchasing.get_purchase_order(self.outlet.name, po2["name"])
 		self.assertEqual(po2_after["status"], "Completed")
 		self.assertEqual(po2_after["receipt_status"], "Penuh")
-		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", self.prod.name, "current_stock")), 0.0)
+		self.assertEqual(flt(frappe.db.get_value("POS 2 Product", self.prod.name, "current_stock")), 13.0)
 
-		# 6. Training reset removes the private receipt proof file cleanly.
+		# 4. Training reset removes the private receipt proof file cleanly.
 		file_name = frappe.db.get_value(
 			"File",
 			{"file_url": proof_url, "attached_to_doctype": "POS 2 Purchase Receipt", "attached_to_name": rcpt["name"]},

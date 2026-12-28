@@ -13,8 +13,8 @@
 				}}
 			</p>
 			<EmptyState :message="t('placeholder.body')" icon="inventory_2">
-				<template v-if="route.path !== '/'" #action>
-					<router-link to="/" class="btn btn-primary placeholder-back-btn">
+				<template v-if="route.path !== '/cashier'" #action>
+					<router-link to="/cashier" class="btn btn-primary placeholder-back-btn">
 						{{ t("placeholder.backToCashier") }}
 					</router-link>
 				</template>

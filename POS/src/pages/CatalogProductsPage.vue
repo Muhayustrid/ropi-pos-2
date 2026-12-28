@@ -175,9 +175,18 @@
 						{{ unitLabel(row.unit) }}
 					</template>
 					<template #cell-price="{ row }">
-						<span v-if="hasActivePrice(row)" class="tabular-nums cell-strong">
-							{{ formatRupiah(row.active_price) }}
-						</span>
+						<div v-if="hasActivePrice(row)" class="price-cell">
+							<span class="tabular-nums cell-strong">
+								{{ formatRupiah(row.active_price) }}
+							</span>
+							<span
+								v-if="row.price_source === 'price_list'"
+								class="price-override-pill"
+								data-product-price-override
+							>
+								{{ t("products.priceOverrideBadge") }}
+							</span>
+						</div>
 						<span v-else class="cell-muted">-</span>
 					</template>
 					<template #cell-hpp="{ row }">
@@ -441,6 +450,18 @@
 							class="form-input field-control"
 							:placeholder="t('products.barcodePlaceholder')"
 						/>
+					</div>
+
+					<div v-if="form.show_in_pos" class="form-field span-2">
+						<label for="prod-price" class="form-label">
+							{{ t("products.priceLabel") }}
+						</label>
+						<IndonesianNumberInput
+							id="prod-price"
+							v-model="form.price"
+							data-product-price
+						/>
+						<small class="field-hint">{{ t("products.priceHint") }}</small>
 					</div>
 				</div>
 
@@ -866,6 +887,7 @@ function emptyForm() {
 		hq_unit_name: "",
 		purchase_uom: "",
 		purchase_conversion_factor: 1,
+		price: 0,
 		hpp: 0,
 		manual_stock: 0,
 		track_stock: false,
@@ -1348,6 +1370,7 @@ function openEditDialog(row) {
 		hq_unit_name: "",
 		purchase_uom: row.purchase_uom || "",
 		purchase_conversion_factor: toFiniteNumber(row.purchase_conversion_factor, 1) || 1,
+		price: toFiniteNumber(row.price, 0),
 		hpp: toFiniteNumber(row.hpp, 0),
 		manual_stock: curStock,
 		track_stock: Boolean(Number(row.track_stock)),
@@ -1456,7 +1479,12 @@ async function submitForm() {
 	}
 
 	const showInPosFlag = invOn ? (form.show_in_pos ? 1 : 0) : 1
-	// Explicitly omit current_stock (ledger-owned) and selling price (managed via Daftar Harga Jual).
+	const parsedPrice = parseStrictNonNegative(form.price, { allowEmpty: true, defaultValue: 0 })
+	if (parsedPrice === null) {
+		formError.value = t("products.priceInvalid")
+		return
+	}
+	// Explicitly omit current_stock (ledger-owned); send direct selling price (optional Price List overrides).
 	const data = {
 		...(form.name ? { name: form.name } : {}),
 		product_name: productName,
@@ -1467,6 +1495,7 @@ async function submitForm() {
 		...(!form.unit && form.hq_unit_name ? { hq_unit_name: String(form.hq_unit_name).trim() } : {}),
 		...(invOn && purchaseUom ? { purchase_uom: purchaseUom, purchase_conversion_factor: conversionFactor } : {}),
 		...(invOn && form.name && !purchaseUom ? { purchase_uom: "", purchase_conversion_factor: 1 } : {}),
+		price: showInPosFlag ? parsedPrice : 0,
 		hpp,
 		...(manualStockToSend !== undefined ? { manual_stock: manualStockToSend } : {}),
 		track_stock: usesComponents || form.track_stock ? 1 : 0,
@@ -2008,6 +2037,23 @@ onBeforeUnmount(() => {
 	gap: 6px;
 	flex-wrap: wrap;
 	font-size: 13px;
+}
+.price-cell {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+.price-override-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+	background: #eff6ff;
+	color: #1d4ed8;
 }
 .readonly-stock small {
 	width: 100%;

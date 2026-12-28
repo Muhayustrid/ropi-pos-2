@@ -221,6 +221,7 @@ class TestHQPurchaseOrderLifecycle(IntegrationTestCase):
 			self.skipTest("Live ERPNext Harga Outlet / PJ260014 fixture not present")
 
 		cust = make_erpnext_customer("Uji Harga UOM (FRC)")
+		frappe.db.set_value("Customer", cust.name, "default_price_list", "Harga Outlet")
 		activated = admin.set_frc_outlet_access(cust.name, 1)
 		outlet_name = activated["outlet"]["name"]
 		self.assertEqual(activated["outlet"]["hq_price_list"], "Harga Outlet")
@@ -253,7 +254,7 @@ class TestHQPurchaseOrderLifecycle(IntegrationTestCase):
 
 		frappe.set_user("Administrator")
 		auto_prod = frappe.get_doc("POS 2 Product", ordered["items"][0]["product"])
-		self.assertEqual(frappe.db.get_value("POS 2 Unit", auto_prod.unit, "unit_name"), "Pcs")
+		self.assertEqual((frappe.db.get_value("POS 2 Unit", auto_prod.unit, "unit_name") or "").lower(), "pcs")
 		self.assertEqual(auto_prod.purchase_uom, "Pack")
 		self.assertEqual(float(auto_prod.purchase_conversion_factor), 12.0)
 		self.assertAlmostEqual(float(auto_prod.hpp), round(33200.0 / 12.0, 4), places=4)

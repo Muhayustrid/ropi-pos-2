@@ -4,7 +4,7 @@ import json
 import re
 from collections import defaultdict
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 from frappe.query_builder import Order
@@ -24,7 +24,15 @@ from ropi_pos_2.api.common import (
 from ropi_pos_2.api.refund_codes import validate_and_consume_refund_code
 from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_order.pos_2_order import VALID_ORDER_STATUSES
-from ropi_pos_2.security import ROLE_CASHIER, can_view_hpp, require_outlet_access
+from ropi_pos_2.primitives import (
+	escape_like as _escape_like,
+	fetch_user_full_names as _fetch_user_full_names,
+	money as _money,
+	parse_optional_date_range as _parse_date_range,
+	round_idr as _round_idr,
+	to_decimal as _to_decimal,
+)
+from ropi_pos_2.security import ROLE_CASHIER, can_view_hpp, has_capability, require_outlet_access
 from ropi_pos_2.validation import normalize_code
 
 ORDER_BASE_FIELDS = (
@@ -36,6 +44,9 @@ ORDER_BASE_FIELDS = (
 	"order_datetime",
 	"is_training_order",
 	"status",
+	"table_label",
+	"draft_printed",
+	"transferred_from_shift",
 	"is_return",
 	"return_against",
 	"restore_stock_on_return",
@@ -138,6 +149,7 @@ def list_orders(
 	date_from: str | None = None,
 	date_to: str | None = None,
 	shift: str | None = None,
+	shift_slot: str | None = None,
 	# Include bool so Frappe's Pydantic layer does not coerce True/False before parse_optional_int.
 	limit: bool | int | str = 50,
 ) -> list:
@@ -153,6 +165,7 @@ def list_orders(
 		date_from=date_from,
 		date_to=date_to,
 		shift=shift,
+		shift_slot=shift_slot,
 		limit=clamped_limit,
 	)
 	return _serialize_order_list(clean_outlet, rows, include_hpp=include_hpp)
@@ -195,7 +208,7 @@ def void_order(
 		if access["role_level"] == ROLE_CASHIER and not cint(locked_outlet.allow_cashier_void):
 			frappe.throw("Kasir tidak diizinkan melakukan void order.", frappe.PermissionError)
 
-		assigned_shift = _lock_shift_for_void(clean_outlet, peek, locked_outlet)
+		assigned_shift = _lock_shift_for_void(clean_outlet, peek, locked_outlet, access)
 		locked_order, locked_items = _lock_order_for_void(clean_outlet, peek)
 
 		if locked_order.coupon:
@@ -273,7 +286,7 @@ def create_return(
 
 		# Global lock order: Outlet -> Shift -> Order -> Order numbering -> Product.
 		locked_outlet = _lock_outlet(clean_outlet)
-		active_shift_name = _lock_open_shift_for_return(clean_outlet, locked_outlet)
+		active_shift_name = _lock_open_shift_for_return(clean_outlet, locked_outlet, access)
 
 		orig_order, orig_items = _lock_order_for_return(clean_outlet, peek.name)
 		prev_returns, prev_return_items = _lock_existing_returns(clean_outlet, orig_order.name)
@@ -350,6 +363,7 @@ def export_orders_csv(
 		date_from=date_from,
 		date_to=date_to,
 		shift=None,
+		exclude_draft_by_default=True,
 		limit=_EXPORT_LIMIT,
 	)
 	serialized = _serialize_order_list(
@@ -377,6 +391,8 @@ def _query_orders(
 	date_from: str | None,
 	date_to: str | None,
 	shift: str | None,
+	shift_slot: str | None = None,
+	exclude_draft_by_default: bool = False,
 	limit: int,
 ) -> list[dict]:
 	clean_status = optional_str(status, "Status order")
@@ -387,6 +403,7 @@ def _query_orders(
 		clean_outlet, "POS 2 Payment Method", payment_method, "Metode pembayaran"
 	)
 	clean_shift = _validate_optional_scoped_doc(clean_outlet, "POS 2 Shift", shift, "Shift")
+	clean_shift_slot = optional_str(shift_slot, "Slot shift")
 	parsed_from, parsed_to = _parse_date_range(date_from, date_to)
 	clean_search = optional_str(search, "Pencarian")
 
@@ -399,10 +416,22 @@ def _query_orders(
 	)
 	if clean_status:
 		query = query.where(order_table.status == clean_status)
+	elif exclude_draft_by_default:
+		query = query.where(order_table.status != "Draft")
 	if clean_pm:
 		query = query.where(order_table.payment_method == clean_pm)
 	if clean_shift:
 		query = query.where(order_table.shift == clean_shift)
+	if clean_shift_slot:
+		slot_shifts = frappe.get_all(
+			"POS 2 Shift",
+			filters={"outlet": clean_outlet, "shift_slot": clean_shift_slot},
+			pluck="name",
+			limit=0,
+		)
+		if not slot_shifts:
+			return []
+		query = query.where(order_table.shift.isin(slot_shifts))
 	if parsed_from:
 		query = query.where(order_table.order_datetime >= f"{parsed_from.isoformat()} 00:00:00")
 	if parsed_to:
@@ -411,7 +440,11 @@ def _query_orders(
 	if clean_search:
 		pattern = f"%{_escape_like(clean_search)}%"
 		matched_customers = _find_matching_customers(clean_outlet, pattern)
-		search_cond = order_table.order_no.like(pattern) | order_table.buyer_name.like(pattern)
+		search_cond = (
+			order_table.order_no.like(pattern)
+			| order_table.buyer_name.like(pattern)
+			| order_table.table_label.like(pattern)
+		)
 		if matched_customers:
 			search_cond = search_cond | order_table.customer.isin(matched_customers)
 		query = query.where(search_cond)
@@ -444,6 +477,9 @@ def _serialize_order_list(
 		shift_labels = _fetch_outlet_label_map(
 			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "shift_label"
 		)
+		shift_slots = _fetch_outlet_label_map(
+			"POS 2 Shift", clean_outlet, [r.shift for r in rows], "shift_slot"
+		)
 		user_ids: list[str | None] = []
 		for row in rows:
 			user_ids.extend((row.cashier, row.voided_by))
@@ -451,6 +487,7 @@ def _serialize_order_list(
 	else:
 		shift_statuses = {}
 		shift_labels = {}
+		shift_slots = {}
 		user_ids = [r.cashier for r in rows]
 		orders_with_returns = set()
 	user_names = _fetch_user_full_names(user_ids)
@@ -462,6 +499,7 @@ def _serialize_order_list(
 			customer_names=customer_names,
 			shift_statuses=shift_statuses,
 			shift_labels=shift_labels,
+			shift_slots=shift_slots,
 			user_names=user_names,
 			has_returns=row.name in orders_with_returns,
 		)
@@ -499,6 +537,7 @@ def _build_order_detail(clean_outlet: str, order_name: str, access: dict, outlet
 	customer_names = _fetch_outlet_label_map("POS 2 Customer", clean_outlet, [header.customer], "customer_name")
 	shift_statuses = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "status")
 	shift_labels = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "shift_label")
+	shift_slots = _fetch_outlet_label_map("POS 2 Shift", clean_outlet, [header.shift], "shift_slot")
 	user_ids = [header.cashier, header.voided_by, *(r.cashier for r in linked_returns)]
 	user_names = _fetch_user_full_names(user_ids)
 
@@ -508,6 +547,7 @@ def _build_order_detail(clean_outlet: str, order_name: str, access: dict, outlet
 		customer_names=customer_names,
 		shift_statuses=shift_statuses,
 		shift_labels=shift_labels,
+		shift_slots=shift_slots,
 		user_names=user_names,
 		has_returns=bool(linked_returns),
 	)
@@ -562,6 +602,7 @@ def _serialize_order_header(
 	customer_names: dict[str, str],
 	shift_statuses: dict[str, str],
 	shift_labels: dict[str, str] | None = None,
+	shift_slots: dict[str, str] | None = None,
 	user_names: dict[str, str],
 	has_returns: bool,
 ) -> dict:
@@ -587,6 +628,10 @@ def _serialize_order_header(
 	)
 	data["shift_status"] = shift_statuses.get(data["shift"]) if data["shift"] else None
 	data["shift_label"] = (shift_labels or {}).get(data["shift"], "") if data["shift"] else ""
+	data["shift_slot"] = (shift_slots or {}).get(data["shift"], "") if data["shift"] else ""
+	data["table_label"] = data.get("table_label") or ""
+	data["draft_printed"] = cint(data.get("draft_printed"))
+	data["transferred_from_shift"] = data.get("transferred_from_shift") or None
 	data["has_returns"] = bool(has_returns)
 	return data
 
@@ -655,7 +700,7 @@ def _lock_outlet(clean_outlet: str) -> dict:
 	return rows[0]
 
 
-def _lock_shift_for_void(clean_outlet: str, peek: dict, locked_outlet: dict) -> str | None:
+def _lock_shift_for_void(clean_outlet: str, peek: dict, locked_outlet: dict, access: dict) -> str | None:
 	if peek.shift:
 		rows = frappe.db.sql(
 			"SELECT name, outlet, status FROM `tabPOS 2 Shift` WHERE name = %s FOR UPDATE",
@@ -675,13 +720,18 @@ def _lock_shift_for_void(clean_outlet: str, peek: dict, locked_outlet: dict) -> 
 
 	if cint(locked_outlet.require_shift) == 1 and peek.payment_category == "Tunai":
 		open_rows = frappe.db.sql(
-			"SELECT name FROM `tabPOS 2 Shift` "
-			"WHERE outlet = %s AND cashier = %s AND status = 'Open' LIMIT 1 FOR UPDATE",
-			(clean_outlet, frappe.session.user),
+			"SELECT name, cashier FROM `tabPOS 2 Shift` "
+			"WHERE outlet = %s AND status = 'Open' LIMIT 1 FOR UPDATE",
+			(clean_outlet,),
 			as_dict=True,
 		)
 		if not open_rows:
 			frappe.throw("Silakan buka shift terlebih dahulu.", frappe.ValidationError)
+		if open_rows[0].cashier != frappe.session.user and not has_capability(access, "can_join_shift"):
+			frappe.throw(
+				frappe._("Shift outlet sedang digunakan oleh kasir lain."),
+				frappe.PermissionError,
+			)
 		return open_rows[0].name
 	return None
 
@@ -742,16 +792,25 @@ def _lock_and_decrement_coupon(clean_outlet: str, coupon_name: str) -> None:
 	).run()
 
 
-def _lock_open_shift_for_return(clean_outlet: str, locked_outlet: dict) -> str | None:
+def _lock_open_shift_for_return(clean_outlet: str, locked_outlet: dict, access: dict) -> str | None:
 	rows = frappe.db.sql(
-		"SELECT name, status, outlet FROM `tabPOS 2 Shift` "
-		"WHERE outlet = %s AND cashier = %s AND status = 'Open' LIMIT 1 FOR UPDATE",
-		(clean_outlet, frappe.session.user),
+		"SELECT name, cashier, status, outlet FROM `tabPOS 2 Shift` "
+		"WHERE outlet = %s AND status = 'Open' LIMIT 1 FOR UPDATE",
+		(clean_outlet,),
 		as_dict=True,
 	)
-	if cint(locked_outlet.require_shift) == 1 and not rows:
-		frappe.throw("Silakan buka shift terlebih dahulu.", frappe.ValidationError)
-	return rows[0].name if rows else None
+	if not rows:
+		if cint(locked_outlet.require_shift) == 1:
+			frappe.throw(frappe._("Silakan buka shift terlebih dahulu."), frappe.ValidationError)
+		return None
+	if rows[0].cashier != frappe.session.user and not has_capability(access, "can_join_shift"):
+		if cint(locked_outlet.require_shift) == 1:
+			frappe.throw(
+				frappe._("Shift outlet sedang digunakan oleh kasir lain."),
+				frappe.PermissionError,
+			)
+		return None
+	return rows[0].name
 
 
 def _lock_order_for_return(clean_outlet: str, order_name: str):
@@ -1400,19 +1459,6 @@ def _fetch_outlet_label_map(doctype: str, outlet: str, names: list[str | None], 
 	return {row.name: row.get(fieldname) or "" for row in rows}
 
 
-def _fetch_user_full_names(users: list[str | None]) -> dict[str, str]:
-	unique_users = list(dict.fromkeys(user for user in users if user))
-	if not unique_users:
-		return {}
-	rows = frappe.get_all(
-		"User",
-		filters={"name": ["in", unique_users]},
-		fields=["name", "full_name"],
-		limit=len(unique_users),
-	)
-	return {row.name: (row.full_name or row.name) for row in rows}
-
-
 def _parse_package_selections(raw_json: str) -> list:
 	if not raw_json:
 		return []
@@ -1435,32 +1481,6 @@ def _parse_recipe_deductions(raw_json: str) -> list[dict]:
 	return [entry for entry in parsed if isinstance(entry, dict) and isinstance(entry.get("product"), str)]
 
 
-def _parse_date_range(date_from: str | None, date_to: str | None) -> tuple[date | None, date | None]:
-	parsed_from = _parse_optional_date(date_from, "Tanggal mulai")
-	parsed_to = _parse_optional_date(date_to, "Tanggal berakhir")
-	if parsed_from and parsed_to and parsed_to < parsed_from:
-		frappe.throw(
-			"Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.",
-			frappe.ValidationError,
-		)
-	return parsed_from, parsed_to
-
-
-def _parse_optional_date(value: str | None, field_label: str) -> date | None:
-	cleaned = optional_str(value, field_label)
-	if not cleaned:
-		return None
-	if not _ISO_DATE_RE.fullmatch(cleaned):
-		frappe.throw(f"{field_label} harus berformat YYYY-MM-DD.", frappe.ValidationError)
-	try:
-		parsed = date.fromisoformat(cleaned)
-	except ValueError:
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
-	if parsed == _MIN_DATE:
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
-	return parsed
-
-
 def _allocate_proportional(orig_val: Decimal, prev_reversed: Decimal, ratio: Decimal) -> Decimal:
 	remaining = orig_val - prev_reversed
 	candidate = _round_idr(orig_val * ratio)
@@ -1469,43 +1489,5 @@ def _allocate_proportional(orig_val: Decimal, prev_reversed: Decimal, ratio: Dec
 	return min(_ZERO, max(candidate, min(_ZERO, remaining)))
 
 
-def _escape_like(value: str) -> str:
-	return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _to_decimal(value, label: str = "Nominal") -> Decimal:
-	if isinstance(value, bool):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	if isinstance(value, Decimal):
-		return _validate_decimal_bounds(value, label)
-	try:
-		parsed = Decimal(str(0 if (value is None or value == "") else value))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	return _validate_decimal_bounds(parsed, label)
-
-
-def _round_idr(value: Decimal, label: str = "Nominal") -> Decimal:
-	_validate_decimal_bounds(value, label)
-	try:
-		return value.quantize(_ONE, rounding=ROUND_HALF_UP)
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)
-
-
 def _neg(value: Decimal) -> float:
 	return 0.0 if value == _ZERO else -float(value)
-
-
-def _money(value: Decimal, label: str = "Nominal") -> float:
-	_validate_decimal_bounds(value, label)
-	try:
-		return float(value.quantize(_CENT, rounding=ROUND_HALF_UP))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)

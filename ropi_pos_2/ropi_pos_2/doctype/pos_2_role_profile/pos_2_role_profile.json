@@ -1,0 +1,189 @@
+{
+ "actions": [],
+ "autoname": "field:role_name",
+ "creation": "2026-12-28 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "role_name",
+  "is_system_default",
+  "is_cashier_role",
+  "all_outlets",
+  "allow_desk_access",
+  "capabilities_section",
+  "can_sell",
+  "can_join_shift",
+  "can_view_hpp",
+  "can_manage_catalog",
+  "can_manage_inventory",
+  "can_manage_purchasing",
+  "col_break_caps",
+  "can_manage_expenses",
+  "can_view_reports",
+  "can_manage_outlet_settings",
+  "can_manage_outlet_users",
+  "can_manage_global_admin",
+  "notes_section",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "role_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Nama Role",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_system_default",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Role Bawaan Sistem",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_cashier_role",
+   "fieldtype": "Check",
+   "label": "Role Kasir Dasar"
+  },
+  {
+   "default": "0",
+   "fieldname": "all_outlets",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Akses Semua Outlet"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_desk_access",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Izinkan Akses Frappe Desk (Modul ROPI POS 2)"
+  },
+  {
+   "fieldname": "capabilities_section",
+   "fieldtype": "Section Break",
+   "label": "Hak Akses Fitur"
+  },
+  {
+   "default": "1",
+   "fieldname": "can_sell",
+   "fieldtype": "Check",
+   "label": "Akses Kasir & Transaksi"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_join_shift",
+   "fieldtype": "Check",
+   "label": "Gabung & Tutup Paksa Shift"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_view_hpp",
+   "fieldtype": "Check",
+   "label": "Lihat & Ubah HPP"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_catalog",
+   "fieldtype": "Check",
+   "label": "Kelola Produk, Harga & Promo"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_inventory",
+   "fieldtype": "Check",
+   "label": "Kelola Stok (Masuk/Keluar/Opname)"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_purchasing",
+   "fieldtype": "Check",
+   "label": "Kelola Belanja & PO HQ"
+  },
+  {
+   "fieldname": "col_break_caps",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_expenses",
+   "fieldtype": "Check",
+   "label": "Kelola Pengeluaran"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_view_reports",
+   "fieldtype": "Check",
+   "label": "Lihat Laporan & Laba Rugi"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_outlet_settings",
+   "fieldtype": "Check",
+   "label": "Kelola Profil & Kebijakan Outlet"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_outlet_users",
+   "fieldtype": "Check",
+   "label": "Kelola Akun Pengguna Outlet"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_global_admin",
+   "fieldtype": "Check",
+   "label": "Admin Global (FRC, HQ, Supplier, APK, Role)"
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Catatan"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Catatan"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-28 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Role Profile",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Outlet Admin"
+  }
+ ],
+ "search_fields": "role_name",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "role_name"
+}

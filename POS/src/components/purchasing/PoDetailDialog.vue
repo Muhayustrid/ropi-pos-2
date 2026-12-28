@@ -20,7 +20,7 @@
 					<span>{{ t("purchasing.editDraftAction") }}</span>
 				</button>
 				<button
-					v-if="!auth.isInventoryEnabled && po.status === 'Ordered' && hasRemainingItems"
+					v-if="po.status === 'Ordered' && hasRemainingItems"
 					type="button"
 					class="btn btn-primary action-btn"
 					data-detail-confirm-receipt
@@ -31,7 +31,7 @@
 					<span>{{ t("purchasing.confirmReceiptAction") }}</span>
 				</button>
 				<button
-					v-if="!auth.isInventoryEnabled && po.status === 'Ordered' && po.receipt_status === 'Sebagian'"
+					v-if="po.status === 'Ordered' && po.receipt_status === 'Sebagian'"
 					type="button"
 					class="btn btn-outline action-btn"
 					data-detail-close-shortage
@@ -124,7 +124,7 @@
 						<StatusBadge :label="poStatusMeta(po.status).label" :tone="poStatusMeta(po.status).tone" />
 					</span>
 				</div>
-				<div v-if="auth.isInventoryEnabled" class="info-row">
+				<div class="info-row">
 					<span class="info-label">{{ t("purchasing.colReceiptStatus") }}</span>
 					<span class="info-val">
 						<StatusBadge
@@ -133,7 +133,7 @@
 						/>
 					</span>
 				</div>
-				<div v-if="auth.isInventoryEnabled" class="info-row">
+				<div v-if="auth.isSupplierPayablesEnabled || auth.isInventoryEnabled" class="info-row">
 					<span class="info-label">{{ t("purchasing.colPaymentStatus") }}</span>
 					<span class="info-val">
 						<StatusBadge

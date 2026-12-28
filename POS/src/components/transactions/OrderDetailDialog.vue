@@ -48,6 +48,10 @@
 								<span class="info-label">{{ t("transactions.colPayment") }}</span>
 								<span class="info-val">{{ detail.payment_method_name || detail.payment_category || "-" }}</span>
 							</div>
+							<div v-if="detail.table_label" class="info-row">
+								<span class="info-label">{{ t("transactions.metaTableLabel") }}</span>
+								<span class="info-val">{{ detail.table_label }}</span>
+							</div>
 							<div class="info-row">
 								<span class="info-label">{{ t("transactions.metaCustomer") }}</span>
 								<span class="info-val">{{ customerLabel }}</span>
@@ -192,56 +196,80 @@
 					</template>
 
 		<template v-if="detail" #footer>
-			<button
-				type="button"
-				class="btn btn-primary drawer-action-btn"
-				data-detail-print-receipt
-				:disabled="Boolean(printingKind)"
-				@click="handlePrint('receipt')"
-			>
-				<span class="ms" aria-hidden="true">print</span>
-				<span>
-					{{ printingKind === "receipt" ? t("transactions.printing") : t("transactions.printReceipt") }}
-				</span>
-			</button>
+			<template v-if="detail.status === 'Draft'">
+				<button
+					type="button"
+					class="btn btn-primary drawer-action-btn"
+					data-detail-resume-draft
+					:disabled="busy"
+					@click="emit('resume-draft', detail)"
+				>
+					<span class="ms" aria-hidden="true">point_of_sale</span>
+					<span>{{ t("transactions.resumeDraftInCashier") }}</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-outline drawer-action-btn danger-outline"
+					data-detail-delete-draft
+					:disabled="busy"
+					@click="emit('delete-draft', detail)"
+				>
+					<span class="ms" aria-hidden="true">delete</span>
+					<span>{{ t("transactions.deleteDraftBtn") }}</span>
+				</button>
+			</template>
+			<template v-else>
+				<button
+					type="button"
+					class="btn btn-primary drawer-action-btn"
+					data-detail-print-receipt
+					:disabled="Boolean(printingKind)"
+					@click="handlePrint('receipt')"
+				>
+					<span class="ms" aria-hidden="true">print</span>
+					<span>
+						{{ printingKind === "receipt" ? t("transactions.printing") : t("transactions.printReceipt") }}
+					</span>
+				</button>
 
-			<button
-				v-if="Number(detail.is_return) !== 1"
-				type="button"
-				class="btn btn-secondary drawer-action-btn"
-				data-detail-print-kitchen
-				:disabled="Boolean(printingKind)"
-				@click="handlePrint('kitchen')"
-			>
-				<span class="ms" aria-hidden="true">receipt_long</span>
-				<span>
-					{{ printingKind === "kitchen" ? t("transactions.printing") : t("transactions.printKitchen") }}
-				</span>
-			</button>
+				<button
+					v-if="Number(detail.is_return) !== 1"
+					type="button"
+					class="btn btn-secondary drawer-action-btn"
+					data-detail-print-kitchen
+					:disabled="Boolean(printingKind)"
+					@click="handlePrint('kitchen')"
+				>
+					<span class="ms" aria-hidden="true">receipt_long</span>
+					<span>
+						{{ printingKind === "kitchen" ? t("transactions.printing") : t("transactions.printKitchen") }}
+					</span>
+				</button>
 
-			<button
-				v-if="detail.can_return"
-				type="button"
-				class="btn btn-secondary drawer-action-btn"
-				data-detail-return
-				:disabled="busy || Boolean(printingKind)"
-				@click="emit('request-return', detail)"
-			>
-				<span class="ms" aria-hidden="true">replay</span>
-				<span>{{ t("transactions.actionReturn") }}</span>
-			</button>
+				<button
+					v-if="detail.can_return"
+					type="button"
+					class="btn btn-secondary drawer-action-btn"
+					data-detail-return
+					:disabled="busy || Boolean(printingKind)"
+					@click="emit('request-return', detail)"
+				>
+					<span class="ms" aria-hidden="true">replay</span>
+					<span>{{ t("transactions.actionReturn") }}</span>
+				</button>
 
-			<button
-				v-if="detail.can_void"
-				type="button"
-				class="btn btn-outline drawer-action-btn danger-outline"
-				data-detail-void
-				:disabled="busy || Boolean(printingKind)"
-				@click="emit('request-void', detail)"
-			>
-				<span class="ms" aria-hidden="true">cancel</span>
-				<span>{{ t("transactions.actionVoid") }}</span>
-			</button>
+				<button
+					v-if="detail.can_void"
+					type="button"
+					class="btn btn-outline drawer-action-btn danger-outline"
+					data-detail-void
+					:disabled="busy || Boolean(printingKind)"
+					@click="emit('request-void', detail)"
+				>
+					<span class="ms" aria-hidden="true">cancel</span>
+					<span>{{ t("transactions.actionVoid") }}</span>
+				</button>
+			</template>
 		</template>
 	</SlideOverDrawer>
 </template>
@@ -265,7 +293,7 @@ const props = defineProps({
 	busy: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(["close", "request-void", "request-return"])
+const emit = defineEmits(["close", "request-void", "request-return", "resume-draft", "delete-draft"])
 
 const printingKind = ref("")
 const printError = ref("")

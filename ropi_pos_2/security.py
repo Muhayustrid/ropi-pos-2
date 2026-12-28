@@ -1,144 +1,65 @@
 import frappe
+from frappe import _
 from frappe.utils import cint
 
-from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
+from ropi_pos_2.access_policy import (
+	APPEND_ONLY_LEDGER_DOCTYPES,
+	CAPABILITY_KEYS,
+	CASHIER_API_ONLY_WRITE_DOCTYPES,
+	DOCTYPE_CAPABILITY_MAP,
+	MANAGER_MIN_DOCTYPES,
+	OUTLET_SCOPED_DOCTYPES,
+	PROTECTED_DOCTYPES,
+	READ_AND_WRITE_PTYPES,
+	ROLE_ADMIN,
+	ROLE_CASHIER,
+	ROLE_MANAGER,
+	ROLE_OUTLET_ADMIN,
+	ROLE_RANK,
+	WRITE_PTYPES,
+	can_access_desk,
+	can_read_doctype,
+	can_view_hpp,
+	can_write_doctype,
+	get_capabilities,
+	get_user_access,
+	has_any_capability,
+	has_capability,
+	has_min_role,
+	list_manageable_role_profiles,
+	require_any_capability,
+	require_capability,
+)
 
 __all__ = [
 	"ROLE_ADMIN",
+	"ROLE_OUTLET_ADMIN",
 	"ROLE_MANAGER",
 	"ROLE_CASHIER",
 	"ROLE_RANK",
+	"CAPABILITY_KEYS",
+	"DOCTYPE_CAPABILITY_MAP",
+	"MANAGER_MIN_DOCTYPES",
 	"has_min_role",
+	"has_capability",
+	"has_any_capability",
 	"can_view_hpp",
+	"can_access_desk",
+	"get_capabilities",
 	"OUTLET_SCOPED_DOCTYPES",
 	"PROTECTED_DOCTYPES",
 	"get_user_access",
 	"get_allowed_outlets",
 	"require_outlet_access",
+	"require_capability",
+	"require_any_capability",
 	"require_global_admin",
+	"list_manageable_role_profiles",
 	"validate_user_access_actor",
 	"get_permission_query_conditions",
 	"has_permission",
 	"has_app_permission",
 ]
-
-ROLE_RANK = {
-	ROLE_CASHIER: 1,
-	ROLE_MANAGER: 2,
-	ROLE_ADMIN: 3,
-}
-
-
-def has_min_role(access: dict | None, min_role: str) -> bool:
-	if not access or min_role not in ROLE_RANK:
-		return False
-	return ROLE_RANK.get(access.get("role_level"), 0) >= ROLE_RANK[min_role]
-
-
-def can_view_hpp(access: dict | None) -> bool:
-	return has_min_role(access, ROLE_MANAGER)
-
-OUTLET_SCOPED_DOCTYPES = (
-	"POS 2 Unit",
-	"POS 2 Category",
-	"POS 2 Product",
-	"POS 2 Package",
-	"POS 2 Price List",
-	"POS 2 Payment Method",
-	"POS 2 Customer",
-	"POS 2 Supplier",
-	"POS 2 Expense Category",
-	"POS 2 Promo",
-	"POS 2 Coupon",
-	"POS 2 Refund Code",
-	"POS 2 Shift",
-	"POS 2 Order",
-	"POS 2 Queue Counter",
-	"POS 2 Stock Ledger",
-	"POS 2 HPP History",
-	"POS 2 Stock Entry",
-	"POS 2 Purchase Order",
-	"POS 2 Purchase Receipt",
-	"POS 2 Purchase Payment",
-	"POS 2 Expense",
-)
-
-PROTECTED_DOCTYPES = (
-	"POS 2 Outlet",
-	"POS 2 User Access",
-	"POS 2 APK Release",
-	*OUTLET_SCOPED_DOCTYPES,
-)
-
-MANAGER_MIN_DOCTYPES = frozenset(
-	{
-		"POS 2 Refund Code",
-		"POS 2 Supplier",
-		"POS 2 Expense Category",
-		"POS 2 Stock Ledger",
-		"POS 2 HPP History",
-		"POS 2 Stock Entry",
-		"POS 2 Purchase Order",
-		"POS 2 Purchase Receipt",
-		"POS 2 Purchase Payment",
-		"POS 2 Expense",
-	}
-)
-APPEND_ONLY_LEDGER_DOCTYPES = frozenset({"POS 2 Stock Ledger", "POS 2 HPP History"})
-CASHIER_API_ONLY_WRITE_DOCTYPES = frozenset({"POS 2 Order", "POS 2 Shift"})
-WRITE_PTYPES = frozenset({"create", "write", "delete", "submit", "cancel"})
-READ_AND_WRITE_PTYPES = frozenset({"read", *WRITE_PTYPES})
-
-
-def get_user_access(user: str | None = None) -> dict | None:
-	user = user or frappe.session.user
-	if not user or user == "Guest":
-		return None
-
-	if user == "Administrator" or "System Manager" in frappe.get_roles(user):
-		return {
-			"user": user,
-			"role_level": ROLE_ADMIN,
-			"all_outlets": True,
-			"outlets": [],
-			"is_active": True,
-			"is_global_admin": True,
-			"is_system_manager": True,
-		}
-
-	row = frappe.db.get_value(
-		"POS 2 User Access",
-		{"user": user},
-		["name", "user", "role_level", "all_outlets", "is_active"],
-		as_dict=True,
-	)
-	if not row or not row.is_active or row.role_level not in ROLE_RANK:
-		return None
-
-	all_outlets = bool(row.all_outlets) and row.role_level == ROLE_ADMIN
-	outlets: list[str] = []
-	if not all_outlets:
-		raw_outlets = frappe.get_all(
-			"POS 2 User Access Outlet",
-			filters={
-				"parent": row.name,
-				"parenttype": "POS 2 User Access",
-				"parentfield": "outlets",
-			},
-			pluck="outlet",
-			order_by="idx asc",
-		)
-		outlets = list(dict.fromkeys(outlet for outlet in raw_outlets if outlet))
-
-	return {
-		"user": row.user,
-		"role_level": row.role_level,
-		"all_outlets": all_outlets,
-		"outlets": outlets,
-		"is_active": True,
-		"is_global_admin": all_outlets,
-		"is_system_manager": False,
-	}
 
 
 def get_allowed_outlets(user: str | None = None) -> list[str] | None:
@@ -157,16 +78,16 @@ def require_outlet_access(
 ) -> dict:
 	access = get_user_access(user)
 	if not access:
-		frappe.throw("Anda tidak memiliki akses POS 2.", frappe.PermissionError)
+		frappe.throw(_("Anda tidak memiliki akses POS 2."), frappe.PermissionError)
 	if min_role not in ROLE_RANK:
-		frappe.throw(f"Role tidak valid: {min_role}.", frappe.ValidationError)
+		frappe.throw(_("Role tidak valid: {0}.").format(min_role), frappe.ValidationError)
 	if ROLE_RANK[access["role_level"]] < ROLE_RANK[min_role]:
-		frappe.throw("Role Anda tidak mencukupi untuk aksi ini.", frappe.PermissionError)
+		frappe.throw(_("Role Anda tidak mencukupi untuk aksi ini."), frappe.PermissionError)
 	if not outlet:
-		frappe.throw("Outlet wajib ditentukan.", frappe.PermissionError)
+		frappe.throw(_("Outlet wajib ditentukan."), frappe.PermissionError)
 	if not access["is_global_admin"] and outlet not in access["outlets"]:
 		frappe.throw(
-			f"Anda tidak memiliki akses ke outlet {outlet}.",
+			_("Anda tidak memiliki akses ke outlet {0}.").format(outlet),
 			frappe.PermissionError,
 		)
 	return access
@@ -176,21 +97,36 @@ def require_global_admin(user: str | None = None) -> dict:
 	access = get_user_access(user)
 	if not access or not access["is_global_admin"]:
 		frappe.throw(
-			"Aksi ini hanya diizinkan untuk Admin global POS 2.",
+			_("Aksi ini hanya diizinkan untuk Admin global POS 2."),
 			frappe.PermissionError,
 		)
 	return access
 
 
 def validate_user_access_actor(doc, user: str | None = None) -> None:
-	"""Prevent privilege escalation when non-global actors save POS 2 User Access."""
+	"""Prevent privilege escalation when non-global or non-System-Manager actors save POS 2 User Access."""
 	actor = user or frappe.session.user
 	access = get_user_access(actor)
-	if access and access["is_global_admin"]:
-		return
-	if not access or not _can_access_user_access(access, doc, "write"):
+	if not access:
 		frappe.throw(
-			"Anda tidak memiliki izin untuk mengubah akses pengguna tersebut.",
+			_("Anda tidak memiliki izin untuk mengubah akses pengguna tersebut."),
+			frappe.PermissionError,
+		)
+	target_user = (doc.get("user") or doc.get("name") or "").strip()
+	if (
+		not access["is_system_manager"]
+		and target_user
+		and _is_protected_system_manager(target_user)
+	):
+		frappe.throw(
+			_("Anda tidak memiliki izin untuk mengubah akses akun System Manager."),
+			frappe.PermissionError,
+		)
+	if access["is_global_admin"]:
+		return
+	if not _can_access_user_access(access, doc, "write"):
+		frappe.throw(
+			_("Anda tidak memiliki izin untuk mengubah akses pengguna tersebut."),
 			frappe.PermissionError,
 		)
 
@@ -212,13 +148,22 @@ def get_permission_query_conditions(
 		return ""
 	if doctype == "POS 2 APK Release":
 		return "1=0"
+	if doctype == "POS 2 Role Profile":
+		if has_capability(access, "can_manage_outlet_users"):
+			return (
+				"`tabPOS 2 Role Profile`.all_outlets = 0"
+				" AND `tabPOS 2 Role Profile`.can_manage_global_admin = 0"
+				" AND `tabPOS 2 Role Profile`.can_manage_outlet_users = 0"
+				" AND `tabPOS 2 Role Profile`.can_manage_outlet_settings = 0"
+			)
+		return "1=0"
 	if doctype == "POS 2 User Access":
 		return _user_access_query_condition(access)
 	if doctype == "POS 2 Outlet":
 		if not access["outlets"]:
 			return "1=0"
 		return f"`tabPOS 2 Outlet`.name IN ({_sql_in_list(access['outlets'])})"
-	if doctype in MANAGER_MIN_DOCTYPES and ROLE_RANK[access["role_level"]] < ROLE_RANK[ROLE_MANAGER]:
+	if not can_read_doctype(access, doctype):
 		return "1=0"
 	if not access["outlets"]:
 		return "1=0"
@@ -245,11 +190,17 @@ def has_permission(doc, ptype: str = "read", user: str | None = None) -> bool:
 		and not access["is_system_manager"]
 	):
 		return False
+	if doctype == "POS 2 User Access" and ptype in WRITE_PTYPES and not access["is_system_manager"]:
+		target_user = (doc.get("user") or doc.get("name") or "").strip()
+		if target_user and _is_protected_system_manager(target_user):
+			return False
 	if access["is_global_admin"]:
 		return True
 
 	if doctype == "POS 2 APK Release":
 		return False
+	if doctype == "POS 2 Role Profile":
+		return bool(_can_access_role_profile(access, doc, ptype))
 	if doctype == "POS 2 User Access":
 		return bool(_can_access_user_access(access, doc, ptype))
 	if doctype == "POS 2 Outlet":
@@ -257,7 +208,10 @@ def has_permission(doc, ptype: str = "read", user: str | None = None) -> bool:
 
 	if ptype not in READ_AND_WRITE_PTYPES:
 		return False
-	if doctype in MANAGER_MIN_DOCTYPES and ROLE_RANK[access["role_level"]] < ROLE_RANK[ROLE_MANAGER]:
+	if ptype in WRITE_PTYPES:
+		if not can_write_doctype(access, doctype):
+			return False
+	elif not can_read_doctype(access, doctype):
 		return False
 
 	allowed = set(access["outlets"])
@@ -279,6 +233,17 @@ def has_permission(doc, ptype: str = "read", user: str | None = None) -> bool:
 	return True
 
 
+def _is_protected_system_manager(user_name: str) -> bool:
+	if user_name.lower() == "administrator":
+		return True
+	return bool(
+		frappe.db.exists(
+			"Has Role",
+			{"parent": user_name, "parenttype": "User", "role": "System Manager"},
+		)
+	)
+
+
 def _get_doctype(doc) -> str | None:
 	if not doc:
 		return None
@@ -297,17 +262,27 @@ def _supplier_query_condition(outlets: list[str]) -> str:
 	outlets_sql = _sql_in_list(outlets)
 	return (
 		f"((`tabPOS 2 Supplier`.is_global = 0 AND `tabPOS 2 Supplier`.outlet IN ({outlets_sql})) "
-		f"OR (`tabPOS 2 Supplier`.is_global = 1 AND EXISTS ("
-		f"SELECT 1 FROM `tabPOS 2 Supplier Outlet` so "
+		f"OR (`tabPOS 2 Supplier`.is_global = 1 AND ("
+		f"EXISTS (SELECT 1 FROM `tabPOS 2 Supplier Outlet` so "
 		f"WHERE so.parent = `tabPOS 2 Supplier`.name "
 		f"AND so.parenttype = 'POS 2 Supplier' "
-		f"AND so.outlet IN ({outlets_sql}))))"
+		f"AND so.outlet IN ({outlets_sql})) "
+		f"OR (`tabPOS 2 Supplier`.is_hq_supplier = 1 AND EXISTS ("
+		f"SELECT 1 FROM `tabPOS 2 Outlet` o "
+		f"WHERE o.name IN ({outlets_sql}) "
+		f"AND (IFNULL(o.hq_customer_name, '') != '' OR IFNULL(o.hq_bridge_mode, 'Off') != 'Off')"
+		f")))))"
 	)
 
 
 def _can_read_global_supplier(doc, allowed_outlets: set[str]) -> bool:
 	if not allowed_outlets:
 		return False
+	if cint(doc.get("is_hq_supplier")):
+		from ropi_pos_2.suppliers import is_frc_outlet
+
+		if any(is_frc_outlet(code) for code in allowed_outlets):
+			return True
 	doc_name = doc.get("name")
 	if doc_name:
 		return bool(
@@ -321,7 +296,10 @@ def _can_read_global_supplier(doc, allowed_outlets: set[str]) -> bool:
 			)
 		)
 	rows = doc.get("allowed_outlets") or []
-	return any((row.get("outlet") if isinstance(row, dict) else getattr(row, "outlet", None)) in allowed_outlets for row in rows)
+	return any(
+		(row.get("outlet") if isinstance(row, dict) else getattr(row, "outlet", None)) in allowed_outlets
+		for row in rows
+	)
 
 
 def _has_outlet_scope(doc, doctype: str, allowed: set[str]) -> bool:
@@ -336,6 +314,19 @@ def _has_outlet_scope(doc, doctype: str, allowed: set[str]) -> bool:
 	return True
 
 
+def _can_access_role_profile(access: dict, doc, ptype: str) -> bool:
+	if ptype != "read":
+		return False
+	if not has_capability(access, "can_manage_outlet_users"):
+		return False
+	return (
+		not cint(doc.get("all_outlets"))
+		and not cint(doc.get("can_manage_global_admin"))
+		and not cint(doc.get("can_manage_outlet_users"))
+		and not cint(doc.get("can_manage_outlet_settings"))
+	)
+
+
 def _can_access_outlet(access: dict, doc, ptype: str) -> bool:
 	if ptype in ("create", "delete"):
 		return False
@@ -345,14 +336,21 @@ def _can_access_outlet(access: dict, doc, ptype: str) -> bool:
 	if ptype == "read":
 		return True
 	if ptype == "write":
-		return ROLE_RANK[access["role_level"]] >= ROLE_RANK[ROLE_MANAGER]
+		if has_capability(access, "can_manage_outlet_settings"):
+			return True
+		return access["role_level"] == ROLE_MANAGER and not access.get("role_profile")
 	return False
 
 
 def _user_access_query_condition(access: dict) -> str:
 	escaped_user = frappe.db.escape(access["user"])
 	self_cond = f"`tabPOS 2 User Access`.user = {escaped_user}"
-	if access["role_level"] == ROLE_CASHIER or not access["outlets"]:
+	if not access["outlets"]:
+		return self_cond
+
+	can_manage_users = has_capability(access, "can_manage_outlet_users")
+	is_legacy_manager = access["role_level"] == ROLE_MANAGER and not access.get("role_profile")
+	if not can_manage_users and not is_legacy_manager:
 		return self_cond
 
 	allowed_sql = _sql_in_list(access["outlets"])
@@ -374,7 +372,7 @@ def _user_access_query_condition(access: dict) -> str:
 		f" AND (uao_out.outlet IS NULL OR uao_out.outlet NOT IN ({allowed_sql}))"
 		")"
 	)
-	if access["role_level"] == ROLE_MANAGER:
+	if is_legacy_manager and not can_manage_users:
 		escaped_cashier = frappe.db.escape(ROLE_CASHIER)
 		return f"({self_cond} OR (`tabPOS 2 User Access`.role_level = {escaped_cashier} AND {subset_cond}))"
 	escaped_managed = _sql_in_list([ROLE_CASHIER, ROLE_MANAGER])
@@ -413,7 +411,7 @@ def _get_existing_user_access_state(doc) -> dict | None:
 
 
 def _is_within_scope(
-	actor_role: str,
+	access: dict,
 	allowed: set[str],
 	role_level: str | None,
 	all_outlets: bool,
@@ -421,10 +419,10 @@ def _is_within_scope(
 ) -> bool:
 	if all_outlets or not outlets or not outlets.issubset(allowed):
 		return False
-	if actor_role == ROLE_MANAGER:
-		return role_level == ROLE_CASHIER
-	if actor_role == ROLE_ADMIN:
+	if has_capability(access, "can_manage_outlet_users"):
 		return role_level in (ROLE_CASHIER, ROLE_MANAGER)
+	if access["role_level"] == ROLE_MANAGER and not access.get("role_profile"):
+		return role_level == ROLE_CASHIER
 	return False
 
 
@@ -432,7 +430,6 @@ def _can_access_user_access(access: dict, doc, ptype: str) -> bool:
 	if access["is_global_admin"]:
 		return True
 
-	actor_role = access["role_level"]
 	allowed = set(access["outlets"])
 	target_user = doc.get("user") or doc.get("name")
 	doc_role = doc.get("role_level")
@@ -444,17 +441,15 @@ def _can_access_user_access(access: dict, doc, ptype: str) -> bool:
 		owner_user = existing["user"] if existing else target_user
 		if owner_user == access["user"]:
 			return True
-		if actor_role == ROLE_CASHIER:
-			return False
 		if existing:
 			check_role = existing["role_level"]
 			check_all = existing["all_outlets"]
 			check_outlets = existing["outlets"]
 		else:
 			check_role, check_all, check_outlets = doc_role, doc_all_outlets, doc_outlets
-		return _is_within_scope(actor_role, allowed, check_role, check_all, check_outlets)
+		return _is_within_scope(access, allowed, check_role, check_all, check_outlets)
 
-	if ptype not in WRITE_PTYPES or actor_role == ROLE_CASHIER:
+	if ptype not in WRITE_PTYPES:
 		return False
 
 	# Block user reassignment and validate both persisted DB state and incoming state.
@@ -462,11 +457,11 @@ def _can_access_user_access(access: dict, doc, ptype: str) -> bool:
 		if doc.get("user") != existing["user"]:
 			return False
 		if not _is_within_scope(
-			actor_role,
+			access,
 			allowed,
 			existing["role_level"],
 			existing["all_outlets"],
 			existing["outlets"],
 		):
 			return False
-	return _is_within_scope(actor_role, allowed, doc_role, doc_all_outlets, doc_outlets)
+	return _is_within_scope(access, allowed, doc_role, doc_all_outlets, doc_outlets)

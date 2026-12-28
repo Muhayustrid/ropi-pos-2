@@ -298,44 +298,37 @@ class TestPriceListApiAndCashier(IntegrationTestCase):
 		self.assertEqual(del_res["action"], "deleted")
 		self.assertIsNone(del_res["active_price_list"])
 
-	def test_cashier_catalog_preview_and_submit_order_require_active_price_list_and_hide_unpriced(self):
-		# Without an active price list, Cashier hides all products & packages and rejects checkout.
+	def test_cashier_catalog_preview_and_submit_order_use_direct_price_and_optional_price_list_override(self):
+		# Without an active price list, products with direct price > 0 are immediately sellable at Cashier.
 		frappe.set_user(self.cashier_a.name)
-		empty_cat = cashier.get_catalog(self.outlet_a.name)
-		self.assertIsNone(empty_cat["active_price_list"])
-		self.assertEqual(empty_cat["products"], [])
-		self.assertEqual(empty_cat["packages"], [])
-		with self.assertRaises(frappe.ValidationError):
-			cashier.preview_checkout(
-				self.outlet_a.name,
-				{"items": [{"product": self.prod_a1.name, "qty": 1}], "payment_method": self.pm_a.name},
-			)
-		with self.assertRaises(frappe.ValidationError):
-			cashier.submit_order(
-				self.outlet_a.name,
-				{
-					"items": [{"product": self.prod_a1.name, "qty": 1}],
-					"payment_method": self.pm_a.name,
-					"tender_amount": 20000,
-					"client_request_id": "req-no-pl-1",
-				},
-			)
+		direct_cat = cashier.get_catalog(self.outlet_a.name)
+		self.assertIsNone(direct_cat["active_price_list"])
+		direct_prods = {p["name"]: p for p in direct_cat["products"]}
+		self.assertIn(self.prod_a1.name, direct_prods)
+		self.assertEqual(float(direct_prods[self.prod_a1.name]["price"]), 12000.0)
+		self.assertEqual(direct_prods[self.prod_a1.name]["price_source"], "product")
+		direct_preview = cashier.preview_checkout(
+			self.outlet_a.name,
+			{"items": [{"product": self.prod_a1.name, "qty": 1}], "payment_method": self.pm_a.name},
+		)
+		self.assertEqual(float(direct_preview["subtotal"]), 12000.0)
 
-		# Before any price list exists, list_products / list_packages return active_price=None,
+		# Before any price list exists, list_products / list_packages return direct price as active_price,
 		# and list_price_lists returns reference_price_list=None.
 		frappe.set_user(self.manager_a.name)
 		self.assertIsNone(catalog.list_price_lists(self.outlet_a.name)["reference_price_list"])
 		prods_before = {p["name"]: p for p in catalog.list_products(self.outlet_a.name)}
 		pkgs_before = {p["name"]: p for p in catalog.list_packages(self.outlet_a.name)}
-		self.assertIsNone(prods_before[self.prod_a1.name]["active_price"])
-		self.assertIsNone(pkgs_before[self.pkg_a.name]["active_price"])
+		self.assertEqual(prods_before[self.prod_a1.name]["active_price"], 12000.0)
+		self.assertEqual(pkgs_before[self.pkg_a.name]["active_price"], 25000.0)
 
-		# Creating a product and package without price / base_price succeeds cleanly.
+		# Creating a product and package without price / base_price (0) succeeds and stays unpriced at Cashier.
 		no_price_prod = catalog.save_product(
 			self.outlet_a.name,
 			{"product_name": "Produk Tanpa Harga", "hpp": 3000, "show_in_pos": 1, "is_active": 1},
 		)
 		self.assertEqual(float(no_price_prod["price"]), 0.0)
+		self.assertIsNone(no_price_prod["active_price"])
 		no_price_pkg = catalog.save_package(
 			self.outlet_a.name,
 			{
@@ -346,7 +339,7 @@ class TestPriceListApiAndCashier(IntegrationTestCase):
 		)
 		self.assertEqual(float(no_price_pkg["base_price"]), 0.0)
 
-		# Manager A creates PL1 (with explicit Rp 0 item & unpriced prod_a2) and PL2, activating PL1.
+		# Manager A creates PL1 (overriding prod_a1, explicit Rp 0 for prod_a_free, pkg_a) and PL2, activating PL1.
 		pl1 = catalog.save_price_list(
 			self.outlet_a.name,
 			{
@@ -369,12 +362,13 @@ class TestPriceListApiAndCashier(IntegrationTestCase):
 			},
 		)
 
-		# list_products & list_packages expose read-only active_price (0.0 preserved, unpriced is None).
+		# list_products & list_packages expose overridden active_price (0.0 preserved), fallback to direct price, None for 0.
 		prods_active = {p["name"]: p for p in catalog.list_products(self.outlet_a.name)}
 		pkgs_active = {p["name"]: p for p in catalog.list_packages(self.outlet_a.name)}
 		self.assertEqual(prods_active[self.prod_a1.name]["active_price"], 15000.0)
 		self.assertEqual(prods_active[self.prod_a_free.name]["active_price"], 0.0)
-		self.assertIsNone(prods_active[self.prod_a2.name]["active_price"])
+		self.assertEqual(prods_active[self.prod_a2.name]["active_price"], 10000.0)
+		self.assertIsNone(prods_active[no_price_prod["name"]]["active_price"])
 		self.assertEqual(pkgs_active[self.pkg_a.name]["active_price"], 30000.0)
 		self.assertIsNone(pkgs_active[no_price_pkg["name"]]["active_price"])
 
@@ -385,7 +379,7 @@ class TestPriceListApiAndCashier(IntegrationTestCase):
 			{"name": pl1["name"], "price_list_name": "Harga Weekend"},
 		)
 
-		# Cashier A sees ONLY priced items (including Rp 0); unpriced prod_a2 & no_price_pkg are hidden.
+		# Cashier A sees overridden prices + direct-priced prod_a2; 0-priced unpriced items stay hidden.
 		frappe.set_user(self.cashier_a.name)
 		cat_pl1 = cashier.get_catalog(self.outlet_a.name)
 		self.assertEqual(
@@ -394,17 +388,18 @@ class TestPriceListApiAndCashier(IntegrationTestCase):
 		)
 		prods_pl1 = {p["name"]: p for p in cat_pl1["products"]}
 		pkgs_pl1 = {p["name"]: p for p in cat_pl1["packages"]}
-		self.assertEqual(set(prods_pl1.keys()), {self.prod_a1.name, self.prod_a_free.name})
+		self.assertEqual(set(prods_pl1.keys()), {self.prod_a1.name, self.prod_a2.name, self.prod_a_free.name})
 		self.assertEqual(set(pkgs_pl1.keys()), {self.pkg_a.name})
 		self.assertEqual(float(prods_pl1[self.prod_a1.name]["price"]), 15000.0)
 		self.assertEqual(float(prods_pl1[self.prod_a_free.name]["price"]), 0.0)
+		self.assertEqual(float(prods_pl1[self.prod_a2.name]["price"]), 10000.0)
 		self.assertEqual(float(pkgs_pl1[self.pkg_a.name]["base_price"]), 30000.0)
 
-		# Checkout rejects unpriced product & unpriced package.
+		# Checkout rejects unpriced (0-price) product & package.
 		with self.assertRaises(frappe.ValidationError):
 			cashier.preview_checkout(
 				self.outlet_a.name,
-				{"items": [{"product": self.prod_a2.name, "qty": 1}], "payment_method": self.pm_a.name},
+				{"items": [{"product": no_price_prod["name"], "qty": 1}], "payment_method": self.pm_a.name},
 			)
 		with self.assertRaises(frappe.ValidationError):
 			cashier.preview_checkout(
@@ -443,22 +438,23 @@ class TestPriceListApiAndCashier(IntegrationTestCase):
 		self.assertEqual(line_prices[self.prod_a_free.name], 0.0)
 		self.assertEqual(line_prices[self.pkg_a.name], 32000.0)
 
-		# Outlet B has no active price list -> completely isolated and empty at Cashier.
+		# Outlet B uses its own direct product price independently of Outlet A's price list.
 		frappe.set_user(self.manager_b.name)
 		cat_b = cashier.get_catalog(self.outlet_b.name)
 		self.assertIsNone(cat_b["active_price_list"])
-		self.assertEqual(cat_b["products"], [])
-		self.assertEqual(cat_b["packages"], [])
+		self.assertEqual([p["name"] for p in cat_b["products"]], [self.prod_b1.name])
+		self.assertEqual(float(cat_b["products"][0]["price"]), 14000.0)
 
-		# Switching to PL2 immediately updates Cashier A: only prod_a1 is priced, pkg_a is hidden.
+		# Switching to PL2 immediately updates prod_a1 to 18000 while other items fall back to direct prices.
 		frappe.set_user(self.manager_a.name)
 		catalog.set_active_price_list(self.outlet_a.name, pl2["name"])
 		frappe.set_user(self.cashier_a.name)
 		cat_pl2 = cashier.get_catalog(self.outlet_a.name)
 		self.assertEqual(cat_pl2["active_price_list"]["price_list_name"], "Harga Event")
-		self.assertEqual([p["name"] for p in cat_pl2["products"]], [self.prod_a1.name])
-		self.assertEqual(float(cat_pl2["products"][0]["price"]), 18000.0)
-		self.assertEqual(cat_pl2["packages"], [])
+		pl2_map = {p["name"]: p for p in cat_pl2["products"]}
+		self.assertEqual(float(pl2_map[self.prod_a1.name]["price"]), 18000.0)
+		self.assertEqual(float(pl2_map[self.prod_a2.name]["price"]), 10000.0)
+		self.assertEqual(float(pl2_map[self.prod_a_free.name]["price"]), 5000.0)
 
 		# Clearing active price list makes reference_price_list fall back to most recently modified PL.
 		frappe.set_user(self.manager_a.name)
@@ -468,19 +464,14 @@ class TestPriceListApiAndCashier(IntegrationTestCase):
 		self.assertIsNotNone(listed_none_active["reference_price_list"])
 		self.assertIn(listed_none_active["reference_price_list"]["name"], {pl1["name"], pl2["name"]})
 
-		# Stale DB pointer fails closed with empty catalog and rejected checkout (never falls back to DB price).
+		# Stale DB pointer safely ignores missing price list and falls back to product direct price.
 		frappe.set_user("Administrator")
 		frappe.db.set_value("POS 2 Outlet", self.outlet_a.name, "active_price_list", "NON-EXISTENT-PL")
 		frappe.set_user(self.cashier_a.name)
 		cat_stale = cashier.get_catalog(self.outlet_a.name)
 		self.assertIsNone(cat_stale["active_price_list"])
-		self.assertEqual(cat_stale["products"], [])
-		self.assertEqual(cat_stale["packages"], [])
-		with self.assertRaises(frappe.ValidationError):
-			cashier.preview_checkout(
-				self.outlet_a.name,
-				{"items": [{"product": self.prod_a1.name, "qty": 1}], "payment_method": self.pm_a.name},
-			)
+		stale_map = {p["name"]: p for p in cat_stale["products"]}
+		self.assertEqual(float(stale_map[self.prod_a1.name]["price"]), 12000.0)
 
 	def test_delete_product_and_package_cleans_orphan_price_list_items(self):
 		frappe.set_user(self.manager_a.name)

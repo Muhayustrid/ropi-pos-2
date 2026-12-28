@@ -4,6 +4,9 @@ import { toFiniteNumber } from "@/utils/inventoryHelpers"
 const DECIMAL_INPUT_RE = /^(?:\d+)(?:\.\d+)?$/
 
 export function orderStatusMeta(status) {
+	if (status === "Draft") {
+		return { label: t("transactions.statusDraft"), tone: "info" }
+	}
 	if (status === "Voided") {
 		return { label: t("transactions.statusVoided"), tone: "danger" }
 	}

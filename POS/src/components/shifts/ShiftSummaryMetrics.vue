@@ -7,7 +7,11 @@
 			</div>
 			<div class="shift-meta-item">
 				<dt>{{ t("shifts.labelColumn") }}</dt>
-				<dd>{{ shift.shift_label || "-" }}</dd>
+				<dd>{{ shift.shift_label || shift.shift_slot || "-" }}</dd>
+			</div>
+			<div v-if="shift.shift_slot && shift.shift_slot !== shift.shift_label" class="shift-meta-item">
+				<dt>{{ t("shifts.slotLabel") }}</dt>
+				<dd>{{ shift.shift_slot }}</dd>
 			</div>
 			<div class="shift-meta-item">
 				<dt>{{ t("shifts.openedAtLabel") }}</dt>
@@ -72,6 +76,10 @@
 					<span>{{ t("shifts.returns") }}</span>
 					<span class="tabular-nums">{{ formatRupiah(shift.total_returns) }}</span>
 				</div>
+				<div v-if="Number(shift.total_cash_expenses || 0) > 0" class="summary-row" data-shift-cash-expenses-row>
+					<span>{{ t("shifts.cashExpensesLabel") }}</span>
+					<span class="tabular-nums">-{{ formatRupiah(shift.total_cash_expenses) }}</span>
+				</div>
 				<div class="summary-row summary-row-strong">
 					<span>{{ t("shifts.netSales") }}</span>
 					<strong class="tabular-nums">{{ formatRupiah(shift.total_net_sales) }}</strong>
@@ -79,7 +87,14 @@
 			</div>
 		</div>
 
-		<div class="expected-cash-box">
+		<div v-if="isBlindClosing" class="blind-closing-box" data-blind-closing-box>
+			<span class="ms" aria-hidden="true">visibility_off</span>
+			<div>
+				<strong>{{ t("shifts.blindClosingBadge") }}</strong>
+				<p>{{ t("shifts.blindClosingHint") }}</p>
+			</div>
+		</div>
+		<div v-else class="expected-cash-box" data-expected-cash-box>
 			<span>{{ t("shifts.expectedCash") }}</span>
 			<strong class="tabular-nums">{{ formatRupiah(shift.expected_cash) }}</strong>
 		</div>
@@ -113,6 +128,9 @@ const props = defineProps({
 
 const payments = computed(() =>
 	Array.isArray(props.shift.payments) ? props.shift.payments : [],
+)
+const isBlindClosing = computed(
+	() => Boolean(props.shift.blind_closing) && !props.showClosingResult,
 )
 const showClosedBy = computed(
 	() => props.shift.closed_by && props.shift.closed_by !== props.shift.cashier,
@@ -214,6 +232,25 @@ function diffToneClass(value) {
 	color: var(--primary-dark, #005ba6);
 	font-size: 14px;
 	font-weight: 700;
+}
+.blind-closing-box {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 12px 14px;
+	border-radius: 12px;
+	background: #f8fafc;
+	border: 1px solid var(--v2-border, #e2e8f0);
+	color: var(--v2-ink, #0f172a);
+}
+.blind-closing-box strong {
+	display: block;
+	font-size: 13.5px;
+}
+.blind-closing-box p {
+	margin: 2px 0 0;
+	font-size: 12.5px;
+	color: var(--v2-muted, #64748b);
 }
 .closing-notes-box {
 	margin: 4px 0 0;

@@ -11,7 +11,7 @@ from ropi_pos_2.api.common import (
 	pos2_api_context,
 	require_str,
 )
-from ropi_pos_2.security import ROLE_MANAGER, require_outlet_access
+from ropi_pos_2.access_policy import require_capability
 from ropi_pos_2.validation import normalize_code
 
 VALID_AUTO_MODES = ("Off", "Daily", "Per Shift")
@@ -386,9 +386,9 @@ def validate_and_consume_refund_code(
 
 def _require_manager_outlet(outlet: str) -> str:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_join_shift")
 	if not frappe.db.exists("POS 2 Outlet", clean_outlet):
-		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+		frappe.throw(frappe._("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
 	return clean_outlet
 
 

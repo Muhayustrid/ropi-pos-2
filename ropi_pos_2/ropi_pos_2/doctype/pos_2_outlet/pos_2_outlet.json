@@ -21,7 +21,12 @@
   "enable_kitchen_slip",
   "policy_section",
   "require_shift",
+  "enable_shift_slots",
+  "enable_blind_closing",
+  "shift_slots",
   "enable_inventory",
+  "enable_production_bom",
+  "enable_supplier_payables",
   "allow_negative_stock",
   "allow_cashier_void",
   "require_cashier_refund_code",
@@ -141,9 +146,40 @@
   },
   {
    "default": "0",
+   "fieldname": "enable_shift_slots",
+   "fieldtype": "Check",
+   "label": "Aktifkan Slot Shift Terjadwal"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_blind_closing",
+   "fieldtype": "Check",
+   "label": "Aktifkan Hitung Buta saat Tutup Shift"
+  },
+  {
+   "depends_on": "eval:doc.enable_shift_slots",
+   "fieldname": "shift_slots",
+   "fieldtype": "Table",
+   "label": "Daftar Slot Shift",
+   "options": "POS 2 Shift Slot"
+  },
+  {
+   "default": "0",
    "fieldname": "enable_inventory",
    "fieldtype": "Check",
    "label": "Enable Inventory"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_production_bom",
+   "fieldtype": "Check",
+   "label": "Aktifkan Produksi / Resep BOM"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_supplier_payables",
+   "fieldtype": "Check",
+   "label": "Aktifkan Hutang / Tagihan Supplier"
   },
   {
    "default": "0",
@@ -354,6 +390,16 @@
    "read": 1,
    "role": "POS 2 Admin",
    "write": 1
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Outlet Admin",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "POS 2 Outlet Admin"
   },
   {
    "read": 1,

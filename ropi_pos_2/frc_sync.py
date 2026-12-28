@@ -3,6 +3,7 @@ import re
 import frappe
 from frappe.utils import cint
 
+from ropi_pos_2 import hq_bridge
 from ropi_pos_2.validation import normalize_code
 
 _CLEAN_OUTLET_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9_-]{1,23}$")
@@ -10,7 +11,20 @@ _FRC_TAG_RE = re.compile(r"(?i)\(?frc\)?")
 _NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]+")
 
 
+def _get_inmemory_frc_adapter():
+	override = hq_bridge.get_hq_adapter_override()
+	if (
+		override is not None
+		and not callable(override)
+		and getattr(override, "frc_customers", None) is not None
+	):
+		return override
+	return None
+
+
 def has_erpnext_customer_doctype() -> bool:
+	if _get_inmemory_frc_adapter() is not None:
+		return True
 	return bool(frappe.db.exists("DocType", "Customer"))
 
 
@@ -18,9 +32,24 @@ def is_frc_customer_name(customer_name: str | None) -> bool:
 	return "FRC" in (customer_name or "").upper()
 
 
+def get_frc_customer(customer_id: str) -> dict | None:
+	adapter = _get_inmemory_frc_adapter()
+	if adapter is not None:
+		return adapter.get_frc_customer(customer_id)
+	return frappe.db.get_value(
+		"Customer",
+		customer_id,
+		["name", "customer_name", "mobile_no", "disabled"],
+		as_dict=True,
+	)
+
+
 def fetch_frc_customers(search: str = "") -> list[dict]:
 	if not has_erpnext_customer_doctype():
 		return []
+	adapter = _get_inmemory_frc_adapter()
+	if adapter is not None:
+		return adapter.list_frc_customers(search=search)
 
 	rows = frappe.get_all(
 		"Customer",

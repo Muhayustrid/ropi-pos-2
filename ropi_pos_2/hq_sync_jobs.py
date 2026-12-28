@@ -4,6 +4,7 @@ from frappe.utils import cint
 from ropi_pos_2.hq_bridge import (
 	ALLOWED_BRIDGE_MODES,
 	HQBridgeError,
+	extract_outlet_hq_secrets,
 	pull_purchase_order_hq_status,
 	scrub_hq_error,
 )
@@ -94,12 +95,12 @@ def _sync_single_po_status(outlet_doc, po_row) -> bool:
 	try:
 		result = pull_purchase_order_hq_status(outlet_doc, po_row)
 	except (HQBridgeError, frappe.ValidationError) as exc:
-		secrets = _extract_secrets(outlet_doc)
+		secrets = extract_outlet_hq_secrets(outlet_doc)
 		safe_error = scrub_hq_error(str(exc), secrets=secrets)
 		frappe.db.set_value("POS 2 Purchase Order", po_row.name, "hq_sync_error", safe_error)
 		return False
 	except Exception as exc:
-		secrets = _extract_secrets(outlet_doc)
+		secrets = extract_outlet_hq_secrets(outlet_doc)
 		safe_error = scrub_hq_error(str(exc), secrets=secrets)
 		frappe.db.set_value("POS 2 Purchase Order", po_row.name, "hq_sync_error", safe_error)
 		frappe.log_error(title=f"ROPI POS 2 HQ sync unexpected error ({po_row.name})")
@@ -146,15 +147,3 @@ def _get_cached_outlet(cache: dict, outlet_name: str):
 			else None
 		)
 	return cache[outlet_name]
-
-
-def _extract_secrets(outlet_doc) -> tuple[str, ...]:
-	api_key = (getattr(outlet_doc, "hq_api_key", None) or "").strip()
-	api_secret = (outlet_doc.get_password("hq_api_secret", raise_exception=False) or "").strip()
-	webhook_secret = (outlet_doc.get_password("hq_webhook_secret", raise_exception=False) or "").strip()
-	return (
-		f"{api_key}:{api_secret}" if (api_key and api_secret) else "",
-		api_key,
-		api_secret,
-		webhook_secret,
-	)

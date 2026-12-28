@@ -1,6 +1,7 @@
 import frappe
+from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import flt, now_datetime
 
 from ropi_pos_2.validation import (
 	validate_non_negative,
@@ -19,6 +20,13 @@ VALID_COMPONENT_MODES = ("Auto", "Batch")
 
 
 class POS2Product(Document):
+	def before_save(self):
+		self._previous_hpp_for_log = (
+			None
+			if self.is_new()
+			else flt(frappe.db.get_value("POS 2 Product", self.name, "hpp"))
+		)
+
 	def validate(self):
 		self.product_name = (self.product_name or "").strip()
 		self.sku = (self.sku or "").strip() or None
@@ -35,10 +43,54 @@ class POS2Product(Document):
 		validate_same_outlet(self.outlet, "POS 2 Category", self.category, "Kategori")
 		validate_same_outlet(self.outlet, "POS 2 Unit", self.unit, "Satuan")
 		validate_unique_per_outlet(self, "sku", "SKU", allow_blank=True)
+		self._validate_unique_hq_item_code()
 		validate_non_negative(self.price, "Harga jual")
 		validate_non_negative(self.hpp, "HPP")
 		self._validate_purchase_conversion()
 		self._validate_components()
+
+	def on_update(self):
+		old_hpp = getattr(self, "_previous_hpp_for_log", None)
+		if old_hpp is None:
+			return
+		new_hpp = flt(self.hpp)
+		if new_hpp == old_hpp or not frappe.db.table_exists("POS 2 HPP History"):
+			return
+		frappe.get_doc(
+			{
+				"doctype": "POS 2 HPP History",
+				"outlet": self.outlet,
+				"product": self.name,
+				"old_hpp": old_hpp,
+				"new_hpp": new_hpp,
+				"source": "Manual",
+				"changed_at": now_datetime(),
+				"changed_by": frappe.session.user,
+			}
+		).insert(ignore_permissions=True)
+
+	def _validate_unique_hq_item_code(self):
+		code = (self.hq_item_code or "").strip()
+		if not code or not self.outlet:
+			return
+		rows = frappe.get_all(
+			"POS 2 Product",
+			filters={"outlet": self.outlet, "hq_item_code": ["!=", ""]},
+			fields=["name", "product_name", "hq_item_code"],
+			limit=0,
+			ignore_permissions=True,
+		)
+		target = code.casefold()
+		for row in rows:
+			if self.name and row.name == self.name:
+				continue
+			if (row.hq_item_code or "").strip().casefold() == target:
+				frappe.throw(
+					_("Kode item HQ '{0}' sudah dipakai oleh produk '{1}'.").format(
+						code, row.product_name
+					),
+					frappe.DuplicateEntryError,
+				)
 
 	def _validate_purchase_conversion(self):
 		unit_name = ""

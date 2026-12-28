@@ -24,6 +24,8 @@ export const useCartStore = defineStore("cart", () => {
 	const customer = ref(null)
 	const customerName = ref("")
 	const buyerName = ref("")
+	const tableLabel = ref("")
+	const activeDraftName = ref(null)
 	const orderNote = ref("")
 	const discountMode = ref("auto")
 	const couponCode = ref("")
@@ -201,10 +203,52 @@ export const useCartStore = defineStore("cart", () => {
 		customer.value = null
 		customerName.value = ""
 		buyerName.value = ""
+		tableLabel.value = ""
+		activeDraftName.value = null
 		orderNote.value = ""
 		clearManualAndCoupon()
 		paymentMethod.value = null
 		tenderAmount.value = null
+		invalidatePreview()
+	}
+
+	function loadDraftOrder(draft, products = [], packages = []) {
+		if (!draft || typeof draft !== "object") {
+			return
+		}
+		clearCart()
+		activeDraftName.value = cleanStr(draft.name) || null
+		tableLabel.value = cleanStr(draft.table_label)
+		buyerName.value = cleanStr(draft.buyer_name)
+		customer.value = cleanStr(draft.customer) || null
+		customerName.value = cleanStr(draft.customer_name)
+		orderNote.value = cleanStr(draft.order_note)
+
+		const prodMap = new Map((products || []).map((p) => [p.name, p]))
+		const pkgMap = new Map((packages || []).map((p) => [p.name, p]))
+		for (const row of draft.items || []) {
+			if (Number(row.is_package) === 1 && row.package) {
+				const pkg = pkgMap.get(row.package) || {
+					name: row.package,
+					package_name: row.item_name_snapshot || row.package,
+					base_price: toNumber(row.unit_price, 0),
+				}
+				const opts = Array.isArray(row.package_selections) ? row.package_selections : []
+				addPackage(pkg, opts, toNumber(row.qty, 1), row.item_note || "")
+			} else if (row.product) {
+				const prod = prodMap.get(row.product) || {
+					name: row.product,
+					product_name: row.item_name_snapshot || row.product,
+					price: toNumber(row.unit_price, 0),
+					track_stock: 0,
+					current_stock: 0,
+				}
+				const line = addProduct(prod, toNumber(row.qty, 1))
+				if (line && row.item_note) {
+					line.item_note = String(row.item_note)
+				}
+			}
+		}
 		invalidatePreview()
 	}
 
@@ -241,6 +285,7 @@ export const useCartStore = defineStore("cart", () => {
 		applyDiscountToPayload(payload)
 		setOptionalString(payload, "customer", customer.value)
 		setOptionalString(payload, "buyer_name", buyerName.value)
+		setOptionalString(payload, "table_label", tableLabel.value)
 		setOptionalString(payload, "order_note", orderNote.value)
 		setOptionalString(payload, "payment_method", paymentMethod.value)
 
@@ -366,6 +411,8 @@ export const useCartStore = defineStore("cart", () => {
 		customer,
 		customerName,
 		buyerName,
+		tableLabel,
+		activeDraftName,
 		orderNote,
 		discountMode,
 		couponCode,
@@ -387,6 +434,7 @@ export const useCartStore = defineStore("cart", () => {
 		updateNote,
 		removeItem,
 		clearCart,
+		loadDraftOrder,
 		setCoupon,
 		setManualDiscount,
 		clearManualAndCoupon,

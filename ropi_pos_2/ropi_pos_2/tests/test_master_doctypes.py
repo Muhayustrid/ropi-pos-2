@@ -4,7 +4,7 @@ from frappe.tests import IntegrationTestCase
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 
 
-def make_outlet(code: str, name: str | None = None, **overrides):
+def make_outlet(code: str, name: str | None = None, *, seed_defaults: bool = False, **overrides):
 	doc = frappe.get_doc(
 		{
 			"doctype": "POS 2 Outlet",
@@ -14,6 +14,7 @@ def make_outlet(code: str, name: str | None = None, **overrides):
 			**overrides,
 		}
 	)
+	doc.flags.skip_default_seed = not seed_defaults
 	return doc.insert(ignore_permissions=True)
 
 

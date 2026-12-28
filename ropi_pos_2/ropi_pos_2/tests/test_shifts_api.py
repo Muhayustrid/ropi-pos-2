@@ -229,9 +229,16 @@ class TestShiftsApi(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			shifts.open_shift(self.outlet_a.name, opening_cash=50000, shift_label="Kedua")
 
-		# Another cashier in same outlet can open their own shift independently.
+		# Single-drawer (ADR-0003): second cashier cannot open a concurrent shift at the same outlet.
 		frappe.set_user(self.cashier_a2.name)
 		self.assertIsNone(shifts.get_active_shift(self.outlet_a.name))
+		with self.assertRaises(frappe.ValidationError):
+			shifts.open_shift(self.outlet_a.name, opening_cash=75000, shift_label="Siang")
+
+		# Once Cashier 1 closes their shift, Cashier 2 can open the next shift cleanly.
+		frappe.set_user(self.cashier_a1.name)
+		shifts.close_shift(self.outlet_a.name, opened["name"], closing_cash=100000)
+		frappe.set_user(self.cashier_a2.name)
 		opened_2 = shifts.open_shift(self.outlet_a.name, opening_cash=75000, shift_label="Siang")
 		self.assertNotEqual(opened_2["name"], opened["name"])
 

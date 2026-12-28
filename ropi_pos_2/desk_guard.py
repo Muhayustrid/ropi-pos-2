@@ -4,10 +4,11 @@ import frappe
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import redirect
 
-from ropi_pos_2.install import ALL_ROLES
+from ropi_pos_2.access_policy import can_access_desk, get_user_access
+from ropi_pos_2.install import LEGACY_AND_CURRENT_ROLES
 
 POS2_HOME_PATH = "/ropi-pos-2"
-_STANDARD_DEFAULT_ROLES = frozenset({"All", "Guest", *ALL_ROLES})
+_STANDARD_DEFAULT_ROLES = frozenset({"All", "Guest", "Customer", *LEGACY_AND_CURRENT_ROLES})
 
 
 def is_pos2_desk_blocked(user: str | None = None) -> bool:
@@ -16,7 +17,9 @@ def is_pos2_desk_blocked(user: str | None = None) -> bool:
 		return False
 	if "System Manager" in frappe.get_roles(user):
 		return False
-	return bool(frappe.db.exists("POS 2 User Access", {"user": user, "is_active": 1}))
+	if not get_user_access(user):
+		return False
+	return not can_access_desk(user)
 
 
 def block_desk_for_pos2_users() -> None:

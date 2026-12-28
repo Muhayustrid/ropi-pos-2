@@ -9,8 +9,22 @@ import { useAuthStore } from "@/stores/auth"
 
 function makeContext(roleLevel, overrides = {}) {
 	const outlets = overrides.outlets ?? [
-		{ name: "OUT-1", outlet_name: "Outlet Utama", is_training: 0, enable_inventory: 1 },
-		{ name: "OUT-2", outlet_name: "Outlet Training", is_training: 1, enable_inventory: 0 },
+		{
+			name: "OUT-1",
+			outlet_name: "Outlet Utama",
+			is_training: 0,
+			enable_inventory: 1,
+			enable_production_bom: 1,
+			enable_supplier_payables: 1,
+		},
+		{
+			name: "OUT-2",
+			outlet_name: "Outlet Training",
+			is_training: 1,
+			enable_inventory: 0,
+			enable_production_bom: 0,
+			enable_supplier_payables: 0,
+		},
 	]
 	return {
 		user: {
@@ -97,6 +111,10 @@ describe("AppShell", () => {
 		expect(hrefs).not.toContain("/settings")
 
 		for (const forbidden of [
+			"/inventory/in",
+			"/inventory/out",
+			"/inventory/opname",
+			"/inventory/report",
 			"/inventory/stock",
 			"/inventory/ledger",
 			"/inventory/entries",
@@ -155,7 +173,7 @@ describe("AppShell", () => {
 		expect(managerParent.attributes("aria-expanded")).toBe("false")
 	})
 
-	test("renders expandable Manajemen Stok tree with Saldo Stok, Stock Ledger, and Stock Entry children", async () => {
+	test("renders expandable Manajemen Stok tree with unified FreeKasir and advanced inventory children", async () => {
 		const cashier = await mountShell("POS 2 Cashier", {}, "/")
 		expect(cashier.wrapper.find('[data-nav-parent="Manajemen Stok"]').exists()).toBe(false)
 
@@ -167,6 +185,10 @@ describe("AppShell", () => {
 			.findAll('[data-nav-submenu="Manajemen Stok"] a')
 			.map((a) => a.attributes("href"))
 		expect(subHrefs).toEqual([
+			"/inventory/in",
+			"/inventory/out",
+			"/inventory/opname",
+			"/inventory/report",
 			"/inventory/stock",
 			"/inventory/production",
 			"/inventory/ledger",
@@ -174,15 +196,35 @@ describe("AppShell", () => {
 		])
 	})
 
-	test("hides inventory-only navigation when active outlet has enable_inventory=0 and redirects on outlet switch", async () => {
+	test("keeps unified stock links visible while hiding optional advanced gates when flags are off", async () => {
 		const simple = await mountShell(
 			"POS 2 Manager",
 			{
-				active_outlet: { name: "OUT-2", outlet_name: "Outlet Simpel", is_training: 0, enable_inventory: 0 },
+				active_outlet: {
+					name: "OUT-2",
+					outlet_name: "Outlet Simpel",
+					is_training: 0,
+					enable_inventory: 0,
+					enable_production_bom: 0,
+					enable_supplier_payables: 0,
+				},
 			},
 			"/purchasing/orders",
 		)
-		expect(simple.wrapper.find('[data-nav-parent="Manajemen Stok"]').exists()).toBe(false)
+		const stockParent = simple.wrapper.find('[data-nav-parent="Manajemen Stok"]')
+		expect(stockParent.exists()).toBe(true)
+		await stockParent.trigger("click")
+		expect(
+			simple.wrapper
+				.findAll('[data-nav-submenu="Manajemen Stok"] a')
+				.map((a) => a.attributes("href")),
+		).toEqual([
+			"/inventory/in",
+			"/inventory/out",
+			"/inventory/opname",
+			"/inventory/report",
+		])
+		expect(simple.wrapper.find('nav a[href="/inventory/production"]').exists()).toBe(false)
 		expect(simple.wrapper.find('nav a[href="/daily-stock"]').exists()).toBe(true)
 		expect(simple.wrapper.find('nav a[href="/purchasing/receipts"]').exists()).toBe(false)
 		expect(simple.wrapper.find('nav a[href="/purchasing/payables"]').exists()).toBe(false)
@@ -298,29 +340,28 @@ describe("AppShell", () => {
 		).toEqual(["/outlets", "/users", "/purchasing/suppliers", "/settings"])
 	})
 
-	test("shows MODE TRAINING badge for all roles and restricts outlet dropdown to POS 2 Admin", async () => {
-		const live = await mountShell("POS 2 Manager", {
-			active_outlet: { name: "OUT-1", outlet_name: "Outlet Utama", is_training: 0 },
+	test("shows MODE TRAINING badge for all roles and shows multi-outlet switcher whenever user has > 1 outlet", async () => {
+		const singleOutlet = [{ name: "OUT-1", outlet_name: "Outlet Utama", is_training: 0, enable_inventory: 1 }]
+		const liveSingle = await mountShell("POS 2 Cashier", {
+			outlets: singleOutlet,
+			active_outlet: singleOutlet[0],
 		})
-		expect(live.wrapper.find("[data-training-badge]").exists()).toBe(false)
-		expect(live.wrapper.find("[data-outlet-switcher]").exists()).toBe(false)
+		expect(liveSingle.wrapper.find("[data-training-badge]").exists()).toBe(false)
+		expect(liveSingle.wrapper.find("[data-outlet-switcher]").exists()).toBe(false)
 
-		const training = await mountShell("POS 2 Manager", {
+		// Cashier assigned to 2 outlets CAN see and use the multi-outlet switcher.
+		const multiCashier = await mountShell("POS 2 Cashier", {
 			active_outlet: { name: "OUT-2", outlet_name: "Outlet Training", is_training: 1 },
 		})
-		expect(training.wrapper.find("[data-training-badge]").text()).toContain("MODE TRAINING")
-		expect(training.wrapper.find("[data-outlet-switcher]").exists()).toBe(false)
+		expect(multiCashier.wrapper.find("[data-training-badge]").text()).toContain("MODE TRAINING")
+		expect(multiCashier.wrapper.find("[data-outlet-switcher]").exists()).toBe(true)
 
-		const cashierTraining = await mountShell("POS 2 Cashier", {
+		// Global Admin always sees the switcher even with 1 outlet.
+		const adminSingle = await mountShell("POS 2 Admin", {
+			outlets: [{ name: "OUT-2", outlet_name: "Outlet Training", is_training: 1 }],
 			active_outlet: { name: "OUT-2", outlet_name: "Outlet Training", is_training: 1 },
 		})
-		expect(cashierTraining.wrapper.find("[data-training-badge]").text()).toContain("MODE TRAINING")
-		expect(cashierTraining.wrapper.find("[data-outlet-switcher]").exists()).toBe(false)
-
-		const adminTraining = await mountShell("POS 2 Admin", {
-			active_outlet: { name: "OUT-2", outlet_name: "Outlet Training", is_training: 1 },
-		})
-		const options = adminTraining.wrapper
+		const options = adminSingle.wrapper
 			.findAll("[data-outlet-switcher] option")
 			.map((option) => option.text())
 		expect(options).toContain("Outlet Training (Training)")
@@ -393,10 +434,8 @@ describe("AppShell", () => {
 		expect(pillText).toContain("08")
 		expect(open.wrapper.find("[data-shift-clock]").text()).toMatch(/^\d{2,}:\d{2}:\d{2}$/)
 
-		const toggle = open.wrapper.find("[data-mobile-menu-toggle]")
-		expect(toggle.attributes("aria-expanded")).toBe("false")
+		const toggle = open.wrapper.find("[data-sidebar-toggle]")
 		await toggle.trigger("click")
-		expect(toggle.attributes("aria-expanded")).toBe("true")
 		expect(open.wrapper.find("#sidebar").classes()).toContain("open")
 
 		const profileBtn = open.wrapper.find("[data-user-menu-toggle]")
@@ -412,7 +451,6 @@ describe("AppShell", () => {
 		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
 		await flushPromises()
 		expect(open.wrapper.find("#sidebar").classes()).not.toContain("open")
-		expect(toggle.attributes("aria-expanded")).toBe("false")
 	})
 
 	test("collapses and expands desktop sidebar, persists preference, and auto-expands on parent click", async () => {
@@ -503,7 +541,7 @@ describe("AppShell", () => {
 		expect(wrapper.find("#sidebar").exists()).toBe(true)
 	})
 
-	test("renders role- and inventory-mode-aware bottom navbar for mobile/tablet with Menu sheet toggle and active states", async () => {
+	test("renders FreeKasir 5-tab bottom navbar with center Kasir CTA and Lainnya (/more) active states", async () => {
 		const simpleCashier = await mountShell(
 			"POS 2 Cashier",
 			{
@@ -514,46 +552,36 @@ describe("AppShell", () => {
 		const cashierKeys = simpleCashier.wrapper
 			.findAll("[data-bottom-nav-item]")
 			.map((el) => el.attributes("data-bottom-nav-item"))
-		expect(cashierKeys).toEqual(["cashier", "sales", "daily-stock", "menu"])
+		expect(cashierKeys).toEqual(["home", "daily-stock", "cashier", "sales", "more"])
 		expect(
 			simpleCashier.wrapper.find('[data-bottom-nav-item="daily-stock"]').classes(),
 		).toContain("active")
+		expect(
+			simpleCashier.wrapper.find('[data-bottom-nav-item="cashier"]').classes(),
+		).toContain("is-primary-tab")
 
 		const fullCashier = await mountShell("POS 2 Cashier", {}, "/printer")
 		expect(
 			fullCashier.wrapper
 				.findAll("[data-bottom-nav-item]")
 				.map((el) => el.attributes("data-bottom-nav-item")),
-		).toEqual(["cashier", "sales", "printer", "menu"])
+		).toEqual(["home", "printer", "cashier", "sales", "more"])
 		expect(
 			fullCashier.wrapper.find('[data-bottom-nav-item="printer"]').classes(),
 		).toContain("active")
 
-		const fullManager = await mountShell("POS 2 Manager", {}, "/catalog/products")
+		const adminOutlet = await mountShell("POS 2 Outlet Admin", {}, "/catalog/products")
 		expect(
-			fullManager.wrapper
+			adminOutlet.wrapper
 				.findAll("[data-bottom-nav-item]")
 				.map((el) => el.attributes("data-bottom-nav-item")),
-		).toEqual(["cashier", "sales", "stock", "reports", "menu"])
-		// Nested catalog route highlights Menu tab because it lives inside the sheet.
-		expect(fullManager.wrapper.find('[data-bottom-nav-item="menu"]').classes()).toContain(
+		).toEqual(["home", "stock", "cashier", "sales", "more"])
+		// Nested catalog route highlights Lainnya (/more) tab.
+		expect(adminOutlet.wrapper.find('[data-bottom-nav-item="more"]').classes()).toContain(
 			"active",
 		)
-
-		const simpleManager = await mountShell(
-			"POS 2 Manager",
-			{
-				active_outlet: { name: "OUT-2", outlet_name: "Outlet Simpel", is_training: 0, enable_inventory: 0 },
-			},
-			"/reports/sales",
+		expect(adminOutlet.wrapper.find('[data-bottom-nav-item="more"]').attributes("href")).toBe(
+			"/more",
 		)
-		expect(
-			simpleManager.wrapper
-				.findAll("[data-bottom-nav-item]")
-				.map((el) => el.attributes("data-bottom-nav-item")),
-		).toEqual(["cashier", "sales", "daily-stock", "reports", "menu"])
-		expect(
-			simpleManager.wrapper.find('[data-bottom-nav-item="reports"]').classes(),
-		).toContain("active")
 	})
 })

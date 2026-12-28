@@ -124,7 +124,11 @@ class TestAppStructure(unittest.TestCase):
 		install = importlib.import_module("ropi_pos_2.install")
 		self.assertEqual(
 			install.ALL_ROLES,
-			("POS 2 Admin", "POS 2 Manager", "POS 2 Cashier"),
+			("POS 2 Admin", "POS 2 Outlet Admin", "POS 2 Cashier"),
+		)
+		self.assertEqual(
+			install.DEFAULT_ROLE_PROFILES,
+			("Admin", "Admin Outlet", "Cashier"),
 		)
 
 	def test_no_erpnext_or_hrms_imports_anywhere_in_app(self):

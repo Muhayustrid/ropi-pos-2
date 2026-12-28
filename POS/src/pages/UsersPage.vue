@@ -102,7 +102,7 @@
 					</div>
 				</template>
 				<template #cell-role_level="{ row }">
-					<span>{{ roleLabel(row.role_level) }}</span>
+					<span>{{ formatUserRole(row) }}</span>
 				</template>
 				<template #cell-outlets="{ row }">
 					<StatusBadge
@@ -164,7 +164,7 @@
 				</div>
 				<div class="info-row">
 					<span class="info-label">{{ t("users.roleLabel") }}</span>
-					<span class="info-val">{{ roleLabel(detailUser.role_level) }}</span>
+					<span class="info-val">{{ formatUserRole(detailUser) }}</span>
 				</div>
 			</div>
 
@@ -284,19 +284,20 @@
 					</label>
 					<select
 						id="user-role"
-						v-model="form.role_level"
+						v-model="form.role_profile"
 						class="form-input form-select field-control"
 						data-user-role
 						@change="handleRoleChange"
 					>
 						<option
-							v-for="role in allowedRoleOptions"
-							:key="role"
-							:value="role"
+							v-for="profile in allowedRoleProfiles"
+							:key="profile.name"
+							:value="profile.name"
 						>
-							{{ roleLabel(role) }}
+							{{ roleLabel(profile.role_name || profile.name) }}
 						</option>
 					</select>
+					<span class="field-hint">{{ t("users.roleProfileHint") }}</span>
 				</div>
 
 				<div v-if="isEditing" class="form-field">
@@ -317,7 +318,7 @@
 				</div>
 
 				<div
-					v-if="isGlobalAdmin && form.role_level === ROLE_ADMIN"
+					v-if="isGlobalAdmin && selectedProfile?.all_outlets"
 					class="form-field"
 				>
 					<label for="user-all-outlets" class="checkbox-control">
@@ -468,7 +469,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
-import { callMethod } from "@/api/client"
+import { callGetMethod, callMethod } from "@/api/client"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
@@ -476,7 +477,7 @@ import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
-import { ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER } from "@/router"
+import { ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER, ROLE_OUTLET_ADMIN } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
 import { formatOptionLabel } from "@/utils/masterHelpers"
@@ -484,21 +485,53 @@ import { formatOptionLabel } from "@/utils/masterHelpers"
 const MIN_PASSWORD_LEN = 8
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
+const DEFAULT_ROLE_PROFILES = Object.freeze([
+	{
+		name: "Cashier",
+		role_name: "Cashier",
+		role_level: ROLE_CASHIER,
+		all_outlets: false,
+		allow_desk_access: false,
+		is_default_role: true,
+	},
+	{
+		name: "Admin Outlet",
+		role_name: "Admin Outlet",
+		role_level: ROLE_OUTLET_ADMIN,
+		all_outlets: false,
+		allow_desk_access: true,
+		is_default_role: true,
+	},
+	{
+		name: "Admin",
+		role_name: "Admin",
+		role_level: ROLE_ADMIN,
+		all_outlets: true,
+		allow_desk_access: true,
+		is_default_role: true,
+	},
+])
+
 const auth = useAuthStore()
 const isGlobalAdmin = computed(() => Boolean(auth.isGlobalAdmin))
-const isScopedAdmin = computed(
-	() => auth.roleLevel === ROLE_ADMIN && !isGlobalAdmin.value,
-)
+const canManageOutletUsers = computed(() => auth.hasCapability("can_manage_outlet_users"))
 
-const allowedRoleOptions = computed(() => {
+const roleProfiles = ref([])
+
+const allowedRoleProfiles = computed(() => {
+	if (roleProfiles.value.length > 0) {
+		return roleProfiles.value
+	}
 	if (isGlobalAdmin.value) {
-		return [ROLE_CASHIER, ROLE_MANAGER, ROLE_ADMIN]
+		return [...DEFAULT_ROLE_PROFILES]
 	}
-	if (isScopedAdmin.value) {
-		return [ROLE_CASHIER, ROLE_MANAGER]
-	}
-	return [ROLE_CASHIER]
+	return [DEFAULT_ROLE_PROFILES[0]]
 })
+
+const selectedProfile = computed(
+	() =>
+		allowedRoleProfiles.value.find((profile) => profile.name === form.role_profile) || null,
+)
 
 const users = ref([])
 const outletOptions = ref([])
@@ -524,6 +557,7 @@ const resetForm = reactive({
 let isMounted = true
 let loadSeq = 0
 let outletsLoadSeq = 0
+let profilesLoadSeq = 0
 let dialogSeq = 0
 let resetSeq = 0
 
@@ -589,6 +623,7 @@ function emptyForm() {
 		email: "",
 		full_name: "",
 		password: "",
+		role_profile: "Cashier",
 		role_level: ROLE_CASHIER,
 		all_outlets: false,
 		outlets: [],
@@ -597,7 +632,39 @@ function emptyForm() {
 }
 
 function roleLabel(role) {
-	return t(`role.${role}`)
+	if (!role) {
+		return "-"
+	}
+	const key = `role.${role}`
+	const translated = t(key)
+	return translated === key ? role : translated
+}
+
+function formatUserRole(row) {
+	if (!row) {
+		return "-"
+	}
+	return roleLabel(row.role_profile || row.role_level)
+}
+
+function inferProfileNameFromRow(row) {
+	if (row?.role_profile) {
+		const exact = allowedRoleProfiles.value.find((p) => p.name === row.role_profile)
+		if (exact) {
+			return exact.name
+		}
+	}
+	if (row?.role_level === ROLE_ADMIN && row?.all_outlets) {
+		return "Admin"
+	}
+	if (row?.role_level === ROLE_OUTLET_ADMIN || row?.role_level === ROLE_ADMIN) {
+		return "Admin Outlet"
+	}
+	if (row?.role_level === ROLE_CASHIER) {
+		return "Cashier"
+	}
+	const byLevel = allowedRoleProfiles.value.find((p) => p.role_level === row?.role_level)
+	return byLevel?.name || allowedRoleProfiles.value[0]?.name || "Cashier"
 }
 
 function canManageRow(row) {
@@ -614,10 +681,13 @@ function canManageRow(row) {
 	if (isGlobalAdmin.value) {
 		return true
 	}
-	if (row.is_self || row.all_outlets) {
+	if (!canManageOutletUsers.value || row.is_self || row.all_outlets) {
 		return false
 	}
-	return allowedRoleOptions.value.includes(row.role_level)
+	if (row.role_profile) {
+		return allowedRoleProfiles.value.some((profile) => profile.name === row.role_profile)
+	}
+	return row.role_level === ROLE_CASHIER || row.role_level === ROLE_MANAGER
 }
 
 function setNotice(type, message) {
@@ -639,8 +709,32 @@ function clearResetPasswords() {
 }
 
 function handleRoleChange() {
-	if (!isGlobalAdmin.value || form.role_level !== ROLE_ADMIN) {
+	const profile = selectedProfile.value
+	if (!profile) {
 		form.all_outlets = false
+		return
+	}
+	form.role_level = profile.role_level || ROLE_CASHIER
+	if (isGlobalAdmin.value && profile.all_outlets) {
+		form.all_outlets = true
+	} else {
+		form.all_outlets = false
+	}
+}
+
+async function loadRoleProfiles() {
+	const seq = ++profilesLoadSeq
+	try {
+		const rows = await callGetMethod("ropi_pos_2.api.admin.list_role_profiles")
+		if (!isMounted || seq !== profilesLoadSeq) {
+			return
+		}
+		roleProfiles.value = Array.isArray(rows) ? rows : []
+	} catch {
+		if (!isMounted || seq !== profilesLoadSeq) {
+			return
+		}
+		roleProfiles.value = []
 	}
 }
 
@@ -709,7 +803,11 @@ function openCreateDialog() {
 	resetTarget.value = null
 	formError.value = ""
 	Object.assign(form, emptyForm())
-	form.role_level = allowedRoleOptions.value[0] || ROLE_CASHIER
+	const defaultProfile =
+		allowedRoleProfiles.value.find((p) => p.name === "Cashier") || allowedRoleProfiles.value[0]
+	form.role_profile = defaultProfile?.name || "Cashier"
+	form.role_level = defaultProfile?.role_level || ROLE_CASHIER
+	form.all_outlets = Boolean(isGlobalAdmin.value && defaultProfile?.all_outlets)
 	if (availableOutlets.value.length === 1) {
 		form.outlets = [availableOutlets.value[0].name]
 	}
@@ -724,16 +822,17 @@ function openEditDialog(row) {
 	detailUser.value = null
 	resetTarget.value = null
 	formError.value = ""
+	const profileName = inferProfileNameFromRow(row)
+	const matched = allowedRoleProfiles.value.find((p) => p.name === profileName)
 	Object.assign(form, {
 		editingUser: row.user,
 		editingIsSelf: Boolean(row.is_self),
 		email: row.email || row.user,
 		full_name: row.full_name || "",
 		password: "",
-		role_level: allowedRoleOptions.value.includes(row.role_level)
-			? row.role_level
-			: allowedRoleOptions.value[0],
-		all_outlets: Boolean(isGlobalAdmin.value && row.all_outlets && row.role_level === ROLE_ADMIN),
+		role_profile: profileName,
+		role_level: matched?.role_level || row.role_level || ROLE_CASHIER,
+		all_outlets: Boolean(isGlobalAdmin.value && row.all_outlets && matched?.all_outlets),
 		outlets: Array.isArray(row.outlets) ? [...row.outlets] : [],
 		is_active: Boolean(row.is_active),
 	})
@@ -779,10 +878,11 @@ async function submitUserForm() {
 		formError.value = t("users.cannotDeactivateSelf")
 		return
 	}
-	if (!allowedRoleOptions.value.includes(form.role_level)) {
+	const profile = selectedProfile.value
+	if (!profile) {
 		return
 	}
-	const useAllOutlets = isGlobalAdmin.value && form.role_level === ROLE_ADMIN && form.all_outlets
+	const useAllOutlets = Boolean(isGlobalAdmin.value && profile.all_outlets && form.all_outlets)
 	const selectedOutlets = useAllOutlets ? [] : [...new Set(form.outlets.filter(Boolean))]
 	if (!useAllOutlets && !selectedOutlets.length) {
 		formError.value = t("users.outletsRequired")
@@ -800,7 +900,8 @@ async function submitUserForm() {
 				email: cleanEmail,
 				full_name: cleanFullName,
 				password: rawPassword,
-				role_level: form.role_level,
+				role_profile: profile.name,
+				role_level: profile.role_level,
 				all_outlets: useAllOutlets ? 1 : 0,
 				outlets: selectedOutlets,
 			})
@@ -808,7 +909,8 @@ async function submitUserForm() {
 			const payload = {
 				user: targetUser,
 				full_name: cleanFullName,
-				role_level: form.role_level,
+				role_profile: profile.name,
+				role_level: profile.role_level,
 				outlets: selectedOutlets,
 				is_active: form.is_active ? 1 : 0,
 			}
@@ -918,6 +1020,7 @@ async function submitResetPassword() {
 }
 
 onMounted(() => {
+	loadRoleProfiles()
 	loadOutlets()
 	loadUsers()
 })
@@ -926,6 +1029,7 @@ onBeforeUnmount(() => {
 	isMounted = false
 	loadSeq += 1
 	outletsLoadSeq += 1
+	profilesLoadSeq += 1
 	dialogSeq += 1
 	resetSeq += 1
 	clearFormPassword()

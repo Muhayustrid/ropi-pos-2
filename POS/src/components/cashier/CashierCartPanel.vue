@@ -58,6 +58,19 @@
 					<span>{{ t("cashier.couponTool") }}</span>
 				</button>
 				<button
+					type="button"
+					class="cart-tool-btn"
+					:class="{ 'is-active': draftCount > 0 || Boolean(cart.activeDraftName) }"
+					data-tool-drafts
+					@click="emit('open-drafts')"
+				>
+					<span class="ms" aria-hidden="true">receipt_long</span>
+					<span>{{ t("cashier.draftsTool") }}</span>
+					<span v-if="draftCount > 0" class="cart-draft-badge tabular-nums" data-draft-count-badge>
+						{{ draftCount }}
+					</span>
+				</button>
+				<button
 					v-if="cart.items.length > 0"
 					type="button"
 					class="cart-clear-icon-btn"
@@ -237,6 +250,37 @@
 				>
 					<span class="ms" aria-hidden="true">close</span>
 				</button>
+			</div>
+
+			<div
+				v-if="cart.activeDraftName"
+				class="cart-draft-banner"
+				data-cart-editing-draft
+			>
+				<span class="ms" aria-hidden="true">edit_note</span>
+				<span class="cart-draft-banner-text">
+					{{ t("cashier.draftEditingBanner", { label: cart.tableLabel || cart.buyerName || cart.activeDraftName }) }}
+				</span>
+				<button
+					type="button"
+					class="cart-applied-remove"
+					data-cart-cancel-draft-edit
+					:aria-label="t('cashier.draftCancelEdit')"
+					@click="emit('clear-cart')"
+				>
+					<span class="ms" aria-hidden="true">close</span>
+				</button>
+			</div>
+
+			<div v-if="cart.items.length > 0" class="cart-table-label-row">
+				<input
+					v-model="cart.tableLabel"
+					type="text"
+					class="form-input cart-table-input"
+					data-draft-table-input
+					:aria-label="t('cashier.draftTableLabel')"
+					:placeholder="t('cashier.draftTablePlaceholder')"
+				/>
 			</div>
 		</div>
 
@@ -463,16 +507,37 @@
 				</div>
 			</div>
 
-			<button
-				type="button"
-				class="btn btn-primary cart-pay-btn"
-				data-cashier-pay-btn
-				:disabled="!cart.items.length || shiftDisabled || hasPendingAttempt"
-				@click="emit('open-checkout')"
-			>
-				<span class="ms" aria-hidden="true">payments</span>
-				<span>{{ t("cashier.pay") }}</span>
-			</button>
+			<div class="cart-footer-actions">
+				<button
+					v-if="cart.items.length > 0"
+					type="button"
+					class="btn btn-secondary cart-draft-btn"
+					data-cashier-save-draft-btn
+					:disabled="!cart.items.length || shiftDisabled || savingDraft"
+					@click="emit('save-draft')"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>
+						{{
+							savingDraft
+								? t("cashier.savingDraft")
+								: cart.activeDraftName
+									? t("cashier.updateDraft")
+									: t("cashier.saveDraft")
+						}}
+					</span>
+				</button>
+				<button
+					type="button"
+					class="btn btn-primary cart-pay-btn"
+					data-cashier-pay-btn
+					:disabled="!cart.items.length || shiftDisabled || hasPendingAttempt"
+					@click="emit('open-checkout')"
+				>
+					<span class="ms" aria-hidden="true">payments</span>
+					<span>{{ t("cashier.pay") }}</span>
+				</button>
+			</div>
 		</div>
 	</aside>
 </template>
@@ -495,12 +560,16 @@ const props = defineProps({
 	canViewShiftHistory: { type: Boolean, default: false },
 	shiftDisabled: { type: Boolean, default: false },
 	canManualDiscount: { type: Boolean, default: false },
+	draftCount: { type: Number, default: 0 },
+	savingDraft: { type: Boolean, default: false },
 	mobileOpen: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
 	"close-mobile",
 	"open-checkout",
+	"open-drafts",
+	"save-draft",
 	"open-recovery",
 	"open-shift-action",
 	"navigate",
@@ -1404,7 +1473,64 @@ watch(
 	letter-spacing: -0.02em;
 	color: var(--primary, #0070cc);
 }
+.cart-footer-actions {
+	display: flex;
+	align-items: stretch;
+	gap: 8px;
+}
+.cart-draft-btn {
+	min-height: 46px;
+	padding: 0 12px;
+	border-radius: 12px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	font-size: 13.5px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.cart-draft-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--primary, #0070cc);
+	color: #ffffff;
+	font-size: 11px;
+	font-weight: 700;
+}
+.cart-draft-banner {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 6px 10px;
+	border-radius: 8px;
+	background: #eff6ff;
+	border: 1px solid #bfdbfe;
+	color: #1e40af;
+	font-size: 12.5px;
+	font-weight: 600;
+}
+.cart-draft-banner-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.cart-table-label-row {
+	margin-top: 2px;
+}
+.cart-table-input {
+	min-height: 34px;
+	font-size: 13px;
+}
 .cart-pay-btn {
+	flex: 1 1 0;
 	width: 100%;
 	min-height: 46px;
 	border-radius: 12px;

@@ -206,6 +206,19 @@
    "create": 1,
    "delete": 1,
    "read": 1,
+   "role": "POS 2 Outlet Admin",
+   "write": 1
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "POS 2 Outlet Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
    "role": "POS 2 Manager",
    "write": 1
   },

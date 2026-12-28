@@ -29,8 +29,20 @@ class TestInventoryApi(IntegrationTestCase):
 		self.orig_user = frappe.session.user
 		frappe.set_user("Administrator")
 
-		self.outlet_a = make_outlet("INVA-A", "Inventory API Outlet A", enable_inventory=1, allow_negative_stock=0)
-		self.outlet_b = make_outlet("INVA-B", "Inventory API Outlet B", enable_inventory=1, allow_negative_stock=1)
+		self.outlet_a = make_outlet(
+			"INVA-A",
+			"Inventory API Outlet A",
+			enable_inventory=1,
+			enable_production_bom=1,
+			allow_negative_stock=0,
+		)
+		self.outlet_b = make_outlet(
+			"INVA-B",
+			"Inventory API Outlet B",
+			enable_inventory=1,
+			enable_production_bom=1,
+			allow_negative_stock=1,
+		)
 
 		self.cashier_a = make_user("pos2-inva-cashier-a@example.com")
 		self.manager_a = make_user("pos2-inva-manager-a@example.com")
@@ -139,9 +151,17 @@ class TestInventoryApi(IntegrationTestCase):
 			inventory.list_stock_entries: ({"GET", "POST", "QUERY"}, list),
 			inventory.get_stock_entry: ({"GET", "POST", "QUERY"}, dict),
 			inventory.create_stock_entry: ({"POST"}, dict),
+			inventory.get_stock_report: ({"GET", "POST", "QUERY"}, dict),
+			inventory.get_stock_opname_state: ({"GET", "POST", "QUERY"}, dict),
+			inventory.start_stock_opname: ({"POST"}, dict),
+			inventory.update_stock_opname_draft: ({"POST"}, dict),
+			inventory.delete_stock_opname_draft: ({"POST"}, dict),
+			inventory.finalize_stock_opname: ({"POST"}, dict),
+			inventory.export_stock_opname_template: ({"GET", "POST", "QUERY"}, dict),
+			inventory.import_stock_opname_template: ({"POST"}, dict),
 			inventory.get_hpp_history: ({"GET", "POST", "QUERY"}, list),
 		}
-		self.assertEqual(len(expected), 7)
+		self.assertEqual(len(expected), 15)
 		for fn, (methods, return_type) in expected.items():
 			self.assertIn(fn, frappe.whitelisted)
 			self.assertNotIn(fn, frappe.guest_methods)
@@ -630,7 +650,7 @@ class TestInventoryApi(IntegrationTestCase):
 			lambda: inventory.get_hpp_history(self.outlet_a.name, limit=True),
 			lambda: inventory.get_stock_ledger(self.outlet_a.name, voucher_type="Invalid"),
 			lambda: inventory.list_stock_entries(self.outlet_a.name, entry_type="Transfer"),
-			lambda: inventory.list_stock_entries(self.outlet_a.name, status="Draft"),
+			lambda: inventory.list_stock_entries(self.outlet_a.name, status="Invalid"),
 			lambda: inventory.get_hpp_history(self.outlet_a.name, source="Adjustment"),
 			lambda: inventory.get_stock_ledger(self.outlet_a.name, date_from="bad-date"),
 			lambda: inventory.get_stock_ledger(self.outlet_a.name, date_from="0001-01-01"),

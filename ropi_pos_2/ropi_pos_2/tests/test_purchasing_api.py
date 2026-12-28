@@ -52,8 +52,12 @@ class TestPurchasingApi(IntegrationTestCase):
 		frappe.set_user("Administrator")
 		self._created_file_paths: list[Path] = []
 
-		self.outlet_a = make_outlet("PURA-A", "Purchasing Outlet A", enable_inventory=1)
-		self.outlet_b = make_outlet("PURA-B", "Purchasing Outlet B", enable_inventory=1)
+		self.outlet_a = make_outlet(
+			"PURA-A", "Purchasing Outlet A", enable_inventory=1, enable_supplier_payables=1
+		)
+		self.outlet_b = make_outlet(
+			"PURA-B", "Purchasing Outlet B", enable_inventory=1, enable_supplier_payables=1
+		)
 
 		self.cashier_a = make_user("pos2-pura-cashier-a@example.com")
 		self.manager_a = make_user("pos2-pura-manager-a@example.com")
@@ -1251,9 +1255,17 @@ class TestPurchasingApi(IntegrationTestCase):
 			items=[{"product": self.prod_a1.name, "qty": 2, "unit_cost": 12000}],
 		)
 
-		# Frappe-only environment has no Sales Order DocType -> clear ValidationError.
-		with self.assertRaises(frappe.ValidationError) as ctx:
-			purchasing.sync_po_to_hq(self.outlet_a.name, po["name"])
+		# Missing Sales Order DocType (Frappe-only environment) -> clear ValidationError.
+		real_exists = frappe.db.exists
+
+		def missing_so_exists(doctype, *args, **kwargs):
+			if doctype == "DocType" and args and args[0] == "Sales Order":
+				return False
+			return real_exists(doctype, *args, **kwargs)
+
+		with patch.object(frappe.db, "exists", side_effect=missing_so_exists):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				purchasing.sync_po_to_hq(self.outlet_a.name, po["name"])
 		self.assertIn("ERPNext", str(ctx.exception))
 
 		# Mocked Same-Site ERPNext Sales Order creation, auto-submit, and status pull.
@@ -1264,7 +1276,6 @@ class TestPurchasingApi(IntegrationTestCase):
 		fake_so.per_billed = 0
 		fake_so.insert.return_value = fake_so
 
-		real_exists = frappe.db.exists
 		real_get_all = frappe.get_all
 		real_get_doc = frappe.get_doc
 		real_get_value = frappe.db.get_value

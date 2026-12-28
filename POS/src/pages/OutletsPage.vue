@@ -451,6 +451,24 @@
 							<input id="outlet-require-shift" v-model="form.require_shift" type="checkbox" />
 							<span>{{ t("outlets.requireShiftLabel") }}</span>
 						</label>
+						<label for="outlet-shift-slots" class="checkbox-control">
+							<input
+								id="outlet-shift-slots"
+								v-model="form.enable_shift_slots"
+								type="checkbox"
+								data-outlet-shift-slots
+							/>
+							<span>{{ t("outlets.enableShiftSlotsLabel") }}</span>
+						</label>
+						<label for="outlet-blind-closing" class="checkbox-control">
+							<input
+								id="outlet-blind-closing"
+								v-model="form.enable_blind_closing"
+								type="checkbox"
+								data-outlet-blind-closing
+							/>
+							<span>{{ t("outlets.enableBlindClosingLabel") }}</span>
+						</label>
 						<label
 							v-if="isGlobalAdmin"
 							for="outlet-enable-inventory"
@@ -463,6 +481,24 @@
 								data-outlet-enable-inventory
 							/>
 							<span>{{ t("outlets.enableInventoryLabel") }}</span>
+						</label>
+						<label for="outlet-production-bom" class="checkbox-control">
+							<input
+								id="outlet-production-bom"
+								v-model="form.enable_production_bom"
+								type="checkbox"
+								data-outlet-production-bom
+							/>
+							<span>{{ t("outlets.enableProductionBomLabel") }}</span>
+						</label>
+						<label for="outlet-supplier-payables" class="checkbox-control">
+							<input
+								id="outlet-supplier-payables"
+								v-model="form.enable_supplier_payables"
+								type="checkbox"
+								data-outlet-supplier-payables
+							/>
+							<span>{{ t("outlets.enableSupplierPayablesLabel") }}</span>
 						</label>
 						<label for="outlet-negative-stock" class="checkbox-control">
 							<input id="outlet-negative-stock" v-model="form.allow_negative_stock" type="checkbox" />
@@ -1278,7 +1314,6 @@ import ImageUploadField from "@/components/ui/ImageUploadField.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
-import { ROLE_ADMIN } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
 import { parseStrictNonNegative } from "@/utils/masterHelpers"
@@ -1310,7 +1345,7 @@ const STAT_LABEL_KEYS = Object.freeze({
 })
 
 const auth = useAuthStore()
-const isAdmin = computed(() => auth.roleLevel === ROLE_ADMIN)
+const isAdmin = computed(() => auth.hasCapability("can_manage_outlet_settings"))
 const isGlobalAdmin = computed(() => Boolean(auth.isGlobalAdmin))
 const canDuplicate = computed(() => isAdmin.value && outlets.value.length >= 2)
 
@@ -1470,7 +1505,11 @@ function emptyForm() {
 		receipt_footer: "",
 		receipt_paper_width: "58mm",
 		require_shift: true,
+		enable_shift_slots: false,
+		enable_blind_closing: false,
 		enable_inventory: false,
+		enable_production_bom: false,
+		enable_supplier_payables: false,
 		allow_negative_stock: false,
 		enable_queue_number: false,
 		enable_kitchen_slip: false,
@@ -1811,7 +1850,11 @@ function openEditDialog(row) {
 		receipt_footer: row.receipt_footer || "",
 		receipt_paper_width: row.receipt_paper_width || "58mm",
 		require_shift: Boolean(Number(row.require_shift ?? 1)),
+		enable_shift_slots: Boolean(Number(row.enable_shift_slots ?? 0)),
+		enable_blind_closing: Boolean(Number(row.enable_blind_closing ?? 0)),
 		enable_inventory: Boolean(Number(row.enable_inventory ?? 0)),
+		enable_production_bom: Boolean(Number(row.enable_production_bom ?? 0)),
+		enable_supplier_payables: Boolean(Number(row.enable_supplier_payables ?? 0)),
 		allow_negative_stock: Boolean(Number(row.allow_negative_stock ?? 0)),
 		enable_queue_number: Boolean(Number(row.enable_queue_number ?? 0)),
 		enable_kitchen_slip: Boolean(Number(row.enable_kitchen_slip ?? 0)),
@@ -1951,6 +1994,10 @@ function buildOutletPayload(creating) {
 		receipt_footer: String(form.receipt_footer || "").trim(),
 		receipt_paper_width: form.receipt_paper_width || "58mm",
 		require_shift: form.require_shift ? 1 : 0,
+		enable_shift_slots: form.enable_shift_slots ? 1 : 0,
+		enable_blind_closing: form.enable_blind_closing ? 1 : 0,
+		enable_production_bom: form.enable_production_bom ? 1 : 0,
+		enable_supplier_payables: form.enable_supplier_payables ? 1 : 0,
 		allow_negative_stock: form.allow_negative_stock ? 1 : 0,
 		enable_queue_number: form.enable_queue_number ? 1 : 0,
 		enable_kitchen_slip: form.enable_kitchen_slip ? 1 : 0,

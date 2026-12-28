@@ -1,0 +1,5 @@
+[pre_model_sync]
+
+[post_model_sync]
+ropi_pos_2.patches.v1_1.migrate_role_profiles
+ropi_pos_2.patches.v1_1.backfill_product_direct_prices

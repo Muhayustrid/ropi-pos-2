@@ -23,6 +23,7 @@ class TestCashierApi(IntegrationTestCase):
 			is_active=1,
 			require_shift=1,
 			enable_inventory=1,
+			enable_production_bom=1,
 			allow_negative_stock=0,
 			allow_cashier_manual_discount=0,
 			max_cashier_discount_pct=0,

@@ -8,7 +8,6 @@ from ropi_pos_2 import hq_bridge
 from ropi_pos_2.api.common import (
 	MAX_UPLOAD_BYTES,
 	delete_or_archive,
-	is_inventory_enabled,
 	next_document_number,
 	optional_str,
 	parse_dict_arg,
@@ -22,9 +21,35 @@ from ropi_pos_2.api.common import (
 	validate_outlet_media_url,
 )
 from ropi_pos_2.inventory_engine import apply_stock_movements
-from ropi_pos_2.security import ROLE_CASHIER, ROLE_MANAGER, ROLE_RANK, require_outlet_access
+from ropi_pos_2.inventory_policy import is_production_bom_enabled
+from ropi_pos_2.pricing_policy import (
+	get_outlet_active_price_list_meta,
+	load_active_price_list_overrides,
+	load_outlet_active_price_floats,
+	resolve_package_selling_price,
+	resolve_product_selling_price,
+)
+from ropi_pos_2.access_policy import (
+	ROLE_CASHIER,
+	can_view_hpp as check_can_view_hpp,
+	require_any_capability,
+	require_capability,
+	require_outlet_access,
+)
+from ropi_pos_2.primitives import (
+	MASTER_LIST_LIMIT,
+	apply_common_flags,
+	apply_optional_text,
+	apply_required_name,
+	assert_doc_in_outlet,
+	escape_like,
+	get_or_new_outlet_doc,
+	list_simple_master,
+	require_scoped_record,
+	serialize_doc_fields,
+)
 
-LIST_LIMIT = 500
+LIST_LIMIT = MASTER_LIST_LIMIT
 UNIT_FIELDS = ("name", "outlet", "unit_name", "sort_order", "is_active")
 CATEGORY_FIELDS = ("name", "outlet", "category_name", "color", "icon", "sort_order", "is_active")
 PRODUCT_CASHIER_FIELDS = (
@@ -61,11 +86,12 @@ PACKAGE_FIELDS = (
 	"valid_upto",
 	"is_active",
 )
-_PACKAGE_CHILD_SPECS = (
+PACKAGE_CHILD_SPECS = (
 	("items", "POS 2 Package Item", ["name", "parent", "product", "qty", "idx"]),
 	("groups", "POS 2 Package Group", ["name", "parent", "group_title", "min_select", "max_select", "sort_order", "idx"]),
 	("options", "POS 2 Package Option", ["name", "parent", "group_title", "product", "extra_price", "idx"]),
 )
+_PACKAGE_CHILD_SPECS = PACKAGE_CHILD_SPECS
 PRICE_LIST_FIELDS = ("name", "outlet", "price_list_name", "notes", "is_active", "modified")
 PRICE_LIST_ITEM_FIELDS = ("name", "item_type", "product", "package", "price", "idx")
 PAYMENT_METHOD_FIELDS = (
@@ -124,14 +150,14 @@ CUSTOMER_HISTORY_FIELDS = (
 @frappe.whitelist(methods=["GET", "POST"])
 def list_units(outlet: str, include_inactive: int = 0) -> list:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_any_capability(clean_outlet, ("can_manage_catalog", "can_manage_inventory"))
 	return _list_simple_master("POS 2 Unit", clean_outlet, include_inactive, UNIT_FIELDS, "sort_order asc, unit_name asc")
 
 
 @frappe.whitelist(methods=["POST"])
 def save_unit(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data satuan")
 	doc = _get_or_new_doc("POS 2 Unit", clean_outlet, payload.get("name"), "Satuan")
 	_apply_required_name(doc, payload, "unit_name", "Nama satuan")
@@ -149,7 +175,7 @@ def delete_unit(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["GET", "POST"])
 def list_categories(outlet: str, include_inactive: int = 0) -> list:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_any_capability(clean_outlet, ("can_manage_catalog", "can_manage_inventory"))
 	return _list_simple_master(
 		"POS 2 Category",
 		clean_outlet,
@@ -162,7 +188,7 @@ def list_categories(outlet: str, include_inactive: int = 0) -> list:
 @frappe.whitelist(methods=["POST"])
 def save_category(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data kategori")
 	doc = _get_or_new_doc("POS 2 Category", clean_outlet, payload.get("name"), "Kategori")
 	_apply_required_name(doc, payload, "category_name", "Nama kategori")
@@ -198,7 +224,7 @@ def list_products(
 	access = require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
 	clean_search = optional_str(search, "Pencarian")
 	clean_category = optional_str(category, "Kategori")
-	can_view_hpp = ROLE_RANK[access["role_level"]] >= ROLE_RANK[ROLE_MANAGER]
+	can_view_hpp = check_can_view_hpp(access)
 	fields = PRODUCT_MANAGER_FIELDS if can_view_hpp else PRODUCT_CASHIER_FIELDS
 
 	table = frappe.qb.DocType("POS 2 Product")
@@ -228,12 +254,14 @@ def list_products(
 			limit=len(unit_ids),
 		)
 		unit_names = {u.name: u.unit_name for u in unit_rows}
-	active_prod_prices, _ = _load_outlet_active_prices(clean_outlet)
+	_, active_prod_overrides, _ = load_active_price_list_overrides(clean_outlet)
 	for row in rows:
 		row["unit_name"] = unit_names.get(row.unit, row.unit) if row.unit else None
 		row["purchase_uom"] = (row.get("purchase_uom") or "").strip()
 		row["purchase_conversion_factor"] = flt(row.get("purchase_conversion_factor") or 1.0) or 1.0
-		row["active_price"] = active_prod_prices.get(row["name"])
+		resolved, price_source = resolve_product_selling_price(row, active_prod_overrides)
+		row["active_price"] = float(resolved) if resolved is not None else None
+		row["price_source"] = price_source
 	_enrich_product_rows_with_components(clean_outlet, rows, include_hpp=can_view_hpp)
 	return rows
 
@@ -241,7 +269,7 @@ def list_products(
 @frappe.whitelist(methods=["GET", "POST"])
 def list_hq_catalog_items(outlet: str, search: str | None = None, limit: int = 50) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_any_capability(clean_outlet, ("can_manage_catalog", "can_manage_purchasing"))
 	outlet_doc = frappe.get_doc("POS 2 Outlet", clean_outlet)
 	mode = (outlet_doc.hq_bridge_mode or "Off").strip()
 	if mode not in hq_bridge.ALLOWED_BRIDGE_MODES:
@@ -301,18 +329,16 @@ def ensure_outlet_unit(outlet: str, unit_name: str | None) -> str | None:
 @frappe.whitelist(methods=["POST"])
 def save_product(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data produk")
 	doc = _get_or_new_doc("POS 2 Product", clean_outlet, payload.get("name"), "Produk")
 	is_new = doc.is_new()
-	old_hpp = flt(doc.hpp)
 
 	_apply_product_fields(doc, clean_outlet, payload)
 	if not is_new and not cint(doc.is_active):
 		_assert_not_used_as_active_component(clean_outlet, doc.name)
 	doc.save()
 
-	_record_manual_hpp_change(clean_outlet, doc, is_new=is_new, old_hpp=old_hpp)
 	if "manual_stock" in payload:
 		_apply_manual_stock_adjustment(clean_outlet, doc, payload.get("manual_stock"))
 	if doc.image:
@@ -326,6 +352,10 @@ def save_product(outlet: str, data: dict | str) -> dict:
 	serialized["unit_name"] = (
 		frappe.db.get_value("POS 2 Unit", doc.unit, "unit_name") if doc.unit else None
 	)
+	_, active_prod_overrides, _ = load_active_price_list_overrides(clean_outlet)
+	resolved, price_source = resolve_product_selling_price(serialized, active_prod_overrides)
+	serialized["active_price"] = float(resolved) if resolved is not None else None
+	serialized["price_source"] = price_source
 	_enrich_product_rows_with_components(clean_outlet, [serialized], include_hpp=True)
 	return serialized
 
@@ -365,18 +395,20 @@ def list_packages(outlet: str, include_inactive: int = 0) -> list:
 
 	package_names = [row["name"] for row in packages]
 	grouped = {key: _fetch_package_children(doctype, fields, key, package_names) for key, doctype, fields in _PACKAGE_CHILD_SPECS}
-	_, active_pkg_prices = _load_outlet_active_prices(clean_outlet)
+	_, _, active_pkg_overrides = load_active_price_list_overrides(clean_outlet)
 	for row in packages:
 		for key, _, _ in _PACKAGE_CHILD_SPECS:
 			row[key] = grouped[key].get(row["name"], [])
-		row["active_price"] = active_pkg_prices.get(row["name"])
+		resolved, price_source = resolve_package_selling_price(row, active_pkg_overrides)
+		row["active_price"] = float(resolved) if resolved is not None else None
+		row["price_source"] = price_source
 	return packages
 
 
 @frappe.whitelist(methods=["POST"])
 def save_package(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data paket")
 	doc = _get_or_new_doc("POS 2 Package", clean_outlet, payload.get("name"), "Paket")
 
@@ -399,7 +431,7 @@ def delete_package(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["GET", "POST"])
 def list_price_lists(outlet: str, include_inactive: int = 0) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	filters = {"outlet": clean_outlet}
 	if not cint(include_inactive):
 		filters["is_active"] = 1
@@ -463,7 +495,7 @@ def get_price_list(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def save_price_list(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data price list")
 	doc = _get_or_new_doc("POS 2 Price List", clean_outlet, payload.get("name"), "Price list")
 
@@ -542,7 +574,7 @@ def save_price_list(outlet: str, data: dict | str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def set_active_price_list(outlet: str, price_list: str | None = None) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	clean_pl = optional_str(price_list, "Price list")
 
 	if not clean_pl:
@@ -609,7 +641,16 @@ def upload_media(
 	attached_to_name: str | None = None,
 ) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_any_capability(
+		clean_outlet,
+		(
+			"can_manage_catalog",
+			"can_manage_inventory",
+			"can_manage_purchasing",
+			"can_manage_expenses",
+			"can_manage_outlet_settings",
+		),
+	)
 	clean_purpose = require_str(purpose, "Tujuan unggahan")
 	target_doctype = optional_str(attached_to_doctype, "Tipe dokumen target")
 	target_name = optional_str(attached_to_name, "Dokumen target")
@@ -647,7 +688,7 @@ def list_payment_methods(outlet: str, include_inactive: int = 0) -> list:
 @frappe.whitelist(methods=["POST"])
 def save_payment_method(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data metode pembayaran")
 	doc = _get_or_new_doc("POS 2 Payment Method", clean_outlet, payload.get("name"), "Metode pembayaran")
 	_apply_required_name(doc, payload, "method_name", "Nama metode pembayaran")
@@ -663,7 +704,7 @@ def save_payment_method(outlet: str, data: dict | str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def reorder_payment_methods(outlet: str, ordered_names: list | str) -> list:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	clean_names = _validate_ordered_outlet_names(
 		"POS 2 Payment Method",
 		clean_outlet,
@@ -692,7 +733,7 @@ def delete_payment_method(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["GET", "POST"])
 def list_promos(outlet: str, include_inactive: int = 0) -> list:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	return _list_simple_master(
 		"POS 2 Promo",
 		clean_outlet,
@@ -705,7 +746,7 @@ def list_promos(outlet: str, include_inactive: int = 0) -> list:
 @frappe.whitelist(methods=["POST"])
 def save_promo(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data promo")
 	doc = _get_or_new_doc("POS 2 Promo", clean_outlet, payload.get("name"), "Promo")
 	_apply_required_name(doc, payload, "promo_name", "Nama promo")
@@ -733,7 +774,7 @@ def delete_promo(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["GET", "POST"])
 def list_coupons(outlet: str, include_inactive: int = 0) -> list:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	return _list_simple_master(
 		"POS 2 Coupon",
 		clean_outlet,
@@ -746,7 +787,7 @@ def list_coupons(outlet: str, include_inactive: int = 0) -> list:
 @frappe.whitelist(methods=["POST"])
 def save_coupon(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
+	require_capability(clean_outlet, "can_manage_catalog")
 	payload = parse_dict_arg(data, "Data kupon")
 	doc = _get_or_new_doc("POS 2 Coupon", clean_outlet, payload.get("name"), "Kupon")
 	# Allowlist only; never permit client override of outlet or used_count.
@@ -795,9 +836,11 @@ def save_customer(outlet: str, data: dict | str) -> dict:
 	clean_outlet = require_str(outlet, "Outlet")
 	payload = parse_dict_arg(data, "Data pelanggan")
 	name = optional_str(payload.get("name"), "ID pelanggan")
-	# Cashiers may create new customers, but updating an existing customer requires Manager+.
-	min_role = ROLE_MANAGER if name else ROLE_CASHIER
-	require_outlet_access(clean_outlet, min_role=min_role)
+	# Cashiers may create new customers, but updating an existing customer requires catalog management.
+	if name:
+		require_capability(clean_outlet, "can_manage_catalog")
+	else:
+		require_any_capability(clean_outlet, ("can_sell", "can_manage_catalog"))
 	doc = _get_or_new_doc("POS 2 Customer", clean_outlet, name, "Pelanggan")
 	_apply_required_name(doc, payload, "customer_name", "Nama pelanggan")
 	_apply_optional_text(doc, payload, (("phone", "Nomor telepon"), ("notes", "Catatan")))
@@ -829,17 +872,7 @@ def get_customer_history(outlet: str, customer: str, limit: int = 50) -> list:
 	)
 
 
-def _list_simple_master(
-	doctype: str,
-	outlet: str,
-	include_inactive: int,
-	fields: tuple[str, ...],
-	order_by: str,
-) -> list:
-	filters: dict = {"outlet": outlet}
-	if not cint(include_inactive):
-		filters["is_active"] = 1
-	return frappe.get_all(doctype, filters=filters, fields=list(fields), order_by=order_by, limit=LIST_LIMIT)
+_list_simple_master = list_simple_master
 
 
 def _list_searchable_master(
@@ -926,54 +959,18 @@ def _apply_discount_fields(doc, payload: dict) -> None:
 	)
 
 
-def _require_scoped_record(doctype: str, outlet: str, name: str, label: str) -> tuple[str, str]:
-	clean_outlet = require_str(outlet, "Outlet")
-	clean_name = require_str(name, f"ID {label.lower()}")
-	require_outlet_access(clean_outlet, min_role=ROLE_MANAGER)
-	_assert_doc_in_outlet(doctype, clean_name, clean_outlet, label)
-	return clean_outlet, clean_name
-
-
-def _assert_doc_in_outlet(doctype: str, name: str, outlet: str, label: str) -> None:
-	doc_outlet = frappe.db.get_value(doctype, name, "outlet")
-	if doc_outlet is None:
-		frappe.throw(f"{label} '{name}' tidak ditemukan.", frappe.DoesNotExistError)
-	if doc_outlet != outlet:
-		frappe.throw(f"{label} '{name}' bukan milik outlet {outlet}.", frappe.PermissionError)
-
-
-def _get_or_new_doc(doctype: str, outlet: str, raw_name, label: str):
-	name = optional_str(raw_name, f"ID {label.lower()}")
-	if name:
-		_assert_doc_in_outlet(doctype, name, outlet, label)
-		return frappe.get_doc(doctype, name)
-	doc = frappe.new_doc(doctype)
-	doc.outlet = outlet
-	return doc
-
-
-def _apply_required_name(doc, payload: dict, fieldname: str, label: str) -> None:
-	if doc.is_new() or fieldname in payload:
-		doc.set(fieldname, require_str(payload.get(fieldname), label))
-
-
-def _apply_optional_text(doc, payload: dict, specs: tuple[tuple[str, str], ...]) -> None:
-	for fieldname, label in specs:
-		if fieldname in payload:
-			doc.set(fieldname, optional_str(payload[fieldname], label) or "")
+_require_scoped_record = require_scoped_record
+_assert_doc_in_outlet = assert_doc_in_outlet
+_get_or_new_doc = get_or_new_outlet_doc
+_apply_required_name = apply_required_name
+_apply_optional_text = apply_optional_text
+_apply_common_flags = apply_common_flags
 
 
 def _apply_optional_links(doc, payload: dict, specs: tuple[tuple[str, str], ...]) -> None:
 	for fieldname, label in specs:
 		if fieldname in payload:
 			doc.set(fieldname, optional_str(payload[fieldname], label))
-
-
-def _apply_common_flags(doc, payload: dict, *, with_sort_order: bool = False) -> None:
-	if with_sort_order and "sort_order" in payload:
-		doc.sort_order = _parse_optional_int(payload["sort_order"], "Urutan", default=0)
-	if "is_active" in payload:
-		doc.is_active = _parse_flag(payload["is_active"], "Status aktif")
 
 
 def _apply_product_fields(doc, outlet: str, payload: dict) -> None:
@@ -1054,7 +1051,7 @@ def _apply_manual_stock_adjustment(outlet: str, doc, raw_manual_stock) -> None:
 	if not cint(doc.track_stock):
 		return
 	has_auto_components = bool(doc.get("components")) and ((doc.component_mode or "Auto") == "Auto")
-	if is_inventory_enabled(outlet) and has_auto_components:
+	if is_production_bom_enabled(outlet) and has_auto_components:
 		frappe.throw(
 			"Produk dengan pemotongan bahan otomatis tidak dapat diubah stoknya secara manual.",
 			frappe.ValidationError,
@@ -1305,24 +1302,6 @@ def _fetch_local_products_by_hq_code(outlet: str) -> dict[str, dict]:
 	return matched
 
 
-def _record_manual_hpp_change(outlet: str, doc, *, is_new: bool, old_hpp: float) -> None:
-	new_hpp = flt(doc.hpp)
-	if is_new or new_hpp == old_hpp or not frappe.db.table_exists("POS 2 HPP History"):
-		return
-	frappe.get_doc(
-		{
-			"doctype": "POS 2 HPP History",
-			"outlet": outlet,
-			"product": doc.name,
-			"old_hpp": old_hpp,
-			"new_hpp": new_hpp,
-			"source": "Manual",
-			"changed_at": now_datetime(),
-			"changed_by": frappe.session.user,
-		}
-	).insert(ignore_permissions=True)
-
-
 def _apply_package_fields(doc, outlet: str, payload: dict) -> None:
 	_apply_required_name(doc, payload, "package_name", "Nama paket")
 	_apply_optional_links(
@@ -1388,7 +1367,7 @@ def _require_dict_rows(raw_value, label: str) -> list[dict]:
 	return rows
 
 
-def _fetch_package_children(doctype: str, fields: list[str], parentfield: str, parents: list[str]) -> dict[str, list]:
+def fetch_package_children(doctype: str, fields: list[str], parentfield: str, parents: list[str]) -> dict[str, list]:
 	rows = frappe.get_all(
 		doctype,
 		filters={"parent": ["in", parents], "parenttype": "POS 2 Package", "parentfield": parentfield},
@@ -1403,8 +1382,8 @@ def _fetch_package_children(doctype: str, fields: list[str], parentfield: str, p
 	return grouped
 
 
-def _serialize_doc(doc, fields: tuple[str, ...]) -> dict:
-	return {field: doc.get(field) for field in fields}
+_fetch_package_children = fetch_package_children
+_serialize_doc = serialize_doc_fields
 
 
 def _serialize_package_doc(doc) -> dict:
@@ -1416,37 +1395,11 @@ def _serialize_package_doc(doc) -> dict:
 
 
 def _get_outlet_active_price_list_meta(outlet: str) -> dict | None:
-	active_name = frappe.db.get_value("POS 2 Outlet", outlet, "active_price_list")
-	if not active_name:
-		return None
-	row = frappe.db.get_value(
-		"POS 2 Price List",
-		active_name,
-		["name", "outlet", "price_list_name", "is_active"],
-		as_dict=True,
-	)
-	if not row or row.outlet != outlet or not cint(row.is_active):
-		return None
-	return {"name": row.name, "price_list_name": row.price_list_name}
+	return get_outlet_active_price_list_meta(outlet)
 
 
 def _load_outlet_active_prices(outlet: str) -> tuple[dict[str, float], dict[str, float]]:
-	active_meta = _get_outlet_active_price_list_meta(outlet)
-	if not active_meta:
-		return {}, {}
-	rows = frappe.get_all(
-		"POS 2 Price List Item",
-		filters={"parent": active_meta["name"], "parenttype": "POS 2 Price List"},
-		fields=["item_type", "product", "package", "price"],
-		limit=0,
-	)
-	prod_prices: dict[str, float] = {}
-	pkg_prices: dict[str, float] = {}
-	for row in rows:
-		if row.item_type == "Product" and row.product:
-			prod_prices[row.product] = flt(row.price)
-		elif row.item_type == "Package" and row.package:
-			pkg_prices[row.package] = flt(row.price)
+	_, prod_prices, pkg_prices = load_outlet_active_price_floats(outlet)
 	return prod_prices, pkg_prices
 
 
@@ -1462,8 +1415,7 @@ def _serialize_price_list_doc(doc, active_meta: dict | None) -> dict:
 	return data
 
 
-def _escape_like(value: str) -> str:
-	return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+_escape_like = escape_like
 
 
 # Keep Phase 2 internal aliases so existing imports across api modules stay intact.

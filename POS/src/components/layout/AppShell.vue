@@ -248,6 +248,16 @@
 								<small>{{ auth.user?.email || auth.user?.name }}</small>
 								<span class="badge badge-info">{{ roleLabel }}</span>
 							</div>
+							<a
+								v-if="auth.allowDeskAccess"
+								href="/desk/ropi-pos-2"
+								class="shell-desk-link-btn"
+								role="menuitem"
+								data-user-menu-desk
+							>
+								<span class="ms" aria-hidden="true">admin_panel_settings</span>
+								<span>{{ t("shell.openDesk") }}</span>
+							</a>
 							<button
 								type="button"
 								class="shell-logout-btn"
@@ -291,28 +301,16 @@
 					:key="item.key"
 					:to="item.path"
 					class="pn-bottom-nav-item"
-					:class="{ active: !drawerOpen && isBottomNavItemActive(item) }"
+					:class="{
+						active: !drawerOpen && isBottomNavItemActive(item),
+						'is-primary-tab': Boolean(item.primary),
+					}"
 					:data-bottom-nav-item="item.key"
 					@click="closeDrawer"
 				>
 					<span class="ms" aria-hidden="true">{{ item.icon }}</span>
 					<span>{{ item.label }}</span>
 				</router-link>
-
-				<button
-					type="button"
-					class="pn-bottom-nav-item"
-					:class="{ active: drawerOpen || isMoreMenuActive }"
-					data-mobile-menu-toggle
-					data-bottom-nav-item="menu"
-					:aria-expanded="String(drawerOpen)"
-					aria-controls="sidebar"
-					:aria-label="drawerOpen ? t('shell.closeMenu') : t('shell.openMenu')"
-					@click="toggleMobileDrawer"
-				>
-					<span class="ms" aria-hidden="true">{{ drawerOpen ? "close" : "menu" }}</span>
-					<span>{{ t("shell.navMenu") }}</span>
-				</button>
 			</div>
 		</nav>
 
@@ -321,6 +319,7 @@
 			:mode="shiftDialogMode"
 			:outlet="selectedOutlet"
 			:shift="shiftDialogTarget"
+			:load-opening-context="true"
 		/>
 	</div>
 </template>
@@ -330,17 +329,23 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
-import { ROLE_ADMIN, ROLE_MANAGER, appRoutes } from "@/router"
+import { appRoutes } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, t } from "@/utils/i18n"
 
 const NAV_GROUP_ORDER = ["TRANSAKSI", "MANAJEMEN"]
 
 const ROUTE_ICONS = {
+	Dashboard: "home",
 	Cashier: "point_of_sale",
+	MoreSettings: "grid_view",
 	DailyStock: "inventory_2",
 	Transactions: "receipt_long",
 	RefundCodes: "key",
+	StockIn: "download",
+	StockOut: "upload",
+	StockOpname: "fact_check",
+	StockReport: "bar_chart",
 	InventoryStock: "inventory",
 	InventoryProduction: "bakery_dining",
 	InventoryLedger: "receipt_long",
@@ -400,15 +405,13 @@ const loggingOut = ref(false)
 const shellError = ref("")
 const userMenuWrap = ref(null)
 const expandedParents = ref({})
-const nowMs = ref(Date.now())
+const nowMs = ref(auth.serverNowMs())
 let shiftClockTimer = null
 
 const appName = computed(() => auth.settings.app_name || t("app.defaultName"))
 const selectedOutlet = computed(() => auth.activeOutlet?.name || "")
 const showOutletSwitcher = computed(
-	() =>
-		auth.outlets.length > 0 &&
-		(auth.isGlobalAdmin || auth.roleLevel === "POS 2 Admin"),
+	() => auth.outlets.length > 1 || (auth.outlets.length > 0 && auth.isGlobalAdmin),
 )
 const isTrainingOutlet = computed(() =>
 	Boolean(Number(auth.activeOutlet?.is_training)),
@@ -417,7 +420,7 @@ const userDisplayName = computed(
 	() => auth.user?.full_name || auth.user?.name || "",
 )
 const roleLabel = computed(() => {
-	const role = auth.roleLevel
+	const role = auth.roleProfile || auth.roleLevel
 	if (!role) {
 		return ""
 	}
@@ -465,15 +468,17 @@ const shiftPillAriaLabel = computed(() => {
 	return t("shell.shiftCloseActionAria", { label })
 })
 
-// Derive navigation directly from router definitions to keep paths, labels, and role gates in sync.
+// Derive navigation directly from router definitions to keep paths, labels, and capability gates in sync.
 const visibleNavGroups = computed(() =>
 	NAV_GROUP_ORDER.map((groupKey) => {
 		const entries = appRoutes.filter(
 			(entry) =>
 				!entry.meta?.public &&
 				entry.meta?.group === groupKey &&
-				auth.canAccess(entry.meta?.roles) &&
+				auth.canAccessRoute(entry.meta) &&
 				(!entry.meta?.requiresInventory || auth.isInventoryEnabled) &&
+				(!entry.meta?.requiresProductionBom || auth.isProductionBomEnabled) &&
+				(!entry.meta?.requiresSupplierPayables || auth.isSupplierPayablesEnabled) &&
 				(!entry.meta?.requiresSimpleMode || !auth.isInventoryEnabled),
 		)
 		const items = []
@@ -556,9 +561,9 @@ function syncShiftClock() {
 	if (parseShiftTimestamp(auth.activeShift?.opened_at) === null) {
 		return
 	}
-	nowMs.value = Date.now()
+	nowMs.value = auth.serverNowMs()
 	shiftClockTimer = setInterval(() => {
-		nowMs.value = Date.now()
+		nowMs.value = auth.serverNowMs()
 	}, 1000)
 }
 
@@ -638,22 +643,31 @@ function formatOutletLabel(outlet) {
 const bottomNavItems = computed(() => {
 	const items = [
 		{
-			key: "cashier",
+			key: "home",
 			path: "/",
-			label: t("shell.navCashier"),
-			icon: "point_of_sale",
+			label: t("shell.navHome"),
+			icon: "home",
 			matchPrefixes: ["/"],
 		},
-		{
-			key: "sales",
-			path: "/transactions",
-			label: t("shell.navSales"),
-			icon: "receipt_long",
-			matchPrefixes: ["/transactions", "/sales", "/promotions"],
-		},
 	]
-	const canManage = auth.canAccess([ROLE_MANAGER, ROLE_ADMIN])
-	if (!auth.isInventoryEnabled) {
+
+	if (auth.hasCapability("can_manage_inventory")) {
+		items.push({
+			key: "stock",
+			path: "/inventory/in",
+			label: t("shell.navStock"),
+			icon: "inventory_2",
+			matchPrefixes: ["/inventory"],
+		})
+	} else if (auth.hasCapability("can_manage_catalog")) {
+		items.push({
+			key: "products",
+			path: "/catalog/products",
+			label: t("shell.navProducts"),
+			icon: "inventory",
+			matchPrefixes: ["/catalog"],
+		})
+	} else if (!auth.isInventoryEnabled) {
 		items.push({
 			key: "daily-stock",
 			path: "/daily-stock",
@@ -661,24 +675,7 @@ const bottomNavItems = computed(() => {
 			icon: "inventory_2",
 			matchPrefixes: ["/daily-stock"],
 		})
-	} else if (canManage) {
-		items.push({
-			key: "stock",
-			path: "/inventory/stock",
-			label: t("shell.navStock"),
-			icon: "inventory_2",
-			matchPrefixes: ["/inventory"],
-		})
-	}
-	if (canManage) {
-		items.push({
-			key: "reports",
-			path: "/reports/sales",
-			label: t("shell.navReports"),
-			icon: "analytics",
-			matchPrefixes: ["/reports"],
-		})
-	} else if (auth.isInventoryEnabled) {
+	} else {
 		items.push({
 			key: "printer",
 			path: "/printer",
@@ -687,19 +684,70 @@ const bottomNavItems = computed(() => {
 			matchPrefixes: ["/printer"],
 		})
 	}
+
+	if (auth.hasCapability("can_sell")) {
+		items.push({
+			key: "cashier",
+			path: "/cashier",
+			label: t("shell.navCashier"),
+			icon: "point_of_sale",
+			primary: true,
+			matchPrefixes: ["/cashier"],
+		})
+	} else if (auth.hasCapability("can_manage_inventory")) {
+		items.push({
+			key: "opname",
+			path: "/inventory/opname",
+			label: t("shell.navOpname"),
+			icon: "fact_check",
+			primary: true,
+			matchPrefixes: ["/inventory/opname"],
+		})
+	}
+
+	if (auth.hasAnyCapability(["can_sell", "can_view_reports"])) {
+		items.push({
+			key: "sales",
+			path: "/transactions",
+			label: t("shell.navInvoices"),
+			icon: "receipt_long",
+			matchPrefixes: ["/transactions", "/sales", "/promotions"],
+		})
+	} else if (auth.hasCapability("can_manage_inventory")) {
+		items.push({
+			key: "stock-report",
+			path: "/inventory/report",
+			label: t("shell.navReports"),
+			icon: "bar_chart",
+			matchPrefixes: ["/inventory/report"],
+		})
+	}
+
+	items.push({
+		key: "more",
+		path: "/more",
+		label: t("shell.navMore"),
+		icon: "grid_view",
+		isMore: true,
+		matchPrefixes: ["/more"],
+	})
 	return items
 })
 
-const isMoreMenuActive = computed(
-	() => !bottomNavItems.value.some((item) => isBottomNavItemActive(item)),
+const primaryBottomNavItems = computed(() =>
+	bottomNavItems.value.filter((item) => !item.isMore),
 )
 
 function isBottomNavItemActive(item) {
+	if (item.isMore) {
+		return (
+			isActivePath("/more") ||
+			!primaryBottomNavItems.value.some((other) =>
+				other.matchPrefixes.some((prefix) => isActivePath(prefix)),
+			)
+		)
+	}
 	return item.matchPrefixes.some((prefix) => isActivePath(prefix))
-}
-
-function toggleMobileDrawer() {
-	drawerOpen.value = !drawerOpen.value
 }
 
 function syncKeyboardState() {
@@ -1305,6 +1353,32 @@ onBeforeUnmount(() => {
 	max-width: 720px;
 	margin: 0 auto;
 	gap: 2px;
+}
+.shell-bottom-nav-inner .pn-bottom-nav-item.is-primary-tab {
+	color: var(--primary, #0070cc);
+	font-weight: 700;
+}
+.shell-bottom-nav-inner .pn-bottom-nav-item.is-primary-tab .ms {
+	background: var(--primary, #0070cc);
+	color: #ffffff;
+	border-radius: 12px;
+	padding: 4px 12px;
+	margin-bottom: 1px;
+}
+.shell-desk-link-btn {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 9px 12px;
+	border-radius: 10px;
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--primary, #0070cc);
+	text-decoration: none;
+}
+.shell-desk-link-btn:hover {
+	background: var(--primary-light, #eaf2fb);
 }
 @media (min-width: 1024px) {
 	#sidebar.collapsed .shell-brand {

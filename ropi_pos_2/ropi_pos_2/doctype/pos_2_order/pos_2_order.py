@@ -7,7 +7,7 @@ from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method imp
 )
 from ropi_pos_2.validation import validate_same_outlet, validate_same_outlet_batch
 
-VALID_ORDER_STATUSES = ("Paid", "Voided", "Returned")
+VALID_ORDER_STATUSES = ("Draft", "Paid", "Voided", "Returned")
 VALID_DISCOUNT_SOURCES = ("None", "Promo", "Coupon", "Manual")
 UNIQUE_REQUEST_INDEX = "pos2_order_outlet_req_uniq"
 
@@ -34,6 +34,7 @@ class POS2Order(Document):
 		# Blank IDs normalize to NULL so MariaDB permits multiple orders without them.
 		self.order_no = (self.order_no or "").strip() or None
 		self.client_request_id = (self.client_request_id or "").strip() or None
+		self.table_label = (self.table_label or "").strip()
 		self.void_reason = (self.void_reason or "").strip()
 		self.return_reason = (self.return_reason or "").strip()
 		self.status = self.status or "Paid"
@@ -63,6 +64,7 @@ class POS2Order(Document):
 	def _validate_same_outlet_links(self):
 		header_links = (
 			("POS 2 Shift", self.shift, "Shift"),
+			("POS 2 Shift", self.get("transferred_from_shift"), "Shift asal transfer"),
 			("POS 2 Customer", self.customer, "Pelanggan"),
 			("POS 2 Promo", self.promo, "Promo"),
 			("POS 2 Coupon", self.coupon, "Kupon"),

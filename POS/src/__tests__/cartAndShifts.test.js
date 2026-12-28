@@ -591,7 +591,7 @@ describe("AppShell shift trigger and cashier classes", () => {
 	}
 
 	test("applies template-application on Cashier route only and opens shift dialog from pill button", async () => {
-		const cashier = await mountShellAt("/", null)
+		const cashier = await mountShellAt("/cashier", null)
 		expect(cashier.wrapper.find(".shell-root").classes()).toContain("template-application")
 		expect(cashier.wrapper.find(".shell-root").classes()).toContain("is-cashier-route")
 
@@ -605,7 +605,7 @@ describe("AppShell shift trigger and cashier classes", () => {
 		await flushPromises()
 		expect(cashier.wrapper.find("[data-opening-cash]").exists()).toBe(true)
 
-		await cashier.router.push("/transactions")
+		await cashier.router.push("/")
 		await flushPromises()
 		expect(cashier.wrapper.find(".shell-root").classes()).not.toContain("template-application")
 		expect(cashier.wrapper.find(".shell-root").classes()).not.toContain("is-cashier-route")

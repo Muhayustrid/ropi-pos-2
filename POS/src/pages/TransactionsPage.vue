@@ -149,7 +149,10 @@
 						<span class="tabular-nums cell-muted">{{ formatQueueNo(row.queue_number) }}</span>
 					</template>
 					<template #cell-customer_display="{ row }">
-						<span>{{ formatCustomerDisplay(row) }}</span>
+						<span>
+							{{ formatCustomerDisplay(row) }}
+							<small v-if="row.table_label" class="cell-table-tag">· {{ row.table_label }}</small>
+						</span>
 					</template>
 					<template #cell-order_datetime="{ row }">
 						<span class="tabular-nums cell-date">{{ formatCompactDate(row.order_datetime) }}</span>
@@ -205,6 +208,8 @@
 			@close="closeDetail"
 			@request-void="openVoidFromDetail"
 			@request-return="openReturnFromDetail"
+			@resume-draft="handleResumeDraftFromDetail"
+			@delete-draft="handleDeleteDraftFromDetail"
 		/>
 
 		<OrderVoidDialog
@@ -234,7 +239,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
+import { computed, inject, onBeforeUnmount, reactive, ref, watch } from "vue"
+import { routerKey } from "vue-router"
 import { callMethod, downloadMethodFile } from "@/api/client"
 import OrderDetailDialog from "@/components/transactions/OrderDetailDialog.vue"
 import OrderReturnDialog from "@/components/transactions/OrderReturnDialog.vue"
@@ -253,14 +259,14 @@ import { formatOptionLabel } from "@/utils/masterHelpers"
 import { resolvePresetRange } from "@/utils/periodPresets"
 import { formatCustomerDisplay, orderStatusMeta } from "@/utils/transactionHelpers"
 
-const MANAGER_ADMIN_ROLES = ["POS 2 Manager", "POS 2 Admin"]
 const SEARCH_DEBOUNCE_MS = 300
 
+const router = inject(routerKey, null)
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
-const canViewHpp = computed(() => auth.canAccess(MANAGER_ADMIN_ROLES))
+const canViewHpp = computed(() => auth.hasCapability("can_view_hpp"))
 const requireRefundCode = computed(
-	() => !canViewHpp.value && Number(auth.activeOutlet?.require_cashier_refund_code) === 1,
+	() => !auth.hasCapability("can_join_shift") && Number(auth.activeOutlet?.require_cashier_refund_code) === 1,
 )
 
 const initialRange = resolvePresetRange("30d")
@@ -313,9 +319,16 @@ const filterFields = computed(() => [
 		type: "select",
 		options: [
 			{ value: "Paid", label: t("transactions.tabPaid") },
+			{ value: "Draft", label: t("transactions.tabDraft") },
 			{ value: "Voided", label: t("transactions.tabVoided") },
 			{ value: "Returned", label: t("transactions.tabReturned") },
 		],
+	},
+	{
+		key: "shift_slot",
+		label: t("transactions.filterShiftSlot"),
+		type: "text",
+		getValue: (row) => row.shift_slot || row.shift_label || "",
 	},
 	{ key: "grand_total", label: t("transactions.colTotal"), type: "number" },
 	{
@@ -339,10 +352,13 @@ const erpFilteredOrders = computed(() =>
 const summary = computed(() => {
 	let totalSales = 0
 	let paidCount = 0
+	let draftCount = 0
 	let voidCount = 0
 	let returnCount = 0
 	for (const row of erpFilteredOrders.value) {
-		if (row.status === "Voided") {
+		if (row.status === "Draft") {
+			draftCount += 1
+		} else if (row.status === "Voided") {
 			voidCount += 1
 		} else if (row.status === "Returned" || Number(row.is_return) === 1) {
 			returnCount += 1
@@ -355,6 +371,7 @@ const summary = computed(() => {
 	return {
 		count: erpFilteredOrders.value.length,
 		paidCount,
+		draftCount,
 		totalSales,
 		voidCount,
 		returnCount,
@@ -364,6 +381,7 @@ const summary = computed(() => {
 const statusTabs = computed(() => [
 	{ key: "all", label: t("transactions.tabAll"), count: summary.value.count },
 	{ key: "Paid", label: t("transactions.tabPaid"), count: summary.value.paidCount },
+	{ key: "Draft", label: t("transactions.tabDraft"), count: summary.value.draftCount },
 	{ key: "Voided", label: t("transactions.tabVoided"), count: summary.value.voidCount },
 	{ key: "Returned", label: t("transactions.tabReturned"), count: summary.value.returnCount },
 ])
@@ -626,6 +644,33 @@ async function openDetail(row) {
 	const payload = await fetchDetail(row)
 	if (payload) {
 		detailData.value = payload
+	}
+}
+
+async function handleDeleteDraftFromDetail(order) {
+	if (!order?.name || actionSubmitting.value) {
+		return
+	}
+	actionSubmitting.value = true
+	try {
+		await callMethod("ropi_pos_2.api.cashier.delete_draft_order", {
+			outlet: activeOutlet.value,
+			order: order.name,
+		})
+		closeDetail()
+		setNotice("success", t("cashier.draftDeletedNotice"))
+		await loadOrders({ preserveNotice: true })
+	} catch (error) {
+		detailError.value = error?.message || t("cashier.draftLoadFailed")
+	} finally {
+		actionSubmitting.value = false
+	}
+}
+
+function handleResumeDraftFromDetail(order) {
+	closeDetail()
+	if (router && order?.name) {
+		router.push({ path: "/cashier", query: { draft: order.name } })
 	}
 }
 

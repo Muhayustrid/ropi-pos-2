@@ -172,7 +172,7 @@
 								: t('cashier.noActivePriceListBody')
 						"
 					>
-						<template v-if="isManagerOrAdmin" #action>
+						<template v-if="canManageCatalog" #action>
 							<button
 								type="button"
 								class="btn btn-primary"
@@ -290,12 +290,16 @@
 				:packages="packages"
 				:active-promos="activePromos"
 				:active-shift="auth.activeShift"
-				:can-view-shift-history="isManagerOrAdmin"
+				:can-view-shift-history="canViewShiftHistory"
 				:shift-disabled="shiftRequiredAndClosed"
 				:can-manual-discount="canManualDiscount"
+				:draft-count="draftCount"
+				:saving-draft="savingDraft"
 				:mobile-open="mobileCartOpen"
 				@close-mobile="mobileCartOpen = false"
 				@open-checkout="openCheckout"
+				@open-drafts="draftsOpen = true"
+				@save-draft="handleSaveDraft"
 				@open-recovery="openRecoveryFromBar"
 				@open-shift-action="openShiftActionDialog"
 				@navigate="navigateShortcut"
@@ -354,22 +358,76 @@
 			@cancelled="handleRecoveryCancelled"
 		/>
 
-		<ShiftActionDialogs
-			v-if="shiftGateLocked"
-			:open="true"
-			mode="open"
+		<DraftOrdersDialog
+			v-model:open="draftsOpen"
 			:outlet="activeOutlet"
-			:mandatory="true"
-			:inline="true"
-			data-shift-gate
-			@completed="handleMandatoryShiftOpened"
+			@load-draft="handleLoadDraft"
+			@pay-draft="handlePayDraft"
+			@changed="handleDraftCountChanged"
 		/>
+
+		<div v-if="shiftGateLocked" class="shift-inline-gate" data-shift-gate>
+			<div class="shift-inline-card">
+				<div class="shift-inline-icon" aria-hidden="true">
+					<span class="ms">{{ occupiedDrawerShift ? "lock_clock" : "schedule" }}</span>
+				</div>
+				<h2 class="shift-inline-title">
+					{{
+						occupiedDrawerShift
+							? t("cashier.shiftGateOccupiedTitle", {
+									cashier: occupiedDrawerShift.cashier_name || occupiedDrawerShift.cashier,
+								})
+							: t("cashier.shiftGateTitle")
+					}}
+				</h2>
+				<p class="shift-inline-body">
+					{{
+						occupiedDrawerShift
+							? t("cashier.shiftGateOccupiedBody")
+							: t("cashier.shiftGateBody")
+					}}
+				</p>
+				<div class="shift-inline-actions">
+					<button
+						v-if="occupiedDrawerShift && canJoinOccupiedShift"
+						type="button"
+						class="btn btn-primary shift-inline-cta"
+						data-join-shift-gate-btn
+						:disabled="joiningShift"
+						@click="handleJoinShiftFromGate"
+					>
+						<span class="ms" aria-hidden="true">login</span>
+						<span>{{ joiningShift ? t("shifts.joining") : t("shifts.joinShiftAction") }}</span>
+					</button>
+					<button
+						v-else-if="!occupiedDrawerShift"
+						type="button"
+						class="btn btn-primary shift-inline-cta"
+						data-open-shift-gate-btn
+						@click="openShiftActionDialog"
+					>
+						<span class="ms" aria-hidden="true">play_arrow</span>
+						<span>{{ t("cashier.shiftGateOpen") }}</span>
+					</button>
+					<button
+						v-if="occupiedDrawerShift && canManageShift"
+						type="button"
+						class="btn btn-secondary shift-inline-cta"
+						data-force-close-gate-btn
+						@click="openForceCloseOccupiedShift"
+					>
+						<span>{{ t("shifts.forceCloseAction") }}</span>
+					</button>
+				</div>
+			</div>
+		</div>
 
 		<ShiftActionDialogs
 			v-model:open="shiftDialogOpen"
 			:mode="shiftDialogMode"
 			:outlet="activeOutlet"
 			:shift="shiftDialogTarget"
+			:load-opening-context="true"
 			@completed="handleShiftCompleted"
 		/>
 	</div>
@@ -381,6 +439,7 @@ import { routerKey } from "vue-router"
 import { callMethod } from "@/api/client"
 import CashierCartPanel from "@/components/cashier/CashierCartPanel.vue"
 import CheckoutDialog from "@/components/cashier/CheckoutDialog.vue"
+import DraftOrdersDialog from "@/components/cashier/DraftOrdersDialog.vue"
 import PackageBuilderDialog from "@/components/cashier/PackageBuilderDialog.vue"
 import PendingRecoveryDialog from "@/components/cashier/PendingRecoveryDialog.vue"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
@@ -418,6 +477,10 @@ const notice = ref({ type: "info", message: "" })
 const packageDialogOpen = ref(false)
 const activePackage = ref(null)
 const checkoutOpen = ref(false)
+const draftsOpen = ref(false)
+const draftCount = ref(0)
+const savingDraft = ref(false)
+const joiningShift = ref(false)
 const recoveredOrder = ref(null)
 const recoveryOpen = ref(false)
 const recoveryAttempt = ref(null)
@@ -432,11 +495,21 @@ let shiftChangeCount = 0
 let syncingShiftFromCatalog = false
 
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
-const isManagerOrAdmin = computed(() =>
-	auth.canAccess(["POS 2 Manager", "POS 2 Admin"]),
+const canManageShift = computed(() => auth.hasCapability("can_join_shift"))
+const canManageCatalog = computed(() => auth.hasCapability("can_manage_catalog"))
+const canViewShiftHistory = computed(() =>
+	auth.hasAnyCapability(["can_view_reports", "can_join_shift"]),
 )
+const occupiedDrawerShift = computed(() => {
+	const openShift = auth.outletOpenShift
+	if (!openShift || auth.activeShift) {
+		return null
+	}
+	return openShift.outlet === activeOutlet.value ? openShift : null
+})
+const canJoinOccupiedShift = computed(() => canManageShift.value)
 const canManualDiscount = computed(() => {
-	if (isManagerOrAdmin.value) {
+	if (canManageShift.value) {
 		return true
 	}
 	return (
@@ -581,6 +654,10 @@ async function loadCatalog(outlet, { silent = false } = {}) {
 			? res.payment_methods
 			: []
 		activePromos.value = Array.isArray(res?.active_promos) ? res.active_promos : []
+		draftCount.value = Number(res?.draft_count || 0)
+		if (res?.server_now) {
+			auth.syncServerTime(res.server_now)
+		}
 		// Skip activeShift sync if AppShell opened/closed a shift while this fetch was in flight.
 		if (
 			auth.activeOutlet?.name === outlet &&
@@ -598,6 +675,9 @@ async function loadCatalog(outlet, { silent = false } = {}) {
 		if (!silent && cart.pendingAttempt && cart.pendingAttempt.outlet === outlet) {
 			recoveryAttempt.value = cart.pendingAttempt
 			recoveryOpen.value = true
+		}
+		if (!silent) {
+			await resumeQueryDraftIfRequested(outlet, seq)
 		}
 	} catch (error) {
 		if (seq !== catalogSeq) {
@@ -631,6 +711,10 @@ function resetCatalogState() {
 	packageDialogOpen.value = false
 	activePackage.value = null
 	checkoutOpen.value = false
+	draftsOpen.value = false
+	draftCount.value = 0
+	savingDraft.value = false
+	joiningShift.value = false
 	recoveredOrder.value = null
 	recoveryOpen.value = false
 	recoveryAttempt.value = null
@@ -784,6 +868,120 @@ function handleRecoveryCancelled() {
 	notice.value = { type: "info", message: t("cashier.recoveryCancelledNotice") }
 }
 
+async function resumeQueryDraftIfRequested(outlet, seq) {
+	const draftName = router?.currentRoute?.value?.query?.draft
+	if (!draftName || typeof draftName !== "string") {
+		return
+	}
+	try {
+		const detail = await callMethod("ropi_pos_2.api.orders.get_order_detail", {
+			outlet,
+			order: draftName,
+		})
+		if (seq !== catalogSeq || !detail || detail.status !== "Draft") {
+			return
+		}
+		cart.loadDraftOrder(detail, products.value, packages.value)
+		runPreviewNow()
+		router.replace({ path: router.currentRoute.value.path, query: {} })
+	} catch {
+		// Ignore stale/deleted draft query parameters gracefully.
+	}
+}
+
+async function handleSaveDraft() {
+	if (!cart.items.length || shiftRequiredAndClosed.value || savingDraft.value || !activeOutlet.value) {
+		return
+	}
+	savingDraft.value = true
+	clearNotice()
+	try {
+		const args = {
+			outlet: activeOutlet.value,
+			payload: cart.buildCheckoutPayload(),
+		}
+		if (cart.activeDraftName) {
+			args.draft_order = cart.activeDraftName
+		}
+		const res = await callMethod("ropi_pos_2.api.cashier.save_draft_order", args)
+		const saved = res?.order
+		const label = saved?.table_label || saved?.buyer_name || saved?.order_no || saved?.name || ""
+		if (!cart.activeDraftName) {
+			draftCount.value += 1
+		}
+		cart.clearCart()
+		mobileCartOpen.value = false
+		notice.value = {
+			type: "success",
+			message: t("cashier.draftSavedNotice", { label }),
+		}
+	} catch (error) {
+		notice.value = {
+			type: "error",
+			message: error?.message || t("cashier.draftSaveFailed"),
+		}
+	} finally {
+		savingDraft.value = false
+	}
+}
+
+function handleLoadDraft(draft) {
+	if (!draft) {
+		return
+	}
+	draftsOpen.value = false
+	cart.loadDraftOrder(draft, products.value, packages.value)
+	runPreviewNow()
+}
+
+function handlePayDraft(draft) {
+	if (!draft) {
+		return
+	}
+	draftsOpen.value = false
+	cart.loadDraftOrder(draft, products.value, packages.value)
+	runPreviewNow()
+	openCheckout()
+}
+
+function handleDraftCountChanged(nextCount) {
+	draftCount.value = Number(nextCount) || 0
+}
+
+async function handleJoinShiftFromGate() {
+	if (!activeOutlet.value || joiningShift.value) {
+		return
+	}
+	joiningShift.value = true
+	clearNotice()
+	try {
+		const joined = await callMethod("ropi_pos_2.api.shifts.join_shift", {
+			outlet: activeOutlet.value,
+		})
+		if (joined?.server_now) {
+			auth.syncServerTime(joined.server_now)
+		}
+		auth.activeShift = joined
+		auth.outletOpenShift = joined
+	} catch (error) {
+		notice.value = {
+			type: "error",
+			message: error?.message || t("shifts.joinFailed"),
+		}
+	} finally {
+		joiningShift.value = false
+	}
+}
+
+function openForceCloseOccupiedShift() {
+	if (!occupiedDrawerShift.value) {
+		return
+	}
+	shiftDialogTarget.value = { ...occupiedDrawerShift.value }
+	shiftDialogMode.value = "force-close"
+	shiftDialogOpen.value = true
+}
+
 function openShiftActionDialog() {
 	if (!activeOutlet.value) {
 		return
@@ -797,12 +995,9 @@ function openShiftActionDialog() {
 function handleShiftCompleted(shift) {
 	if (shiftDialogMode.value === "open" && shift && !auth.activeShift) {
 		auth.activeShift = shift
-	}
-}
-
-function handleMandatoryShiftOpened(shift) {
-	if (shift && !auth.activeShift) {
-		auth.activeShift = shift
+		auth.outletOpenShift = shift
+	} else if (shiftDialogMode.value === "force-close") {
+		auth.outletOpenShift = null
 	}
 }
 
@@ -991,6 +1186,71 @@ onBeforeUnmount(() => {
 	min-height: 0;
 	display: flex;
 	overflow: hidden;
+}
+.shift-inline-gate {
+	position: absolute;
+	inset: 0;
+	z-index: 40;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 20px;
+	background: rgba(248, 250, 252, 0.86);
+	backdrop-filter: blur(3px);
+}
+.shift-inline-card {
+	width: 100%;
+	max-width: 420px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	text-align: center;
+	gap: 10px;
+	padding: 28px 24px;
+	border-radius: 16px;
+	background: #ffffff;
+	border: 1px solid var(--v2-border, #e2e8f0);
+	box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+.shift-inline-icon {
+	width: 52px;
+	height: 52px;
+	border-radius: 14px;
+	background: var(--primary-light, #eaf2fb);
+	color: var(--primary, #0070cc);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+.shift-inline-icon .ms {
+	font-size: 28px;
+}
+.shift-inline-title {
+	margin: 0;
+	font-size: 18px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.shift-inline-body {
+	margin: 0;
+	font-size: 13.5px;
+	line-height: 1.5;
+	color: var(--v2-muted, #64748b);
+}
+.shift-inline-actions {
+	width: 100%;
+	margin-top: 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.shift-inline-cta {
+	width: 100%;
+	min-height: 44px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
 }
 .cashier-catalog-col {
 	flex: 1;

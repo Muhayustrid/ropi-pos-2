@@ -1,16 +1,21 @@
 import frappe
 from frappe.auth import LoginManager, should_run_2fa
-from frappe.utils import cint
+from frappe.utils import cint, flt, now_datetime, nowdate
 
-from ropi_pos_2.desk_guard import resolve_login_redirect
-from ropi_pos_2.security import (
+from ropi_pos_2.access_policy import (
 	ROLE_CASHIER,
 	ROLE_MANAGER,
-	ROLE_RANK,
+	can_view_hpp,
 	get_allowed_outlets,
 	get_user_access,
+	has_capability,
+	has_min_role,
 	require_outlet_access,
 )
+from ropi_pos_2.desk_guard import resolve_login_redirect
+from ropi_pos_2.provisioning import compute_outlet_readiness
+from ropi_pos_2.shift_lifecycle import get_active_shift_for_user, get_outlet_open_shift
+from ropi_pos_2.validation import normalize_code
 
 ACTIVE_OUTLET_DEFAULT_KEY = "ropi_pos_2_active_outlet"
 DEFAULT_APP_NAME = "ROPI POS 2"
@@ -30,7 +35,11 @@ OUTLET_OPERATIONAL_FIELDS = (
 	"enable_queue_number",
 	"enable_kitchen_slip",
 	"require_shift",
+	"enable_shift_slots",
+	"enable_blind_closing",
 	"enable_inventory",
+	"enable_production_bom",
+	"enable_supplier_payables",
 	"allow_negative_stock",
 	"allow_cashier_void",
 	"require_cashier_refund_code",
@@ -147,7 +156,18 @@ def get_context(outlet: str | None = None) -> dict:
 
 	outlets = _get_allowed_active_outlets(access)
 	active_outlet = _resolve_active_outlet(user, outlet, outlets)
-	active_shift = _get_active_shift(user, active_outlet["name"]) if active_outlet else None
+	active_shift = (
+		get_active_shift_for_user(active_outlet["name"], user=user, access=access)
+		if active_outlet
+		else None
+	)
+	outlet_open_shift = (
+		get_outlet_open_shift(active_outlet["name"])
+		if active_outlet
+		else None
+	)
+
+	readiness = compute_outlet_readiness(active_outlet["name"]) if active_outlet else None
 
 	return {
 		"user": _build_user_payload(user, access),
@@ -158,7 +178,157 @@ def get_context(outlet: str | None = None) -> dict:
 		"outlets": outlets,
 		"active_outlet": active_outlet,
 		"active_shift": active_shift,
+		"outlet_open_shift": outlet_open_shift,
+		"readiness": readiness,
+		"server_now": str(now_datetime()),
 		"csrf_token": frappe.sessions.get_csrf_token(),
+	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_dashboard_summary(outlet: str) -> dict:
+	user = frappe.session.user
+	clean_outlet = normalize_code(outlet.strip() if isinstance(outlet, str) else "")
+	access = require_outlet_access(clean_outlet, min_role=ROLE_CASHIER, user=user)
+
+	today_str = nowdate()
+	day_start = f"{today_str} 00:00:00"
+	day_end = f"{today_str} 23:59:59"
+
+	paid_rows = frappe.get_all(
+		"POS 2 Order",
+		filters={
+			"outlet": clean_outlet,
+			"status": "Paid",
+			"is_return": 0,
+			"order_datetime": ["between", [day_start, day_end]],
+		},
+		fields=["grand_total"],
+		limit=0,
+	)
+	today_sales = sum(flt(row.grand_total) for row in paid_rows)
+	today_orders = len(paid_rows)
+	pending_drafts = cint(
+		frappe.db.count("POS 2 Order", {"outlet": clean_outlet, "status": "Draft"})
+	)
+
+	today_expenses = 0.0
+	if has_capability(access, "can_manage_expenses") or has_capability(access, "can_view_reports") or has_capability(access, "can_sell"):
+		exp_rows = frappe.get_all(
+			"POS 2 Expense",
+			filters={"outlet": clean_outlet, "expense_date": today_str},
+			fields=["amount"],
+			limit=0,
+		)
+		today_expenses = sum(flt(row.amount) for row in exp_rows)
+
+	low_stock_products: list[dict] = []
+	if (
+		has_capability(access, "can_manage_inventory")
+		or has_capability(access, "can_manage_catalog")
+		or has_capability(access, "can_sell")
+	):
+		low_rows = frappe.get_all(
+			"POS 2 Product",
+			filters={
+				"outlet": clean_outlet,
+				"is_active": 1,
+				"track_stock": 1,
+				"current_stock": ["<=", 5],
+			},
+			fields=["name", "product_name", "sku", "unit", "current_stock", "price"],
+			order_by="current_stock asc, product_name asc",
+			limit=5,
+		)
+		unit_ids = list(dict.fromkeys(row.unit for row in low_rows if row.unit))
+		unit_map: dict[str, str] = {}
+		if unit_ids:
+			for u in frappe.get_all(
+				"POS 2 Unit",
+				filters={"outlet": clean_outlet, "name": ["in", unit_ids]},
+				fields=["name", "unit_name"],
+				limit=len(unit_ids),
+			):
+				unit_map[u.name] = u.unit_name or u.name
+		low_stock_products = [
+			{
+				"name": row.name,
+				"product_name": row.product_name,
+				"sku": row.sku or "",
+				"current_stock": flt(row.current_stock),
+				"unit_name": unit_map.get(row.unit, "") if row.unit else "",
+				"price": flt(row.price),
+			}
+			for row in low_rows
+		]
+
+	show_hpp = can_view_hpp(access)
+	order_fields = [
+		"name",
+		"order_no",
+		"status",
+		"is_return",
+		"order_datetime",
+		"customer",
+		"buyer_name",
+		"table_label",
+		"payment_method_name",
+		"grand_total",
+	]
+	if show_hpp:
+		order_fields.extend(["total_hpp", "gross_profit"])
+
+	recent_rows = frappe.get_all(
+		"POS 2 Order",
+		filters={"outlet": clean_outlet},
+		fields=order_fields,
+		order_by="order_datetime desc, creation desc",
+		limit=5,
+	)
+	customer_ids = list(dict.fromkeys(row.customer for row in recent_rows if row.customer))
+	customer_map: dict[str, str] = {}
+	if customer_ids:
+		for cust in frappe.get_all(
+			"POS 2 Customer",
+			filters={"outlet": clean_outlet, "name": ["in", customer_ids]},
+			fields=["name", "customer_name"],
+			limit=len(customer_ids),
+		):
+			customer_map[cust.name] = cust.customer_name or ""
+
+	recent_orders: list[dict] = []
+	for row in recent_rows:
+		item = {
+			"name": row.name,
+			"order_no": row.order_no,
+			"status": row.status,
+			"is_return": cint(row.is_return),
+			"order_datetime": str(row.order_datetime) if row.order_datetime else "",
+			"customer_name": customer_map.get(row.customer, "") or row.buyer_name or "",
+			"table_label": row.table_label or "",
+			"payment_method_name": row.payment_method_name or "",
+			"grand_total": flt(row.grand_total),
+		}
+		if show_hpp:
+			item["total_hpp"] = flt(row.total_hpp)
+			item["gross_profit"] = flt(row.gross_profit)
+		recent_orders.append(item)
+
+	return {
+		"outlet": clean_outlet,
+		"today": today_str,
+		"server_now": str(now_datetime()),
+		"readiness": compute_outlet_readiness(clean_outlet),
+		"active_shift": get_active_shift_for_user(clean_outlet, user=user, access=access),
+		"outlet_open_shift": get_outlet_open_shift(clean_outlet),
+		"kpis": {
+			"today_sales": today_sales,
+			"today_orders": today_orders,
+			"today_expenses": today_expenses,
+			"pending_drafts": pending_drafts,
+		},
+		"low_stock_products": low_stock_products,
+		"recent_orders": recent_orders,
 	}
 
 
@@ -196,7 +366,9 @@ def _get_allowed_active_outlets(access: dict) -> list[dict]:
 			return []
 		filters["name"] = ["in", allowed]
 
-	is_manager_or_admin = ROLE_RANK[access["role_level"]] >= ROLE_RANK[ROLE_MANAGER]
+	is_manager_or_admin = has_capability(access, "can_manage_outlet_settings") or has_min_role(
+		access, ROLE_MANAGER
+	)
 	fields = list(OUTLET_MANAGEMENT_FIELDS if is_manager_or_admin else OUTLET_OPERATIONAL_FIELDS)
 	return frappe.get_all(
 		"POS 2 Outlet",
@@ -250,8 +422,11 @@ def _build_user_payload(user: str, access: dict) -> dict:
 		"full_name": (user_row.full_name if user_row else user) or user,
 		"email": (user_row.email if user_row else user) or user,
 		"user_image": user_row.user_image if user_row else None,
+		"role_profile": access.get("role_profile"),
 		"role_level": access["role_level"],
 		"all_outlets": access["all_outlets"],
 		"is_global_admin": access["is_global_admin"],
 		"is_system_manager": access["is_system_manager"],
+		"allow_desk_access": bool(access.get("allow_desk_access")),
+		"capabilities": dict(access.get("capabilities") or {}),
 	}

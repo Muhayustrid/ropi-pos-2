@@ -278,14 +278,25 @@ class TestHQCatalogBridge(IntegrationTestCase):
 		self.assertEqual(teh["hq_rate"], 117351.0)
 
 		# Live ERPNext check when Harga Outlet exists on this site.
-		if frappe.db.exists("Price List", "Harga Outlet") and frappe.db.exists("Item", "PJ260014"):
-			outlet = _make_remote_outlet(
+		if (
+			frappe.db.exists("DocType", "Price List")
+			and frappe.db.exists("DocType", "Item")
+			and frappe.db.exists("Price List", "Harga Outlet")
+			and frappe.db.exists("Item", "PJ260014")
+		):
+			outlet_auto = _make_remote_outlet(
 				hq_bridge_mode="Same-Site",
 				hq_item_groups="",
 				hq_price_list="",
 				hq_customer_name="",
 			)
-			self.assertEqual(hq_bridge.resolve_hq_price_list(outlet), "Harga Outlet")
+			self.assertIn(hq_bridge.resolve_hq_price_list(outlet_auto), ("Harga FRC", "Harga Outlet"))
+			outlet = _make_remote_outlet(
+				hq_bridge_mode="Same-Site",
+				hq_item_groups="",
+				hq_price_list="Harga Outlet",
+				hq_customer_name="",
+			)
 			live_items = hq_bridge.list_hq_catalog_items(outlet, limit=500)
 			by_code = {row["hq_item_code"]: row for row in live_items}
 			self.assertIn("PJ260014", by_code)

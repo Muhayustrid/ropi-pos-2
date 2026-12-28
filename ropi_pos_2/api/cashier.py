@@ -1,30 +1,43 @@
 import json
 from collections import Counter, defaultdict
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 from frappe.utils import cint, getdate, now_datetime, today
 
 from ropi_pos_2.api.auth import OUTLET_OPERATIONAL_FIELDS
 from ropi_pos_2.api.catalog import (
-	_PACKAGE_CHILD_SPECS,
-	_fetch_package_children,
+	PACKAGE_CHILD_SPECS as _PACKAGE_CHILD_SPECS,
 	compute_component_availability,
+	fetch_package_children as _fetch_package_children,
 	load_product_components,
 )
 from ropi_pos_2.api.common import (
-	is_inventory_enabled,
+	next_document_number,
 	optional_str,
 	parse_dict_arg,
+	parse_flag,
 	parse_float,
 	pos2_api_context,
 	require_str,
 )
 from ropi_pos_2.api.shifts import get_active_shift
+from ropi_pos_2.inventory_policy import is_production_bom_enabled
+from ropi_pos_2.pricing_policy import (
+	load_active_price_list_overrides,
+	resolve_package_selling_price,
+	resolve_product_selling_price,
+)
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method import (
 	VALID_PAYMENT_CATEGORIES,
 )
-from ropi_pos_2.security import ROLE_CASHIER, require_outlet_access
+from ropi_pos_2.access_policy import ROLE_CASHIER, require_capability
+from ropi_pos_2.primitives import (
+	round_idr as _round_idr,
+	to_decimal as _to_decimal,
+	validate_decimal_bounds as _validate_decimal_bounds,
+)
+from ropi_pos_2.shift_lifecycle import resolve_active_shift_for_checkout
 from ropi_pos_2.validation import normalize_code
 
 MAX_CLIENT_REQUEST_ID_LEN = 128
@@ -115,6 +128,9 @@ ORDER_HEADER_FIELDS = (
 	"client_request_id",
 	"is_training_order",
 	"status",
+	"table_label",
+	"draft_printed",
+	"transferred_from_shift",
 	"is_return",
 	"queue_number",
 	"buyer_name",
@@ -164,7 +180,7 @@ ORDER_ITEM_CASHIER_FIELDS = (
 @frappe.whitelist(methods=["GET", "POST"])
 def get_catalog(outlet: str) -> dict:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	require_capability(clean_outlet, "can_sell")
 	outlet_doc = _load_outlet(clean_outlet, require_active=True)
 	today_str = today()
 
@@ -176,24 +192,22 @@ def get_catalog(outlet: str) -> dict:
 		limit=0,
 	)
 	active_price_list, product_price_overrides, package_price_overrides = (
-		_load_active_price_list_overrides(outlet_doc)
+		load_active_price_list_overrides(outlet_doc)
 	)
-	if active_price_list is None:
-		products = []
-		packages = []
-	else:
-		products = []
-		for row in _fetch_catalog_products(clean_outlet):
-			override = product_price_overrides.get(row["name"])
-			if override is not None:
-				row["price"] = float(override)
-				products.append(row)
-		packages = []
-		for row in _fetch_catalog_packages(clean_outlet, today_str):
-			override = package_price_overrides.get(row["name"])
-			if override is not None:
-				row["base_price"] = float(override)
-				packages.append(row)
+	products = []
+	for row in _fetch_catalog_products(clean_outlet):
+		resolved_price, price_source = resolve_product_selling_price(row, product_price_overrides)
+		if resolved_price is not None:
+			row["price"] = float(resolved_price)
+			row["price_source"] = price_source
+			products.append(row)
+	packages = []
+	for row in _fetch_catalog_packages(clean_outlet, today_str):
+		resolved_price, price_source = resolve_package_selling_price(row, package_price_overrides)
+		if resolved_price is not None:
+			row["base_price"] = float(resolved_price)
+			row["price_source"] = price_source
+			packages.append(row)
 	payment_methods = frappe.get_all(
 		"POS 2 Payment Method",
 		filters={"outlet": clean_outlet, "is_active": 1},
@@ -202,6 +216,8 @@ def get_catalog(outlet: str) -> dict:
 		limit=0,
 	)
 	active_promos = _fetch_active_auto_promos(clean_outlet, today_str, include_modified=False)
+	active_shift = get_active_shift(clean_outlet)
+	draft_count = frappe.db.count("POS 2 Order", {"outlet": clean_outlet, "status": "Draft"})
 
 	return {
 		"outlet": dict(outlet_doc),
@@ -211,14 +227,16 @@ def get_catalog(outlet: str) -> dict:
 		"packages": packages,
 		"payment_methods": payment_methods,
 		"active_promos": active_promos,
-		"active_shift": get_active_shift(clean_outlet),
+		"active_shift": active_shift,
+		"draft_count": cint(draft_count),
+		"server_now": str(now_datetime()),
 	}
 
 
 @frappe.whitelist(methods=["POST"])
 def preview_checkout(outlet: str, payload: dict | str) -> dict:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	access = require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	access = require_capability(clean_outlet, "can_sell")
 	outlet_doc = _load_outlet(clean_outlet, require_active=True)
 	data = parse_dict_arg(payload, "Data checkout")
 
@@ -229,7 +247,7 @@ def preview_checkout(outlet: str, payload: dict | str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def submit_order(outlet: str, payload: dict | str) -> dict:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	access = require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	access = require_capability(clean_outlet, "can_sell")
 	outlet_doc = _load_outlet(clean_outlet, require_active=False)
 	data = parse_dict_arg(payload, "Data checkout")
 	req_id = _validate_client_request_id(data.get("client_request_id"))
@@ -241,13 +259,12 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 	if not cint(outlet_doc.is_active):
 		frappe.throw(f"Outlet '{clean_outlet}' tidak aktif.", frappe.ValidationError)
 
-	active_shift = frappe.db.get_value(
-		"POS 2 Shift",
-		{"outlet": clean_outlet, "cashier": frappe.session.user, "status": "Open"},
-		"name",
+	active_shift = resolve_active_shift_for_checkout(
+		clean_outlet,
+		frappe.session.user,
+		access,
+		require_shift=bool(cint(outlet_doc.require_shift)),
 	)
-	if cint(outlet_doc.require_shift) == 1 and not active_shift:
-		frappe.throw("Silakan buka shift terlebih dahulu.", frappe.ValidationError)
 
 	# Capture timestamp once so date checks, order_no, queue counter, and order_datetime never split across midnight.
 	order_dt = now_datetime()
@@ -311,7 +328,7 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 @frappe.whitelist(methods=["GET", "POST"])
 def check_order_attempt(outlet: str, client_request_id: str) -> dict:
 	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
-	require_outlet_access(clean_outlet, min_role=ROLE_CASHIER)
+	require_capability(clean_outlet, "can_sell")
 	_load_outlet(clean_outlet, require_active=False)
 	req_id = _validate_client_request_id(client_request_id)
 
@@ -319,6 +336,296 @@ def check_order_attempt(outlet: str, client_request_id: str) -> dict:
 	if not existing_name:
 		return {"found": False, "order": None}
 	return {"found": True, "order": _serialize_existing_order(existing_name)}
+
+
+@frappe.whitelist(methods=["POST"])
+def save_draft_order(
+	outlet: str,
+	payload: dict | str,
+	draft_order: str | None = None,
+) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	access = require_capability(clean_outlet, "can_sell")
+	outlet_doc = _load_outlet(clean_outlet, require_active=True)
+	data = parse_dict_arg(payload, "Data draf pesanan")
+	clean_draft_name = optional_str(draft_order, "Draf pesanan")
+
+	active_shift = resolve_active_shift_for_checkout(
+		clean_outlet,
+		frappe.session.user,
+		access,
+		require_shift=bool(cint(outlet_doc.require_shift)),
+	)
+	order_dt = now_datetime()
+	today_date = getdate(order_dt)
+	today_str = today_date.isoformat()
+	calc = _calculate_checkout(
+		outlet_doc,
+		data,
+		access,
+		strict_payment=False,
+		today_str=today_str,
+		today_date=today_date,
+	)
+	table_label = optional_str(data.get("table_label"), "Label meja / pesanan") or ""
+	draft_printed = parse_flag(data.get("draft_printed"), "Draf dicetak") if "draft_printed" in data else 0
+
+	savepoint = "pos2_save_draft_order"
+	frappe.db.savepoint(savepoint)
+	try:
+		if active_shift:
+			_lock_and_verify_shift(active_shift, clean_outlet)
+		item_rows = _build_order_item_rows(calc["lines"])
+		if clean_draft_name:
+			draft_doc = _lock_and_load_draft_order(clean_outlet, clean_draft_name)
+			draft_doc.shift = active_shift or draft_doc.shift
+			draft_doc.order_datetime = order_dt
+			draft_doc.table_label = table_label
+			draft_doc.draft_printed = draft_printed
+			draft_doc.buyer_name = calc["buyer_name"]
+			draft_doc.customer = calc["customer"]
+			draft_doc.order_note = calc["order_note"]
+			draft_doc.subtotal = float(calc["subtotal"])
+			draft_doc.discount_source = calc["discount_source"]
+			draft_doc.promo = calc["promo"]
+			draft_doc.coupon = calc["coupon"]
+			draft_doc.discount_label = calc["discount_label"]
+			draft_doc.discount_amount = float(calc["discount_amount"])
+			draft_doc.service_charge_amount = float(calc["service_charge_amount"])
+			draft_doc.tax_amount = float(calc["tax_amount"])
+			draft_doc.rounding_adjustment = float(calc["rounding_adjustment"])
+			draft_doc.grand_total = float(calc["grand_total"])
+			draft_doc.set("items", item_rows)
+			with pos2_api_context():
+				draft_doc.save(ignore_permissions=True)
+		else:
+			draft_no = next_document_number("POS 2 Order", "order_no", clean_outlet, "DRF", today_date)
+			draft_doc = frappe.get_doc(
+				{
+					"doctype": "POS 2 Order",
+					"order_no": draft_no,
+					"outlet": clean_outlet,
+					"shift": active_shift,
+					"cashier": frappe.session.user,
+					"order_datetime": order_dt,
+					"client_request_id": None,
+					"is_training_order": cint(outlet_doc.is_training),
+					"status": "Draft",
+					"table_label": table_label,
+					"draft_printed": draft_printed,
+					"is_return": 0,
+					"queue_number": 0,
+					"buyer_name": calc["buyer_name"],
+					"customer": calc["customer"],
+					"order_note": calc["order_note"],
+					"subtotal": float(calc["subtotal"]),
+					"discount_source": calc["discount_source"],
+					"promo": calc["promo"],
+					"coupon": calc["coupon"],
+					"discount_label": calc["discount_label"],
+					"discount_amount": float(calc["discount_amount"]),
+					"service_charge_amount": float(calc["service_charge_amount"]),
+					"tax_amount": float(calc["tax_amount"]),
+					"rounding_adjustment": float(calc["rounding_adjustment"]),
+					"grand_total": float(calc["grand_total"]),
+					"items": item_rows,
+				}
+			)
+			with pos2_api_context():
+				draft_doc.insert(ignore_permissions=True)
+		_persist_order_hpp_snapshots(draft_doc, calc)
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
+
+	return {"order": _serialize_order_doc(draft_doc, customer_name=calc["customer_name"])}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_draft_orders(outlet: str, shift: str | None = None) -> list:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	require_capability(clean_outlet, "can_sell")
+	_load_outlet(clean_outlet, require_active=False)
+
+	filters: dict = {"outlet": clean_outlet, "status": "Draft"}
+	clean_shift = optional_str(shift, "Shift")
+	if clean_shift:
+		filters["shift"] = clean_shift
+	headers = frappe.get_all(
+		"POS 2 Order",
+		filters=filters,
+		fields=list(ORDER_HEADER_FIELDS),
+		order_by="order_datetime desc, creation desc",
+		limit=200,
+	)
+	if not headers:
+		return []
+
+	order_names = [row.name for row in headers]
+	item_rows = frappe.get_all(
+		"POS 2 Order Item",
+		filters={"parent": ["in", order_names], "parenttype": "POS 2 Order", "parentfield": "items"},
+		fields=["parent", *ORDER_ITEM_CASHIER_FIELDS],
+		order_by="parent asc, idx asc",
+		limit=0,
+	)
+	items_by_order: dict[str, list[dict]] = defaultdict(list)
+	for item in item_rows:
+		items_by_order[item.parent].append(item)
+
+	customer_ids = list(dict.fromkeys(row.customer for row in headers if row.customer))
+	customer_map: dict[str, str] = {}
+	if customer_ids:
+		for c in frappe.get_all(
+			"POS 2 Customer",
+			filters={"outlet": clean_outlet, "name": ["in", customer_ids]},
+			fields=["name", "customer_name"],
+			limit=len(customer_ids),
+		):
+			customer_map[c.name] = c.customer_name or ""
+
+	user_ids = list(dict.fromkeys(row.cashier for row in headers if row.cashier))
+	user_map: dict[str, str] = {}
+	if user_ids:
+		for u in frappe.get_all("User", filters={"name": ["in", user_ids]}, fields=["name", "full_name"], limit=len(user_ids)):
+			user_map[u.name] = u.full_name or u.name
+
+	results: list[dict] = []
+	for header in headers:
+		order_items = items_by_order.get(header.name, [])
+		serialized = _format_order_payload(
+			header,
+			order_items,
+			customer_name=customer_map.get(header.customer, "") if header.customer else "",
+			cashier_name=user_map.get(header.cashier, header.cashier) if header.cashier else "",
+		)
+		serialized["item_count"] = sum(float(i["qty"]) for i in serialized["items"])
+		results.append(serialized)
+	return results
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_draft_order(outlet: str, order: str) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	require_capability(clean_outlet, "can_sell")
+	clean_order = require_str(order, "Draf pesanan")
+
+	savepoint = "pos2_delete_draft_order"
+	frappe.db.savepoint(savepoint)
+	try:
+		_lock_and_load_draft_order(clean_outlet, clean_order)
+		frappe.delete_doc("POS 2 Order", clean_order, ignore_permissions=True, force=True)
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
+
+	return {"deleted": True, "name": clean_order}
+
+
+@frappe.whitelist(methods=["POST"])
+def pay_draft_order(outlet: str, order: str, payload: dict | str) -> dict:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	access = require_capability(clean_outlet, "can_sell")
+	outlet_doc = _load_outlet(clean_outlet, require_active=False)
+	clean_order = require_str(order, "Draf pesanan")
+	data = parse_dict_arg(payload, "Data pembayaran draf")
+	req_id = _validate_client_request_id(data.get("client_request_id"))
+
+	existing_name = _find_order_by_request_id(clean_outlet, req_id)
+	if existing_name:
+		return {"order": _serialize_existing_order(existing_name), "idempotent_replay": True}
+
+	if not cint(outlet_doc.is_active):
+		frappe.throw(frappe._("Outlet '{0}' tidak aktif.").format(clean_outlet), frappe.ValidationError)
+
+	active_shift = resolve_active_shift_for_checkout(
+		clean_outlet,
+		frappe.session.user,
+		access,
+		require_shift=bool(cint(outlet_doc.require_shift)),
+	)
+	order_dt = now_datetime()
+	today_date = getdate(order_dt)
+	today_str = today_date.isoformat()
+
+	savepoint = "pos2_pay_draft_order"
+	frappe.db.savepoint(savepoint)
+	try:
+		if active_shift:
+			_lock_and_verify_shift(active_shift, clean_outlet)
+		draft_doc = _lock_and_load_draft_order(clean_outlet, clean_order)
+		merged_payload = _merge_draft_payment_payload(draft_doc, data)
+		calc = _calculate_checkout(
+			outlet_doc,
+			merged_payload,
+			access,
+			strict_payment=True,
+			today_str=today_str,
+			today_date=today_date,
+		)
+		if calc["coupon"]:
+			_lock_and_increment_coupon(calc["coupon"], today_date, now_dt=order_dt)
+		deducted = _lock_and_deduct_stock(
+			calc["tracked_deductions"],
+			allow_negative=bool(cint(outlet_doc.allow_negative_stock)),
+			now_dt=order_dt,
+		)
+		seq = _next_daily_sequence(clean_outlet, today_str, now_dt=order_dt)
+		order_no = f"{clean_outlet}-{today_str.replace('-', '')}-{seq:04d}"
+		queue_number = seq if cint(outlet_doc.enable_queue_number) else 0
+
+		draft_doc.order_no = order_no
+		draft_doc.shift = active_shift
+		draft_doc.cashier = frappe.session.user
+		draft_doc.order_datetime = order_dt
+		draft_doc.client_request_id = req_id
+		draft_doc.status = "Paid"
+		draft_doc.queue_number = queue_number
+		draft_doc.table_label = (
+			optional_str(merged_payload.get("table_label"), "Label meja / pesanan")
+			or draft_doc.get("table_label")
+			or ""
+		)
+		draft_doc.buyer_name = calc["buyer_name"]
+		draft_doc.customer = calc["customer"]
+		draft_doc.order_note = calc["order_note"]
+		draft_doc.subtotal = float(calc["subtotal"])
+		draft_doc.discount_source = calc["discount_source"]
+		draft_doc.promo = calc["promo"]
+		draft_doc.coupon = calc["coupon"]
+		draft_doc.discount_label = calc["discount_label"]
+		draft_doc.discount_amount = float(calc["discount_amount"])
+		draft_doc.service_charge_amount = float(calc["service_charge_amount"])
+		draft_doc.tax_amount = float(calc["tax_amount"])
+		draft_doc.rounding_adjustment = float(calc["rounding_adjustment"])
+		draft_doc.grand_total = float(calc["grand_total"])
+		draft_doc.payment_method = calc["payment_method"]
+		draft_doc.payment_method_name = calc["payment_method_name"]
+		draft_doc.payment_category = calc["payment_category"]
+		draft_doc.tender_amount = float(calc["tender_amount"])
+		draft_doc.change_amount = float(calc["change_amount"])
+		draft_doc.set("items", _build_order_item_rows(calc["lines"]))
+		with pos2_api_context():
+			draft_doc.save(ignore_permissions=True)
+		_persist_order_hpp_snapshots(draft_doc, calc)
+		_insert_stock_ledger_rows(outlet_doc.name, draft_doc.name, deducted, order_dt)
+	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
+		frappe.db.rollback(save_point=savepoint)
+		existing_name = _find_order_by_request_id_locked(clean_outlet, req_id)
+		if existing_name:
+			return {
+				"order": _serialize_existing_order(existing_name, locked=True),
+				"idempotent_replay": True,
+			}
+		raise
+	except Exception:
+		frappe.db.rollback(save_point=savepoint)
+		raise
+
+	return {
+		"order": _serialize_order_doc(draft_doc, customer_name=calc["customer_name"]),
+		"idempotent_replay": False,
+	}
 
 
 def _calculate_checkout(
@@ -338,14 +645,9 @@ def _calculate_checkout(
 
 	raw_items = _validate_raw_items(payload.get("items"))
 	products_map, packages_map, pkg_children = _load_checkout_entities(outlet, raw_items)
-	active_price_list, product_price_overrides, package_price_overrides = (
-		_load_active_price_list_overrides(outlet_doc)
+	_, product_price_overrides, package_price_overrides = (
+		load_active_price_list_overrides(outlet_doc)
 	)
-	if active_price_list is None:
-		frappe.throw(
-			"Belum ada Price List aktif di Kasir. Aktifkan salah satu di Katalog → Daftar Harga Jual.",
-			frappe.ValidationError,
-		)
 	lines, tracked_deductions, subtotal, total_hpp = _price_checkout_lines(
 		outlet=outlet,
 		raw_items=raw_items,
@@ -515,7 +817,7 @@ def _fetch_component_meta(outlet: str, product_ids: set[str]) -> dict[str, dict]
 
 
 def _apply_auto_recipe_catalog_stock(outlet: str, rows: list[dict]) -> None:
-	if not rows or not is_inventory_enabled(outlet):
+	if not rows or not is_production_bom_enabled(outlet):
 		return
 	comp_map = load_product_components(outlet, [row["name"] for row in rows], auto_only=True)
 	if not comp_map:
@@ -661,7 +963,7 @@ def _price_checkout_lines(
 	pkg_overrides = package_price_overrides or {}
 	auto_recipes = (
 		load_product_components(outlet, products_map.keys(), auto_only=True)
-		if is_inventory_enabled(outlet)
+		if is_production_bom_enabled(outlet)
 		else {}
 	)
 	for comps in auto_recipes.values():
@@ -685,10 +987,10 @@ def _price_checkout_lines(
 					f"Produk '{prod.product_name}' tidak tersedia untuk dijual di kasir.",
 					frappe.ValidationError,
 				)
-			unit_price = prod_overrides.get(prod.name)
+			unit_price, _price_source = resolve_product_selling_price(prod, prod_overrides)
 			if unit_price is None:
 				frappe.throw(
-					f"Produk '{prod.product_name}' belum memiliki harga di Price List aktif.",
+					frappe._("Produk '{0}' belum memiliki harga jual.").format(prod.product_name),
 					frappe.ValidationError,
 				)
 			unit_hpp, item_deductions, used_recipe = _expand_product_consumption(prod, qty, auto_recipes)
@@ -722,10 +1024,10 @@ def _price_checkout_lines(
 			if not _is_date_valid(pkg.valid_from, pkg.valid_upto, today_date):
 				frappe.throw(f"Paket '{pkg.package_name}' sedang tidak berlaku.", frappe.ValidationError)
 
-			pkg_price = pkg_overrides.get(pkg.name)
+			pkg_price, _pkg_price_source = resolve_package_selling_price(pkg, pkg_overrides)
 			if pkg_price is None:
 				frappe.throw(
-					f"Paket '{pkg.package_name}' belum memiliki harga di Price List aktif.",
+					frappe._("Paket '{0}' belum memiliki harga jual.").format(pkg.package_name),
 					frappe.ValidationError,
 				)
 			pkg_line = _build_package_line(
@@ -1329,6 +1631,104 @@ def _next_daily_sequence(outlet: str, queue_date: str, *, now_dt=None) -> int:
 	frappe.throw("Gagal membuat nomor antrean. Silakan coba lagi.", frappe.ValidationError)
 
 
+def _build_order_item_rows(lines: list[dict]) -> list[dict]:
+	return [
+		{
+			"product": line["product"],
+			"package": line["package"],
+			"is_package": line["is_package"],
+			"item_name_snapshot": line["item_name_snapshot"],
+			"qty": float(line["qty"]),
+			"unit_price": float(line["unit_price"]),
+			"line_discount": 0.0,
+			"line_total": float(line["line_total"]),
+			"item_note": line["item_note"],
+			"package_selections_json": line["package_selections_json"],
+			"recipe_deductions_json": line.get("recipe_deductions_json") or "",
+		}
+		for line in lines
+	]
+
+
+def _persist_order_hpp_snapshots(order_doc, calc: dict) -> None:
+	frappe.db.set_value(
+		"POS 2 Order",
+		order_doc.name,
+		{"total_hpp": float(calc["total_hpp"]), "gross_profit": float(calc["gross_profit"])},
+		update_modified=False,
+	)
+	for child_row, line in zip(order_doc.items, calc["lines"], strict=True):
+		frappe.db.set_value(
+			"POS 2 Order Item",
+			child_row.name,
+			{
+				"unit_hpp_snapshot": float(line["unit_hpp_snapshot"]),
+				"total_hpp": float(line["total_hpp"]),
+			},
+			update_modified=False,
+		)
+
+
+def _lock_and_load_draft_order(clean_outlet: str, order_name: str):
+	rows = frappe.db.sql(
+		"SELECT name, outlet, status FROM `tabPOS 2 Order` WHERE name = %s FOR UPDATE",
+		(order_name,),
+		as_dict=True,
+	)
+	if not rows:
+		frappe.throw(frappe._("Draf pesanan '{0}' tidak ditemukan.").format(order_name), frappe.DoesNotExistError)
+	if rows[0].outlet != clean_outlet:
+		frappe.throw(
+			frappe._("Draf pesanan '{0}' bukan milik outlet {1}.").format(order_name, clean_outlet),
+			frappe.PermissionError,
+		)
+	if rows[0].status != "Draft":
+		frappe.throw(
+			frappe._("Pesanan '{0}' bukan lagi berstatus Draf.").format(order_name),
+			frappe.ValidationError,
+		)
+	return frappe.get_doc("POS 2 Order", order_name)
+
+
+def _merge_draft_payment_payload(draft_doc, data: dict) -> dict:
+	merged = dict(data)
+	if not merged.get("items"):
+		fallback_items = []
+		for row in draft_doc.items or []:
+			if cint(row.is_package):
+				raw_sel = row.package_selections_json or ""
+				try:
+					parsed_sel = json.loads(raw_sel) if raw_sel else []
+				except ValueError:
+					parsed_sel = []
+				fallback_items.append(
+					{
+						"package": row.package,
+						"qty": float(_to_decimal(row.qty)),
+						"selected_options": parsed_sel if isinstance(parsed_sel, list) else [],
+						"item_note": row.item_note or "",
+					}
+				)
+			else:
+				fallback_items.append(
+					{
+						"product": row.product,
+						"qty": float(_to_decimal(row.qty)),
+						"item_note": row.item_note or "",
+					}
+				)
+		merged["items"] = fallback_items
+	if "customer" not in merged and draft_doc.customer:
+		merged["customer"] = draft_doc.customer
+	if "buyer_name" not in merged and draft_doc.buyer_name:
+		merged["buyer_name"] = draft_doc.buyer_name
+	if "order_note" not in merged and draft_doc.order_note:
+		merged["order_note"] = draft_doc.order_note
+	if "table_label" not in merged and draft_doc.get("table_label"):
+		merged["table_label"] = draft_doc.get("table_label")
+	return merged
+
+
 def _insert_order_doc(
 	*,
 	outlet_doc,
@@ -1533,6 +1933,9 @@ def _format_order_payload(
 		data[field] = float(_to_decimal(data[field]))
 	data["is_training_order"] = cint(data["is_training_order"])
 	data["is_return"] = cint(data["is_return"])
+	data["draft_printed"] = cint(data.get("draft_printed"))
+	data["table_label"] = data.get("table_label") or ""
+	data["transferred_from_shift"] = data.get("transferred_from_shift") or None
 	data["queue_number"] = cint(data["queue_number"])
 	data["buyer_name"] = data["buyer_name"] or ""
 	data["order_note"] = data["order_note"] or ""
@@ -1612,38 +2015,6 @@ def _load_outlet(outlet: str, *, require_active: bool):
 	return row
 
 
-def _load_active_price_list_overrides(
-	outlet_doc,
-) -> tuple[dict | None, dict[str, Decimal], dict[str, Decimal]]:
-	pl_name = (outlet_doc.get("active_price_list") or "").strip() if outlet_doc else ""
-	if not pl_name:
-		return None, {}, {}
-	pl = frappe.db.get_value(
-		"POS 2 Price List",
-		pl_name,
-		["name", "outlet", "price_list_name", "is_active"],
-		as_dict=True,
-	)
-	if not pl or pl.outlet != outlet_doc.name or not cint(pl.is_active):
-		return None, {}, {}
-
-	rows = frappe.get_all(
-		"POS 2 Price List Item",
-		filters={"parent": pl.name, "parenttype": "POS 2 Price List"},
-		fields=["item_type", "product", "package", "price"],
-		limit=0,
-	)
-	product_prices: dict[str, Decimal] = {}
-	package_prices: dict[str, Decimal] = {}
-	for row in rows:
-		val = _to_decimal(row.price, "Harga price list")
-		if row.item_type == "Product" and row.product:
-			product_prices[row.product] = val
-		elif row.item_type == "Package" and row.package:
-			package_prices[row.package] = val
-	return {"name": pl.name, "price_list_name": pl.price_list_name}, product_prices, package_prices
-
-
 def _find_order_by_request_id(outlet: str, req_id: str) -> str | None:
 	return frappe.db.get_value(
 		"POS 2 Order",
@@ -1687,33 +2058,6 @@ def _parse_optional_non_negative_decimal(value, label: str) -> Decimal:
 	if parsed < 0:
 		frappe.throw(f"{label} tidak boleh bernilai negatif.", frappe.ValidationError)
 	return _to_decimal(parsed, label)
-
-
-def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
-		frappe.throw(
-			f"{label} melebihi batas maksimum yang diizinkan.",
-			frappe.ValidationError,
-		)
-	return value
-
-
-def _to_decimal(value, label: str = "Nominal") -> Decimal:
-	if isinstance(value, Decimal):
-		return _validate_decimal_bounds(value, label)
-	try:
-		parsed = Decimal(str(0 if value is None else value))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	return _validate_decimal_bounds(parsed, label)
-
-
-def _round_idr(value: Decimal, label: str = "Nominal") -> Decimal:
-	_validate_decimal_bounds(value, label)
-	try:
-		return value.quantize(_ONE, rounding=ROUND_HALF_UP)
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)
 
 
 def _format_pct(value: Decimal) -> str:

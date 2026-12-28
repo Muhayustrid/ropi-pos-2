@@ -204,6 +204,27 @@ class TestAdminApi(IntegrationTestCase):
 		self.assertNotIn("hq_api_key", row_a)
 		self.assertNotIn("hq_api_secret", row_a)
 
+		# Outlet Admin cannot modify HQ settings, is_training, is_active, create, archive, or access outlet C.
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_outlet(self.outlet_a.name, {"hq_base_url": "https://hq-new.example.com"})
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_outlet(self.outlet_a.name, {"hq_api_key": "key-v2"})
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_outlet(self.outlet_a.name, {"clear_hq_credentials": 1})
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_outlet(self.outlet_a.name, {"is_training": 1})
+		with self.assertRaises(frappe.PermissionError):
+			admin.update_outlet(self.outlet_a.name, {"is_active": 0})
+		with self.assertRaises(frappe.PermissionError):
+			admin.create_outlet({"outlet_code": "ADM-NEW", "outlet_name": "New"})
+		with self.assertRaises(frappe.PermissionError):
+			admin.archive_outlet(self.outlet_a.name, 0)
+		with self.assertRaises(frappe.PermissionError):
+			admin.get_outlet(self.outlet_c.name)
+
+		# Global Admin has full HQ credential rotation, outlet lifecycle control, and cross-outlet logo guard.
+		frappe.set_user(self.global_admin.name)
+
 		# Blank api key/secret preserves existing credentials.
 		rotated = admin.update_outlet(
 			self.outlet_a.name,
@@ -248,20 +269,6 @@ class TestAdminApi(IntegrationTestCase):
 		self.assertFalse(doc_a.hq_api_key)
 		self.assertFalse(doc_a.get_password("hq_api_secret", raise_exception=False))
 
-		# Scoped Admin cannot modify is_training, is_active, create, archive, or access outlet C.
-		with self.assertRaises(frappe.PermissionError):
-			admin.update_outlet(self.outlet_a.name, {"is_training": 1})
-		with self.assertRaises(frappe.PermissionError):
-			admin.update_outlet(self.outlet_a.name, {"is_active": 0})
-		with self.assertRaises(frappe.PermissionError):
-			admin.create_outlet({"outlet_code": "ADM-NEW", "outlet_name": "New"})
-		with self.assertRaises(frappe.PermissionError):
-			admin.archive_outlet(self.outlet_a.name, 0)
-		with self.assertRaises(frappe.PermissionError):
-			admin.get_outlet(self.outlet_c.name)
-
-		# Global Admin has full outlet lifecycle control and cross-outlet logo rejection on create.
-		frappe.set_user(self.global_admin.name)
 		with self.assertRaises(frappe.PermissionError):
 			admin.create_outlet({"outlet_code": "adm-bad", "outlet_name": "Bad Logo", "logo": logo_b})
 

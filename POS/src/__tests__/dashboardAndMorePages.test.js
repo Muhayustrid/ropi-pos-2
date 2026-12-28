@@ -1,0 +1,246 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { flushPromises, mount } from "@vue/test-utils"
+import { createPinia, setActivePinia } from "pinia"
+import { createMemoryHistory } from "vue-router"
+import DashboardPage from "@/pages/DashboardPage.vue"
+import MoreSettingsPage from "@/pages/MoreSettingsPage.vue"
+import { createAppRouter } from "@/router"
+import { useAuthStore } from "@/stores/auth"
+
+function jsonResponse(body, status = 200) {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	})
+}
+
+function parseMethodFromUrl(url) {
+	return (String(url).split("/api/method/")[1] || "").split("?")[0]
+}
+
+function seedAuth({
+	roleLevel = "POS 2 Cashier",
+	roleProfile = "Cashier",
+	allowDeskAccess = false,
+	isGlobalAdmin = false,
+	capabilities = null,
+	outlets = [
+		{
+			name: "OUT-1",
+			outlet_name: "Outlet Utama",
+			is_training: 0,
+			enable_inventory: 0,
+			enable_production_bom: 0,
+			enable_supplier_payables: 0,
+		},
+		{
+			name: "OUT-2",
+			outlet_name: "Outlet Cabang",
+			is_training: 0,
+			enable_inventory: 0,
+			enable_production_bom: 0,
+			enable_supplier_payables: 0,
+		},
+	],
+	activeOutlet = null,
+	activeShift = null,
+	outletOpenShift = null,
+	readiness = null,
+} = {}) {
+	const auth = useAuthStore()
+	auth.applyContext({
+		user: {
+			name: "staff@example.com",
+			full_name: "Siti Rahma",
+			email: "staff@example.com",
+			role_profile: roleProfile,
+			role_level: roleLevel,
+			all_outlets: isGlobalAdmin,
+			is_global_admin: isGlobalAdmin,
+			allow_desk_access: allowDeskAccess,
+			...(capabilities ? { capabilities } : {}),
+		},
+		outlets,
+		active_outlet: activeOutlet ?? outlets[0],
+		active_shift: activeShift,
+		outlet_open_shift: outletOpenShift,
+		readiness,
+		branding: { app_name: "ROPI POS 2", app_logo: null },
+		csrf_token: "csrf-dash-1",
+	})
+	return auth
+}
+
+describe("Tahap 4 — DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
+	beforeEach(() => {
+		setActivePinia(createPinia())
+		vi.stubGlobal("fetch", vi.fn())
+	})
+
+	afterEach(() => {
+		delete window.boot
+		vi.unstubAllGlobals()
+	})
+
+	test("DashboardPage renders readiness checklist, KPIs, low stock, recent orders, and multi-outlet switcher for Cashier", async () => {
+		const auth = seedAuth({
+			roleLevel: "POS 2 Cashier",
+			roleProfile: "Cashier",
+			allowDeskAccess: false,
+		})
+		const switchSpy = vi.spyOn(auth, "switchOutlet").mockResolvedValueOnce(null)
+
+		fetch.mockImplementation(async (url) => {
+			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.auth.get_dashboard_summary") {
+				return jsonResponse({
+					message: {
+						outlet: "OUT-1",
+						today: "2026-12-28",
+						server_now: "2026-12-28 10:15:00",
+						readiness: {
+							outlet: "OUT-1",
+							ready: false,
+							next_step: "products",
+							checks: [
+								{ key: "payment_method", label: "Metode pembayaran aktif tersedia", done: true, action: "/catalog/payments" },
+								{ key: "products", label: "Minimal 1 produk aktif tampil di Kasir", done: false, action: "/catalog/products" },
+								{ key: "pricing", label: "Produk memiliki harga jual", done: false, action: "/catalog/products" },
+							],
+						},
+						active_shift: null,
+						outlet_open_shift: null,
+						kpis: {
+							today_sales: 245000,
+							today_orders: 12,
+							today_expenses: 30000,
+							pending_drafts: 2,
+						},
+						low_stock_products: [
+							{ name: "PROD-1", product_name: "Roti Coklat", sku: "RC-01", current_stock: 2, unit_name: "pcs", price: 15000 },
+						],
+						recent_orders: [
+							{
+								name: "DRF-001",
+								order_no: "DRF-001",
+								status: "Draft",
+								order_datetime: "2026-12-28 10:05:00",
+								customer_name: "",
+								table_label: "Meja 4",
+								payment_method_name: "",
+								grand_total: 45000,
+							},
+						],
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/")
+		await router.isReady()
+
+		const wrapper = mount(DashboardPage, {
+			global: {
+				plugins: [router],
+				stubs: { Teleport: true },
+			},
+		})
+		await flushPromises()
+
+		expect(wrapper.text()).toContain("Halo, Siti")
+		expect(wrapper.find("[data-dashboard-open-cashier]").attributes("href")).toBe("/cashier")
+		expect(wrapper.find("[data-dashboard-outlet-switcher]").exists()).toBe(true)
+		expect(wrapper.find("[data-readiness-card]").exists()).toBe(true)
+		expect(wrapper.find("[data-kpi-sales]").text()).toContain("Rp 245.000")
+		expect(wrapper.find("[data-kpi-orders]").text()).toContain("12")
+		expect(wrapper.find("[data-kpi-expenses]").text()).toContain("Rp 30.000")
+		expect(wrapper.find("[data-kpi-drafts]").text()).toContain("2")
+		expect(wrapper.find('[data-low-stock-product="PROD-1"]').text()).toContain("Roti Coklat")
+
+		// Clicking a Draft order in Beranda jumps straight to /cashier?draft=<name>.
+		await wrapper.find('[data-recent-order="DRF-001"]').trigger("click")
+		await flushPromises()
+		expect(router.currentRoute.value.fullPath).toBe("/cashier?draft=DRF-001")
+
+		// Multi-outlet switcher calls auth.switchOutlet for Cashier assigned to 2 outlets.
+		await wrapper.find("[data-dashboard-outlet-switcher]").setValue("OUT-2")
+		expect(switchSpy).toHaveBeenCalledWith("OUT-2")
+	})
+
+	test("MoreSettingsPage dynamically filters items by custom role capabilities and gates Frappe Desk Admin card by allowDeskAccess", async () => {
+		// 1. Custom SPA-only role "Staff Gudang" (inventory only, allow_desk_access = false).
+		seedAuth({
+			roleLevel: "POS 2 Manager",
+			roleProfile: "Staff Gudang",
+			allowDeskAccess: false,
+			capabilities: {
+				can_sell: false,
+				can_join_shift: false,
+				can_view_hpp: false,
+				can_manage_catalog: false,
+				can_manage_inventory: true,
+				can_manage_purchasing: false,
+				can_manage_expenses: false,
+				can_view_reports: false,
+				can_manage_outlet_settings: false,
+				can_manage_outlet_users: false,
+				can_manage_global_admin: false,
+			},
+		})
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/more")
+		await router.isReady()
+
+		const gudangWrapper = mount(MoreSettingsPage, {
+			global: { plugins: [router] },
+		})
+		await flushPromises()
+
+		expect(gudangWrapper.find("[data-desk-admin-card]").exists()).toBe(false)
+		expect(gudangWrapper.find('[data-more-link="/inventory/in"]').exists()).toBe(true)
+		expect(gudangWrapper.find('[data-more-link="/inventory/opname"]').exists()).toBe(true)
+		expect(gudangWrapper.find('[data-more-link="/printer"]').exists()).toBe(true)
+		expect(gudangWrapper.find('[data-more-link="/cashier"]').exists()).toBe(false)
+		expect(gudangWrapper.find('[data-more-link="/finance/expenses"]').exists()).toBe(false)
+		expect(gudangWrapper.find('[data-more-link="/users"]').exists()).toBe(false)
+		gudangWrapper.unmount()
+
+		// 2. Admin Outlet (allow_desk_access = true) sees native Frappe Desk Admin card + outlet admin routes (no /settings).
+		seedAuth({
+			roleLevel: "POS 2 Outlet Admin",
+			roleProfile: "Admin Outlet",
+			allowDeskAccess: true,
+			isGlobalAdmin: false,
+			capabilities: {
+				can_sell: true,
+				can_join_shift: true,
+				can_view_hpp: true,
+				can_manage_catalog: true,
+				can_manage_inventory: true,
+				can_manage_purchasing: true,
+				can_manage_expenses: true,
+				can_view_reports: true,
+				can_manage_outlet_settings: true,
+				can_manage_outlet_users: true,
+				can_manage_global_admin: false,
+			},
+		})
+
+		const adminOutletWrapper = mount(MoreSettingsPage, {
+			global: { plugins: [router] },
+		})
+		await flushPromises()
+
+		const deskCard = adminOutletWrapper.find("[data-desk-admin-card]")
+		expect(deskCard.exists()).toBe(true)
+		expect(adminOutletWrapper.find("[data-open-frappe-desk]").attributes("href")).toBe(
+			"/desk/ropi-pos-2",
+		)
+		expect(adminOutletWrapper.find('[data-more-link="/outlets"]').exists()).toBe(true)
+		expect(adminOutletWrapper.find('[data-more-link="/users"]').exists()).toBe(true)
+		expect(adminOutletWrapper.find('[data-more-link="/settings"]').exists()).toBe(false)
+		expect(adminOutletWrapper.find('[data-more-link="/inventory/production"]').exists()).toBe(false)
+	})
+})

@@ -26,6 +26,7 @@ class TestOrdersApi(IntegrationTestCase):
 			is_active=1,
 			require_shift=1,
 			enable_inventory=1,
+			enable_production_bom=1,
 			allow_cashier_void=0,
 			allow_negative_stock=0,
 			enable_tax=1,
@@ -498,7 +499,6 @@ class TestOrdersApi(IntegrationTestCase):
 		from ropi_pos_2.api import orders
 
 		self._open_shift(self.cashier_a.name, self.outlet_a.name)
-		self._open_shift(self.manager_a.name, self.outlet_a.name)
 		order = self._submit_order(
 			self.cashier_a.name,
 			self.outlet_a.name,
@@ -779,7 +779,6 @@ class TestOrdersApi(IntegrationTestCase):
 		drink_doc = frappe.get_doc("POS 2 Product", drink["name"])
 		activate_outlet_price_list(self.outlet_a.name, products=[drink_doc])
 		self._open_shift(self.cashier_a.name, self.outlet_a.name)
-		self._open_shift(self.manager_a.name, self.outlet_a.name)
 
 		ord_ret = self._submit_order(
 			self.cashier_a.name,

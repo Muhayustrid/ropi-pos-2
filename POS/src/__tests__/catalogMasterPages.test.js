@@ -555,10 +555,14 @@ describe("CatalogProductsPage", () => {
 		expect(wrapper.find("[data-hq-picker-toggle]").exists()).toBe(false)
 		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("tautan HQ")
 		expect(wrapper.find('[data-delete-product="PROD-1"]').exists()).toBe(true)
-		expect(wrapper.find("[data-product-price]").exists()).toBe(false)
+		expect(wrapper.find("[data-product-price]").exists()).toBe(true)
 		expect(wrapper.find("[data-margin-preview]").exists()).toBe(false)
 		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("Urutan")
 		expect(wrapper.text()).toContain("15")
+		const priceInput = wrapper.find("[data-product-price]")
+		priceInput.element.value = "22000"
+		priceInput.element.setSelectionRange(5, 5)
+		await priceInput.trigger("input")
 		const hppInput = wrapper.find("[data-product-hpp]")
 		hppInput.element.value = "10000"
 		hppInput.element.setSelectionRange(5, 5)
@@ -573,9 +577,9 @@ describe("CatalogProductsPage", () => {
 		)
 		const payload = parseJsonBody(saveCall[1])
 		expect(payload.outlet).toBe("OUT-1")
+		expect(payload.data.price).toBe(22000)
 		expect(payload.data.hpp).toBe(10000)
 		expect(typeof payload.data.hpp).toBe("number")
-		expect(Object.hasOwn(payload.data, "price")).toBe(false)
 		expect(Object.hasOwn(payload.data, "sort_order")).toBe(false)
 		expect(Object.hasOwn(payload.data, "current_stock")).toBe(false)
 

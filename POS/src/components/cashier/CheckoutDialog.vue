@@ -569,10 +569,17 @@ async function handleSubmit() {
 	printWarning.value = ""
 	let orderResult = null
 	try {
-		const res = await callMethod("ropi_pos_2.api.cashier.submit_order", {
-			outlet: targetOutlet,
-			payload: attempt.payload,
-		})
+		const draftName = cart.activeDraftName
+		const res = draftName
+			? await callMethod("ropi_pos_2.api.cashier.pay_draft_order", {
+					outlet: targetOutlet,
+					order: draftName,
+					payload: attempt.payload,
+				})
+			: await callMethod("ropi_pos_2.api.cashier.submit_order", {
+					outlet: targetOutlet,
+					payload: attempt.payload,
+				})
 		if (seq !== actionSeq) {
 			return
 		}

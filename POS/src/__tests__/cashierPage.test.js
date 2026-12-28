@@ -426,7 +426,7 @@ describe("CashierPage", () => {
 		expect(auth.activeShift?.name).toBe("SHIFT-OUT2")
 	})
 
-	test("enforces mandatory non-dismissible shift popup when require_shift is 1 and unlocks after opening shift", async () => {
+	test("shows non-blocking inline shift gate card when require_shift is 1 and unlocks after opening shift", async () => {
 		const { wrapper, auth, cart } = await mountCashier({
 			handler: (url) => {
 				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
@@ -435,6 +435,21 @@ describe("CashierPage", () => {
 							outlet: { require_shift: 1 },
 							active_shift: null,
 						}),
+					})
+				}
+				if (url.startsWith("/api/method/ropi_pos_2.api.shifts.get_opening_context")) {
+					return jsonResponse({
+						message: {
+							outlet: { name: "OUT-1", outlet_name: "Outlet Utama", require_shift: 1 },
+							server_now: "2026-12-28 08:00:00",
+							active_shift: null,
+							can_open: true,
+							can_join: false,
+							can_force_close: false,
+							handover: null,
+							slots: [],
+							pending_transferred_drafts: 0,
+						},
 					})
 				}
 				if (url === "/api/method/ropi_pos_2.api.shifts.open_shift") {
@@ -453,25 +468,21 @@ describe("CashierPage", () => {
 
 		const gate = wrapper.find("[data-shift-gate]")
 		expect(gate.exists()).toBe(true)
-		expect(gate.find("[data-shift-form]").exists()).toBe(true)
-		expect(gate.find(".cashier-modal-close").exists()).toBe(false)
-		expect(gate.text()).not.toContain("Batal")
+		expect(gate.find("[data-open-shift-gate-btn]").exists()).toBe(true)
 		expect(wrapper.find(".cashier-layout").attributes("inert")).toBeDefined()
 		expect(wrapper.find("[data-mobile-cart-bar]").exists()).toBe(false)
-
-		// Backdrop click and Escape must not dismiss the mandatory shift gate.
-		await gate.trigger("click")
-		await gate.trigger("keydown", { key: "Escape" })
-		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true, bubbles: true }))
-		await nextTick()
-		expect(wrapper.find("[data-shift-gate]").exists()).toBe(true)
 
 		// Adding products is blocked until shift is opened.
 		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
 		await nextTick()
 		expect(cart.items).toHaveLength(0)
 
-		await wrapper.find("[data-shift-submit]").trigger("click")
+		// Clicking "Mulai Shift ->" opens the single centralized ShiftActionDialogs modal.
+		await gate.find("[data-open-shift-gate-btn]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find("[data-shift-form]").exists()).toBe(true)
+
+		await wrapper.find("[data-shift-form]").trigger("submit")
 		await flushPromises()
 
 		expect(auth.activeShift?.name).toBe("SHIFT-NEW")

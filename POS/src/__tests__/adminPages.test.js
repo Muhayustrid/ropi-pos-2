@@ -1004,12 +1004,20 @@ describe("UsersPage", () => {
 		vi.unstubAllGlobals()
 	})
 
+	const SAMPLE_ROLE_PROFILES_ALL = [
+		{ name: "Cashier", role_name: "Cashier", role_level: "POS 2 Cashier", all_outlets: false, allow_desk_access: false },
+		{ name: "Staff Gudang", role_name: "Staff Gudang", role_level: "POS 2 Manager", all_outlets: false, allow_desk_access: false },
+		{ name: "Admin Outlet", role_name: "Admin Outlet", role_level: "POS 2 Outlet Admin", all_outlets: false, allow_desk_access: true },
+		{ name: "Admin", role_name: "Admin", role_level: "POS 2 Admin", all_outlets: true, allow_desk_access: true },
+	]
+
 	const SAMPLE_USERS = [
 		{
 			user: "kasir@example.com",
 			full_name: "Kasir Satu",
 			email: "kasir@example.com",
 			enabled: true,
+			role_profile: "Cashier",
 			role_level: "POS 2 Cashier",
 			all_outlets: false,
 			outlets: ["OUT-1"],
@@ -1017,11 +1025,12 @@ describe("UsersPage", () => {
 			is_self: false,
 		},
 		{
-			user: "manager@example.com",
-			full_name: "Manajer Satu",
-			email: "manager@example.com",
+			user: "oadmin@example.com",
+			full_name: "Admin Outlet Satu",
+			email: "oadmin@example.com",
 			enabled: true,
-			role_level: "POS 2 Manager",
+			role_profile: "Admin Outlet",
+			role_level: "POS 2 Outlet Admin",
 			all_outlets: false,
 			outlets: ["OUT-1"],
 			is_active: true,
@@ -1029,16 +1038,19 @@ describe("UsersPage", () => {
 		},
 	]
 
-	test("Manager role options contain ONLY POS 2 Cashier and cannot edit self", async () => {
+	test("Admin Outlet sees Cashier & custom Staff Gudang role profiles and cannot edit self", async () => {
 		seedContext({
-			roleLevel: "POS 2 Manager",
+			roleLevel: "POS 2 Outlet Admin",
 			isGlobalAdmin: false,
 			allOutlets: false,
-			user: "manager@example.com",
+			user: "oadmin@example.com",
 		})
 
 		fetch.mockImplementation(async (url) => {
 			const method = parseMethodFromUrl(url)
+			if (method === "ropi_pos_2.api.admin.list_role_profiles") {
+				return jsonResponse({ message: SAMPLE_ROLE_PROFILES_ALL.slice(0, 2) })
+			}
 			if (method === "ropi_pos_2.api.admin.list_users") {
 				return jsonResponse({ message: SAMPLE_USERS })
 			}
@@ -1057,10 +1069,10 @@ describe("UsersPage", () => {
 		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Aksi")
 		expect(wrapper.find('[data-edit-user="kasir@example.com"]').exists()).toBe(false)
 
-		await wrapper.find('[data-user-row="manager@example.com"]').trigger("click")
+		await wrapper.find('[data-user-row="oadmin@example.com"]').trigger("click")
 		expect(wrapper.find("[data-user-detail-drawer]").exists()).toBe(true)
-		expect(wrapper.find('[data-edit-user="manager@example.com"]').exists()).toBe(false)
-		expect(wrapper.find('[data-reset-user="manager@example.com"]').exists()).toBe(false)
+		expect(wrapper.find('[data-edit-user="oadmin@example.com"]').exists()).toBe(false)
+		expect(wrapper.find('[data-reset-user="oadmin@example.com"]').exists()).toBe(false)
 		expect(wrapper.find("[data-user-readonly-hint]").exists()).toBe(true)
 
 		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
@@ -1073,11 +1085,11 @@ describe("UsersPage", () => {
 			.find("[data-user-role]")
 			.findAll("option")
 			.map((opt) => opt.attributes("value"))
-		expect(roleOptions).toEqual(["POS 2 Cashier"])
+		expect(roleOptions).toEqual(["Cashier", "Staff Gudang"])
 		expect(wrapper.find("[data-user-all-outlets]").exists()).toBe(false)
 	})
 
-	test("Scoped Admin role options exclude POS 2 Admin and reset password validates min 8 chars + match", async () => {
+	test("Scoped Admin role profile options exclude global Admin and reset password validates min 8 chars + match", async () => {
 		seedContext({
 			roleLevel: "POS 2 Admin",
 			isGlobalAdmin: false,
@@ -1091,6 +1103,9 @@ describe("UsersPage", () => {
 			const body = parseJsonBody(options)
 			calls.push({ method, body })
 
+			if (method === "ropi_pos_2.api.admin.list_role_profiles") {
+				return jsonResponse({ message: SAMPLE_ROLE_PROFILES_ALL.slice(0, 2) })
+			}
 			if (method === "ropi_pos_2.api.admin.list_users") {
 				return jsonResponse({ message: SAMPLE_USERS })
 			}
@@ -1113,7 +1128,7 @@ describe("UsersPage", () => {
 			.find("[data-user-role]")
 			.findAll("option")
 			.map((opt) => opt.attributes("value"))
-		expect(roleOptions).toEqual(["POS 2 Cashier", "POS 2 Manager"])
+		expect(roleOptions).toEqual(["Cashier", "Staff Gudang"])
 		expect(wrapper.find("[data-user-all-outlets]").exists()).toBe(false)
 
 		await wrapper.find("[data-cancel-user]").trigger("click")
@@ -1197,6 +1212,9 @@ describe("UsersPage", () => {
 			const body = parseJsonBody(options)
 			calls.push({ method, body })
 
+			if (method === "ropi_pos_2.api.admin.list_role_profiles") {
+				return jsonResponse({ message: SAMPLE_ROLE_PROFILES_ALL })
+			}
 			if (method === "ropi_pos_2.api.admin.list_users") {
 				return jsonResponse({ message: rowsWithSysMgr })
 			}
@@ -1236,7 +1254,7 @@ describe("UsersPage", () => {
 		expect(wrapper.find("[data-user-password]").element.value).toBe("")
 		expect(wrapper.find("[data-user-all-outlets]").exists()).toBe(false)
 
-		await wrapper.find("[data-user-role]").setValue("POS 2 Admin")
+		await wrapper.find("[data-user-role]").setValue("Admin")
 		expect(wrapper.find("[data-user-all-outlets]").exists()).toBe(true)
 		await wrapper.find("[data-user-email]").setValue("baru@example.com")
 		await wrapper.find("[data-user-full-name]").setValue("Admin Baru")
@@ -1250,16 +1268,17 @@ describe("UsersPage", () => {
 			email: "baru@example.com",
 			full_name: "Admin Baru",
 			password: "StrongPass123!",
+			role_profile: "Admin",
 			role_level: "POS 2 Admin",
 			all_outlets: 1,
 			outlets: [],
 		})
 
-		// Update existing user payload via row click -> detail drawer -> edit drawer
+		// Update existing user payload via row click -> detail drawer -> edit drawer (switch to custom Staff Gudang)
 		await wrapper.find('[data-user-row="kasir@example.com"]').trigger("click")
 		await wrapper.find('[data-edit-user="kasir@example.com"]').trigger("click")
 		await wrapper.find("[data-user-full-name]").setValue("Kasir Diperbarui")
-		await wrapper.find("[data-user-role]").setValue("POS 2 Manager")
+		await wrapper.find("[data-user-role]").setValue("Staff Gudang")
 		await wrapper.find("[data-user-is-active]").setValue(false)
 		await wrapper.find("[data-user-form]").trigger("submit.prevent")
 		await flushPromises()
@@ -1268,6 +1287,7 @@ describe("UsersPage", () => {
 		expect(updateCall.body).toEqual({
 			user: "kasir@example.com",
 			full_name: "Kasir Diperbarui",
+			role_profile: "Staff Gudang",
 			role_level: "POS 2 Manager",
 			outlets: ["OUT-1"],
 			is_active: 0,
@@ -1305,6 +1325,9 @@ describe("UsersPage", () => {
 			const method = parseMethodFromUrl(url)
 			const body = parseJsonBody(options)
 			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.admin.list_role_profiles") {
+				return jsonResponse({ message: SAMPLE_ROLE_PROFILES_ALL })
+			}
 			if (method === "ropi_pos_2.api.admin.list_users") {
 				return jsonResponse({ message: rows })
 			}

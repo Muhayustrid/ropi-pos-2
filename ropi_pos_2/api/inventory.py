@@ -1,13 +1,13 @@
 import re
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
+from frappe import _
 from frappe.query_builder import Order
 from frappe.utils import cint, get_datetime, getdate, now_datetime, nowdate
 
 from ropi_pos_2.api.catalog import compute_component_availability, load_product_components
 from ropi_pos_2.api.common import (
-	is_inventory_enabled,
 	next_document_number,
 	optional_str,
 	parse_dict_arg,
@@ -15,10 +15,21 @@ from ropi_pos_2.api.common import (
 	parse_float,
 	parse_list_arg,
 	parse_optional_int,
-	require_inventory_enabled,
 	require_str,
 )
 from ropi_pos_2.inventory_engine import apply_stock_movements
+from ropi_pos_2.inventory_policy import (
+	build_opname_template_csv,
+	build_stock_report,
+	delete_opname_draft,
+	finalize_opname_session,
+	get_active_opname_state,
+	is_production_bom_enabled,
+	parse_and_apply_opname_csv,
+	require_production_bom_enabled,
+	start_opname_session,
+	update_opname_draft,
+)
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_hpp_history.pos_2_hpp_history import VALID_HPP_SOURCES
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_stock_entry.pos_2_stock_entry import (
 	VALID_STOCK_ENTRY_STATUSES,
@@ -27,7 +38,24 @@ from ropi_pos_2.ropi_pos_2.doctype.pos_2_stock_entry.pos_2_stock_entry import (
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_stock_ledger.pos_2_stock_ledger import (
 	VALID_STOCK_VOUCHER_TYPES,
 )
-from ropi_pos_2.security import ROLE_CASHIER, ROLE_MANAGER, ROLE_RANK, require_outlet_access
+from ropi_pos_2.access_policy import (
+	ROLE_CASHIER,
+	can_view_hpp,
+	has_capability,
+	require_capability,
+	require_outlet_access,
+)
+from ropi_pos_2.primitives import (
+	escape_like as _escape_like,
+	fetch_user_full_names as _fetch_user_full_names,
+	money as _money,
+	parse_optional_date_range as _parse_date_range,
+	round_idr as _round_idr,
+	to_decimal as _to_decimal,
+	validate_db_bounds as _validate_db_bounds,
+	validate_decimal_bounds as _validate_decimal_bounds,
+)
+from ropi_pos_2.suppliers import is_supplier_allowed_for_outlet
 from ropi_pos_2.validation import normalize_code
 
 BALANCE_PRODUCT_FIELDS = (
@@ -80,6 +108,7 @@ ENTRY_HEADER_FIELDS = (
 	"entry_no",
 	"outlet",
 	"entry_type",
+	"supplier",
 	"posting_datetime",
 	"reason",
 	"notes",
@@ -126,7 +155,7 @@ def get_stock_balance(
 	# Include bool so Frappe's Pydantic layer does not coerce True/False before parse_float.
 	low_stock_threshold: bool | float | int | str | None = None,
 ) -> dict:
-	clean_outlet = _require_manager_outlet(outlet)
+	clean_outlet, access = _require_outlet_with_capability(outlet, "can_manage_inventory")
 	clean_search = optional_str(search, "Pencarian")
 	clean_category = optional_str(category, "Kategori")
 	only_tracked = bool(parse_flag(tracked_only, "Filter lacak stok"))
@@ -158,8 +187,19 @@ def get_stock_balance(
 
 	category_names = _fetch_label_map("POS 2 Category", clean_outlet, [row.category for row in rows], "category_name")
 	unit_names = _fetch_label_map("POS 2 Unit", clean_outlet, [row.unit for row in rows], "unit_name")
-	comp_map = load_product_components(clean_outlet, [row.name for row in rows], auto_only=True)
-	return _build_stock_balance_response(rows, category_names, unit_names, threshold, comp_map)
+	comp_map = (
+		load_product_components(clean_outlet, [row.name for row in rows], auto_only=True)
+		if is_production_bom_enabled(clean_outlet)
+		else {}
+	)
+	res = _build_stock_balance_response(rows, category_names, unit_names, threshold, comp_map)
+	if not can_view_hpp(access):
+		for item in res.get("items") or []:
+			item.pop("hpp", None)
+			item.pop("stock_value", None)
+		if isinstance(res.get("summary"), dict):
+			res["summary"].pop("total_stock_value", None)
+	return res
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -319,6 +359,7 @@ def list_stock_entries(
 	outlet: str,
 	entry_type: str | None = None,
 	status: str | None = None,
+	supplier: str | None = None,
 	date_from: str | None = None,
 	date_to: str | None = None,
 	limit: bool | int | str = 50,
@@ -326,10 +367,17 @@ def list_stock_entries(
 	clean_outlet = _require_manager_outlet(outlet)
 	clean_entry_type = optional_str(entry_type, "Tipe transaksi stok")
 	if clean_entry_type and clean_entry_type not in VALID_STOCK_ENTRY_TYPES:
-		frappe.throw(f"Tipe transaksi stok tidak valid: {clean_entry_type}.", frappe.ValidationError)
+		frappe.throw(
+			_("Tipe transaksi stok tidak valid: {0}.").format(clean_entry_type),
+			frappe.ValidationError,
+		)
 	clean_status = optional_str(status, "Status transaksi stok")
 	if clean_status and clean_status not in VALID_STOCK_ENTRY_STATUSES:
-		frappe.throw(f"Status transaksi stok tidak valid: {clean_status}.", frappe.ValidationError)
+		frappe.throw(
+			_("Status transaksi stok tidak valid: {0}.").format(clean_status),
+			frappe.ValidationError,
+		)
+	clean_supplier = optional_str(supplier, "Supplier")
 
 	parsed_from, parsed_to = _parse_date_range(date_from, date_to)
 	clamped_limit = max(1, min(200, parse_optional_int(limit, "Batas data", default=50)))
@@ -344,6 +392,8 @@ def list_stock_entries(
 		query = query.where(table.entry_type == clean_entry_type)
 	if clean_status:
 		query = query.where(table.status == clean_status)
+	if clean_supplier:
+		query = query.where(table.supplier == clean_supplier)
 	query = _apply_datetime_range(query, table.posting_datetime, parsed_from, parsed_to)
 	rows = (
 		query.orderby(table.posting_datetime, order=Order.desc)
@@ -354,8 +404,19 @@ def list_stock_entries(
 	)
 
 	user_names = _fetch_user_full_names([row.created_by for row in rows] + [row.modified_by for row in rows])
+	supplier_names = _fetch_supplier_names([row.supplier for row in rows])
 	item_counts = _fetch_entry_item_counts([row.name for row in rows])
-	return [_serialize_entry_header(row, user_names, item_counts.get(row.name, 0)) for row in rows]
+	item_previews = _fetch_entry_item_previews(clean_outlet, [row.name for row in rows])
+	return [
+		_serialize_entry_header(
+			row,
+			user_names,
+			item_counts.get(row.name, 0),
+			supplier_names=supplier_names,
+			items_preview=item_previews.get(row.name, []),
+		)
+		for row in rows
+	]
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -382,9 +443,26 @@ def get_stock_entry(outlet: str, name: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def create_stock_entry(outlet: str, data: dict | str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
-	require_inventory_enabled(clean_outlet)
 	payload = parse_dict_arg(data, "Data transaksi stok")
 	entry_spec = _parse_stock_entry_payload(payload)
+	clean_supplier = entry_spec.get("supplier")
+	if clean_supplier:
+		supplier_row = frappe.db.get_value(
+			"POS 2 Supplier",
+			clean_supplier,
+			["name", "outlet", "is_global", "is_hq_supplier"],
+			as_dict=True,
+		)
+		if not supplier_row:
+			frappe.throw(
+				_("Supplier '{0}' tidak ditemukan.").format(clean_supplier),
+				frappe.ValidationError,
+			)
+		if not is_supplier_allowed_for_outlet(supplier_row, clean_outlet):
+			frappe.throw(
+				_("Supplier '{0}' tidak tersedia untuk outlet {1}.").format(clean_supplier, clean_outlet),
+				frappe.PermissionError,
+			)
 	parsed_items = _resolve_and_validate_entry_products(clean_outlet, entry_spec["entry_type"], entry_spec["items"])
 
 	savepoint = "pos2_stock_entry"
@@ -404,7 +482,7 @@ def create_stock_entry(outlet: str, data: dict | str) -> dict:
 			as_dict=True,
 		)
 		if not locked_outlet:
-			frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+			frappe.throw(_("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
 		allow_negative_stock = bool(cint(locked_outlet[0].allow_negative_stock))
 		product_state = _lock_tracked_products(clean_outlet, [row["product"] for row in parsed_items])
 		child_items, movements, total_amount = _build_entry_lines_and_movements(
@@ -419,6 +497,7 @@ def create_stock_entry(outlet: str, data: dict | str) -> dict:
 				"entry_no": entry_no,
 				"outlet": clean_outlet,
 				"entry_type": entry_spec["entry_type"],
+				"supplier": clean_supplier,
 				"posting_datetime": entry_spec["posting_datetime"],
 				"reason": entry_spec["reason"],
 				"notes": entry_spec["notes"],
@@ -448,6 +527,84 @@ def create_stock_entry(outlet: str, data: dict | str) -> dict:
 
 
 @frappe.whitelist(methods=["GET", "POST"])
+def get_stock_report(
+	outlet: str,
+	days: bool | int | str = 7,
+	low_stock_threshold: bool | float | int | str = 5,
+) -> dict:
+	clean_outlet, access = _require_outlet_with_capability(outlet, "can_manage_inventory")
+	period_days = parse_optional_int(days, "Periode hari", default=7)
+	threshold = _parse_low_stock_threshold(low_stock_threshold)
+	res = build_stock_report(clean_outlet, days=period_days, low_stock_threshold=float(threshold))
+	if not can_view_hpp(access):
+		for key in ("low_stock_items", "top_in_items", "top_out_items"):
+			for item in res.get(key) or []:
+				item.pop("hpp", None)
+				item.pop("stock_value", None)
+		if isinstance(res.get("summary"), dict):
+			res["summary"].pop("total_stock_value", None)
+	return res
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_stock_opname_state(outlet: str, history_limit: bool | int | str = 20) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	limit_val = max(1, min(100, parse_optional_int(history_limit, "Batas riwayat", default=20)))
+	return get_active_opname_state(clean_outlet, history_limit=limit_val)
+
+
+@frappe.whitelist(methods=["POST"])
+def start_stock_opname(outlet: str, notes: str = "") -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_notes = optional_str(notes, "Catatan") or ""
+	return start_opname_session(clean_outlet, notes=clean_notes)
+
+
+@frappe.whitelist(methods=["POST"])
+def update_stock_opname_draft(
+	outlet: str,
+	name: str,
+	items: list | str | None = None,
+	notes: str | None = None,
+) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_name = require_str(name, "Sesi Stock Opname")
+	parsed_items = parse_list_arg(items, "Daftar item Stock Opname") if items is not None else None
+	clean_notes = optional_str(notes, "Catatan") if notes is not None else None
+	return update_opname_draft(clean_outlet, clean_name, items=parsed_items, notes=clean_notes)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_stock_opname_draft(outlet: str, name: str) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_name = require_str(name, "Sesi Stock Opname")
+	return delete_opname_draft(clean_outlet, clean_name)
+
+
+@frappe.whitelist(methods=["POST"])
+def finalize_stock_opname(outlet: str, name: str, notes: str | None = None) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_name = require_str(name, "Sesi Stock Opname")
+	clean_notes = optional_str(notes, "Catatan") if notes is not None else None
+	return finalize_opname_session(clean_outlet, clean_name, notes=clean_notes)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def export_stock_opname_template(outlet: str, name: str) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_name = require_str(name, "Sesi Stock Opname")
+	return build_opname_template_csv(clean_outlet, clean_name)
+
+
+@frappe.whitelist(methods=["POST"])
+def import_stock_opname_template(outlet: str, name: str, csv_content: str) -> dict:
+	clean_outlet = _require_manager_outlet(outlet)
+	clean_name = require_str(name, "Sesi Stock Opname")
+	raw_csv = require_str(csv_content, "Isi template CSV")
+	return parse_and_apply_opname_csv(clean_outlet, clean_name, raw_csv)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
 def list_production_entries(
 	outlet: str,
 	date_from: str | None = None,
@@ -456,6 +613,7 @@ def list_production_entries(
 	limit: bool | int | str = 100,
 ) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
+	require_production_bom_enabled(clean_outlet)
 	clean_product = _validate_optional_outlet_product(clean_outlet, product)
 	parsed_from, parsed_to = _parse_date_range(date_from, date_to)
 	clamped_limit = max(1, min(500, parse_optional_int(limit, "Batas data", default=100)))
@@ -493,7 +651,7 @@ def list_production_entries(
 @frappe.whitelist(methods=["POST"])
 def create_production_entry(outlet: str, data: dict | str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
-	require_inventory_enabled(clean_outlet)
+	require_production_bom_enabled(clean_outlet)
 	payload = parse_dict_arg(data, "Data masak / produksi")
 	spec = _parse_production_payload(payload)
 	output_doc, comp_rows = _load_batch_production_target(clean_outlet, spec["product"])
@@ -668,7 +826,7 @@ def get_daily_stock_list(
 	return {
 		"items": items,
 		"categories": categories,
-		"can_toggle_tracking": ROLE_RANK[access["role_level"]] >= ROLE_RANK[ROLE_MANAGER],
+		"can_toggle_tracking": has_capability(access, "can_manage_inventory"),
 		"recent_updates": recent_updates,
 	}
 
@@ -800,11 +958,6 @@ def _serialize_daily_stock_entries(outlet: str, rows: list) -> list[dict]:
 @frappe.whitelist(methods=["POST"])
 def save_daily_stock(outlet: str, data: dict | str) -> dict:
 	clean_outlet, _ = _require_outlet_with_role(outlet, ROLE_CASHIER)
-	if is_inventory_enabled(clean_outlet):
-		frappe.throw(
-			"Halaman Stok Harian hanya tersedia saat mode Inventory tidak aktif.",
-			frappe.ValidationError,
-		)
 
 	payload = parse_dict_arg(data, "Data stok harian")
 	mode = (optional_str(payload.get("mode"), "Mode input stok") or "add").lower()
@@ -1004,7 +1157,7 @@ def get_hpp_history(
 	date_to: str | None = None,
 	limit: bool | int | str = 100,
 ) -> list:
-	clean_outlet = _require_manager_outlet(outlet)
+	clean_outlet, _ = _require_outlet_with_capability(outlet, "can_view_hpp")
 	clean_product = _validate_optional_outlet_product(clean_outlet, product)
 	clean_source = optional_str(source, "Sumber perubahan HPP")
 	if clean_source and clean_source not in VALID_HPP_SOURCES:
@@ -1473,16 +1626,20 @@ def _parse_stock_entry_payload(payload: dict) -> dict:
 		frappe.throw(f"Tipe transaksi stok tidak valid: {entry_type}.", frappe.ValidationError)
 
 	posting_dt = _parse_posting_datetime(payload.get("posting_datetime"))
+	supplier = optional_str(payload.get("supplier"), "Supplier")
 	reason = optional_str(payload.get("reason"), "Alasan") or ""
 	notes = optional_str(payload.get("notes"), "Catatan") or ""
 	raw_items = parse_list_arg(payload.get("items"), "Daftar item transaksi stok")
 	if not raw_items:
-		frappe.throw("Daftar item transaksi stok tidak boleh kosong.", frappe.ValidationError)
+		frappe.throw(_("Daftar item transaksi stok tidak boleh kosong."), frappe.ValidationError)
 
 	items: list[dict] = []
 	for idx, raw in enumerate(raw_items, start=1):
 		if not isinstance(raw, dict):
-			frappe.throw(f"Baris item ke-{idx} harus berupa objek JSON.", frappe.ValidationError)
+			frappe.throw(
+				_("Baris item ke-{0} harus berupa objek JSON.").format(idx),
+				frappe.ValidationError,
+			)
 		product = require_str(raw.get("product"), f"Produk pada baris ke-{idx}")
 		if entry_type == "Stock In":
 			qty = _parse_qty_decimal(raw.get("qty"), f"Qty baris ke-{idx}", allow_zero=False)
@@ -1498,6 +1655,7 @@ def _parse_stock_entry_payload(payload: dict) -> dict:
 
 	return {
 		"entry_type": entry_type,
+		"supplier": supplier,
 		"posting_datetime": posting_dt,
 		"reason": reason,
 		"notes": notes,
@@ -1514,7 +1672,11 @@ def _resolve_and_validate_entry_products(outlet: str, entry_type: str, items: li
 		limit=len(raw_names),
 	)
 	by_key = {row.name.lower(): row for row in existing}
-	comp_map = load_product_components(outlet, [row.name for row in existing], auto_only=True)
+	comp_map = (
+		load_product_components(outlet, [row.name for row in existing], auto_only=True)
+		if is_production_bom_enabled(outlet)
+		else {}
+	)
 	seen_canonical: set[str] = set()
 	resolved: list[dict] = []
 
@@ -1681,8 +1843,9 @@ def _serialize_stock_entry(entry_doc) -> dict:
 		"POS 2 Unit", entry_doc.outlet, [row.unit for row in products_by_id.values()], "unit_name"
 	)
 	user_names = _fetch_user_full_names([entry_doc.created_by, entry_doc.modified_by])
+	supplier_names = _fetch_supplier_names([entry_doc.get("supplier")])
 
-	data = _serialize_entry_header(entry_doc, user_names, len(rows))
+	data = _serialize_entry_header(entry_doc, user_names, len(rows), supplier_names=supplier_names)
 	serialized_items = []
 	for row in rows:
 		product_meta = products_by_id.get(row.product)
@@ -1704,8 +1867,19 @@ def _serialize_stock_entry(entry_doc) -> dict:
 	return data
 
 
-def _serialize_entry_header(row, user_names: dict[str, str], item_count: int) -> dict:
+def _serialize_entry_header(
+	row,
+	user_names: dict[str, str],
+	item_count: int,
+	*,
+	supplier_names: dict[str, str] | None = None,
+	items_preview: list[dict] | None = None,
+) -> dict:
 	data = {field: row.get(field) for field in ENTRY_HEADER_FIELDS}
+	data["supplier"] = data.get("supplier") or None
+	data["supplier_name"] = (
+		(supplier_names or {}).get(data["supplier"], data["supplier"]) if data["supplier"] else None
+	)
 	data["reason"] = data["reason"] or ""
 	data["notes"] = data["notes"] or ""
 	data["total_amount"] = float(
@@ -1718,7 +1892,59 @@ def _serialize_entry_header(row, user_names: dict[str, str], item_count: int) ->
 		user_names.get(data["modified_by"], data["modified_by"]) if data["modified_by"] else None
 	)
 	data["item_count"] = item_count
+	if items_preview is not None:
+		data["items_preview"] = items_preview
 	return data
+
+
+def _fetch_supplier_names(supplier_ids: list[str | None]) -> dict[str, str]:
+	clean = sorted({s for s in supplier_ids if s})
+	if not clean:
+		return {}
+	rows = frappe.get_all(
+		"POS 2 Supplier",
+		filters={"name": ["in", clean]},
+		fields=["name", "supplier_name"],
+		limit=len(clean),
+	)
+	return {row.name: row.supplier_name for row in rows}
+
+
+def _fetch_entry_item_previews(outlet: str, entry_names: list[str]) -> dict[str, list[dict]]:
+	if not entry_names:
+		return {}
+	item_rows = frappe.get_all(
+		"POS 2 Stock Entry Item",
+		filters={"parent": ["in", entry_names], "parenttype": "POS 2 Stock Entry", "parentfield": "items"},
+		fields=["parent", "product", "qty", "unit_cost", "total_cost", "idx"],
+		order_by="parent asc, idx asc",
+		limit=0,
+	)
+	product_ids = list({r.product for r in item_rows if r.product})
+	prod_map: dict[str, dict] = {}
+	if product_ids:
+		for p in frappe.get_all(
+			"POS 2 Product",
+			filters={"outlet": outlet, "name": ["in", product_ids]},
+			fields=["name", "product_name", "unit"],
+			limit=len(product_ids),
+		):
+			prod_map[p.name] = p
+	unit_names = _fetch_label_map("POS 2 Unit", outlet, [p.unit for p in prod_map.values()], "unit_name")
+	grouped: dict[str, list[dict]] = {}
+	for row in item_rows:
+		meta = prod_map.get(row.product)
+		grouped.setdefault(row.parent, []).append(
+			{
+				"product": row.product,
+				"product_name": meta.product_name if meta else row.product,
+				"unit_name": unit_names.get(meta.unit, "") if (meta and meta.unit) else "",
+				"qty": float(_to_decimal(row.qty, "Qty")),
+				"unit_cost": _money(_to_decimal(row.unit_cost, "Biaya satuan"), "Biaya satuan"),
+				"total_cost": float(_round_idr(_to_decimal(row.total_cost, "Total biaya"), "Total biaya")),
+			}
+		)
+	return grouped
 
 
 def _serialize_ledger_row(
@@ -1776,14 +2002,25 @@ def _require_outlet_with_role(outlet: str, min_role: str) -> tuple[str, dict]:
 	access = require_outlet_access(clean_outlet, min_role=min_role)
 	canonical = frappe.db.get_value("POS 2 Outlet", clean_outlet, "name")
 	if not canonical:
-		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
+		frappe.throw(_("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
 	if canonical != clean_outlet:
 		access = require_outlet_access(canonical, min_role=min_role)
 	return canonical, access
 
 
+def _require_outlet_with_capability(outlet: str, capability: str) -> tuple[str, dict]:
+	clean_outlet = normalize_code(require_str(outlet, "Outlet"))
+	access = require_capability(clean_outlet, capability)
+	canonical = frappe.db.get_value("POS 2 Outlet", clean_outlet, "name")
+	if not canonical:
+		frappe.throw(_("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
+	if canonical != clean_outlet:
+		access = require_capability(canonical, capability)
+	return canonical, access
+
+
 def _require_manager_outlet(outlet: str) -> str:
-	canonical, _ = _require_outlet_with_role(outlet, ROLE_MANAGER)
+	canonical, _ = _require_outlet_with_capability(outlet, "can_manage_inventory")
 	return canonical
 
 
@@ -1812,19 +2049,6 @@ def _fetch_label_map(doctype: str, outlet: str, names: list[str | None], label_f
 	return {row.name: row.get(label_field) or row.name for row in rows}
 
 
-def _fetch_user_full_names(users: list[str | None]) -> dict[str, str]:
-	unique_users = list(dict.fromkeys(user for user in users if user))
-	if not unique_users:
-		return {}
-	rows = frappe.get_all(
-		"User",
-		filters={"name": ["in", unique_users]},
-		fields=["name", "full_name"],
-		limit=len(unique_users),
-	)
-	return {row.name: (row.full_name or row.name) for row in rows}
-
-
 def _fetch_entry_item_counts(entry_names: list[str]) -> dict[str, int]:
 	if not entry_names:
 		return {}
@@ -1846,32 +2070,6 @@ def _apply_datetime_range(query, column, parsed_from, parsed_to):
 		# Inclusive microsecond upper bound avoids date.max overflow on 9999-12-31.
 		query = query.where(column <= f"{parsed_to.isoformat()} 23:59:59.999999")
 	return query
-
-
-def _parse_date_range(date_from: str | None, date_to: str | None):
-	parsed_from = _parse_optional_date(date_from, "Tanggal mulai")
-	parsed_to = _parse_optional_date(date_to, "Tanggal berakhir")
-	if parsed_from and parsed_to and parsed_to < parsed_from:
-		frappe.throw(
-			"Tanggal berakhir tidak boleh lebih awal dari tanggal mulai.",
-			frappe.ValidationError,
-		)
-	return parsed_from, parsed_to
-
-
-def _parse_optional_date(value: str | None, field_label: str):
-	cleaned = optional_str(value, field_label)
-	if not cleaned:
-		return None
-	if not _ISO_DATE_RE.fullmatch(cleaned):
-		frappe.throw(f"{field_label} harus berformat YYYY-MM-DD.", frappe.ValidationError)
-	try:
-		parsed = getdate(cleaned)
-	except Exception:
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
-	if not parsed:
-		frappe.throw(f"{field_label} tidak valid.", frappe.ValidationError)
-	return parsed
 
 
 def _parse_posting_datetime(value):
@@ -1925,51 +2123,7 @@ def _validate_qty_precision(value: Decimal, label: str) -> Decimal:
 	return value
 
 
-def _validate_db_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_DB_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum penyimpanan yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _validate_decimal_bounds(value: Decimal, label: str = "Nominal") -> Decimal:
-	if not value.is_finite() or abs(value) > _MAX_ABS_DECIMAL:
-		frappe.throw(f"{label} melebihi batas maksimum yang diizinkan.", frappe.ValidationError)
-	return value
-
-
-def _to_decimal(value, label: str = "Nominal") -> Decimal:
-	if isinstance(value, bool):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	if isinstance(value, Decimal):
-		return _validate_decimal_bounds(value, label)
-	try:
-		parsed = Decimal(str(0 if (value is None or value == "") else value))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid.", frappe.ValidationError)
-	return _validate_decimal_bounds(parsed, label)
-
-
-def _round_idr(value: Decimal, label: str = "Nominal") -> Decimal:
-	_validate_decimal_bounds(value, label)
-	try:
-		return value.quantize(_ONE, rounding=ROUND_HALF_UP)
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)
-
-
-def _money(value: Decimal, label: str = "Nominal") -> float:
-	_validate_decimal_bounds(value, label)
-	try:
-		return float(value.quantize(_CENT, rounding=ROUND_HALF_UP))
-	except (InvalidOperation, OverflowError, ValueError):
-		frappe.throw(f"{label} tidak valid atau terlalu besar.", frappe.ValidationError)
-
-
 def _combine_notes(reason: str, notes: str) -> str:
 	if reason and notes:
 		return f"{reason}: {notes}"
 	return notes or reason
-
-
-def _escape_like(value: str) -> str:
-	return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
