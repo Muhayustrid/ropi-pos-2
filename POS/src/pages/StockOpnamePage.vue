@@ -951,7 +951,6 @@ async function importCsvTemplate(event) {
 	display: flex;
 	align-items: flex-start;
 	gap: 12px;
-	background: #f8fafc;
 }
 .idle-ico {
 	font-size: 22px;

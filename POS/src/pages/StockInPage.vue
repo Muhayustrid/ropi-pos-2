@@ -481,6 +481,12 @@ async function handleSave() {
 .page-notice {
 	margin: 0;
 }
+.panel-card {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e2e8f0);
+	border-radius: 14px;
+	padding: 14px 16px;
+}
 .toolbar-row {
 	display: flex;
 	align-items: center;

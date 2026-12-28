@@ -9,11 +9,11 @@
 	--primary: #0070cc;
 	--primary-dark: #005ba6;
 	--primary-light: #eaf2fb;
-	--v2-bg: #f6f8fa;
+	--v2-bg: #f3f6fa;
 	--v2-surface: #ffffff;
 	--v2-ink: #0f172a;
 	--v2-muted: #64748b;
-	--v2-border: #e8edf1;
+	--v2-border: #e2e8f0;
 	--v2-border-strong: #d7e2ee;
 	--v2-primary: #0070cc;
 	--v2-primary-dark: #0059a8;
@@ -267,9 +267,16 @@ a {
 	}
 }
 
+:where(.panel-card, .surface-card) {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e2e8f0);
+	border-radius: 14px;
+}
+
 .dash-surface,
 .dash-shift-strip,
 .panel-card,
+.surface-card,
 .more-section {
 	box-shadow: var(--shadow-sm);
 }

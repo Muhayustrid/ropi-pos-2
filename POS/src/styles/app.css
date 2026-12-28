@@ -13,9 +13,9 @@
 	--primary: #0070cc;
 	--primary-dark: #005ba6;
 	--primary-light: #eaf2fb;
-	--background: #f6f8fa;
+	--background: #f3f6fa;
 	--surface: #ffffff;
-	--border: #e8edf1;
+	--border: #e2e8f0;
 	--text: #17212b;
 	--muted: #6b7280;
 	--success: #22b573;
@@ -462,6 +462,7 @@ body {
 	width: 100%;
 	border-collapse: collapse;
 	font-size: 14px;
+	background: var(--v2-surface, #ffffff);
 }
 .data-table thead th {
 	background: var(--background);
