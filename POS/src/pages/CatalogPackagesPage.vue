@@ -211,6 +211,18 @@
 					</div>
 
 					<div class="form-field">
+						<label for="pkg-base-price" class="form-label">
+							{{ t("packages.basePriceLabel") }}
+						</label>
+						<IndonesianNumberInput
+							id="pkg-base-price"
+							v-model="form.base_price"
+							class="field-control"
+							data-package-base-price
+						/>
+					</div>
+
+					<div class="form-field">
 						<label for="pkg-from" class="form-label">
 							{{ t("packages.validFromLabel") }}
 						</label>
@@ -564,6 +576,7 @@ function emptyForm() {
 		name: "",
 		package_name: "",
 		category: "",
+		base_price: 0,
 		valid_from: "",
 		valid_upto: "",
 		description: "",
@@ -774,6 +787,7 @@ function openEditDialog(row) {
 		name: row.name,
 		package_name: row.package_name || "",
 		category: row.category || "",
+		base_price: toFiniteNumber(row.base_price, 0),
 		valid_from: row.valid_from || "",
 		valid_upto: row.valid_upto || "",
 		description: row.description || "",
@@ -813,6 +827,13 @@ function buildValidatedPayload() {
 	const packageName = String(form.package_name || "").trim()
 	if (!packageName) {
 		return { error: t("packages.nameRequired") }
+	}
+	const basePrice = parseNonNegative(form.base_price, {
+		allowEmpty: true,
+		defaultValue: 0,
+	})
+	if (basePrice === null) {
+		return { error: t("packages.basePriceRequired") }
 	}
 	const validFrom = String(form.valid_from || "").trim() || null
 	const validUpto = String(form.valid_upto || "").trim() || null
@@ -891,6 +912,7 @@ function buildValidatedPayload() {
 			...(form.name ? { name: form.name } : {}),
 			package_name: packageName,
 			category: String(form.category || "").trim() || null,
+			base_price: basePrice,
 			valid_from: validFrom,
 			valid_upto: validUpto,
 			description: String(form.description || "").trim(),

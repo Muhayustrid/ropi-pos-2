@@ -215,7 +215,8 @@ def get_catalog(outlet: str) -> dict:
 		order_by="sort_order asc, method_name asc",
 		limit=0,
 	)
-	active_promos = _fetch_active_auto_promos(clean_outlet, today_str, include_modified=False)
+	active_promos = _fetch_active_promos(clean_outlet, today_str, auto_apply=1, include_modified=False)
+	manual_promos = _fetch_active_promos(clean_outlet, today_str, auto_apply=0, include_modified=False)
 	active_shift = get_active_shift(clean_outlet)
 	draft_count = frappe.db.count("POS 2 Order", {"outlet": clean_outlet, "status": "Draft"})
 
@@ -227,6 +228,7 @@ def get_catalog(outlet: str) -> dict:
 		"packages": packages,
 		"payment_methods": payment_methods,
 		"active_promos": active_promos,
+		"manual_promos": manual_promos,
 		"active_shift": active_shift,
 		"draft_count": cint(draft_count),
 		"server_now": str(now_datetime()),
@@ -835,7 +837,9 @@ def _apply_auto_recipe_catalog_stock(outlet: str, rows: list[dict]) -> None:
 		row["current_stock"] = available
 
 
-def _fetch_active_auto_promos(outlet: str, today_str: str, *, include_modified: bool) -> list[dict]:
+def _fetch_active_promos(
+	outlet: str, today_str: str, *, auto_apply: int, include_modified: bool
+) -> list[dict]:
 	fields = (*PROMO_CATALOG_FIELDS, "modified") if include_modified else PROMO_CATALOG_FIELDS
 	promo_table = frappe.qb.DocType("POS 2 Promo")
 	return (
@@ -843,7 +847,7 @@ def _fetch_active_auto_promos(outlet: str, today_str: str, *, include_modified: 
 		.select(*(promo_table[f] for f in fields))
 		.where(promo_table.outlet == outlet)
 		.where(promo_table.is_active == 1)
-		.where(promo_table.auto_apply == 1)
+		.where(promo_table.auto_apply == cint(auto_apply))
 		.where(promo_table.valid_from.isnull() | (promo_table.valid_from <= today_str))
 		.where(promo_table.valid_upto.isnull() | (promo_table.valid_upto >= today_str))
 		.orderby(promo_table.modified, order=frappe.qb.desc)
@@ -1242,6 +1246,7 @@ def _resolve_discount(
 ) -> dict:
 	raw_coupon = optional_str(payload.get("coupon_code"), "Kode kupon")
 	coupon_code = normalize_code(raw_coupon) if raw_coupon else None
+	selected_promo = optional_str(payload.get("promo"), "Promo")
 	manual_pct = _parse_optional_non_negative_decimal(payload.get("manual_discount_pct"), "Diskon manual (%)")
 	manual_amount = _parse_optional_non_negative_decimal(
 		payload.get("manual_discount_amount"), "Diskon manual (Rp)"
@@ -1252,11 +1257,17 @@ def _resolve_discount(
 		frappe.throw("Pilih salah satu: diskon manual persen atau nominal.", frappe.ValidationError)
 	if has_manual and coupon_code:
 		frappe.throw("Diskon manual dan kupon tidak dapat digabungkan.", frappe.ValidationError)
+	if selected_promo and coupon_code:
+		frappe.throw("Promo dan kupon tidak dapat digabungkan.", frappe.ValidationError)
+	if selected_promo and has_manual:
+		frappe.throw("Promo dan diskon manual tidak dapat digabungkan.", frappe.ValidationError)
 
 	if has_manual:
 		return _apply_manual_discount(outlet_doc, access, subtotal, manual_pct, manual_amount)
 	if coupon_code:
 		return _apply_coupon_discount(outlet_doc.name, coupon_code, subtotal, today_date)
+	if selected_promo:
+		return _apply_manual_promo(outlet_doc.name, selected_promo, lines, subtotal, today_date)
 	return _pick_best_auto_promo(outlet_doc.name, lines, subtotal, today_str)
 
 
@@ -1349,8 +1360,47 @@ def _apply_coupon_discount(outlet: str, coupon_code: str, subtotal: Decimal, tod
 	}
 
 
+def _apply_manual_promo(
+	outlet: str, promo_name: str, lines: list[dict], subtotal: Decimal, today_date
+) -> dict:
+	promo = frappe.db.get_value(
+		"POS 2 Promo",
+		promo_name,
+		list(PROMO_CATALOG_FIELDS),
+		as_dict=True,
+	)
+	if not promo or promo.outlet != outlet:
+		frappe.throw(f"Promo '{promo_name}' tidak ditemukan.", frappe.ValidationError)
+	if not cint(promo.is_active):
+		frappe.throw(f"Promo '{promo.promo_name}' sudah tidak aktif.", frappe.ValidationError)
+	if not _is_date_valid(promo.valid_from, promo.valid_upto, today_date):
+		frappe.throw(f"Promo '{promo.promo_name}' sedang tidak berlaku.", frappe.ValidationError)
+	if subtotal < _to_decimal(promo.min_order_amount):
+		frappe.throw(
+			f"Minimum belanja untuk promo '{promo.promo_name}' belum terpenuhi.",
+			frappe.ValidationError,
+		)
+	raw_amount = _compute_promo_amount(promo, lines, subtotal)
+	max_cap = _to_decimal(promo.max_discount_amount)
+	if max_cap > _ZERO:
+		raw_amount = min(raw_amount, max_cap)
+	rounded = min(_round_idr(raw_amount), subtotal)
+	if rounded <= _ZERO:
+		frappe.throw(
+			f"Promo '{promo.promo_name}' tidak berlaku untuk item di keranjang saat ini.",
+			frappe.ValidationError,
+		)
+	return {
+		"source": "Promo",
+		"promo": promo.name,
+		"coupon": None,
+		"label": promo.promo_name,
+		"raw_amount": raw_amount,
+	}
+
+
 def _pick_best_auto_promo(outlet: str, lines: list[dict], subtotal: Decimal, today_str: str) -> dict:
-	promos = _fetch_active_auto_promos(outlet, today_str, include_modified=True)
+	promos = _fetch_active_promos(outlet, today_str, auto_apply=1, include_modified=True)
 	best_key = None
 	best_result = None
 

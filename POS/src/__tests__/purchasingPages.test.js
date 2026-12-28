@@ -2259,4 +2259,56 @@ describe("PurchasingPayablesPage", () => {
 		expect(wrapper.text()).toContain("OUT-1-PAY-20261221-0777")
 		expect(wrapper.text()).not.toContain("Tanggal berakhir tidak boleh lebih awal")
 	})
+
+	test("converts local product HPP by purchase_conversion_factor when purchase_uom differs from stock unit in PO form", async () => {
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.purchasing.list_purchase_orders") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: SAMPLE_SUPPLIERS })
+			}
+			if (method === "ropi_pos_2.api.catalog.list_products") {
+				return jsonResponse({
+					message: [
+						{
+							name: "PROD-MILK",
+							product_name: "Susu UHT",
+							unit_name: "ml",
+							purchase_uom: "Liter",
+							purchase_conversion_factor: 1000,
+							hpp: 18,
+							is_active: 1,
+						},
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.purchasing.save_purchase_order") {
+				return jsonResponse({
+					message: { ...SAMPLE_PO_DRAFT, name: "PO-UOM", status: "Draft" },
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingOrdersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-create-po]").trigger("click")
+		await wrapper.find("[data-po-supplier]").setValue("SUP-LOCAL")
+		await pickCombobox(wrapper, '[data-po-row-product="0"]', "PROD-MILK")
+		expect(wrapper.find('[data-po-row-unit="0"]').text()).toBe("Liter")
+		await wrapper.find('[data-po-row-qty="0"]').setValue("2")
+		await wrapper.find("[data-po-save-draft]").trigger("click")
+		await flushPromises()
+
+		const saveCall = calls.find((c) => c.method === "ropi_pos_2.api.purchasing.save_purchase_order")
+		expect(saveCall?.body?.data?.items?.[0]?.unit_cost).toBe(18000)
+	})
 })

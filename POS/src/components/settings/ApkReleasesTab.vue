@@ -196,6 +196,7 @@
 				id="apk-upload-form"
 				class="upload-form"
 				data-apk-upload-form
+				novalidate
 				@submit.prevent="submitUpload"
 			>
 				<NoticeBanner
@@ -491,6 +492,21 @@ function handleFileChange(event) {
 	uploadForm.file = selected
 	uploadError.value = ""
 }
+
+watch(
+	() => [
+		uploadForm.version_name,
+		uploadForm.version_code,
+		uploadForm.min_ota_compatible,
+		uploadForm.release_notes,
+		uploadForm.publish,
+	],
+	() => {
+		if (uploadError.value) {
+			uploadError.value = ""
+		}
+	},
+)
 
 function validateUploadForm() {
 	const file = uploadForm.file

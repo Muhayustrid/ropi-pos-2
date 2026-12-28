@@ -209,6 +209,8 @@ function makeCatalog(outlet = "OUT-1", overrides = {}) {
 			},
 		],
 		active_promos: overrides.active_promos ?? [],
+		manual_promos: overrides.manual_promos ?? [],
+		draft_count: overrides.draft_count ?? 0,
 		active_shift: overrides.active_shift ?? null,
 		active_price_list: overrides.active_price_list ?? null,
 	}
@@ -1206,8 +1208,9 @@ describe("CashierPage", () => {
 				return undefined
 			},
 		})
-		expect(noPl.wrapper.text()).toContain("Belum ada Price List aktif di Kasir")
-		expect(noPl.wrapper.find("[data-open-price-lists-shortcut]").exists()).toBe(true)
+		expect(noPl.wrapper.text()).toContain("Belum ada produk aktif")
+		expect(noPl.wrapper.find("[data-open-products-shortcut]").exists()).toBe(true)
+		expect(noPl.wrapper.find("[data-open-price-lists-shortcut]").exists()).toBe(false)
 		noPl.wrapper.unmount()
 
 		const emptyPl = await mountCashier({
@@ -1228,5 +1231,98 @@ describe("CashierPage", () => {
 		expect(emptyPl.wrapper.text()).toContain("Belum ada produk atau paket yang diberi harga pada Price List aktif")
 		expect(emptyPl.wrapper.find("[data-open-price-lists-shortcut]").exists()).toBe(false)
 		emptyPl.wrapper.unmount()
+	})
+
+	test("applies manual promo, hides applied coupon pill on preview error, and refreshes draft count on shift change", async () => {
+		let catalogCalls = 0
+		const previewPayloads = []
+		const { wrapper, auth, cart } = await mountCashier({
+			handler: (url, body) => {
+				if (url === "/api/method/ropi_pos_2.api.cashier.get_catalog") {
+					catalogCalls += 1
+					return jsonResponse({
+						message: makeCatalog("OUT-1", {
+							active_shift: {
+								name: "SHF-1",
+								outlet: "OUT-1",
+								shift_label: "Pagi",
+								status: "Open",
+							},
+							draft_count: catalogCalls === 1 ? 2 : 0,
+							manual_promos: [
+								{
+									name: "PROMO-MAN-1",
+									promo_name: "Diskon Member 10%",
+									discount_type: "Percentage",
+									discount_value: 10,
+									min_order_amount: 0,
+									auto_apply: 0,
+								},
+							],
+						}),
+					})
+				}
+				if (url === "/api/method/ropi_pos_2.api.cashier.preview_checkout") {
+					previewPayloads.push(body.payload)
+					if (body.payload?.coupon_code === "INVALID") {
+						return jsonResponse(
+							{ _server_messages: JSON.stringify([JSON.stringify({ message: "Kupon tidak valid." })]) },
+							417,
+						)
+					}
+					if (body.payload?.promo === "PROMO-MAN-1") {
+						return jsonResponse({
+							message: makePreview({
+								subtotal: 12000,
+								discount_source: "Promo",
+								discount_label: "Diskon Member 10%",
+								discount_amount: 1200,
+								grand_total: 10800,
+							}),
+						})
+					}
+					return jsonResponse({
+						message: makePreview({
+							subtotal: 12000,
+							discount_source: "None",
+							discount_amount: 0,
+							grand_total: 12000,
+						}),
+					})
+				}
+				return undefined
+			},
+		})
+
+		expect(wrapper.find("[data-draft-count-badge]").text()).toBe("2")
+
+		// Add item and select manual promo from drawer.
+		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
+		await wrapper.find("[data-tool-promo]").trigger("click")
+		await wrapper.find('[data-select-manual-promo="PROMO-MAN-1"]').trigger("click")
+		await flushPromises()
+		expect(previewPayloads.at(-1)?.promo).toBe("PROMO-MAN-1")
+		expect(wrapper.find("[data-applied-promo-pill]").text()).toContain("Diskon Member 10%")
+
+		// Clear manual promo via pill button.
+		await wrapper.find("[data-promo-clear]").trigger("click")
+		await flushPromises()
+		expect(cart.selectedPromo).toBe("")
+		expect(wrapper.find("[data-applied-promo-pill]").exists()).toBe(false)
+
+		// Invalid coupon shows preview error without green applied coupon pill.
+		await wrapper.find("[data-tool-coupon]").trigger("click")
+		await wrapper.find("[data-coupon-input]").setValue("INVALID")
+		await wrapper.find("[data-coupon-apply]").trigger("click")
+		await flushPromises()
+		expect(cart.previewError).toContain("Kupon tidak valid")
+		expect(wrapper.find("[data-applied-coupon-pill]").exists()).toBe(false)
+
+		// Closing shift triggers silent draft count refresh without overwriting activeShift.
+		auth.activeShift = null
+		await flushPromises()
+		expect(auth.activeShift).toBeNull()
+		expect(wrapper.find("[data-draft-count-badge]").exists()).toBe(false)
+		wrapper.unmount()
 	})
 })

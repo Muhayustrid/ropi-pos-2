@@ -136,7 +136,10 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		})
 		await flushPromises()
 
-		expect(wrapper.find("[data-handover-card]").text()).toContain("Rp 175.000")
+		const handoverText = wrapper.find("[data-handover-card]").text()
+		expect(handoverText).toContain("Rp 175.000")
+		expect(handoverText).toContain("Shift Pagi (Kasir Pagi)")
+		expect(handoverText).not.toContain("Shift Shift")
 		expect(wrapper.find("[data-transferred-drafts-notice]").text()).toContain("2")
 		expect(wrapper.find('[data-shift-slot="Shift Sore"]').attributes("aria-pressed")).toBe("true")
 		// Free-text shift label input is hidden when configured shift slots are active.

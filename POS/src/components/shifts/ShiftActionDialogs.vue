@@ -1,6 +1,7 @@
 <template>
 	<CashierDialog
 		v-if="open"
+		ref="dialogRef"
 		:class="{ 'shift-mandatory-backdrop': isMandatoryOpen }"
 		:form-sheet="!isMandatoryOpen"
 		:inline="inline"
@@ -101,7 +102,7 @@
 						<p>
 							{{
 								t("shifts.handoverBody", {
-									label: handoverInfo.shift_label || handoverInfo.shift,
+									label: handoverShiftLabel,
 									cashier: handoverInfo.cashier_name || handoverInfo.cashier,
 									amount: formatRupiah(handoverInfo.closing_cash),
 								})
@@ -527,7 +528,7 @@
 </template>
 
 <script setup>
-import { computed, ref, useId, watch } from "vue"
+import { computed, nextTick, ref, useId, watch } from "vue"
 import { callGetMethod, callMethod } from "@/api/client"
 import ShiftSummaryMetrics from "@/components/shifts/ShiftSummaryMetrics.vue"
 import CashierDialog from "@/components/ui/CashierDialog.vue"
@@ -555,6 +556,7 @@ const props = defineProps({
 const emit = defineEmits(["update:open", "completed"])
 
 const auth = useAuthStore()
+const dialogRef = ref(null)
 const formId = useId()
 const openingCashId = `${formId}-opening-cash`
 const shiftLabelId = `${formId}-label`
@@ -601,6 +603,13 @@ const occupiedShift = computed(() => {
 })
 const canJoinOccupied = computed(() => Boolean(effectiveOpeningCtx.value?.can_join))
 const handoverInfo = computed(() => effectiveOpeningCtx.value?.handover || null)
+const handoverShiftLabel = computed(() => {
+	const raw = String(handoverInfo.value?.shift_label || handoverInfo.value?.shift || "").trim()
+	if (!raw) {
+		return "Shift"
+	}
+	return /^shift\b/i.test(raw) ? raw : `Shift ${raw}`
+})
 const shiftSlots = computed(() =>
 	Array.isArray(effectiveOpeningCtx.value?.slots) ? effectiveOpeningCtx.value.slots : [],
 )
@@ -1110,6 +1119,13 @@ function parseNonNegativeCash(value, allowBlankAsZero) {
 	}
 	return numeric
 }
+
+watch(closedShift, async (value) => {
+	if (value) {
+		await nextTick()
+		dialogRef.value?.scrollToTop?.()
+	}
+})
 
 watch(
 	() => [props.open, props.mode, props.outlet, props.shift?.name],

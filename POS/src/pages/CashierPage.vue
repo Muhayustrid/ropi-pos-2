@@ -165,22 +165,32 @@
 						:title="
 							activePriceList
 								? t('cashier.noPricedItemsTitle')
-								: t('cashier.noActivePriceListTitle')
+								: t('cashier.catalogNoItemsTitle')
 						"
 						:message="
 							activePriceList
 								? t('cashier.noPricedItemsBody')
-								: t('cashier.noActivePriceListBody')
+								: t('cashier.catalogNoItemsBody')
 						"
 					>
 						<template v-if="canManageCatalog" #action>
 							<button
+								v-if="activePriceList"
 								type="button"
 								class="btn btn-primary"
 								data-open-price-lists-shortcut
 								@click="navigateShortcut('/catalog/price-lists')"
 							>
 								{{ t("cashier.openPriceListsShortcut") }}
+							</button>
+							<button
+								v-else
+								type="button"
+								class="btn btn-primary"
+								data-open-products-shortcut
+								@click="navigateShortcut('/catalog/products')"
+							>
+								{{ t("cashier.openProductsShortcut") }}
 							</button>
 						</template>
 					</EmptyState>
@@ -290,6 +300,7 @@
 				:products="products"
 				:packages="packages"
 				:active-promos="activePromos"
+				:manual-promos="manualPromos"
 				:shift-disabled="shiftRequiredAndClosed"
 				:can-manual-discount="canManualDiscount"
 				:draft-count="draftCount"
@@ -300,6 +311,8 @@
 				@open-drafts="draftsOpen = true"
 				@save-draft="handleSaveDraft"
 				@open-recovery="openRecoveryFromBar"
+				@apply-promo="handleApplyPromo"
+				@clear-promo="handleClearDiscount"
 				@apply-coupon="handleApplyCoupon"
 				@clear-coupon="handleClearDiscount"
 				@apply-manual="handleApplyManual"
@@ -448,6 +461,7 @@ const products = ref([])
 const packages = ref([])
 const paymentMethods = ref([])
 const activePromos = ref([])
+const manualPromos = ref([])
 const activePriceList = ref(null)
 const catalogLoading = ref(false)
 const catalogError = ref("")
@@ -607,13 +621,14 @@ const previewSignature = computed(() =>
 		]),
 		customer: cart.customer || "",
 		discountMode: cart.discountMode,
+		selectedPromo: cart.selectedPromo,
 		couponCode: cart.couponCode,
 		manualDiscountType: cart.manualDiscountType,
 		manualDiscountValue: cart.manualDiscountValue,
 	}),
 )
 
-async function loadCatalog(outlet, { silent = false } = {}) {
+async function loadCatalog(outlet, { silent = false, syncShift = true } = {}) {
 	if (!outlet) {
 		catalogSeq += 1
 		clearPreviewTimer()
@@ -647,12 +662,14 @@ async function loadCatalog(outlet, { silent = false } = {}) {
 			? res.payment_methods
 			: []
 		activePromos.value = Array.isArray(res?.active_promos) ? res.active_promos : []
+		manualPromos.value = Array.isArray(res?.manual_promos) ? res.manual_promos : []
 		draftCount.value = Number(res?.draft_count || 0)
 		if (res?.server_now) {
 			auth.syncServerTime(res.server_now)
 		}
 		// Skip activeShift sync if AppShell opened/closed a shift while this fetch was in flight.
 		if (
+			syncShift &&
 			auth.activeOutlet?.name === outlet &&
 			auth.activeShift === shiftSnapshot &&
 			shiftChangeCount === shiftRev
@@ -694,6 +711,7 @@ function resetCatalogState() {
 	packages.value = []
 	paymentMethods.value = []
 	activePromos.value = []
+	manualPromos.value = []
 	catalogError.value = ""
 	searchQuery.value = ""
 	selectedCategory.value = "ALL"
@@ -765,6 +783,11 @@ function openPackageBuilder(pkg) {
 
 function handlePackageConfirm({ pkg, selectedOptions, qty, itemNote }) {
 	cart.addPackage(pkg, selectedOptions, qty, itemNote)
+}
+
+function handleApplyPromo(promoName) {
+	cart.setManualPromo(promoName)
+	runPreviewNow()
 }
 
 function handleApplyCoupon(code) {
@@ -1096,6 +1119,16 @@ watch(
 		}
 	},
 	{ flush: "sync" },
+)
+
+watch(
+	() => auth.activeShift?.name || "",
+	(nextId, prevId) => {
+		if (syncingShiftFromCatalog || nextId === prevId || !activeOutlet.value || catalogLoading.value) {
+			return
+		}
+		loadCatalog(activeOutlet.value, { silent: true, syncShift: false })
+	},
 )
 
 watch(

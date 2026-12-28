@@ -1183,9 +1183,13 @@ describe("CatalogPackagesPage", () => {
 
 		await wrapper.find("[data-add-package]").trigger("click")
 		expect(wrapper.find("[data-package-sheet]").exists()).toBe(true)
-		expect(wrapper.find("[data-package-price]").exists()).toBe(false)
+		expect(wrapper.find("[data-package-base-price]").exists()).toBe(true)
 		await wrapper.find("[data-package-name]").setValue("Paket Sarapan")
 		await wrapper.find("[data-package-category]").setValue("CAT-1")
+		const basePriceInput = wrapper.find("[data-package-base-price]")
+		basePriceInput.element.value = "25000"
+		basePriceInput.element.setSelectionRange(5, 5)
+		await basePriceInput.trigger("input")
 
 		await wrapper.find("[data-add-item]").trigger("click")
 		await pickCombobox(wrapper, '[data-item-product="0"]', "PROD-1")
@@ -1242,6 +1246,7 @@ describe("CatalogPackagesPage", () => {
 			data: {
 				package_name: "Paket Sarapan",
 				category: "CAT-1",
+				base_price: 25000,
 				valid_from: null,
 				valid_upto: null,
 				description: "",

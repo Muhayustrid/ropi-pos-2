@@ -1,5 +1,6 @@
 frappe.ui.form.on("POS 2 Role Profile", {
 	refresh(frm) {
+		frm.dashboard.clear_headline();
 		frm.dashboard.set_headline(
 			__("Perubahan hak akses atau izin Desk pada Profil Role ini otomatis disinkronkan ke seluruh akun pengguna yang memakainya."),
 			"blue"

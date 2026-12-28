@@ -778,7 +778,15 @@ function handleRowSelectChange(row, rawValue) {
 	const prod = productsById.value[value]
 	if (prod) {
 		row.hq_item_code = String(prod.hq_item_code || "").trim()
-		row.unit_cost = toFiniteNumber(prod.hpp, 0)
+		const stockUnit = String(prod.unit_name || "").trim().toLowerCase()
+		const purchaseUom = String(prod.purchase_uom || "").trim()
+		const usesPurchaseUom = Boolean(
+			purchaseUom && (!stockUnit || purchaseUom.toLowerCase() !== stockUnit),
+		)
+		const rawCf = toFiniteNumber(prod.purchase_conversion_factor, 1)
+		const cf = usesPurchaseUom && rawCf > 0 ? rawCf : 1
+		const baseHpp = toFiniteNumber(prod.hpp, 0)
+		row.unit_cost = cf === 1 ? baseHpp : Math.round(baseHpp * cf)
 		row.fallbackName = ""
 		row.fallbackHqCode = ""
 	}

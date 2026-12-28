@@ -753,6 +753,9 @@ watch(
 	text-align: left;
 	border-bottom: 1px solid #edf2f7;
 }
+.clean-table thead th.text-right {
+	text-align: right;
+}
 .clean-table tbody td {
 	padding: 11px 10px;
 	border-bottom: 1px solid #f1f5f9;

@@ -11,6 +11,7 @@ const NUMERIC_EXTRA_FIELDS = new Set([
 	"manual_discount_amount",
 ])
 const DISCOUNT_FIELDS = new Set([
+	"promo",
 	"coupon_code",
 	"manual_discount_pct",
 	"manual_discount_amount",
@@ -28,6 +29,7 @@ export const useCartStore = defineStore("cart", () => {
 	const activeDraftName = ref(null)
 	const orderNote = ref("")
 	const discountMode = ref("auto")
+	const selectedPromo = ref("")
 	const couponCode = ref("")
 	const manualDiscountType = ref("pct")
 	const manualDiscountValue = ref(0)
@@ -253,8 +255,19 @@ export const useCartStore = defineStore("cart", () => {
 		invalidatePreview()
 	}
 
+	function setManualPromo(promoName) {
+		const clean = cleanStr(promoName)
+		selectedPromo.value = clean
+		couponCode.value = ""
+		manualDiscountType.value = "pct"
+		manualDiscountValue.value = 0
+		discountMode.value = clean ? "promo" : "auto"
+		invalidatePreview()
+	}
+
 	function setCoupon(code) {
 		const clean = cleanStr(code).toUpperCase()
+		selectedPromo.value = ""
 		couponCode.value = clean
 		manualDiscountType.value = "pct"
 		manualDiscountValue.value = 0
@@ -263,6 +276,7 @@ export const useCartStore = defineStore("cart", () => {
 	}
 
 	function setManualDiscount(type, value) {
+		selectedPromo.value = ""
 		couponCode.value = ""
 		manualDiscountType.value = type === "amount" ? "amount" : "pct"
 		const numeric = parseOptionalNonNegative(value)
@@ -273,6 +287,7 @@ export const useCartStore = defineStore("cart", () => {
 
 	function clearManualAndCoupon() {
 		discountMode.value = "auto"
+		selectedPromo.value = ""
 		couponCode.value = ""
 		manualDiscountType.value = "pct"
 		manualDiscountValue.value = 0
@@ -387,6 +402,13 @@ export const useCartStore = defineStore("cart", () => {
 	}
 
 	function applyDiscountToPayload(payload) {
+		if (discountMode.value === "promo") {
+			const promoName = cleanStr(selectedPromo.value)
+			if (promoName) {
+				payload.promo = promoName
+			}
+			return
+		}
 		if (discountMode.value === "coupon") {
 			const code = cleanStr(couponCode.value).toUpperCase()
 			if (code) {
@@ -416,6 +438,7 @@ export const useCartStore = defineStore("cart", () => {
 		activeDraftName,
 		orderNote,
 		discountMode,
+		selectedPromo,
 		couponCode,
 		manualDiscountType,
 		manualDiscountValue,
@@ -436,6 +459,7 @@ export const useCartStore = defineStore("cart", () => {
 		removeItem,
 		clearCart,
 		loadDraftOrder,
+		setManualPromo,
 		setCoupon,
 		setManualDiscount,
 		clearManualAndCoupon,

@@ -53,7 +53,7 @@
 					</button>
 				</div>
 				<slot name="before-body" />
-				<div :id="bodyId" class="cashier-modal-body">
+				<div :id="bodyId" ref="bodyEl" class="cashier-modal-body">
 					<slot />
 				</div>
 				<div v-if="$slots.footer" class="cashier-modal-footer">
@@ -95,6 +95,7 @@ const props = defineProps({
 const emit = defineEmits(["close"])
 
 const panel = ref(null)
+const bodyEl = ref(null)
 const titleId = useId()
 const bodyId = `${titleId}-body`
 const touchLayout = useFormSheetLayout()
@@ -248,6 +249,14 @@ function toggleSheet(event) {
 	}
 	ignoreClick = false
 }
+
+function scrollToTop() {
+	if (bodyEl.value) {
+		bodyEl.value.scrollTop = 0
+	}
+}
+
+defineExpose({ scrollToTop })
 
 onMounted(() => {
 	opener = document.activeElement

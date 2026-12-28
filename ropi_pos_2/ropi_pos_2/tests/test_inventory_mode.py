@@ -914,7 +914,7 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 		self.assertEqual(po_after_partial["receipts"][0]["notes"], "Kurang 2 karton, 1 rusak")
 		self.assertEqual(cint(po_after_partial["receipts"][0]["skip_stock_update"]), 0)
 
-		# 2. Close PO with shortage records audit fields and transitions to Completed.
+		# 2. Close PO with shortage records audit fields, transitions to Completed, and adjusts payable to received total.
 		closed = purchasing.close_po_with_shortage(
 			self.outlet.name, po["name"], "2 karton dikompensasi nota kredit HQ"
 		)
@@ -923,6 +923,9 @@ class TestSimpleModePoReceiptProof(IntegrationTestCase):
 		self.assertEqual(closed["shortage_close_reason"], "2 karton dikompensasi nota kredit HQ")
 		self.assertEqual(closed["shortage_closed_by"], self.manager.name)
 		self.assertTrue(closed["shortage_closed_at"])
+		self.assertEqual(flt(closed["grand_total"]), 400000.0)
+		self.assertEqual(flt(closed["outstanding_amount"]), 400000.0)
+		self.assertEqual(closed["payment_status"], "Belum Dibayar")
 
 		# 3. Full PO receipt auto-completes and updates stock (+5 -> 13).
 		po2 = purchasing.save_purchase_order(

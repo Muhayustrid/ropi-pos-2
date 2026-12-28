@@ -691,8 +691,44 @@ def close_po_with_shortage(outlet: str, name: str, reason: str) -> dict:
 			"Penutupan dengan selisih hanya berlaku untuk Purchase Order yang sudah diterima sebagian.",
 			frappe.ValidationError,
 		)
+	# Lock order: Outlet -> PO -> Receipt. Adjust payable totals to actually received goods.
+	receipt_rows = frappe.db.sql(
+		"SELECT grand_total FROM `tabPOS 2 Purchase Receipt` "
+		"WHERE outlet = %s AND purchase_order = %s AND status = 'Posted' FOR UPDATE",
+		(clean_outlet, po_doc.name),
+		as_dict=True,
+	)
+	if receipt_rows:
+		received_total = sum(
+			(_round_idr(_to_decimal(row.grand_total, "Grand total penerimaan")) for row in receipt_rows),
+			_ZERO,
+		)
+	else:
+		received_total = sum(
+			(
+				_round_idr(
+					_to_qty_decimal(item.received_qty, "Qty diterima")
+					* _to_decimal(item.unit_cost, "Biaya satuan")
+				)
+				for item in (po_doc.get("items") or [])
+			),
+			_ZERO,
+		)
+	adjusted_total = _validate_db_bounds(_round_idr(received_total, "Grand total"), "Grand total")
+	paid_amount = _round_idr(_to_decimal(po_doc.paid_amount, "Nominal dibayar"))
+	new_outstanding = max(_ZERO, _round_idr(adjusted_total - paid_amount, "Sisa tagihan"))
+	if new_outstanding <= _ZERO:
+		new_payment_status = "Lunas"
+	elif paid_amount > _ZERO:
+		new_payment_status = "Sebagian"
+	else:
+		new_payment_status = "Belum Dibayar"
+
 	updates = {
 		"status": "Completed",
+		"grand_total": float(adjusted_total),
+		"outstanding_amount": float(new_outstanding),
+		"payment_status": new_payment_status,
 		"shortage_closed": 1,
 		"shortage_close_reason": clean_reason,
 		"shortage_closed_by": frappe.session.user,

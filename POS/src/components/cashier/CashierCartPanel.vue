@@ -84,17 +84,46 @@
 			</div>
 
 			<div v-if="activeTool === 'promo'" class="cart-tool-drawer" data-promo-drawer>
-				<div v-if="activePromos.length" class="cart-promo-list">
+				<div v-if="activePromos.length || manualPromos.length" class="cart-promo-list">
 					<div
 						v-for="promo in activePromos"
 						:key="promo.name"
 						class="cart-promo-item"
 					>
 						<span class="cart-promo-name">{{ promo.promo_name }}</span>
-						<span class="cart-promo-meta tabular-nums">
-							{{ formatPromoSummary(promo) }}
+						<span class="cart-promo-right">
+							<span class="cart-promo-meta tabular-nums">
+								{{ formatPromoSummary(promo) }}
+							</span>
+							<span class="cart-promo-badge">{{ t("cashier.promoAutoBadge") }}</span>
 						</span>
 					</div>
+					<button
+						v-for="promo in manualPromos"
+						:key="promo.name"
+						type="button"
+						class="cart-promo-item is-selectable"
+						:class="{
+							'is-selected': cart.discountMode === 'promo' && cart.selectedPromo === promo.name,
+						}"
+						:data-select-manual-promo="promo.name"
+						:aria-pressed="String(cart.discountMode === 'promo' && cart.selectedPromo === promo.name)"
+						@click="toggleManualPromo(promo.name)"
+					>
+						<span class="cart-promo-name">{{ promo.promo_name }}</span>
+						<span class="cart-promo-right">
+							<span class="cart-promo-meta tabular-nums">
+								{{ formatPromoSummary(promo) }}
+							</span>
+							<span class="cart-promo-badge is-manual">
+								{{
+									cart.discountMode === "promo" && cart.selectedPromo === promo.name
+										? t("cashier.promoManualSelected")
+										: t("cashier.promoManualBadge")
+								}}
+							</span>
+						</span>
+					</button>
 				</div>
 				<p v-else-if="!canManualDiscount" class="cart-promo-empty">
 					{{ t("cashier.noActivePromos") }}
@@ -199,7 +228,33 @@
 			</div>
 
 			<div
-				v-if="cart.preview?.discount_source === 'Promo' && discountAmountRounded > 0"
+				v-if="
+					cart.discountMode === 'promo' &&
+						cart.selectedPromo &&
+						!cart.previewError &&
+						cart.preview?.discount_source === 'Promo' &&
+						discountAmountRounded > 0
+				"
+				class="cart-applied-pill"
+				data-applied-promo-pill
+			>
+				<span class="ms" aria-hidden="true">local_offer</span>
+				<span class="cart-applied-label">
+					{{ cart.preview.discount_label || t("cashier.discount") }}
+				</span>
+				<strong class="tabular-nums">-{{ formatRupiah(discountAmountRounded) }}</strong>
+				<button
+					type="button"
+					class="cart-applied-remove"
+					data-promo-clear
+					:aria-label="t('cashier.promoClear')"
+					@click="clearManualPromo"
+				>
+					<span class="ms" aria-hidden="true">close</span>
+				</button>
+			</div>
+			<div
+				v-else-if="cart.preview?.discount_source === 'Promo' && discountAmountRounded > 0"
 				class="cart-applied-pill"
 				data-auto-promo-pill
 			>
@@ -210,7 +265,7 @@
 				<strong class="tabular-nums">-{{ formatRupiah(discountAmountRounded) }}</strong>
 			</div>
 			<div
-				v-else-if="cart.discountMode === 'coupon' && cart.couponCode"
+				v-else-if="cart.discountMode === 'coupon' && cart.couponCode && !cart.previewError"
 				class="cart-applied-pill"
 				data-applied-coupon-pill
 			>
@@ -231,7 +286,7 @@
 				</button>
 			</div>
 			<div
-				v-else-if="cart.discountMode === 'manual'"
+				v-else-if="cart.discountMode === 'manual' && !cart.previewError"
 				class="cart-applied-pill"
 				data-applied-manual-pill
 			>
@@ -511,6 +566,7 @@ const props = defineProps({
 	products: { type: Array, default: () => [] },
 	packages: { type: Array, default: () => [] },
 	activePromos: { type: Array, default: () => [] },
+	manualPromos: { type: Array, default: () => [] },
 	shiftDisabled: { type: Boolean, default: false },
 	canManualDiscount: { type: Boolean, default: false },
 	draftCount: { type: Number, default: 0 },
@@ -524,6 +580,8 @@ const emit = defineEmits([
 	"open-drafts",
 	"save-draft",
 	"open-recovery",
+	"apply-promo",
+	"clear-promo",
 	"apply-coupon",
 	"clear-coupon",
 	"apply-manual",
@@ -555,6 +613,7 @@ const hasPendingAttempt = computed(() =>
 const isPromoOrManualApplied = computed(
 	() =>
 		cart.discountMode === "manual" ||
+		cart.discountMode === "promo" ||
 		(cart.preview?.discount_source === "Promo" && discountAmountRounded.value > 0),
 )
 const productMap = computed(() => {
@@ -727,6 +786,22 @@ function toggleNote(lineKey) {
 		...openNoteKeys.value,
 		[lineKey]: !openNoteKeys.value[lineKey],
 	}
+}
+
+function toggleManualPromo(promoName) {
+	discountInputError.value = ""
+	if (cart.discountMode === "promo" && cart.selectedPromo === promoName) {
+		emit("clear-promo")
+		return
+	}
+	couponDraft.value = ""
+	manualValueDraft.value = ""
+	emit("apply-promo", promoName)
+}
+
+function clearManualPromo() {
+	discountInputError.value = ""
+	emit("clear-promo")
 }
 
 function submitCoupon() {
@@ -931,11 +1006,49 @@ watch(
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
-	padding: 5px 8px;
+	width: 100%;
+	padding: 6px 8px;
 	border-radius: 8px;
 	background: #ffffff;
 	border: 1px solid var(--v2-border, #e8eef6);
+	font: inherit;
 	font-size: 11.5px;
+	text-align: left;
+}
+.cart-promo-item.is-selectable {
+	min-height: 36px;
+	cursor: pointer;
+	transition: border-color 140ms ease, background 140ms ease;
+}
+.cart-promo-item.is-selectable:hover {
+	border-color: var(--primary, #0070cc);
+	background: #f0f7ff;
+}
+.cart-promo-item.is-selected {
+	border-color: #16a34a;
+	background: #ecfdf3;
+}
+.cart-promo-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.cart-promo-badge {
+	padding: 2px 6px;
+	border-radius: 999px;
+	font-size: 10.5px;
+	font-weight: 700;
+	background: #eff6ff;
+	color: #1d4ed8;
+}
+.cart-promo-badge.is-manual {
+	background: #f1f5f9;
+	color: #334155;
+}
+.cart-promo-item.is-selected .cart-promo-badge.is-manual {
+	background: #dcfce7;
+	color: #15803d;
 }
 .cart-promo-name {
 	font-weight: 600;

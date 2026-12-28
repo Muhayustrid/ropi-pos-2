@@ -333,7 +333,7 @@ class TestCashierApi(IntegrationTestCase):
 			valid_upto=today(),
 			auto_apply=1,
 		)
-		self._make_promo(self.outlet_a.name, "Promo Manual", auto_apply=0)
+		promo_manual = self._make_promo(self.outlet_a.name, "Promo Manual", auto_apply=0)
 		self._make_promo(self.outlet_a.name, "Promo Expired", valid_upto=yesterday, auto_apply=1)
 
 		shift = self._open_shift_for(self.cashier_a.name)
@@ -372,9 +372,10 @@ class TestCashierApi(IntegrationTestCase):
 		self.assertEqual(morning["items"][0]["track_stock"], 1)
 		self.assertEqual(morning["options"][0]["product_name"], "Kopi Susu")
 
-		# Active payment methods and auto promos only; active shift included.
+		# Active payment methods, auto promos, and manual promos returned cleanly; active shift included.
 		self.assertEqual([pm["method_name"] for pm in catalog["payment_methods"]], ["Tunai", "QRIS"])
 		self.assertEqual([pr["name"] for pr in catalog["active_promos"]], [promo_active.name])
+		self.assertEqual([pr["name"] for pr in catalog["manual_promos"]], [promo_manual.name])
 		self.assertEqual(catalog["active_shift"]["name"], shift["name"])
 
 		# Inactive outlet and foreign outlet rejected.
@@ -1326,3 +1327,84 @@ class TestCashierApi(IntegrationTestCase):
 					"items": [{"product": drink["name"], "qty": 18}],
 				},
 			)
+
+	def test_manual_promo_selection_validation_and_checkout(self):
+		from ropi_pos_2.api import cashier
+
+		promo_manual = self._make_promo(
+			self.outlet_a.name,
+			"Promo Manual 15%",
+			discount_type="Percentage",
+			discount_value=15,
+			min_order_amount=20000,
+			auto_apply=0,
+		)
+		promo_product_only = self._make_promo(
+			self.outlet_a.name,
+			"Promo Kopi Manual",
+			discount_type="Amount",
+			discount_value=3000,
+			scope="Product",
+			target_product=self.prod_coffee.name,
+			auto_apply=0,
+		)
+		self._open_shift_for(self.cashier_a.name)
+		frappe.set_user(self.cashier_a.name)
+
+		# Below min_order_amount rejected.
+		with self.assertRaises(frappe.ValidationError):
+			cashier.preview_checkout(
+				self.outlet_a.name,
+				{
+					"items": [{"product": self.prod_choco.name, "qty": 1}],
+					"promo": promo_manual.name,
+				},
+			)
+
+		# Non-matching product scope rejected.
+		with self.assertRaises(frappe.ValidationError):
+			cashier.preview_checkout(
+				self.outlet_a.name,
+				{
+					"items": [{"product": self.prod_choco.name, "qty": 2}],
+					"promo": promo_product_only.name,
+				},
+			)
+
+		# Stacking with coupon or manual discount rejected.
+		with self.assertRaises(frappe.ValidationError):
+			cashier.preview_checkout(
+				self.outlet_a.name,
+				{
+					"items": [{"product": self.prod_choco.name, "qty": 2}],
+					"promo": promo_manual.name,
+					"coupon_code": "ANYCODE",
+				},
+			)
+
+		# Eligible cart applies manual promo in preview and persists on submit_order.
+		preview = cashier.preview_checkout(
+			self.outlet_a.name,
+			{
+				"items": [{"product": self.prod_choco.name, "qty": 2}],
+				"promo": promo_manual.name,
+			},
+		)
+		self.assertEqual(preview["discount_source"], "Promo")
+		self.assertEqual(preview["discount_label"], "Promo Manual 15%")
+		self.assertEqual(preview["discount_amount"], 3600.0)
+		self.assertEqual(preview["grand_total"], 20400.0)
+
+		res = cashier.submit_order(
+			self.outlet_a.name,
+			{
+				"client_request_id": "req-manual-promo-1",
+				"payment_method": self.pm_qris.name,
+				"items": [{"product": self.prod_choco.name, "qty": 2}],
+				"promo": promo_manual.name,
+			},
+		)
+		self.assertEqual(res["order"]["discount_source"], "Promo")
+		self.assertEqual(res["order"]["promo"], promo_manual.name)
+		self.assertEqual(res["order"]["discount_amount"], 3600.0)
+		self.assertEqual(res["order"]["grand_total"], 20400.0)

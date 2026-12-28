@@ -681,6 +681,9 @@ watch(
 	border-bottom: 1px solid #e2e8f0;
 	white-space: nowrap;
 }
+.pnl-statement thead th.text-right {
+	text-align: right;
+}
 .pnl-statement td {
 	padding: 10px 12px;
 	border-bottom: 1px solid #f1f5f9;
