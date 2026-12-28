@@ -10,7 +10,7 @@ from frappe.utils import cint, getdate
 from openpyxl.styles import Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from ropi_pos_2.access_policy import require_capability
+from ropi_pos_2.access_policy import can_view_hpp, get_user_access, require_capability
 from ropi_pos_2.api.common import (
 	delete_or_archive,
 	escape_spreadsheet_cell,
@@ -224,7 +224,7 @@ def get_pnl_report(
 	date_to: str,
 	include_expenses: bool | int | str = 1,
 ) -> dict:
-	clean_outlet = _require_manager_outlet(outlet)
+	clean_outlet = _require_hpp_report_outlet(outlet)
 	parsed_from, parsed_to = _parse_required_date_range(date_from, date_to)
 	include_exp = bool(parse_flag(include_expenses, "Sertakan pengeluaran"))
 	return build_pnl_report(clean_outlet, parsed_from, parsed_to, include_expenses=include_exp)
@@ -247,10 +247,13 @@ def export_report_xlsx(
 	clean_outlet = _require_manager_outlet(outlet)
 	parsed_from, parsed_to = _parse_required_date_range(date_from, date_to)
 	include_exp = bool(parse_flag(include_expenses, "Sertakan pengeluaran"))
+	include_hpp = can_view_hpp(get_user_access())
 
 	pnl = build_pnl_report(clean_outlet, parsed_from, parsed_to, include_expenses=include_exp)
 	cashflow = build_cashflow_summary(clean_outlet, parsed_from, parsed_to)
-	xlsx_bytes = _build_report_workbook(clean_outlet, parsed_from, parsed_to, pnl, cashflow)
+	xlsx_bytes = _build_report_workbook(
+		clean_outlet, parsed_from, parsed_to, pnl, cashflow, include_hpp=include_hpp
+	)
 	safe_outlet = re.sub(r"[^a-z0-9-]+", "-", clean_outlet.lower()).strip("-") or "outlet"
 	frappe.local.response.update(
 		{
@@ -806,24 +809,34 @@ def _build_report_workbook(
 	parsed_to: date,
 	pnl: dict,
 	cashflow: dict,
+	*,
+	include_hpp: bool = True,
 ) -> bytes:
 	wb = openpyxl.Workbook()
 	outlet_name = frappe.db.get_value("POS 2 Outlet", clean_outlet, "outlet_name") or clean_outlet
 	dt_start, dt_end = _datetime_bounds(parsed_from, parsed_to)
 
-	_fill_summary_sheet(wb.active, clean_outlet, outlet_name, pnl, cashflow)
-	_fill_sales_sheet(wb.create_sheet("Penjualan"), clean_outlet, dt_start, dt_end)
-	_fill_items_sold_sheet(wb.create_sheet("Item Terjual"), clean_outlet, dt_start, dt_end)
+	_fill_summary_sheet(wb.active, clean_outlet, outlet_name, pnl, cashflow, include_hpp=include_hpp)
+	_fill_sales_sheet(wb.create_sheet("Penjualan"), clean_outlet, dt_start, dt_end, include_hpp=include_hpp)
+	_fill_items_sold_sheet(wb.create_sheet("Item Terjual"), clean_outlet, dt_start, dt_end, include_hpp=include_hpp)
 	_fill_payables_sheet(wb.create_sheet("Pembelian & Hutang"), clean_outlet)
 	_fill_expenses_sheet(wb.create_sheet("Pengeluaran"), clean_outlet, parsed_from, parsed_to)
-	_fill_stock_ledger_sheet(wb.create_sheet("Mutasi Stok"), clean_outlet, dt_start, dt_end)
+	_fill_stock_ledger_sheet(wb.create_sheet("Mutasi Stok"), clean_outlet, dt_start, dt_end, include_hpp=include_hpp)
 
 	buf = io.BytesIO()
 	wb.save(buf)
 	return buf.getvalue()
 
 
-def _fill_summary_sheet(ws, clean_outlet: str, outlet_name: str, pnl: dict, cashflow: dict) -> None:
+def _fill_summary_sheet(
+	ws,
+	clean_outlet: str,
+	outlet_name: str,
+	pnl: dict,
+	cashflow: dict,
+	*,
+	include_hpp: bool = True,
+) -> None:
 	ws.title = "Ringkasan"
 	ws.append([_safe_xlsx_text("Metrik"), _safe_xlsx_text("Nilai")])
 	_style_header_row(ws, 1, 2)
@@ -846,21 +859,39 @@ def _fill_summary_sheet(ws, clean_outlet: str, outlet_name: str, pnl: dict, cash
 		("Total Retur", pnl["total_returns"], "#,##0"),
 		("Penjualan Bersih (excl. Pajak)", pnl["net_sales_excl_tax"], "#,##0"),
 		("Penjualan Bersih (incl. Pajak)", pnl["net_sales_incl_tax"], "#,##0"),
-		("Total HPP", pnl["total_hpp"], "#,##0"),
-		("Laba Kotor", pnl["gross_profit"], "#,##0"),
-		("Margin Kotor (%)", pnl["gross_margin_pct"], "0.00"),
-		("Total Pengeluaran", pnl["total_expenses"], "#,##0"),
-		("Pengeluaran Diterapkan", pnl["applied_expenses"], "#,##0"),
-		("Laba Bersih", pnl["net_profit"], "#,##0"),
-		("Margin Bersih (%)", pnl["net_margin_pct"], "0.00"),
-		("Kas Masuk Total", cashflow["cash_in_total"], "#,##0"),
-		("Kas Keluar Retur", cashflow["cash_out_returns"], "#,##0"),
-		("Kas Keluar Pembelian", cashflow["cash_out_purchases"], "#,##0"),
-		("Kas Keluar Pengeluaran", cashflow["cash_out_expenses"], "#,##0"),
-		("Kas Keluar Total", cashflow["cash_out_total"], "#,##0"),
-		("Arus Kas Bersih", cashflow["net_cashflow"], "#,##0"),
-		("Hutang Belum Lunas", cashflow["total_outstanding_payables"], "#,##0"),
 	]
+	if include_hpp:
+		rows.extend(
+			[
+				("Total HPP", pnl["total_hpp"], "#,##0"),
+				("Laba Kotor", pnl["gross_profit"], "#,##0"),
+				("Margin Kotor (%)", pnl["gross_margin_pct"], "0.00"),
+			]
+		)
+	rows.extend(
+		[
+			("Total Pengeluaran", pnl["total_expenses"], "#,##0"),
+			("Pengeluaran Diterapkan", pnl["applied_expenses"], "#,##0"),
+		]
+	)
+	if include_hpp:
+		rows.extend(
+			[
+				("Laba Bersih", pnl["net_profit"], "#,##0"),
+				("Margin Bersih (%)", pnl["net_margin_pct"], "0.00"),
+			]
+		)
+	rows.extend(
+		[
+			("Kas Masuk Total", cashflow["cash_in_total"], "#,##0"),
+			("Kas Keluar Retur", cashflow["cash_out_returns"], "#,##0"),
+			("Kas Keluar Pembelian", cashflow["cash_out_purchases"], "#,##0"),
+			("Kas Keluar Pengeluaran", cashflow["cash_out_expenses"], "#,##0"),
+			("Kas Keluar Total", cashflow["cash_out_total"], "#,##0"),
+			("Arus Kas Bersih", cashflow["net_cashflow"], "#,##0"),
+			("Hutang Belum Lunas", cashflow["total_outstanding_payables"], "#,##0"),
+		]
+	)
 	for idx, (label, value, num_fmt) in enumerate(rows, start=2):
 		ws.append([_safe_xlsx_text(label), value])
 		if num_fmt:
@@ -869,7 +900,7 @@ def _fill_summary_sheet(ws, clean_outlet: str, outlet_name: str, pnl: dict, cash
 	_autosize_columns(ws)
 
 
-def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None:
+def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str, *, include_hpp: bool = True) -> None:
 	headers = [
 		"No Order",
 		"Waktu",
@@ -887,12 +918,10 @@ def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None
 		"Pajak",
 		"Pembulatan",
 		"Grand Total",
-		"Total HPP",
-		"Laba Kotor",
-		"Catatan",
-		"Alasan Void",
-		"Alasan Retur",
 	]
+	if include_hpp:
+		headers.extend(["Total HPP", "Laba Kotor"])
+	headers.extend(["Catatan", "Alasan Void", "Alasan Retur"])
 	rows = frappe.db.sql(
 		"SELECT name, order_no, order_datetime, status, is_return, return_against, cashier, "
 		"buyer_name, customer, payment_method_name, payment_category, subtotal, discount_amount, "
@@ -907,14 +936,18 @@ def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None
 	customer_names = _fetch_outlet_label_map(
 		"POS 2 Customer", clean_outlet, [r.customer for r in rows], "customer_name"
 	)
+	return_order_nos = _fetch_outlet_label_map(
+		"POS 2 Order", clean_outlet, [r.return_against for r in rows if r.return_against], "order_no"
+	)
 	user_names = _fetch_user_full_names([r.cashier for r in rows])
-	data_rows = [
-		[
+	data_rows = []
+	for r in rows:
+		row_vals = [
 			_safe_xlsx_text(r.order_no or r.name),
 			_safe_xlsx_text(str(r.order_datetime) if r.order_datetime else ""),
 			_safe_xlsx_text(r.status),
 			"Ya" if cint(r.is_return) else "Tidak",
-			_safe_xlsx_text(r.return_against or ""),
+			_safe_xlsx_text(return_order_nos.get(r.return_against, r.return_against) if r.return_against else ""),
 			_safe_xlsx_text(user_names.get(r.cashier, r.cashier) if r.cashier else ""),
 			_safe_xlsx_text(r.buyer_name or ""),
 			_safe_xlsx_text(customer_names.get(r.customer, "") if r.customer else ""),
@@ -926,18 +959,21 @@ def _fill_sales_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None
 			_money(_to_decimal(r.tax_amount)),
 			_money(_to_decimal(r.rounding_adjustment)),
 			_money(_to_decimal(r.grand_total)),
-			_money(_to_decimal(r.total_hpp)),
-			_money(_to_decimal(r.gross_profit)),
-			_safe_xlsx_text(r.order_note or ""),
-			_safe_xlsx_text(r.void_reason or ""),
-			_safe_xlsx_text(r.return_reason or ""),
 		]
-		for r in rows
-	]
-	_write_table_sheet(ws, headers, data_rows, money_cols=range(11, 19))
+		if include_hpp:
+			row_vals.extend([_money(_to_decimal(r.total_hpp)), _money(_to_decimal(r.gross_profit))])
+		row_vals.extend(
+			[
+				_safe_xlsx_text(r.order_note or ""),
+				_safe_xlsx_text(r.void_reason or ""),
+				_safe_xlsx_text(r.return_reason or ""),
+			]
+		)
+		data_rows.append(row_vals)
+	_write_table_sheet(ws, headers, data_rows, money_cols=range(11, 19 if include_hpp else 17))
 
 
-def _fill_items_sold_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None:
+def _fill_items_sold_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str, *, include_hpp: bool = True) -> None:
 	headers = [
 		"Tipe",
 		"Kode Item",
@@ -946,9 +982,9 @@ def _fill_items_sold_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) ->
 		"Penjualan Kotor",
 		"Diskon Baris",
 		"Penjualan Bersih",
-		"Total HPP",
-		"Laba Kotor",
 	]
+	if include_hpp:
+		headers.extend(["Total HPP", "Laba Kotor"])
 	rows = frappe.db.sql(
 		"SELECT oi.is_package, COALESCE(oi.product, '') AS product, "
 		"COALESCE(oi.package, '') AS package, "
@@ -975,25 +1011,20 @@ def _fill_items_sold_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) ->
 		hpp = _to_decimal(r.total_hpp)
 		is_pkg = bool(cint(r.is_package))
 		item_code = r.package if is_pkg else r.product
-		aggregated.append(
-			(
-				net_rev,
-				r.item_name_snapshot or item_code,
-				[
-					"Paket" if is_pkg else "Produk",
-					_safe_xlsx_text(item_code),
-					_safe_xlsx_text(r.item_name_snapshot or item_code),
-					float(_to_decimal(r.net_qty)),
-					_money(gross),
-					_money(disc),
-					_money(net_rev),
-					_money(hpp),
-					_money(net_rev - hpp),
-				],
-			)
-		)
+		row_vals = [
+			"Paket" if is_pkg else "Produk",
+			_safe_xlsx_text(item_code),
+			_safe_xlsx_text(r.item_name_snapshot or item_code),
+			float(_to_decimal(r.net_qty)),
+			_money(gross),
+			_money(disc),
+			_money(net_rev),
+		]
+		if include_hpp:
+			row_vals.extend([_money(hpp), _money(net_rev - hpp)])
+		aggregated.append((net_rev, r.item_name_snapshot or item_code, row_vals))
 	aggregated.sort(key=lambda entry: (-entry[0], entry[1]))
-	_write_table_sheet(ws, headers, [entry[2] for entry in aggregated], money_cols=range(5, 10))
+	_write_table_sheet(ws, headers, [entry[2] for entry in aggregated], money_cols=range(5, 10 if include_hpp else 8))
 
 
 def _fill_payables_sheet(ws, clean_outlet: str) -> None:
@@ -1087,7 +1118,9 @@ def _fill_expenses_sheet(ws, clean_outlet: str, parsed_from: date, parsed_to: da
 	_write_table_sheet(ws, headers, data_rows, money_cols=(5,))
 
 
-def _fill_stock_ledger_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) -> None:
+def _fill_stock_ledger_sheet(
+	ws, clean_outlet: str, dt_start: str, dt_end: str, *, include_hpp: bool = True
+) -> None:
 	headers = [
 		"Waktu Posting",
 		"Produk",
@@ -1095,11 +1128,10 @@ def _fill_stock_ledger_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) 
 		"No Voucher",
 		"Perubahan Qty",
 		"Saldo Akhir",
-		"Biaya Satuan",
-		"HPP Akhir",
-		"Catatan",
-		"Dibuat Oleh",
 	]
+	if include_hpp:
+		headers.extend(["Biaya Satuan", "HPP Akhir"])
+	headers.extend(["Catatan", "Dibuat Oleh"])
 	rows = frappe.db.sql(
 		"SELECT posting_datetime, product, voucher_type, voucher_no, qty_change, "
 		"balance_after, unit_cost, hpp_after, notes, created_by "
@@ -1113,22 +1145,26 @@ def _fill_stock_ledger_sheet(ws, clean_outlet: str, dt_start: str, dt_end: str) 
 		"POS 2 Product", clean_outlet, [r.product for r in rows], "product_name"
 	)
 	user_names = _fetch_user_full_names([r.created_by for r in rows])
-	data_rows = [
-		[
+	data_rows = []
+	for r in rows:
+		row_vals = [
 			_safe_xlsx_text(str(r.posting_datetime) if r.posting_datetime else ""),
 			_safe_xlsx_text(product_names.get(r.product, r.product)),
 			_safe_xlsx_text(r.voucher_type or ""),
 			_safe_xlsx_text(r.voucher_no or ""),
 			float(_to_decimal(r.qty_change)),
 			float(_to_decimal(r.balance_after)),
-			_money(_to_decimal(r.unit_cost)),
-			_money(_to_decimal(r.hpp_after)),
-			_safe_xlsx_text(r.notes or ""),
-			_safe_xlsx_text(user_names.get(r.created_by, r.created_by) if r.created_by else ""),
 		]
-		for r in rows
-	]
-	_write_table_sheet(ws, headers, data_rows, money_cols=(7, 8))
+		if include_hpp:
+			row_vals.extend([_money(_to_decimal(r.unit_cost)), _money(_to_decimal(r.hpp_after))])
+		row_vals.extend(
+			[
+				_safe_xlsx_text(r.notes or ""),
+				_safe_xlsx_text(user_names.get(r.created_by, r.created_by) if r.created_by else ""),
+			]
+		)
+		data_rows.append(row_vals)
+	_write_table_sheet(ws, headers, data_rows, money_cols=(7, 8) if include_hpp else ())
 
 
 def _write_table_sheet(ws, headers: list[str], data_rows: list[list], *, money_cols=()) -> None:
@@ -1202,6 +1238,12 @@ def _require_manager_outlet(outlet: str) -> str:
 		frappe.throw(frappe._("Outlet '{0}' tidak ditemukan.").format(clean_outlet), frappe.DoesNotExistError)
 	if canonical != clean_outlet:
 		require_capability(canonical, "can_view_reports")
+	return canonical
+
+
+def _require_hpp_report_outlet(outlet: str) -> str:
+	canonical = _require_manager_outlet(outlet)
+	require_capability(canonical, "can_view_hpp")
 	return canonical
 
 

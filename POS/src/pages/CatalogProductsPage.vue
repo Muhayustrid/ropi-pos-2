@@ -277,7 +277,15 @@
 							</template>
 
 							<span
-								v-if="Number(row.track_stock)"
+								v-if="isAutoComponentProduct(row)"
+								class="stock-pill tabular-nums"
+								:class="autoComponentToneClass(row)"
+								data-stock-auto-component
+							>
+								{{ autoComponentStockLabel(row) }}
+							</span>
+							<span
+								v-else-if="Number(row.track_stock)"
 								class="stock-pill tabular-nums"
 								:class="stockToneClass(row.current_stock)"
 								data-stock-tracked
@@ -569,6 +577,38 @@ function unitLabel(id) {
 function stockUnitSuffix(row) {
 	const label = row.unit_name || unitLabel(row.unit)
 	return label ? ` ${label}` : ""
+}
+
+function isAutoComponentProduct(row) {
+	return (
+		isInventoryEnabled.value &&
+		Number(row?.has_components) === 1 &&
+		row?.component_mode !== "Batch"
+	)
+}
+
+function autoComponentToneClass(row) {
+	if (
+		row?.available_from_components === null ||
+		row?.available_from_components === undefined ||
+		!Number.isFinite(Number(row.available_from_components))
+	) {
+		return "is-untracked"
+	}
+	return stockToneClass(row.available_from_components)
+}
+
+function autoComponentStockLabel(row) {
+	if (
+		row?.available_from_components === null ||
+		row?.available_from_components === undefined ||
+		!Number.isFinite(Number(row.available_from_components))
+	) {
+		return t("products.stockFollowIngredientsOnly")
+	}
+	return t("products.stockFollowIngredients", {
+		qty: `${formatQuantity(row.available_from_components)}${stockUnitSuffix(row)}`,
+	})
 }
 
 function stockToneClass(qty) {

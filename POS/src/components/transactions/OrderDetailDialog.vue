@@ -44,7 +44,7 @@
 								<span class="info-label">{{ t("transactions.colDateTime") }}</span>
 								<span class="info-val tabular-nums">{{ formatDateTime(detail.order_datetime) || "-" }}</span>
 							</div>
-							<div class="info-row">
+							<div v-if="detail.status !== 'Draft' || detail.payment_method_name" class="info-row">
 								<span class="info-label">{{ t("transactions.colPayment") }}</span>
 								<span class="info-val">{{ detail.payment_method_name || detail.payment_category || "-" }}</span>
 							</div>
@@ -107,9 +107,9 @@
 										</div>
 										<ul v-if="selectionsFor(item).length" class="selection-list">
 											<li v-for="(sel, idx) in selectionsFor(item)" :key="idx">
-												+ {{ sel.product_name || sel.product }}
-												<span v-if="Number(sel.extra_price) > 0" class="tabular-nums">
-													(+{{ formatRupiah(sel.extra_price) }})
+												+ {{ sel.count > 1 ? `${sel.count}× ` : "" }}{{ sel.label }}
+												<span v-if="sel.extraTotal > 0" class="tabular-nums">
+													(+{{ formatRupiah(sel.extraTotal) }})
 												</span>
 											</li>
 										</ul>
@@ -134,10 +134,7 @@
 								<span class="tot-val tabular-nums">{{ formatRupiah(detail.subtotal) }}</span>
 							</div>
 							<div v-if="Number(detail.discount_amount) !== 0" class="tot-row">
-								<span class="tot-label">
-									{{ t("transactions.discount") }}
-									<template v-if="discountLabelSuffix">({{ discountLabelSuffix }})</template>
-								</span>
+								<span class="tot-label">{{ discountRowLabel }}</span>
 								<span class="tot-val tabular-nums">{{ formatDiscountDisplay(detail) }}</span>
 							</div>
 							<div v-if="Number(detail.service_charge_amount) !== 0" class="tot-row">
@@ -158,7 +155,7 @@
 								<span class="tot-grand-val tabular-nums">{{ formatRupiah(detail.grand_total) }}</span>
 							</div>
 
-							<template v-if="!Number(detail.is_return) && detail.payment_category === 'Tunai'">
+							<template v-if="detail.status !== 'Draft' && !Number(detail.is_return) && detail.payment_category === 'Tunai'">
 								<div class="tot-row">
 									<span class="tot-label">{{ t("transactions.tendered") }}</span>
 									<span class="tot-val tabular-nums">{{ formatRupiah(detail.tender_amount) }}</span>
@@ -306,11 +303,16 @@ const customerLabel = computed(() => formatCustomerDisplay(props.detail) || "Wal
 const shiftDisplayLabel = computed(() =>
 	String(props.detail?.shift_label || props.detail?.shift_slot || "").trim(),
 )
-const discountLabelSuffix = computed(() => {
+const discountRowLabel = computed(() => {
+	const base = t("transactions.discount")
 	const raw = String(props.detail?.discount_label || "").trim()
-	if (!raw) return ""
-	if (raw.toLowerCase() === t("transactions.discount").toLowerCase()) return ""
-	return raw
+	if (!raw || raw.toLowerCase() === base.toLowerCase()) {
+		return base
+	}
+	if (raw.toLowerCase().startsWith(`${base.toLowerCase()} `)) {
+		return raw
+	}
+	return `${base} (${raw})`
 })
 
 const showOrderHpp = computed(
@@ -339,7 +341,24 @@ function formatDiscountDisplay(detail) {
 }
 
 function selectionsFor(item) {
-	return parsePackageSelections(item).filter((sel) => sel?.product_name || sel?.product)
+	const grouped = []
+	const byKey = new Map()
+	for (const sel of parsePackageSelections(item)) {
+		const label = String(sel?.product_name || sel?.product || "").trim()
+		if (!label) continue
+		const extra = Number(sel?.extra_price || 0)
+		const key = `${sel?.product || label}::${extra}`
+		const existing = byKey.get(key)
+		if (existing) {
+			existing.count += 1
+			existing.extraTotal += extra
+		} else {
+			const entry = { label, count: 1, extraTotal: extra }
+			byKey.set(key, entry)
+			grouped.push(entry)
+		}
+	}
+	return grouped
 }
 
 function handleClose() {

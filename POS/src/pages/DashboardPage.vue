@@ -465,7 +465,9 @@ const shiftCardSubtitle = computed(() => {
 		return opened ? t("dashboard.shiftOpenedAt", { time: opened }) : t("dashboard.shiftReadyBody")
 	}
 	if (otherCashierOpenShift.value) {
-		return t("dashboard.shiftOtherOpenBody")
+		return auth.hasCapability("can_join_shift")
+			? t("dashboard.shiftOtherOpenBody")
+			: t("dashboard.shiftOtherOpenWaitBody")
 	}
 	return t("dashboard.shiftClosedBody")
 })

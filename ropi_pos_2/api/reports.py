@@ -29,7 +29,7 @@ from ropi_pos_2.primitives import (
 	parse_required_date_range as _parse_required_date_range,
 	to_decimal as _to_decimal,
 )
-from ropi_pos_2.access_policy import get_user_access, has_capability
+from ropi_pos_2.access_policy import can_view_hpp, get_user_access, has_capability
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
@@ -54,7 +54,10 @@ def get_sales_report(
 	clean_outlet = _require_manager_outlet(outlet)
 	parsed_from, parsed_to = _parse_required_date_range(date_from, date_to)
 	include_exp = bool(parse_flag(include_expenses, "Sertakan pengeluaran"))
-	return _build_sales_report_payload(clean_outlet, parsed_from, parsed_to, include_expenses=include_exp)
+	report = _build_sales_report_payload(clean_outlet, parsed_from, parsed_to, include_expenses=include_exp)
+	if not can_view_hpp(get_user_access()):
+		return _strip_hpp_from_sales_report(report)
+	return report
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -62,6 +65,7 @@ def get_daily_thermal_summary(outlet: str, date: str) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
 	parsed_date = _parse_required_date(date, "Tanggal")
 	dt_start, dt_end = _datetime_bounds(parsed_date, parsed_date)
+	show_hpp = can_view_hpp(get_user_access())
 
 	outlet_meta = frappe.db.get_value(
 		"POS 2 Outlet",
@@ -76,7 +80,7 @@ def get_daily_thermal_summary(outlet: str, date: str) -> dict:
 	)
 	top_items = _fetch_top_items(clean_outlet, dt_start, dt_end, limit=_TOP_ITEMS_THERMAL_LIMIT)
 
-	return {
+	payload = {
 		"outlet": clean_outlet,
 		"outlet_name": (outlet_meta.outlet_name if outlet_meta else None) or clean_outlet,
 		"outlet_address": (outlet_meta.address if outlet_meta else None) or "",
@@ -95,10 +99,7 @@ def get_daily_thermal_summary(outlet: str, date: str) -> dict:
 		"total_rounding": pnl["total_rounding"],
 		"net_sales_excl_tax": pnl["net_sales_excl_tax"],
 		"net_sales_incl_tax": pnl["net_sales_incl_tax"],
-		"total_hpp": pnl["total_hpp"],
-		"gross_profit": pnl["gross_profit"],
 		"total_expenses": pnl["total_expenses"],
-		"net_profit": pnl["net_profit"],
 		"payment_methods": [
 			{
 				"payment_method_name": row["payment_method_name"],
@@ -116,6 +117,11 @@ def get_daily_thermal_summary(outlet: str, date: str) -> dict:
 		],
 		"shifts": _fetch_shift_day_summary(clean_outlet, dt_start, dt_end),
 	}
+	if show_hpp:
+		payload["total_hpp"] = pnl["total_hpp"]
+		payload["gross_profit"] = pnl["gross_profit"]
+		payload["net_profit"] = pnl["net_profit"]
+	return payload
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -128,10 +134,11 @@ def export_sales_csv(
 	clean_outlet = _require_manager_outlet(outlet)
 	parsed_from, parsed_to = _parse_required_date_range(date_from, date_to)
 	include_exp = bool(parse_flag(include_expenses, "Sertakan pengeluaran"))
+	include_hpp = can_view_hpp(get_user_access())
 	report = _build_sales_report_payload(clean_outlet, parsed_from, parsed_to, include_expenses=include_exp)
 
 	safe_outlet = _safe_filename_outlet(clean_outlet)
-	csv_bytes = _build_sales_csv(report)
+	csv_bytes = _build_sales_csv(report, include_hpp=include_hpp)
 	frappe.local.response.update(
 		{
 			"filename": f"laporan-penjualan-{safe_outlet}-{parsed_from.isoformat()}-{parsed_to.isoformat()}.csv",
@@ -165,7 +172,7 @@ def get_stock_report(
 	)
 	hpp_changes = _fetch_hpp_changes(clean_outlet, dt_start, dt_end, category=clean_category)
 
-	return {
+	payload = {
 		"outlet": clean_outlet,
 		"outlet_name": outlet_name,
 		"date_from": parsed_from.isoformat(),
@@ -177,6 +184,18 @@ def get_stock_report(
 		"category_valuation": category_valuation,
 		"hpp_changes": hpp_changes,
 	}
+	if not can_view_hpp(get_user_access()):
+		payload["summary"] = {k: v for k, v in summary.items() if k != "total_stock_value"}
+		payload["items"] = [
+			{k: v for k, v in item.items() if k not in ("hpp", "stock_value")}
+			for item in items
+		]
+		payload["category_valuation"] = [
+			{k: v for k, v in row.items() if k != "total_stock_value"}
+			for row in category_valuation
+		]
+		payload["hpp_changes"] = []
+	return payload
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -213,7 +232,7 @@ def get_stock_prediction(
 		category=clean_category,
 		search=clean_search,
 	)
-	return {
+	payload = {
 		"outlet": clean_outlet,
 		"outlet_name": outlet_name,
 		"lookback_days": lookback,
@@ -226,6 +245,15 @@ def get_stock_prediction(
 		"summary": summary,
 		"items": items,
 	}
+	if not can_view_hpp(get_user_access()):
+		payload["summary"] = {
+			k: v for k, v in summary.items() if k != "total_estimated_restock_cost"
+		}
+		payload["items"] = [
+			{k: v for k, v in item.items() if k not in ("hpp", "estimated_restock_cost")}
+			for item in items
+		]
+	return payload
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -241,14 +269,16 @@ def get_multi_outlet_summary(
 	include_exp = bool(parse_flag(include_expenses, "Sertakan pengeluaran"))
 	outlet_rows = _fetch_scoped_outlets(access, include_training=include_tr)
 
+	show_hpp = can_view_hpp(access)
 	if not outlet_rows:
+		totals_empty = _serialize_totals_payload([], _build_empty_totals(), include_expenses=include_exp)
 		return {
 			"date_from": parsed_from.isoformat(),
 			"date_to": parsed_to.isoformat(),
 			"include_training": 1 if include_tr else 0,
 			"include_expenses": 1 if include_exp else 0,
 			"all_outlets": 1 if access["all_outlets"] else 0,
-			"totals": _serialize_totals_payload([], _build_empty_totals(), include_expenses=include_exp),
+			"totals": totals_empty if show_hpp else _omit_hpp_keys(totals_empty),
 			"outlets": [],
 		}
 
@@ -259,15 +289,19 @@ def get_multi_outlet_summary(
 	outlets_payload, aggregate_raw = _aggregate_multi_outlet_rows(
 		outlet_rows, batches, include_expenses=include_exp
 	)
+	totals_payload = _serialize_totals_payload(
+		outlet_rows, aggregate_raw, include_expenses=include_exp
+	)
+	if not show_hpp:
+		totals_payload = _omit_hpp_keys(totals_payload)
+		outlets_payload = [_omit_hpp_keys(row) for row in outlets_payload]
 	return {
 		"date_from": parsed_from.isoformat(),
 		"date_to": parsed_to.isoformat(),
 		"include_training": 1 if include_tr else 0,
 		"include_expenses": 1 if include_exp else 0,
 		"all_outlets": 1 if access["all_outlets"] else 0,
-		"totals": _serialize_totals_payload(
-			outlet_rows, aggregate_raw, include_expenses=include_exp
-		),
+		"totals": totals_payload,
 		"outlets": outlets_payload,
 	}
 
@@ -703,7 +737,7 @@ def _fetch_shift_day_summary(clean_outlet: str, dt_start: str, dt_end: str) -> d
 	}
 
 
-def _build_sales_csv(report: dict) -> bytes:
+def _build_sales_csv(report: dict, *, include_hpp: bool = True) -> bytes:
 	buf = io.StringIO()
 	writer = csv.writer(buf)
 	pnl = report["pnl"]
@@ -728,51 +762,69 @@ def _build_sales_csv(report: dict) -> bytes:
 		("Laba Rugi", "Total Retur", pnl["total_returns"]),
 		("Laba Rugi", "Penjualan Bersih (excl. Pajak)", pnl["net_sales_excl_tax"]),
 		("Laba Rugi", "Penjualan Bersih (incl. Pajak)", pnl["net_sales_incl_tax"]),
-		("Laba Rugi", "Total HPP", pnl["total_hpp"]),
-		("Laba Rugi", "Laba Kotor", pnl["gross_profit"]),
-		("Laba Rugi", "Margin Kotor (%)", pnl["gross_margin_pct"]),
-		("Laba Rugi", "Total Pengeluaran", pnl["total_expenses"]),
-		("Laba Rugi", "Pengeluaran Diterapkan", pnl["applied_expenses"]),
-		("Laba Rugi", "Laba Bersih", pnl["net_profit"]),
-		("Laba Rugi", "Margin Bersih (%)", pnl["net_margin_pct"]),
-		("Arus Kas", "Kas Masuk Total", cashflow["cash_in_total"]),
-		("Arus Kas", "Kas Keluar Retur", cashflow["cash_out_returns"]),
-		("Arus Kas", "Kas Keluar Pembelian", cashflow["cash_out_purchases"]),
-		("Arus Kas", "Kas Keluar Pengeluaran", cashflow["cash_out_expenses"]),
-		("Arus Kas", "Kas Keluar Total", cashflow["cash_out_total"]),
-		("Arus Kas", "Arus Kas Bersih", cashflow["net_cashflow"]),
-		("Arus Kas", "Hutang Belum Lunas", cashflow["total_outstanding_payables"]),
 	]
+	if include_hpp:
+		summary_rows.extend(
+			[
+				("Laba Rugi", "Total HPP", pnl["total_hpp"]),
+				("Laba Rugi", "Laba Kotor", pnl["gross_profit"]),
+				("Laba Rugi", "Margin Kotor (%)", pnl["gross_margin_pct"]),
+			]
+		)
+	summary_rows.extend(
+		[
+			("Laba Rugi", "Total Pengeluaran", pnl["total_expenses"]),
+			("Laba Rugi", "Pengeluaran Diterapkan", pnl["applied_expenses"]),
+		]
+	)
+	if include_hpp:
+		summary_rows.extend(
+			[
+				("Laba Rugi", "Laba Bersih", pnl["net_profit"]),
+				("Laba Rugi", "Margin Bersih (%)", pnl["net_margin_pct"]),
+			]
+		)
+	summary_rows.extend(
+		[
+			("Arus Kas", "Kas Masuk Total", cashflow["cash_in_total"]),
+			("Arus Kas", "Kas Keluar Retur", cashflow["cash_out_returns"]),
+			("Arus Kas", "Kas Keluar Pembelian", cashflow["cash_out_purchases"]),
+			("Arus Kas", "Kas Keluar Pengeluaran", cashflow["cash_out_expenses"]),
+			("Arus Kas", "Kas Keluar Total", cashflow["cash_out_total"]),
+			("Arus Kas", "Arus Kas Bersih", cashflow["net_cashflow"]),
+			("Arus Kas", "Hutang Belum Lunas", cashflow["total_outstanding_payables"]),
+		]
+	)
 	for section, label, value in summary_rows:
 		writer.writerow([_safe_csv_cell(section), _safe_csv_cell(label), value])
 
 	writer.writerow([])
 	writer.writerow(["Harian"])
-	writer.writerow(
-		[
-			"Tanggal",
-			"Jumlah Order",
-			"Penjualan Bersih (excl. Pajak)",
-			"Penjualan Bersih (incl. Pajak)",
-			"Total HPP",
-			"Laba Kotor",
-			"Pengeluaran",
-			"Laba Bersih",
-		]
-	)
+	daily_headers = [
+		"Tanggal",
+		"Jumlah Order",
+		"Penjualan Bersih (excl. Pajak)",
+		"Penjualan Bersih (incl. Pajak)",
+	]
+	if include_hpp:
+		daily_headers.extend(["Total HPP", "Laba Kotor"])
+	daily_headers.append("Pengeluaran")
+	if include_hpp:
+		daily_headers.append("Laba Bersih")
+	writer.writerow(daily_headers)
 	for row in report["daily_series"]:
-		writer.writerow(
-			[
-				_safe_csv_cell(row["date"]),
-				row["order_count"],
-				row["net_sales_excl_tax"],
-				row["net_sales_incl_tax"],
-				row["total_hpp"],
-				row["gross_profit"],
-				row["expenses"],
-				row["net_profit"],
-			]
-		)
+		daily_vals = [
+			_safe_csv_cell(row["date"]),
+			row["order_count"],
+			row["net_sales_excl_tax"],
+			row["net_sales_incl_tax"],
+		]
+		if include_hpp:
+			daily_vals.extend([row["total_hpp"], row["gross_profit"]])
+		daily_vals.append(row["expenses"])
+		if include_hpp:
+			daily_vals.append(row["net_profit"])
+		writer.writerow(daily_vals)
 
 	writer.writerow([])
 	writer.writerow(["Metode Pembayaran"])
@@ -794,45 +846,43 @@ def _build_sales_csv(report: dict) -> bytes:
 
 	writer.writerow([])
 	writer.writerow(["Top Item"])
-	writer.writerow(
-		[
-			"Tipe",
-			"Kode Item",
-			"Nama Item",
-			"Qty Bersih",
-			"Penjualan Item (sebelum Diskon Order)",
-			"Total HPP",
-			"Laba Kotor",
-		]
-	)
+	item_headers = [
+		"Tipe",
+		"Kode Item",
+		"Nama Item",
+		"Qty Bersih",
+		"Penjualan Item (sebelum Diskon Order)",
+	]
+	if include_hpp:
+		item_headers.extend(["Total HPP", "Laba Kotor"])
+	writer.writerow(item_headers)
 	for row in report["top_items"]:
-		writer.writerow(
-			[
-				"Paket" if row["is_package"] else "Produk",
-				_safe_csv_cell(row["item_code"]),
-				_safe_csv_cell(row["item_name"]),
-				row["qty"],
-				row["revenue"],
-				row["hpp"],
-				row["gross_profit"],
-			]
-		)
+		item_vals = [
+			"Paket" if row["is_package"] else "Produk",
+			_safe_csv_cell(row["item_code"]),
+			_safe_csv_cell(row["item_name"]),
+			row["qty"],
+			row["revenue"],
+		]
+		if include_hpp:
+			item_vals.extend([row["hpp"], row["gross_profit"]])
+		writer.writerow(item_vals)
 
 	writer.writerow([])
 	writer.writerow(["Kategori"])
-	writer.writerow(
-		["Kategori", "Qty Bersih", "Penjualan Item (sebelum Diskon Order)", "Total HPP", "Laba Kotor"]
-	)
+	cat_headers = ["Kategori", "Qty Bersih", "Penjualan Item (sebelum Diskon Order)"]
+	if include_hpp:
+		cat_headers.extend(["Total HPP", "Laba Kotor"])
+	writer.writerow(cat_headers)
 	for row in report["category_breakdown"]:
-		writer.writerow(
-			[
-				_safe_csv_cell(row["category_name"]),
-				row["qty"],
-				row["revenue"],
-				row["hpp"],
-				row["gross_profit"],
-			]
-		)
+		cat_vals = [
+			_safe_csv_cell(row["category_name"]),
+			row["qty"],
+			row["revenue"],
+		]
+		if include_hpp:
+			cat_vals.extend([row["hpp"], row["gross_profit"]])
+		writer.writerow(cat_vals)
 
 	return buf.getvalue().encode("utf-8-sig")
 
@@ -1470,6 +1520,37 @@ def _serialize_totals_payload(
 		"outlet_count": len(outlet_rows),
 		"active_outlet_count": sum(1 for row in outlet_rows if cint(row.is_active)),
 		**metrics["payload"],
+	}
+
+
+_HPP_KEYS = frozenset(
+	{
+		"hpp",
+		"total_hpp",
+		"gross_profit",
+		"net_profit",
+		"gross_margin_pct",
+		"net_margin_pct",
+		"total_cost_and_expenses",
+	}
+)
+
+
+def _omit_hpp_keys(row: dict) -> dict:
+	return {key: val for key, val in row.items() if key not in _HPP_KEYS}
+
+
+def _strip_hpp_from_sales_report(report: dict) -> dict:
+	pnl = _omit_hpp_keys(report["pnl"])
+	pnl["daily_series"] = [_omit_hpp_keys(row) for row in pnl.get("daily_series") or []]
+	pnl["monthly_series"] = [_omit_hpp_keys(row) for row in pnl.get("monthly_series") or []]
+	return {
+		**report,
+		"pnl": pnl,
+		"top_items": [_omit_hpp_keys(row) for row in report.get("top_items") or []],
+		"item_sales": [_omit_hpp_keys(row) for row in report.get("item_sales") or []],
+		"category_breakdown": [_omit_hpp_keys(row) for row in report.get("category_breakdown") or []],
+		"daily_series": pnl["daily_series"],
 	}
 
 

@@ -288,7 +288,7 @@ export const appRoutes = [
 		component: ReportsProfitLossPage,
 		meta: {
 			roles: MANAGER_ADMIN,
-			capability: "can_view_reports",
+			allCapabilities: ["can_view_reports", "can_view_hpp"],
 			title: "Laba Rugi",
 			group: "MANAJEMEN",
 			parent: "Laporan",

@@ -119,6 +119,7 @@
 				<div class="chart-scroll">
 					<svg
 						class="movement-svg"
+						:class="{ 'is-dense': svgChart.bars.length > 10 }"
 						:viewBox="`0 0 ${svgChart.width} ${svgChart.height}`"
 						role="img"
 						:aria-label="t('stockReport.chartTitle')"
@@ -567,7 +568,11 @@ async function loadReport() {
 .movement-svg {
 	width: 100%;
 	min-height: 170px;
+	max-height: 240px;
 	display: block;
+}
+.movement-svg.is-dense {
+	min-width: 560px;
 }
 .axis-label {
 	font-size: 10px;

@@ -28,6 +28,7 @@
 				<div class="rgb-scroll">
 					<svg
 						class="rgb-svg"
+						:class="{ 'is-compact': chart.groups.length <= 2 }"
 						:viewBox="`0 0 ${chart.width} ${chart.height}`"
 						role="img"
 						:aria-label="title"
@@ -161,7 +162,7 @@ const chart = computed(() => {
 	)
 	const maxVal = niceUpperBound(maxRaw, 100000)
 
-	const tickCount = 6
+	const tickCount = 5
 	const yTicks = []
 	for (let i = 0; i <= tickCount; i += 1) {
 		const value = (maxVal / tickCount) * i
@@ -280,6 +281,9 @@ const activeGroup = computed(() =>
 	min-width: 520px;
 	height: auto;
 	display: block;
+}
+.rgb-svg.is-compact {
+	min-width: 0;
 }
 .rgb-grid-line {
 	stroke: #eef2f7;

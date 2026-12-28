@@ -253,11 +253,6 @@
 								:label="receiptDocStatusMeta(row.status).label"
 								:tone="receiptDocStatusMeta(row.status).tone"
 							/>
-							<StatusBadge
-								v-if="auth.isInventoryEnabled"
-								:label="paymentStatusMeta(row.payment_status).label"
-								:tone="paymentStatusMeta(row.payment_status).tone"
-							/>
 							<a
 								v-if="safeProofUrl(row.proof_file)"
 								:href="safeProofUrl(row.proof_file)"

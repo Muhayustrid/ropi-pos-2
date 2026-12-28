@@ -220,14 +220,28 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 		expect(open.auth.shiftDialog.mode).toBe("close")
 		expect(open.auth.shiftDialog.shift?.name).toBe("SHIFT-001")
 
-		const otherOpen = await mountShell("POS 2 Cashier", {
+		const otherOpenCashier = await mountShell("POS 2 Cashier", {
 			outlet_open_shift: {
 				name: "SHIFT-002",
 				cashier_name: "Andi",
 				status: "Open",
 			},
 		})
-		expect(otherOpen.wrapper.find("#app-header [data-shift-pill]").text()).toContain(
+		expect(otherOpenCashier.wrapper.find("#app-header [data-shift-pill]").text()).toContain(
+			"Shift Aktif",
+		)
+		expect(otherOpenCashier.wrapper.find("#app-header [data-shift-pill]").text()).not.toContain(
+			"Gabung Shift",
+		)
+
+		const otherOpenManager = await mountShell("POS 2 Outlet Admin", {
+			outlet_open_shift: {
+				name: "SHIFT-002",
+				cashier_name: "Andi",
+				status: "Open",
+			},
+		})
+		expect(otherOpenManager.wrapper.find("#app-header [data-shift-pill]").text()).toContain(
 			"Gabung Shift",
 		)
 	})

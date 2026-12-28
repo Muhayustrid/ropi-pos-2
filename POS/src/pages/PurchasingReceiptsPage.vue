@@ -138,8 +138,8 @@
 								:tone="receiptDocStatusMeta(row.status).tone"
 							/>
 							<StatusBadge
-								:label="paymentStatusMeta(row.payment_status).label"
-								:tone="paymentStatusMeta(row.payment_status).tone"
+								:label="paymentStatusMeta(effectiveReceiptPaymentStatus(row)).label"
+								:tone="paymentStatusMeta(effectiveReceiptPaymentStatus(row)).tone"
 							/>
 						</div>
 						<div class="receipt-meta">
@@ -155,7 +155,7 @@
 						<div class="receipt-amounts tabular-nums">
 							<strong class="cell-primary">{{ formatRupiah(row.grand_total) }}</strong>
 							<span
-								v-if="Number(row.outstanding_amount) > 0"
+								v-if="!row.purchase_order && Number(row.outstanding_amount) > 0"
 								class="receipt-outstanding"
 							>
 								{{ t("purchasing.outstandingShort", { amount: formatRupiah(row.outstanding_amount) }) }}
@@ -238,8 +238,8 @@
 						<dt>{{ t("purchasing.colPaymentStatus") }}</dt>
 						<dd>
 							<StatusBadge
-								:label="paymentStatusMeta(detailData.payment_status).label"
-								:tone="paymentStatusMeta(detailData.payment_status).tone"
+								:label="paymentStatusMeta(effectiveReceiptPaymentStatus(detailData)).label"
+								:tone="paymentStatusMeta(effectiveReceiptPaymentStatus(detailData)).tone"
 							/>
 						</dd>
 					</div>
@@ -379,6 +379,14 @@ const detailItemColumns = computed(() => [
 const activeFilterCount = computed(() =>
 	[paymentStatusFilter.value, dateFrom.value, dateTo.value].filter(Boolean).length,
 )
+
+function effectiveReceiptPaymentStatus(row) {
+	if (!row) return ""
+	if (row.purchase_order && row.po_payment_status) {
+		return row.po_payment_status
+	}
+	return row.payment_status
+}
 
 function setNotice(type, message) {
 	notice.type = type

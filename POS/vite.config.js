@@ -176,11 +176,32 @@ export default defineConfig({
 						name: "ROPI POS 2",
 						short_name: "ROPI POS 2",
 						description: "Sistem kasir dan operasional outlet mandiri ROPI POS 2",
-						theme_color: "#0070cc",
+						lang: "id",
+						theme_color: "#ffffff",
 						background_color: "#f7f9fc",
 						display: "standalone",
 						scope: "/ropi-pos-2",
 						start_url: "/ropi-pos-2",
+						icons: [
+							{
+								src: `${ASSET_BASE}icons/icon-192.png`,
+								sizes: "192x192",
+								type: "image/png",
+								purpose: "any",
+							},
+							{
+								src: `${ASSET_BASE}icons/icon-512.png`,
+								sizes: "512x512",
+								type: "image/png",
+								purpose: "any",
+							},
+							{
+								src: `${ASSET_BASE}icons/icon-maskable-512.png`,
+								sizes: "512x512",
+								type: "image/png",
+								purpose: "maskable",
+							},
+						],
 					},
 					workbox: {
 						globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2,ttf}"],

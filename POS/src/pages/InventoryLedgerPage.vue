@@ -460,7 +460,7 @@
 												</span>
 												<div class="sc-ref-text">
 													<strong class="sc-ref-title">{{ card.voucherLabel }}</strong>
-													<span class="sc-ref-no tabular-nums">{{ card.voucher_no || "-" }}</span>
+													<span class="sc-ref-no tabular-nums">{{ card.voucher_display || card.voucher_no || "-" }}</span>
 													<span v-if="card.notes" class="sc-ref-note">{{ card.notes }}</span>
 												</div>
 											</div>
@@ -922,7 +922,7 @@ function exportStockCardsCsv() {
 			[
 				card.posting_datetime || "",
 				card.voucherLabel,
-				card.voucher_no || "",
+				card.voucher_display || card.voucher_no || "",
 				card.notes || "",
 				card.beginningQty,
 				card.inQty,

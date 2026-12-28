@@ -260,36 +260,38 @@
 							:message="t('production.negativeAllowedHint')"
 						/>
 
-						<table class="preview-table">
-							<thead>
-								<tr>
-									<th>{{ t("production.colIngredient") }}</th>
-									<th class="text-right">{{ t("production.colNeeded") }}</th>
-									<th class="text-right">{{ t("production.colAvailable") }}</th>
-									<th class="text-right">{{ t("production.colRemaining") }}</th>
-									<th class="text-right">{{ t("production.colCost") }}</th>
-								</tr>
-							</thead>
-							<tbody>
-								<tr
-									v-for="row in ingredientPreview"
-									:key="row.ingredient"
-									:class="{ 'row-short': row.isShort }"
-								>
-									<td>{{ row.ingredient_name }}</td>
-									<td class="text-right tabular-nums">
-										{{ formatQuantityWithUnit(row.needed, row.unit_name) }}
-									</td>
-									<td class="text-right tabular-nums">
-										{{ formatQuantityWithUnit(row.available, row.unit_name) }}
-									</td>
-									<td class="text-right tabular-nums" :class="{ 'text-danger': row.isShort }">
-										{{ formatQuantityWithUnit(row.remaining, row.unit_name) }}
-									</td>
-									<td class="text-right tabular-nums">{{ formatRupiah(row.cost) }}</td>
-								</tr>
-							</tbody>
-						</table>
+						<div class="preview-table-wrap">
+							<table class="preview-table">
+								<thead>
+									<tr>
+										<th>{{ t("production.colIngredient") }}</th>
+										<th class="text-right">{{ t("production.colNeeded") }}</th>
+										<th class="text-right">{{ t("production.colAvailable") }}</th>
+										<th class="text-right">{{ t("production.colRemaining") }}</th>
+										<th class="text-right">{{ t("production.colCost") }}</th>
+									</tr>
+								</thead>
+								<tbody>
+									<tr
+										v-for="row in ingredientPreview"
+										:key="row.ingredient"
+										:class="{ 'row-short': row.isShort }"
+									>
+										<td>{{ row.ingredient_name }}</td>
+										<td class="text-right tabular-nums">
+											{{ formatQuantityWithUnit(row.needed, row.unit_name) }}
+										</td>
+										<td class="text-right tabular-nums">
+											{{ formatQuantityWithUnit(row.available, row.unit_name) }}
+										</td>
+										<td class="text-right tabular-nums" :class="{ 'text-danger': row.isShort }">
+											{{ formatQuantityWithUnit(row.remaining, row.unit_name) }}
+										</td>
+										<td class="text-right tabular-nums">{{ formatRupiah(row.cost) }}</td>
+									</tr>
+								</tbody>
+							</table>
+						</div>
 
 						<div class="preview-summary">
 							<div>
@@ -784,6 +786,13 @@ onMounted(() => {
 	border: 1px solid var(--border, #e2e8f0);
 	border-radius: 10px;
 	background: var(--surface-subtle, #f8fafc);
+	min-width: 0;
+}
+.preview-table-wrap {
+	width: 100%;
+	max-width: 100%;
+	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
 }
 .section-heading {
 	margin: 0;
@@ -793,6 +802,7 @@ onMounted(() => {
 }
 .preview-table {
 	width: 100%;
+	min-width: 440px;
 	border-collapse: collapse;
 	font-size: 13px;
 }

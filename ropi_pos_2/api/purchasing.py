@@ -664,9 +664,9 @@ def list_purchase_receipts(
 	)
 
 	supplier_names = _fetch_supplier_names(clean_outlet, [row.supplier for row in rows])
-	po_nos = _fetch_label_map("POS 2 Purchase Order", clean_outlet, [row.purchase_order for row in rows], "po_no")
+	po_meta = _fetch_po_receipt_meta(clean_outlet, [row.purchase_order for row in rows])
 	user_names = _fetch_user_full_names([row.created_by for row in rows])
-	return [_serialize_receipt_header(row, supplier_names, po_nos, user_names) for row in rows]
+	return [_serialize_receipt_header(row, supplier_names, po_meta, user_names) for row in rows]
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -1877,10 +1877,29 @@ def _serialize_purchase_order(po_doc) -> dict:
 	return data
 
 
+def _fetch_po_receipt_meta(clean_outlet: str, po_ids: list) -> dict[str, dict]:
+	unique_ids = list(dict.fromkeys(pid for pid in po_ids if pid))
+	if not unique_ids:
+		return {}
+	rows = frappe.get_all(
+		"POS 2 Purchase Order",
+		filters={"outlet": clean_outlet, "name": ["in", unique_ids]},
+		fields=["name", "po_no", "payment_status"],
+		limit=len(unique_ids),
+	)
+	return {
+		row.name: {
+			"po_no": row.po_no or row.name,
+			"payment_status": row.payment_status or "Belum Dibayar",
+		}
+		for row in rows
+	}
+
+
 def _serialize_receipt_header(
 	row,
 	supplier_names: dict[str, str],
-	po_nos: dict[str, str],
+	po_meta: dict[str, dict],
 	user_names: dict[str, str],
 ) -> dict:
 	data = {field: row.get(field) for field in RECEIPT_HEADER_FIELDS}
@@ -1891,7 +1910,9 @@ def _serialize_receipt_header(
 	data["paid_amount"] = float(_round_idr(_to_decimal(data["paid_amount"], "Nominal dibayar")))
 	data["outstanding_amount"] = float(_round_idr(_to_decimal(data["outstanding_amount"], "Sisa tagihan")))
 	data["supplier_name"] = supplier_names.get(data["supplier"], data["supplier"])
-	data["po_no"] = po_nos.get(data["purchase_order"], data["purchase_order"]) if data["purchase_order"] else None
+	linked_po = po_meta.get(data["purchase_order"]) if data["purchase_order"] else None
+	data["po_no"] = linked_po["po_no"] if linked_po else (data["purchase_order"] or None)
+	data["po_payment_status"] = linked_po["payment_status"] if linked_po else None
 	data["created_by_name"] = (
 		user_names.get(data["created_by"], data["created_by"]) if data["created_by"] else None
 	)
@@ -1903,9 +1924,9 @@ def _serialize_purchase_receipt(rcpt_doc) -> dict:
 	product_names = _fetch_label_map("POS 2 Product", rcpt_doc.outlet, [r.product for r in rows], "product_name")
 	uom_map = _fetch_product_uom_conversion_map(rcpt_doc.outlet, [r.product for r in rows if r.product])
 	supplier_names = _fetch_supplier_names(rcpt_doc.outlet, [rcpt_doc.supplier])
-	po_nos = _fetch_label_map("POS 2 Purchase Order", rcpt_doc.outlet, [rcpt_doc.purchase_order], "po_no")
+	po_meta = _fetch_po_receipt_meta(rcpt_doc.outlet, [rcpt_doc.purchase_order])
 	user_names = _fetch_user_full_names([rcpt_doc.created_by])
-	data = _serialize_receipt_header(rcpt_doc, supplier_names, po_nos, user_names)
+	data = _serialize_receipt_header(rcpt_doc, supplier_names, po_meta, user_names)
 	data["items"] = []
 	for row in rows:
 		conv = uom_map.get(row.product) or _default_uom_conv()

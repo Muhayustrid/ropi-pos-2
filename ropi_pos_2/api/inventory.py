@@ -1,3 +1,4 @@
+from collections import defaultdict
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -254,7 +255,8 @@ def get_stock_ledger(
 		"POS 2 Unit", clean_outlet, [row.unit for row in products_by_id.values()], "unit_name"
 	)
 	user_names = _fetch_user_full_names([row.created_by for row in rows] + [row.modified_by for row in rows])
-	return [_serialize_ledger_row(row, products_by_id, unit_names, user_names) for row in rows]
+	voucher_displays = _resolve_ledger_voucher_displays(clean_outlet, rows)
+	return [_serialize_ledger_row(row, products_by_id, unit_names, user_names, voucher_displays) for row in rows]
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -1947,14 +1949,42 @@ def _fetch_entry_item_previews(outlet: str, entry_names: list[str]) -> dict[str,
 	return grouped
 
 
+def _resolve_ledger_voucher_displays(clean_outlet: str, rows: list) -> dict[tuple[str, str], str]:
+	voucher_field_map = {
+		"POS 2 Order": "order_no",
+		"POS 2 Stock Entry": "entry_no",
+		"POS 2 Purchase Receipt": "receipt_no",
+		"POS 2 Stock Opname": "opname_no",
+	}
+	by_type: dict[str, list[str]] = defaultdict(list)
+	for row in rows:
+		vtype = row.voucher_type or ""
+		vno = row.voucher_no or ""
+		if vtype in voucher_field_map and vno:
+			by_type[vtype].append(vno)
+
+	resolved: dict[tuple[str, str], str] = {}
+	for vtype, ids in by_type.items():
+		unique_ids = list(dict.fromkeys(ids))
+		field = voucher_field_map[vtype]
+		label_map = _fetch_label_map(vtype, clean_outlet, unique_ids, field)
+		for doc_id, label in label_map.items():
+			if label:
+				resolved[(vtype, doc_id)] = label
+	return resolved
+
+
 def _serialize_ledger_row(
 	row,
 	products_by_id: dict[str, dict],
 	unit_names: dict[str, str],
 	user_names: dict[str, str],
+	voucher_displays: dict[tuple[str, str], str] | None = None,
 ) -> dict:
 	product_meta = products_by_id.get(row.product)
 	unit_id = product_meta.unit if product_meta else None
+	display_map = voucher_displays or {}
+	voucher_display = display_map.get((row.voucher_type or "", row.voucher_no or "")) or row.voucher_no
 	return {
 		"name": row.name,
 		"outlet": row.outlet,
@@ -1964,6 +1994,7 @@ def _serialize_ledger_row(
 		"posting_datetime": row.posting_datetime,
 		"voucher_type": row.voucher_type,
 		"voucher_no": row.voucher_no,
+		"voucher_display": voucher_display,
 		"qty_change": float(_to_decimal(row.qty_change, "Perubahan qty")),
 		"balance_after": float(_to_decimal(row.balance_after, "Saldo akhir")),
 		"unit_cost": _money(_to_decimal(row.unit_cost, "Biaya satuan"), "Biaya satuan"),

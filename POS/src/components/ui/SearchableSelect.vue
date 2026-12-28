@@ -17,6 +17,7 @@
 				:placeholder="placeholder"
 				:disabled="disabled"
 				@focus="handleFocus"
+				@click="handleClick"
 				@mouseup="handleMouseUp"
 				@input="handleInput"
 				@keydown="handleKeydown"
@@ -210,6 +211,13 @@ function handleFocus() {
 	}
 }
 
+function handleClick() {
+	if (props.disabled) return
+	if (!isOpen.value) {
+		openMenu()
+	}
+}
+
 function handleMouseUp(event) {
 	if (justFocused) {
 		event.preventDefault()
@@ -345,7 +353,8 @@ function handleOutsideMouseDown(event) {
 
 function handleViewportChange(event) {
 	if (!isOpen.value) return
-	if (event?.target && menuEl.value?.contains(event.target)) return
+	// Window resize delivers Window (not a DOM Node), so guard instanceof Node.
+	if (event?.target instanceof Node && menuEl.value?.contains(event.target)) return
 	updateMenuPosition()
 }
 

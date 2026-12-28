@@ -370,6 +370,21 @@ def export_orders_csv(
 	serialized = _serialize_order_list(
 		clean_outlet, rows, include_hpp=include_hpp, include_detail_meta=False
 	)
+	orig_ids = list(dict.fromkeys(r.get("return_against") for r in serialized if r.get("return_against")))
+	return_order_nos: dict[str, str] = {}
+	if orig_ids:
+		for orig in frappe.get_all(
+			"POS 2 Order",
+			filters={"outlet": clean_outlet, "name": ["in", orig_ids]},
+			fields=["name", "order_no"],
+			limit=len(orig_ids),
+		):
+			return_order_nos[orig.name] = orig.order_no or orig.name
+	for item in serialized:
+		if item.get("return_against"):
+			item["return_against_order_no"] = return_order_nos.get(
+				item["return_against"], item["return_against"]
+			)
 	csv_bytes = _build_orders_csv(serialized, include_hpp=include_hpp)
 	safe_outlet = re.sub(r"[^a-z0-9-]+", "-", clean_outlet.lower()).strip("-") or "outlet"
 	frappe.local.response.update(
@@ -1299,7 +1314,7 @@ def _build_orders_csv(rows: list[dict], *, include_hpp: bool) -> bytes:
 			escape_spreadsheet_cell(row.get("order_datetime")),
 			escape_spreadsheet_cell(row.get("status")),
 			"Ya" if row.get("is_return") else "Tidak",
-			escape_spreadsheet_cell(row.get("return_against")),
+			escape_spreadsheet_cell(row.get("return_against_order_no") or row.get("return_against")),
 			escape_spreadsheet_cell(row.get("cashier_name")),
 			escape_spreadsheet_cell(row.get("buyer_name")),
 			escape_spreadsheet_cell(row.get("customer_name")),

@@ -113,4 +113,26 @@ describe("SearchableSelect", () => {
 		expect(options[0].attributes("data-combobox-option")).toBe("")
 		expect(options[0].text()).toContain("Semua")
 	})
+
+	test("handles window resize without TypeError and reopens dropdown on click while focused", async () => {
+		const wrapper = mount(SearchableSelect, {
+			props: {
+				modelValue: "",
+				options: SAMPLE_OPTIONS,
+			},
+		})
+		const input = wrapper.find('input[role="combobox"]')
+		await input.trigger("focus")
+		expect(wrapper.find("[data-combobox-menu]").exists()).toBe(true)
+
+		// Window resize delivers Window (not a DOM Node) as event.target; must not throw.
+		expect(() => window.dispatchEvent(new Event("resize"))).not.toThrow()
+
+		// Select an option (input remains focused while menu closes), then click input again.
+		await wrapper.find('[data-combobox-option="PROD-2"]').trigger("mousedown")
+		expect(wrapper.find("[data-combobox-menu]").exists()).toBe(false)
+
+		await input.trigger("click")
+		expect(wrapper.find("[data-combobox-menu]").exists()).toBe(true)
+	})
 })

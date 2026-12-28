@@ -733,6 +733,35 @@ describe("CheckoutDialog", () => {
 		expect(payBtn().attributes("disabled")).toBeDefined()
 	})
 
+	test("quick cash denominations never include bills below grand_total and success card uses category icon", async () => {
+		const cart = useCartStore()
+		seedCart(cart, { grand_total: 23000 })
+		const wrapper = mount(CheckoutDialog, {
+			props: {
+				open: true,
+				outlet: "OUT-1",
+				outletInfo: { name: "OUT-1", outlet_name: "Outlet Utama" },
+				paymentMethods: makePaymentMethods(),
+			},
+			global: globalMount,
+		})
+		const denomKeys = wrapper
+			.findAll("[data-quick-denom]")
+			.map((btn) => btn.attributes("data-quick-denom"))
+		expect(denomKeys).toContain("exact")
+		expect(denomKeys).not.toContain("20000")
+		expect(denomKeys).toContain("50000")
+		expect(denomKeys).toContain("100000")
+
+		await wrapper.setProps({
+			initialOrder: makeOrder({
+				payment_method_name: "QRIS Toko",
+				payment_category: "QRIS",
+			}),
+		})
+		expect(wrapper.find(".success-receipt-method .ms").text()).toBe("qr_code_2")
+	})
+
 	test("persists pendingAttempt BEFORE submit_order settles, clears cart without wiping success view, and auto-prints with non-blocking failure warning", async () => {
 		const cart = useCartStore()
 		seedCart(cart, { grand_total: 30000 })

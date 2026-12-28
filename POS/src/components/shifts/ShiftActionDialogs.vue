@@ -51,7 +51,11 @@
 				@close="errorMessage = ''"
 			/>
 
-			<div v-if="occupiedShift" class="occupied-card" data-occupied-shift-card>
+			<div v-if="loadingOpeningContext" class="loading-box" data-opening-context-loading>
+				{{ t("common.loading") }}
+			</div>
+
+			<div v-else-if="occupiedShift" class="occupied-card" data-occupied-shift-card>
 				<div class="occupied-head">
 					<span class="ms" aria-hidden="true">lock_clock</span>
 					<div>
@@ -550,6 +554,7 @@ const draftAction = ref("")
 const ordersExpanded = ref(false)
 const summary = ref(null)
 const closedShift = ref(null)
+const loadingOpeningContext = ref(false)
 const loadingSummary = ref(false)
 const submitting = ref(false)
 const joining = ref(false)
@@ -691,7 +696,7 @@ const submitDisabled = computed(() => {
 		return true
 	}
 	if (props.mode === "open") {
-		return !props.outlet || Boolean(occupiedShift.value)
+		return !props.outlet || loadingOpeningContext.value || Boolean(occupiedShift.value)
 	}
 	if (loadingSummary.value || !summary.value) {
 		return true
@@ -786,6 +791,7 @@ function resetState() {
 	ordersExpanded.value = false
 	summary.value = null
 	closedShift.value = null
+	loadingOpeningContext.value = false
 	loadingSummary.value = false
 	submitting.value = false
 	joining.value = false
@@ -847,10 +853,12 @@ async function submitShiftExpense() {
 
 async function fetchOpeningContext() {
 	if (!props.outlet || props.openingContext || !props.loadOpeningContext) {
+		loadingOpeningContext.value = false
 		applyOpeningDefaults(props.openingContext)
 		return
 	}
 	const seq = ++loadSeq
+	loadingOpeningContext.value = true
 	try {
 		const ctx = await callGetMethod("ropi_pos_2.api.shifts.get_opening_context", {
 			outlet: props.outlet,
@@ -862,6 +870,10 @@ async function fetchOpeningContext() {
 		applyOpeningDefaults(ctx)
 	} catch {
 		// Opening context is progressive enhancement; basic open form remains usable.
+	} finally {
+		if (seq === loadSeq) {
+			loadingOpeningContext.value = false
+		}
 	}
 }
 
@@ -901,7 +913,8 @@ async function loadSummary() {
 		errorMessage.value = error?.message || t("shifts.summaryLoadFailed")
 	} finally {
 		if (seq === loadSeq) {
-			loadingSummary.value = false
+			loadingOpeningContext.value = false
+	loadingSummary.value = false
 		}
 	}
 }

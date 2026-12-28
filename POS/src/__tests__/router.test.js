@@ -316,6 +316,24 @@ describe("SPA router and role guards", () => {
 		expect(router.currentRoute.value.path).toBe("/")
 	})
 
+	test("custom role with can_view_reports=1 and can_view_hpp=0 can open /reports/sales but not /reports/profit-loss", async () => {
+		const auth = useAuthStore()
+		const ctx = makeContextResponse("POS 2 Manager")
+		ctx.user.capabilities = {
+			...ctx.user.capabilities,
+			can_view_reports: true,
+			can_view_hpp: false,
+		}
+		auth.applyContext(ctx)
+
+		const router = createAppRouter(createMemoryHistory())
+		await router.push("/reports/sales")
+		expect(router.currentRoute.value.path).toBe("/reports/sales")
+
+		await router.push("/reports/profit-loss")
+		expect(router.currentRoute.value.path).toBe("/")
+	})
+
 	test("sanitizeRedirect allows only relative non-login paths", () => {
 		expect(sanitizeRedirect("/transactions")).toBe("/transactions")
 		expect(sanitizeRedirect("/ropi-pos-2")).toBe("/")

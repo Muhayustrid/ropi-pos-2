@@ -305,6 +305,9 @@ export const useAuthStore = defineStore("auth", () => {
 		if (!meta || meta.public) {
 			return true
 		}
+		if (Array.isArray(meta.allCapabilities) && meta.allCapabilities.length > 0) {
+			return meta.allCapabilities.every((cap) => hasCapability(cap))
+		}
 		if (meta.capability) {
 			return hasCapability(meta.capability)
 		}

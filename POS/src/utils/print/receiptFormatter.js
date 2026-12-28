@@ -104,19 +104,15 @@ export function formatCustomerReceipt(order, outlet, options = {}) {
 				`</div>`,
 		)
 
-		for (const sel of parsePackageSelections(item)) {
-			const selName = sel?.product_name || sel?.product || ""
-			if (!selName) {
-				continue
-			}
-			const extraPrice = Number(sel?.extra_price || 0)
-			if (extraPrice > 0) {
-				const extraText = `+${formatRupiah(extraPrice)}`
-				writer.twoColumn(`+ ${selName}`, extraText, "  ")
-				htmlParts.push(`<div class="sub">${htmlRow(`+ ${selName}`, extraText)}</div>`)
+		for (const sel of groupPackageSelections(item)) {
+			const prefix = sel.count > 1 ? `+ ${sel.count}x ${sel.label}` : `+ ${sel.label}`
+			if (sel.extraTotal > 0) {
+				const extraText = `+${formatRupiah(sel.extraTotal)}`
+				writer.twoColumn(prefix, extraText, "  ")
+				htmlParts.push(`<div class="sub">${htmlRow(prefix, extraText)}</div>`)
 			} else {
-				writer.wrappedLines(`+ ${selName}`, "  ")
-				htmlParts.push(`<div class="sub pre-wrap">+ ${escapeHtml(selName)}</div>`)
+				writer.wrappedLines(prefix, "  ")
+				htmlParts.push(`<div class="sub pre-wrap">${escapeHtml(prefix)}</div>`)
 			}
 		}
 
@@ -142,9 +138,7 @@ export function formatCustomerReceipt(order, outlet, options = {}) {
 
 	const discountAmount = Number(safeOrder.discount_amount || 0)
 	if (discountAmount !== 0) {
-		const label = safeOrder.discount_label
-			? `Diskon (${safeOrder.discount_label})`
-			: "Diskon"
+		const label = formatReceiptDiscountLabel(safeOrder.discount_label)
 		const discountText = isReturn
 			? formatSignedRupiah(-discountAmount)
 			: `-${formatRupiah(discountAmount)}`
@@ -262,13 +256,10 @@ export function formatKitchenSlip(order, outlet, options = {}) {
 		htmlParts.push(`<div class="bold kitchen-item pre-wrap">${escapeHtml(itemLine)}</div>`)
 
 		// Kitchen slips intentionally omit all prices and extra charges.
-		for (const sel of parsePackageSelections(item)) {
-			const selName = sel?.product_name || sel?.product || ""
-			if (!selName) {
-				continue
-			}
-			writer.wrappedLines(`+ ${selName}`, "  ")
-			htmlParts.push(`<div class="sub pre-wrap">+ ${escapeHtml(selName)}</div>`)
+		for (const sel of groupPackageSelections(item)) {
+			const line = sel.count > 1 ? `+ ${sel.count}x ${sel.label}` : `+ ${sel.label}`
+			writer.wrappedLines(line, "  ")
+			htmlParts.push(`<div class="sub pre-wrap">${escapeHtml(line)}</div>`)
 		}
 
 		if (item?.item_note) {
@@ -501,10 +492,13 @@ export function formatDailyThermalSummary(summary, outlet, options = {}) {
 	pushMetaRow(writer, htmlParts, "Void", String(safeCount(safeSummary.void_count)))
 	pushMetaRow(writer, htmlParts, "Retur", String(safeCount(safeSummary.return_count)))
 
+	const hasHppFields =
+		safeSummary.total_hpp !== undefined && safeSummary.total_hpp !== null
+	const pnlSectionTitle = hasHppFields ? "RINGKASAN LABA RUGI" : "RINGKASAN PENJUALAN"
 	writer.divider("-")
-	writer.bold(true).textLine("RINGKASAN LABA RUGI").bold(false)
+	writer.bold(true).textLine(pnlSectionTitle).bold(false)
 	htmlParts.push(`<div class="divider"></div>`)
-	htmlParts.push(`<div class="bold section-title">RINGKASAN LABA RUGI</div>`)
+	htmlParts.push(`<div class="bold section-title">${pnlSectionTitle}</div>`)
 
 	pushMoneyRow(writer, htmlParts, "Penjualan Kotor", formatRupiah(safeSummary.gross_sales))
 	pushMoneyRow(writer, htmlParts, "Diskon", formatRupiah(safeSummary.total_discounts))
@@ -514,13 +508,17 @@ export function formatDailyThermalSummary(summary, outlet, options = {}) {
 	pushMoneyRow(writer, htmlParts, "Pembulatan", formatSignedRupiah(safeSummary.total_rounding))
 	pushMoneyRow(writer, htmlParts, "Omzet (excl)", formatRupiah(safeSummary.net_sales_excl_tax))
 	pushMoneyRow(writer, htmlParts, "Omzet (incl)", formatRupiah(safeSummary.net_sales_incl_tax))
-	pushMoneyRow(writer, htmlParts, "Total HPP", formatRupiah(safeSummary.total_hpp))
-	pushMoneyRow(writer, htmlParts, "Laba Kotor", formatRupiah(safeSummary.gross_profit))
+	if (hasHppFields) {
+		pushMoneyRow(writer, htmlParts, "Total HPP", formatRupiah(safeSummary.total_hpp))
+		pushMoneyRow(writer, htmlParts, "Laba Kotor", formatRupiah(safeSummary.gross_profit))
+	}
 	pushMoneyRow(writer, htmlParts, "Pengeluaran", formatRupiah(safeSummary.total_expenses))
-	writer.bold(true).twoColumn("LABA BERSIH", formatRupiah(safeSummary.net_profit)).bold(false)
-	htmlParts.push(
-		`<div class="bold total-row">${htmlRow("LABA BERSIH", formatRupiah(safeSummary.net_profit))}</div>`,
-	)
+	if (hasHppFields) {
+		writer.bold(true).twoColumn("LABA BERSIH", formatRupiah(safeSummary.net_profit)).bold(false)
+		htmlParts.push(
+			`<div class="bold total-row">${htmlRow("LABA BERSIH", formatRupiah(safeSummary.net_profit))}</div>`,
+		)
+	}
 
 	writer.divider("-")
 	writer.bold(true).textLine("METODE PEMBAYARAN").bold(false)
@@ -789,6 +787,40 @@ function isForceClosed(shift) {
 		return true
 	}
 	return false
+}
+
+function formatReceiptDiscountLabel(rawLabel) {
+	const raw = String(rawLabel || "").trim()
+	if (!raw || raw.toLowerCase() === "diskon") {
+		return "Diskon"
+	}
+	if (raw.toLowerCase().startsWith("diskon ")) {
+		return raw
+	}
+	return `Diskon (${raw})`
+}
+
+function groupPackageSelections(item) {
+	const grouped = []
+	const byKey = new Map()
+	for (const sel of parsePackageSelections(item)) {
+		const label = String(sel?.product_name || sel?.product || "").trim()
+		if (!label) {
+			continue
+		}
+		const extra = Number(sel?.extra_price || 0)
+		const key = `${sel?.product || label}::${extra}`
+		const existing = byKey.get(key)
+		if (existing) {
+			existing.count += 1
+			existing.extraTotal += extra
+		} else {
+			const entry = { label, count: 1, extraTotal: extra }
+			byKey.set(key, entry)
+			grouped.push(entry)
+		}
+	}
+	return grouped
 }
 
 function parsePackageSelections(item) {

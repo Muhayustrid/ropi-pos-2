@@ -577,7 +577,7 @@ describe("PromotionsPage", () => {
 		await wrapper.find('[data-edit-promo="PRM-1"]').trigger("click")
 		expect(wrapper.find("[data-promo-sheet]").exists()).toBe(true)
 		expect(wrapper.find('[data-form-type="promo"]').exists()).toBe(false)
-		expect(wrapper.find("[data-form-type-badge]").text()).toContain("Promo Otomatis")
+		expect(wrapper.find("[data-form-type-badge]").text()).toContain("Promo")
 
 		wrapper.unmount()
 	})

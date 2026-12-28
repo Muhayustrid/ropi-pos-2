@@ -267,7 +267,9 @@ const shiftPillShortLabel = computed(() => {
 		return auth.activeShift.shift_label || t("shell.shiftActiveShort")
 	}
 	if (otherCashierShift.value) {
-		return t("dashboard.joinShift")
+		return auth.hasCapability("can_join_shift")
+			? t("dashboard.joinShift")
+			: t("shell.shiftOtherActiveShort")
 	}
 	return t("shell.shiftOpenShort")
 })
@@ -944,6 +946,19 @@ onBeforeUnmount(() => {
 	}
 }
 
+@media (pointer: coarse) {
+	#app-header .shell-outlet-select,
+	#app-header .shell-shift-pill {
+		min-height: 44px;
+		height: 44px;
+	}
+	#app-header .shell-user-btn {
+		min-width: 44px;
+		min-height: 44px;
+		height: 44px;
+	}
+}
+
 @media (max-width: 767px) {
 	#app-header.shell-header {
 		padding: env(safe-area-inset-top, 0px) 12px 0;
@@ -952,15 +967,27 @@ onBeforeUnmount(() => {
 		flex: 1 1 0;
 		min-width: 0;
 		max-width: 190px;
-		height: 38px;
-		min-height: 38px;
+	}
+	.shell-content {
+		padding: 12px 12px calc(28px + var(--bottom-nav-space, 76px));
+	}
+}
+
+@media (max-height: 460px) and (min-width: 640px) {
+	#app-header .shell-outlet-select,
+	#app-header .shell-shift-pill {
+		min-height: 40px;
+		height: 40px;
 	}
 	#app-header .shell-user-btn {
 		min-width: 40px;
 		min-height: 40px;
+		height: 40px;
 	}
-	.shell-content {
-		padding: 12px 12px calc(28px + var(--bottom-nav-space, 76px));
+	.shell-bottom-nav-inner .pn-bottom-nav-item.is-primary-tab .shell-nav-icon-wrap {
+		width: 40px;
+		height: 28px;
+		border-radius: 10px;
 	}
 }
 

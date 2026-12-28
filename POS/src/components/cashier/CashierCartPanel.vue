@@ -1733,4 +1733,23 @@ watch(
 		cursor: pointer;
 	}
 }
+
+@media (min-width: 680px) and (max-width: 1023px) and (max-height: 500px) {
+	.cashier-cart-panel {
+		display: flex;
+		position: static;
+		width: 270px;
+		flex-shrink: 0;
+		max-height: none;
+		border-left: 1px solid var(--v2-border, #e8eef6);
+		border-radius: 0;
+		box-shadow: none;
+		padding-bottom: 0;
+		z-index: auto;
+	}
+	.cart-sheet-grab,
+	.cart-sheet-head {
+		display: none;
+	}
+}
 </style>

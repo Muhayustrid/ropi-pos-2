@@ -213,7 +213,12 @@ async function handleSubmit() {
 			requestedRedirect || sanitizeRedirect(response?.redirect_to) || "/"
 		await router.replace(target)
 	} catch (error) {
-		notice.value = error?.message || t("login.failed")
+		const rawMessage = String(error?.message || "").trim()
+		if (/^invalid login credentials$/i.test(rawMessage)) {
+			notice.value = t("login.invalidCredentials")
+		} else {
+			notice.value = rawMessage || t("login.failed")
+		}
 	} finally {
 		submitting.value = false
 	}

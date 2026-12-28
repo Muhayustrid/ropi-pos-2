@@ -408,7 +408,11 @@
 					}}
 				</h2>
 				<p v-if="occupiedDrawerShift" class="shift-inline-body">
-					{{ t("cashier.shiftGateOccupiedBody") }}
+					{{
+						canJoinOccupiedShift
+							? t("cashier.shiftGateOccupiedBody")
+							: t("cashier.shiftGateOccupiedWaitBody")
+					}}
 				</p>
 				<div class="shift-inline-actions">
 					<button
@@ -1840,6 +1844,71 @@ onBeforeUnmount(() => {
 		font-weight: 600;
 		flex-shrink: 0;
 		white-space: nowrap;
+	}
+}
+
+@media (min-width: 680px) and (max-width: 1023px) and (max-height: 500px) {
+	.cashier-layout {
+		flex-direction: row;
+	}
+	.catalog-toolbar {
+		padding: 6px 10px 4px;
+	}
+	.catalog-categories {
+		padding: 2px 10px 6px;
+	}
+	.catalog-search-input,
+	.catalog-sort-btn,
+	.catalog-view-btn,
+	.catalog-cat-pill,
+	.catalog-search-clear {
+		height: 38px;
+		min-height: 38px;
+	}
+	.catalog-view-btn,
+	.catalog-search-clear {
+		width: 38px;
+		min-width: 38px;
+	}
+	.catalog-scroll {
+		padding: 8px 10px 16px;
+	}
+	.catalog-items.is-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 8px;
+	}
+	.catalog-items.is-grid .catalog-card {
+		flex-direction: row;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px;
+		border-radius: 12px;
+	}
+	.catalog-items.is-grid .catalog-card-media {
+		width: 48px;
+		height: 48px;
+		aspect-ratio: 1 / 1;
+		margin-bottom: 0;
+		flex-shrink: 0;
+	}
+	.catalog-items.is-grid .catalog-card-body {
+		flex: 1;
+		gap: 2px;
+		padding: 0;
+	}
+	.catalog-items.is-grid .catalog-stock-badge,
+	.catalog-items.is-grid .catalog-pkg-badge {
+		position: static;
+		align-self: center;
+		margin-left: auto;
+		flex-shrink: 0;
+		white-space: nowrap;
+		backdrop-filter: none;
+		box-shadow: none;
+	}
+	.mobile-cart-bar,
+	.mobile-cart-backdrop {
+		display: none !important;
 	}
 }
 </style>

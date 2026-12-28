@@ -128,8 +128,11 @@
 							<span v-if="!skuPrefixes.length">{{ t("products.skuPrefixQuickAdd") }}</span>
 						</button>
 					</div>
-					<p v-if="!skuPrefixes.length && !canManageGlobalAdmin && !quickPrefixOpen" class="field-hint">
-						{{ t("products.skuAutoNoPrefix") }}
+					<p
+						v-if="!loadingSkuPrefixes && !skuPrefixes.length && !canManageGlobalAdmin && !quickPrefixOpen"
+						class="field-hint"
+					>
+						{{ t("products.skuAutoNoPrefixOutletAdmin") }}
 					</p>
 					<p v-if="skuAutoError" class="inline-error">{{ skuAutoError }}</p>
 
@@ -554,6 +557,7 @@ const emit = defineEmits([
 
 let alive = true
 const skuPrefixes = ref([])
+const loadingSkuPrefixes = ref(true)
 const selectedPrefix = ref("")
 const generatingSku = ref(false)
 const skuAutoError = ref("")
@@ -579,6 +583,7 @@ const quickCategorySaving = ref(false)
 const quickCategoryError = ref("")
 
 async function loadSkuPrefixes() {
+	loadingSkuPrefixes.value = true
 	try {
 		const rows = await callMethod("ropi_pos_2.api.catalog.list_sku_prefixes")
 		if (!alive || !Array.isArray(rows)) return
@@ -589,6 +594,8 @@ async function loadSkuPrefixes() {
 		}
 	} catch {
 		// Keep manual SKU entry usable if prefix lookup is unavailable.
+	} finally {
+		if (alive) loadingSkuPrefixes.value = false
 	}
 }
 

@@ -47,7 +47,7 @@
 			<div class="success-receipt-card">
 				<div class="success-receipt-method">
 					<span>{{ completedOrder.payment_method_name || completedOrder.payment_category || "-" }}</span>
-					<span class="ms" aria-hidden="true">payments</span>
+					<span class="ms" aria-hidden="true">{{ paymentIcon(completedOrder) }}</span>
 				</div>
 				<dl class="success-receipt-rows">
 					<div class="success-receipt-row is-total">
@@ -1017,7 +1017,7 @@ function buildQuickDenominations(total) {
 					Math.ceil(total / 100000) * 100000 + 50000,
 					Math.ceil(total / 100000) * 100000 + 100000,
 				]
-	const unique = [...new Set(presets.filter((val) => val > 0 && val !== total))]
+	const unique = [...new Set(presets.filter((val) => val > total))]
 		.sort((a, b) => a - b)
 		.slice(0, 3)
 	return [

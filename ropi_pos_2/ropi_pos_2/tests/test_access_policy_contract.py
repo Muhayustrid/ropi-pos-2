@@ -351,3 +351,60 @@ class TestAccessPolicyContractAndEndToEnd(IntegrationTestCase):
 		self.assertEqual(pnl["total_hpp"], 12000.0)
 		self.assertEqual(pnl["total_expenses"], 10000.0)
 		self.assertEqual(pnl["net_profit"], 8000.0)
+
+		# Custom supervisor with can_view_reports=1, can_view_hpp=0 must never receive HPP/profit data.
+		import io
+		import openpyxl
+
+		sup_profile = frappe.get_doc(
+			{
+				"doctype": "POS 2 Role Profile",
+				"role_name": "Supervisor No HPP",
+				"can_sell": 1,
+				"can_join_shift": 1,
+				"can_view_reports": 1,
+				"can_view_hpp": 0,
+				"allow_desk_access": 0,
+			}
+		).insert(ignore_permissions=True)
+		sup_email = f"sup-nohpp-{frappe.generate_hash(length=6)}@example.com"
+		admin.create_user(
+			email=sup_email,
+			full_name="Supervisor No HPP",
+			password=f"SupPass!{frappe.generate_hash(length=8)}",
+			role_profile=sup_profile.name,
+			outlets=[outlet_code],
+		)
+
+		frappe.set_user(sup_email)
+		with self.assertRaises(frappe.PermissionError):
+			finance.get_pnl_report(outlet_code, today(), today())
+
+		sales_rep = reports.get_sales_report(outlet_code, today(), today())
+		for forbidden in ("total_hpp", "gross_profit", "net_profit", "gross_margin_pct", "net_margin_pct"):
+			self.assertNotIn(forbidden, sales_rep["pnl"])
+			for row in sales_rep["daily_series"]:
+				self.assertNotIn(forbidden, row)
+		for row in sales_rep["top_items"]:
+			self.assertNotIn("hpp", row)
+			self.assertNotIn("gross_profit", row)
+
+		thermal = reports.get_daily_thermal_summary(outlet_code, today())
+		for forbidden in ("total_hpp", "gross_profit", "net_profit"):
+			self.assertNotIn(forbidden, thermal)
+
+		reports.export_sales_csv(outlet_code, today(), today())
+		csv_text = frappe.local.response["filecontent"].decode("utf-8-sig")
+		self.assertNotIn("Total HPP", csv_text)
+		self.assertNotIn("Laba Kotor", csv_text)
+		self.assertNotIn("Laba Bersih", csv_text)
+
+		finance.export_report_xlsx(outlet_code, today(), today())
+		wb = openpyxl.load_workbook(io.BytesIO(frappe.local.response["filecontent"]))
+		ringkasan_labels = [row[0] for row in wb["Ringkasan"].iter_rows(values_only=True)]
+		self.assertNotIn("Total HPP", ringkasan_labels)
+		self.assertNotIn("Laba Kotor", ringkasan_labels)
+		self.assertNotIn("Laba Bersih", ringkasan_labels)
+		sales_headers = list(next(wb["Penjualan"].iter_rows(values_only=True)))
+		self.assertNotIn("Total HPP", sales_headers)
+		self.assertNotIn("Laba Kotor", sales_headers)

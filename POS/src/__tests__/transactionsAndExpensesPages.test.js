@@ -917,6 +917,100 @@ describe("TransactionsPage", () => {
 		expect(labeledText).not.toContain("xy98z7a6b5")
 		expect(labeledText).toContain("Diskon (Promo Pagi)")
 	})
+
+	test("deduplicates Diskon Manual label, groups repeated package selections, and hides Draft payment fallback", async () => {
+		seedUser("POS 2 Manager")
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+
+			if (method === "ropi_pos_2.api.catalog.list_payment_methods") {
+				return jsonResponse({ message: [{ name: "PM-CASH", method_name: "Tunai", is_active: 1 }] })
+			}
+			if (method === "ropi_pos_2.api.orders.list_orders") {
+				return jsonResponse({
+					message: [
+						makeOrderRow({
+							name: "ORD-MANUAL-DISC",
+							order_no: "ORD-0008",
+							discount_amount: 4000,
+							discount_label: "Diskon Manual (10%)",
+							grand_total: 36000,
+						}),
+						makeOrderRow({
+							name: "ORD-DRAFT-UNPAID",
+							order_no: "ORD-DRF-0001",
+							status: "Draft",
+							payment_method_name: "",
+							payment_category: "Tunai",
+						}),
+					],
+				})
+			}
+			if (method === "ropi_pos_2.api.orders.get_order_detail") {
+				if (body.order === "ORD-MANUAL-DISC") {
+					return jsonResponse({
+						message: makeOrderDetail({
+							name: "ORD-MANUAL-DISC",
+							order_no: "ORD-0008",
+							discount_amount: 4000,
+							discount_label: "Diskon Manual (10%)",
+							grand_total: 36000,
+							items: [
+								{
+									name: "OI-PKG",
+									item_name_snapshot: "Paket Goodiebag",
+									qty: 1,
+									unit_price: 40000,
+									line_total: 40000,
+									package_selections_json: JSON.stringify([
+										{ product: "P-1", product_name: "Ropi Butter", extra_price: 1000 },
+										{ product: "P-1", product_name: "Ropi Butter", extra_price: 1000 },
+										{ product: "P-1", product_name: "Ropi Butter", extra_price: 1000 },
+									]),
+								},
+							],
+						}),
+					})
+				}
+				return jsonResponse({
+					message: makeOrderDetail({
+						name: "ORD-DRAFT-UNPAID",
+						order_no: "ORD-DRF-0001",
+						status: "Draft",
+						payment_method_name: "",
+						payment_category: "Tunai",
+						tender_amount: 0,
+						change_amount: 0,
+					}),
+				})
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(TransactionsPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		// Draft row meta should not claim Tunai payment before checkout.
+		expect(wrapper.find('[data-order-row="ORD-DRAFT-UNPAID"]').text()).not.toContain("Tunai")
+
+		await wrapper.find('[data-order-row="ORD-MANUAL-DISC"]').trigger("click")
+		await flushPromises()
+		const manualText = wrapper.find("[data-order-detail-drawer]").text()
+		expect(manualText).toContain("Diskon Manual (10%)")
+		expect(manualText).not.toContain("Diskon (Diskon Manual")
+		expect(manualText).toContain("3× Ropi Butter")
+		expect(manualText).toContain("+Rp 3.000")
+		await wrapper.find("[data-order-detail-drawer] [data-drawer-close]").trigger("click")
+
+		await wrapper.find('[data-order-row="ORD-DRAFT-UNPAID"]').trigger("click")
+		await flushPromises()
+		const draftText = wrapper.find("[data-order-detail-drawer]").text()
+		expect(draftText).not.toContain("Diterima")
+		expect(draftText).not.toContain("Kembalian")
+	})
 })
 
 describe("FinanceExpensesPage operational expenses", () => {

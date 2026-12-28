@@ -440,7 +440,10 @@ function formatOrderMeta(row) {
 	const cust = formatCustomerDisplay(row)
 	if (cust) parts.push(cust)
 	if (row.table_label) parts.push(row.table_label)
-	const pay = row.payment_method_name || row.payment_category
+	const pay =
+		row.status === "Draft"
+			? row.payment_method_name
+			: row.payment_method_name || row.payment_category
 	if (pay) parts.push(pay)
 	const shiftSlot = row.shift_slot || row.shift_label
 	if (shiftSlot) parts.push(shiftSlot)

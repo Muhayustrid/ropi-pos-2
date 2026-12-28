@@ -1,6 +1,7 @@
 <template>
 	<div ref="rootEl" class="action-menu-wrap">
 		<button
+			ref="triggerEl"
 			type="button"
 			class="btn btn-secondary btn-icon action-menu-trigger"
 			data-action-menu-trigger
@@ -17,9 +18,11 @@
 		<Transition name="pn-popover">
 			<div
 				v-if="open"
+				ref="menuEl"
 				class="action-menu-dropdown"
 				role="menu"
 				data-action-menu
+				:style="menuStyle"
 			>
 				<button
 					v-for="item in visibleItems"
@@ -43,7 +46,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { t } from "@/utils/i18n"
 
 const props = defineProps({
@@ -55,7 +58,10 @@ const props = defineProps({
 const emit = defineEmits(["select"])
 
 const rootEl = ref(null)
+const triggerEl = ref(null)
+const menuEl = ref(null)
 const open = ref(false)
+const menuStyle = ref({})
 
 const visibleItems = computed(() =>
 	(Array.isArray(props.items) ? props.items : []).filter((item) => item && item.show !== false),
@@ -83,7 +89,13 @@ function handleSelect(item) {
 }
 
 function onPointerDown(event) {
-	if (open.value && rootEl.value && !rootEl.value.contains(event.target)) {
+	if (
+		open.value &&
+		rootEl.value &&
+		event?.target instanceof Node &&
+		!rootEl.value.contains(event.target) &&
+		!menuEl.value?.contains(event.target)
+	) {
 		close()
 	}
 }
@@ -95,6 +107,59 @@ function onKeydown(event) {
 		close()
 	}
 }
+
+function updateMenuPosition() {
+	const trigger = triggerEl.value
+	if (!trigger) return
+	const rect = trigger.getBoundingClientRect()
+	// Fallback to CSS absolute positioning in headless unit tests without layout metrics.
+	if (!rect.width && !rect.height) {
+		menuStyle.value = {}
+		return
+	}
+	const viewportW = window.innerWidth || 1280
+	const viewportH = window.innerHeight || 800
+	const margin = 8
+	const gap = 6
+	const measuredW = menuEl.value?.offsetWidth || 196
+	const menuW = Math.min(Math.max(196, measuredW), Math.max(160, viewportW - margin * 2))
+	const measuredH = menuEl.value?.offsetHeight || visibleItems.value.length * 46 + 14
+	const left = Math.max(margin, Math.min(rect.right - menuW, viewportW - menuW - margin))
+	const spaceBelow = viewportH - rect.bottom - gap
+	const spaceAbove = rect.top - gap
+	const openUp = spaceBelow < Math.min(measuredH, 200) && spaceAbove > spaceBelow
+	const style = {
+		position: "fixed",
+		left: `${Math.round(left)}px`,
+		right: "auto",
+		zIndex: 95,
+	}
+	if (openUp) {
+		style.bottom = `${Math.round(viewportH - rect.top + gap)}px`
+		style.top = "auto"
+	} else {
+		style.top = `${Math.round(rect.bottom + gap)}px`
+		style.bottom = "auto"
+	}
+	menuStyle.value = style
+}
+
+function handleViewportChange(event) {
+	if (!open.value) return
+	if (event?.target instanceof Node && menuEl.value?.contains(event.target)) return
+	updateMenuPosition()
+}
+
+watch(open, (isOpen) => {
+	if (isOpen) {
+		window.addEventListener("scroll", handleViewportChange, true)
+		window.addEventListener("resize", handleViewportChange)
+		nextTick(updateMenuPosition)
+	} else {
+		window.removeEventListener("scroll", handleViewportChange, true)
+		window.removeEventListener("resize", handleViewportChange)
+	}
+})
 
 watch(
 	() => props.disabled,
@@ -111,6 +176,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+	window.removeEventListener("scroll", handleViewportChange, true)
+	window.removeEventListener("resize", handleViewportChange)
 	document.removeEventListener("pointerdown", onPointerDown)
 	document.removeEventListener("keydown", onKeydown, true)
 })

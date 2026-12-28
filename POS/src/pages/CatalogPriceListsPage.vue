@@ -1383,18 +1383,24 @@ watch(
 		padding: 12px;
 	}
 	.editor-price-controls {
+		width: 100%;
+		min-width: 0;
 		justify-content: space-between;
 		flex-wrap: wrap;
 		gap: 8px;
 	}
 	.price-input-group {
-		flex: 1 1 150px;
+		flex: 1 1 100%;
+		width: 100%;
+		min-width: 0;
+		max-width: 100%;
 		justify-content: flex-end;
 	}
 	.price-input {
-		flex: 1;
+		flex: 1 1 0;
 		min-width: 0;
-		width: auto;
+		width: 0;
+		max-width: 100%;
 		min-height: 44px;
 	}
 	.clear-price-btn {
