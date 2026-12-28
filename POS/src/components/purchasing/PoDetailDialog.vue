@@ -452,7 +452,7 @@ const hasRemainingItems = computed(() => itemRows.value.some((line) => line.rema
 	font-size: 13.5px;
 }
 .info-label {
-	color: #64748b;
+	color: #475569;
 	flex-shrink: 0;
 }
 .info-val {
@@ -491,7 +491,7 @@ const hasRemainingItems = computed(() => itemRows.value.some((line) => line.rema
 }
 .hq-meta-grid dt {
 	font-size: 11.5px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	margin-bottom: 2px;
 }
 .hq-meta-grid dd {
@@ -515,7 +515,7 @@ const hasRemainingItems = computed(() => itemRows.value.some((line) => line.rema
 	font-size: 12.5px;
 	font-weight: 700;
 	letter-spacing: 0.02em;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	text-transform: uppercase;
 }
 .detail-list {
@@ -570,13 +570,18 @@ const hasRemainingItems = computed(() => itemRows.value.some((line) => line.rema
 }
 .action-btn {
 	min-height: 40px;
+	max-width: 100%;
+	white-space: normal;
+	text-align: center;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
+@media (hover: hover) and (pointer: fine) {
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
+	}
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;

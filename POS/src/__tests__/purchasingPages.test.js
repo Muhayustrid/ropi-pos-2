@@ -1366,7 +1366,7 @@ describe("PurchasingOrdersPage", () => {
 		})
 	})
 
-	test("Full Inventory Mode displays Pengiriman HQ (Delivery), Penerimaan (Receipts), and Pembayaran (Payment) columns", async () => {
+	test("Full Inventory Mode displays Pengiriman HQ (Delivery), Penerimaan (Receipts), and Pembayaran (Payment) chips on PO cards", async () => {
 		seedOutlet()
 		fetch.mockImplementation(async (url) => {
 			const method = parseMethodFromUrl(url)
@@ -1389,11 +1389,12 @@ describe("PurchasingOrdersPage", () => {
 		})
 		await flushPromises()
 
-		const headers = wrapper.findAll("th").map((th) => th.text())
-		expect(headers).toContain("Pengiriman HQ")
-		expect(headers).toContain("Penerimaan")
-		expect(headers).toContain("Pembayaran")
-		expect(wrapper.text()).toContain("Dikirim Sebagian (50%)")
+		const card = wrapper.find('[data-po-row="PO-DOC-HQ"]')
+		expect(card.exists()).toBe(true)
+		expect(card.text()).toContain("Terima:")
+		expect(card.text()).toContain("Bayar:")
+		expect(card.text()).toContain("HQ: Dikirim Sebagian (50%)")
+		expect(card.text()).toContain("Sisa:")
 	})
 })
 

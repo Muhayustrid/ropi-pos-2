@@ -673,7 +673,7 @@ describe("PurchasingSuppliersPage", () => {
 		await flushPromises()
 
 		expect(wrapper.find("[data-scope-badge]").text()).toBe("Semua Outlet FRC")
-		await wrapper.find("tbody tr").trigger("click")
+		await wrapper.find('[data-supplier-row="SUP-GLOBAL-HQ"]').trigger("click")
 		await flushPromises()
 
 		expect(wrapper.find("[data-global-readonly-notice]").exists()).toBe(true)
@@ -756,7 +756,7 @@ describe("PurchasingSuppliersPage", () => {
 		).toBe(1)
 		expect(wrapper.find("[data-scope-badge]").text()).toBe("Semua Outlet FRC")
 
-		await wrapper.find("tbody tr").trigger("click")
+		await wrapper.find('[data-supplier-row="SUP-HQ-GLOBAL"]').trigger("click")
 		await flushPromises()
 
 		expect(wrapper.find("[data-all-frc-auto-hint]").exists()).toBe(true)

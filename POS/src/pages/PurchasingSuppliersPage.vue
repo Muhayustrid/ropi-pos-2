@@ -1,5 +1,5 @@
 <template>
-	<section class="master-page">
+	<section class="suppliers-page">
 		<PageHeader title="suppliers.title">
 			<template #actions>
 				<button
@@ -29,100 +29,164 @@
 		</div>
 
 		<template v-else>
-			<FilterBar
-				v-model:search="searchQuery"
-				v-model:open="filterOpen"
-				:placeholder="t('suppliers.searchPlaceholder')"
-				:filter-count="includeInactive ? 1 : 0"
-				@update:search="scheduleSearch"
-				@apply="applyFilters"
-				@reset="resetFilters"
-			>
-				<template #filters>
-					<label class="checkbox-control">
-						<input
-							v-model="includeInactive"
-							type="checkbox"
-							data-filter-inactive
-						/>
-						<span>{{ t("common.showInactive") }}</span>
-					</label>
-				</template>
-				<template #actions>
+			<div class="list-toolbar">
+				<div class="search-wrap">
+					<span class="ms search-ico" aria-hidden="true">search</span>
+					<input
+						v-model="searchQuery"
+						type="search"
+						enterkeyhint="search"
+						class="form-input search-input"
+						data-suppliers-search
+						:aria-label="t('suppliers.searchPlaceholder')"
+						:placeholder="t('suppliers.searchPlaceholder')"
+						@input="scheduleSearch"
+					/>
 					<button
+						v-if="searchQuery"
 						type="button"
-						class="btn btn-secondary btn-icon control-btn"
-						:aria-label="t('common.refresh')"
-						:disabled="loading"
-						@click="loadSuppliers"
+						class="search-clear"
+						:aria-label="t('suppliers.clearSearch')"
+						@click="clearSearch"
 					>
-						<span class="ms" aria-hidden="true">refresh</span>
+						<span class="ms" aria-hidden="true">close</span>
 					</button>
-				</template>
-			</FilterBar>
+				</div>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					:rows="suppliers"
-					:columns="columns"
-					row-key="name"
-					clickable
-					@row-click="openEditDialog"
+				<button
+					type="button"
+					class="btn btn-secondary btn-icon control-btn"
+					:aria-label="t('common.refresh')"
+					:disabled="loading"
+					@click="loadSuppliers"
 				>
-					<template #cell-supplier_name="{ row }">
-						<div class="supplier-name-cell">
-							<strong class="cell-primary">{{ row.supplier_name }}</strong>
+					<span class="ms" aria-hidden="true">refresh</span>
+				</button>
+			</div>
+
+			<div class="list-meta-bar">
+				<p class="count-caption tabular-nums" data-suppliers-count>
+					{{ t("suppliers.count", { count: formatCount(suppliers.length) }) }}
+				</p>
+				<label class="inactive-toggle">
+					<input
+						v-model="includeInactive"
+						type="checkbox"
+						data-filter-inactive
+						@change="loadSuppliers"
+					/>
+					<span>{{ t("common.showInactive") }}</span>
+				</label>
+			</div>
+
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+
+			<div v-else-if="!suppliers.length" class="panel-card">
+				<EmptyState
+					icon="local_shipping"
+					:title="t('suppliers.emptyTitle')"
+					:message="t('suppliers.emptyBody')"
+				/>
+			</div>
+
+			<div v-else class="card-list">
+				<article
+					v-for="row in renderedSuppliers"
+					:key="row.name"
+					class="panel-card supplier-card"
+					:class="{ 'is-inactive': !Number(row.is_active ?? 1) }"
+					:data-supplier-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="openEditDialog(row)"
+					@keydown.enter.prevent="openEditDialog(row)"
+					@keydown.space.prevent="openEditDialog(row)"
+				>
+					<div class="supplier-main">
+						<div class="supplier-head">
+							<strong class="supplier-name">{{ row.supplier_name }}</strong>
 							<StatusBadge
 								v-if="Number(row.is_hq_supplier)"
 								data-hq-badge
 								:label="t('suppliers.hqBadge')"
 								tone="primary"
 							/>
+							<StatusBadge
+								v-if="Number(row.is_global)"
+								data-scope-badge
+								:label="formatGlobalScope(row)"
+								tone="primary"
+							/>
+							<StatusBadge
+								v-else
+								data-scope-badge
+								:label="t('suppliers.scopeLocal')"
+								tone="gray"
+							/>
+							<StatusBadge
+								v-if="!Number(row.is_active ?? 1)"
+								:label="t('common.inactive')"
+								tone="gray"
+							/>
 						</div>
-					</template>
-					<template #cell-scope="{ row }">
-						<StatusBadge
-							v-if="Number(row.is_global)"
-							data-scope-badge
-							:label="formatGlobalScope(row)"
-							tone="primary"
-						/>
-						<StatusBadge
-							v-else
-							data-scope-badge
-							:label="t('suppliers.scopeLocal')"
-							tone="gray"
-						/>
-					</template>
-					<template #cell-phone="{ row }">
-						<span class="tabular-nums">{{ row.phone || "-" }}</span>
-					</template>
-					<template #cell-address="{ row }">
-						<span class="cell-address">{{ row.address || "-" }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="local_shipping"
-							:title="t('suppliers.emptyTitle')"
-							:message="t('suppliers.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+
+						<div v-if="row.phone || row.address" class="supplier-meta">
+							<span v-if="row.phone" class="meta-item tabular-nums">
+								<svg
+									class="meta-ico"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									aria-hidden="true"
+								>
+									<path
+										d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"
+									/>
+								</svg>
+								<span>{{ row.phone }}</span>
+							</span>
+							<span v-if="row.address" class="meta-item meta-address">
+								<svg
+									class="meta-ico"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									aria-hidden="true"
+								>
+									<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+									<circle cx="12" cy="10" r="3" />
+								</svg>
+								<span>{{ row.address }}</span>
+							</span>
+						</div>
+					</div>
+					<span class="row-chevron" aria-hidden="true">
+						<span class="ms">chevron_right</span>
+					</span>
+				</article>
+
+				<button
+					v-if="remainingCount > 0"
+					type="button"
+					class="btn btn-secondary show-more-btn"
+					data-suppliers-show-more
+					@click="renderLimit += PAGE_BATCH"
+				>
+					{{ t("suppliers.showMore", { count: formatCount(remainingCount) }) }}
+				</button>
 			</div>
 		</template>
 
 		<FormPageSheet
 			v-if="dialogOpen"
 			data-supplier-sheet
-			max-width="820px"
+			max-width="640px"
 			:title="sheetTitle"
 			:busy="saving || deleting"
 			@close="closeDialog"
@@ -200,6 +264,7 @@
 						id="sup-name"
 						v-model="form.supplier_name"
 						type="text"
+						maxlength="120"
 						class="form-input field-control"
 						data-supplier-name
 						:disabled="isReadOnly"
@@ -215,6 +280,7 @@
 						id="sup-phone"
 						v-model="form.phone"
 						type="tel"
+						maxlength="40"
 						class="form-input field-control tabular-nums"
 						data-supplier-phone
 						:disabled="isReadOnly"
@@ -230,6 +296,7 @@
 						id="sup-address"
 						v-model="form.address"
 						rows="2"
+						maxlength="300"
 						class="form-input form-textarea"
 						:disabled="isReadOnly"
 						:placeholder="t('suppliers.addressPlaceholder')"
@@ -244,6 +311,7 @@
 						id="sup-notes"
 						v-model="form.notes"
 						rows="2"
+						maxlength="300"
 						class="form-input form-textarea"
 						:disabled="isReadOnly"
 						:placeholder="t('suppliers.notesPlaceholder')"
@@ -391,15 +459,15 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
-import FilterBar from "@/components/ui/FilterBar.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
+
+const PAGE_BATCH = 60
 
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
@@ -411,7 +479,7 @@ const loadingOutlets = ref(false)
 const outletSearch = ref("")
 const searchQuery = ref("")
 const includeInactive = ref(false)
-const filterOpen = ref(false)
+const renderLimit = ref(PAGE_BATCH)
 const loading = ref(false)
 const saving = ref(false)
 const deleting = ref(false)
@@ -426,28 +494,20 @@ let dialogSeq = 0
 let deleteSeq = 0
 let searchTimer = null
 
-const columns = computed(() => [
-	{ key: "supplier_name", label: t("suppliers.colName") },
-	{ key: "scope", label: t("suppliers.colScope"), width: "160px" },
-	{ key: "phone", label: t("suppliers.colPhone"), width: "150px" },
-	{ key: "address", label: t("suppliers.colAddress") },
-	{ key: "status", label: t("common.status"), width: "110px" },
-])
-
+const renderedSuppliers = computed(() => suppliers.value.slice(0, renderLimit.value))
+const remainingCount = computed(() =>
+	Math.max(0, suppliers.value.length - renderedSuppliers.value.length),
+)
 const isReadOnly = computed(() => Boolean(form.name) && !form.can_edit)
 
 const sheetTitle = computed(() => {
-	if (!form.name) {
-		return t("suppliers.add")
-	}
+	if (!form.name) return t("suppliers.add")
 	return isReadOnly.value ? t("suppliers.detail") : t("suppliers.edit")
 })
 
 const filteredOutlets = computed(() => {
 	const needle = outletSearch.value.trim().toLowerCase()
-	if (!needle) {
-		return allOutlets.value
-	}
+	if (!needle) return allOutlets.value
 	return allOutlets.value.filter((row) => {
 		const name = String(row.outlet_name || "").toLowerCase()
 		const code = String(row.outlet_code || row.name || "").toLowerCase()
@@ -470,6 +530,10 @@ function emptyForm() {
 	}
 }
 
+function formatCount(value) {
+	return Math.max(0, Math.round(Number(value) || 0)).toLocaleString("id-ID")
+}
+
 function isFrcOutlet(row) {
 	return Boolean(
 		String(row?.hq_customer_name || "").trim() ||
@@ -481,9 +545,7 @@ function formatGlobalScope(row) {
 	if (Number(row.applies_to_all_frc) || (Number(row.is_global) && Number(row.is_hq_supplier))) {
 		return t("suppliers.scopeAllFrc")
 	}
-	if (!isGlobalAdmin.value) {
-		return t("suppliers.scopeGlobal")
-	}
+	if (!isGlobalAdmin.value) return t("suppliers.scopeGlobal")
 	const count = Number(row.allowed_outlet_count ?? row.allowed_outlets?.length ?? 0)
 	return t("suppliers.scopeGlobalCount", { count })
 }
@@ -511,24 +573,14 @@ function scheduleSearch() {
 	}, 250)
 }
 
-function applyFilters() {
-	clearSearchTimer()
-	filterOpen.value = false
-	loadSuppliers()
-}
-
-function resetFilters() {
+function clearSearch() {
 	clearSearchTimer()
 	searchQuery.value = ""
-	includeInactive.value = false
-	filterOpen.value = false
 	loadSuppliers()
 }
 
 async function ensureOutletsLoaded() {
-	if (!isGlobalAdmin.value || loadingOutlets.value) {
-		return
-	}
+	if (!isGlobalAdmin.value || loadingOutlets.value) return
 	loadingOutlets.value = true
 	try {
 		const rows = await callMethod("ropi_pos_2.api.admin.list_outlets", {
@@ -544,11 +596,8 @@ async function ensureOutletsLoaded() {
 
 function toggleAllowedOutlet(outletCode) {
 	const idx = form.allowed_outlets.indexOf(outletCode)
-	if (idx >= 0) {
-		form.allowed_outlets.splice(idx, 1)
-	} else {
-		form.allowed_outlets.push(outletCode)
-	}
+	if (idx >= 0) form.allowed_outlets.splice(idx, 1)
+	else form.allowed_outlets.push(outletCode)
 }
 
 function selectAllFrcOutlets() {
@@ -572,6 +621,7 @@ async function loadSuppliers() {
 	}
 	const seq = ++loadSeq
 	loading.value = true
+	renderLimit.value = PAGE_BATCH
 	try {
 		const rows = await callMethod("ropi_pos_2.api.purchasing.list_suppliers", {
 			outlet,
@@ -579,19 +629,13 @@ async function loadSuppliers() {
 			include_inactive: includeInactive.value ? 1 : 0,
 			include_all_global: isGlobalAdmin.value ? 1 : 0,
 		})
-		if (seq !== loadSeq || activeOutlet.value !== outlet) {
-			return
-		}
+		if (seq !== loadSeq || activeOutlet.value !== outlet) return
 		suppliers.value = Array.isArray(rows) ? rows : []
 	} catch (error) {
-		if (seq !== loadSeq || activeOutlet.value !== outlet) {
-			return
-		}
+		if (seq !== loadSeq || activeOutlet.value !== outlet) return
 		setNotice("error", error?.message || t("common.loadFailed"))
 	} finally {
-		if (seq === loadSeq) {
-			loading.value = false
-		}
+		if (seq === loadSeq) loading.value = false
 	}
 }
 
@@ -601,9 +645,7 @@ function openCreateDialog() {
 	outletSearch.value = ""
 	Object.assign(form, emptyForm())
 	dialogOpen.value = true
-	if (isGlobalAdmin.value) {
-		ensureOutletsLoaded()
-	}
+	if (isGlobalAdmin.value) ensureOutletsLoaded()
 }
 
 function openEditDialog(row) {
@@ -628,9 +670,7 @@ function openEditDialog(row) {
 		can_edit: canEdit,
 	})
 	dialogOpen.value = true
-	if (isGlobalAdmin.value && isGlobal) {
-		ensureOutletsLoaded()
-	}
+	if (isGlobalAdmin.value && isGlobal) ensureOutletsLoaded()
 }
 
 function closeDialog() {
@@ -642,9 +682,7 @@ function closeDialog() {
 }
 
 async function submitForm() {
-	if (saving.value || isReadOnly.value) {
-		return
-	}
+	if (saving.value || isReadOnly.value) return
 	formError.value = ""
 	const outlet = activeOutlet.value
 	if (!outlet) {
@@ -667,12 +705,8 @@ async function submitForm() {
 		is_active: form.is_active ? 1 : 0,
 	}
 	if (isGlobalAdmin.value) {
-		if (!form.name) {
-			data.is_global = form.is_global ? 1 : 0
-		}
-		if (form.is_global) {
-			data.allowed_outlets = [...form.allowed_outlets]
-		}
+		if (!form.name) data.is_global = form.is_global ? 1 : 0
+		if (form.is_global) data.allowed_outlets = [...form.allowed_outlets]
 	}
 
 	const reqOutlet = outlet
@@ -686,23 +720,17 @@ async function submitForm() {
 			outlet: reqOutlet,
 			data,
 		})
-		if (!isCurrentSave()) {
-			return
-		}
+		if (!isCurrentSave()) return
 		saving.value = false
 		dialogSeq += 1
 		dialogOpen.value = false
 		setNotice("success", t("suppliers.saved", { name: supplierName }))
 		await loadSuppliers()
 	} catch (error) {
-		if (!isCurrentSave()) {
-			return
-		}
+		if (!isCurrentSave()) return
 		formError.value = error?.message || t("common.saveFailed")
 	} finally {
-		if (isCurrentSave()) {
-			saving.value = false
-		}
+		if (isCurrentSave()) saving.value = false
 	}
 }
 
@@ -719,9 +747,7 @@ function cancelDelete() {
 }
 
 async function confirmDelete() {
-	if (!pendingDelete.value || !activeOutlet.value || deleting.value) {
-		return
-	}
+	if (!pendingDelete.value || !activeOutlet.value || deleting.value) return
 	const reqOutlet = activeOutlet.value
 	const reqDeleteSeq = deleteSeq
 	const target = pendingDelete.value
@@ -734,9 +760,7 @@ async function confirmDelete() {
 			outlet: reqOutlet,
 			name: target.name,
 		})
-		if (!isCurrentDelete()) {
-			return
-		}
+		if (!isCurrentDelete()) return
 		deleting.value = false
 		deleteSeq += 1
 		pendingDelete.value = null
@@ -749,17 +773,13 @@ async function confirmDelete() {
 		}
 		await loadSuppliers()
 	} catch (error) {
-		if (!isCurrentDelete()) {
-			return
-		}
+		if (!isCurrentDelete()) return
 		deleting.value = false
 		deleteSeq += 1
 		pendingDelete.value = null
 		setNotice("error", error?.message || t("common.deleteFailed"))
 	} finally {
-		if (isCurrentDelete()) {
-			deleting.value = false
-		}
+		if (isCurrentDelete()) deleting.value = false
 	}
 }
 
@@ -783,6 +803,7 @@ watch(
 		dialogOpen.value = false
 		pendingDelete.value = null
 		formError.value = ""
+		renderLimit.value = PAGE_BATCH
 		clearNotice()
 		loadSuppliers()
 	},
@@ -795,62 +816,201 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.master-page {
+.suppliers-page {
 	width: 100%;
-	max-width: 1120px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 14px 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
-.supplier-name-cell {
-	display: inline-flex;
+.list-toolbar {
+	display: flex;
 	align-items: center;
 	gap: 8px;
+}
+.search-wrap {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+}
+.search-ico {
+	position: absolute;
+	left: 12px;
+	font-size: 19px;
+	color: #475569;
+	pointer-events: none;
+}
+.search-input {
+	width: 100%;
+	min-height: 42px;
+	padding-left: 38px;
+	padding-right: 36px;
+}
+.search-clear {
+	position: absolute;
+	right: 6px;
+	width: 32px;
+	height: 32px;
+	border: none;
+	border-radius: 8px;
+	background: transparent;
+	color: #475569;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+}
+.search-clear .ms {
+	font-size: 18px;
+}
+.control-btn {
+	min-height: 42px;
+	min-width: 42px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.list-meta-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
 	flex-wrap: wrap;
 }
-.cell-primary {
+.count-caption {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 500;
+	color: #475569;
+}
+.inactive-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	color: #475569;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.inactive-toggle input[type="checkbox"] {
+	width: 16px;
+	height: 16px;
+	accent-color: var(--primary, #0070cc);
+}
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.supplier-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.supplier-card:active {
+	background: #f8fafc;
+}
+.supplier-card.is-inactive {
+	opacity: 0.72;
+}
+.supplier-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.supplier-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.supplier-name {
+	font-size: 14.5px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
+	line-height: 1.3;
+	overflow-wrap: anywhere;
 }
-.cell-address {
-	color: var(--v2-muted, #64748b);
-	font-size: 13px;
+.supplier-meta {
+	display: flex;
+	align-items: flex-start;
+	gap: 4px 14px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+}
+.meta-item {
+	display: inline-flex;
+	align-items: flex-start;
+	gap: 5px;
+	min-width: 0;
+}
+.meta-address {
+	overflow-wrap: anywhere;
+}
+.meta-ico {
+	width: 14px;
+	height: 14px;
+	flex-shrink: 0;
+	margin-top: 2px;
+	color: #475569;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
+}
+.show-more-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
 }
 .action-btn {
-	min-height: 44px;
+	min-height: 40px;
 	padding: 0 14px;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
 }
-.control-btn {
-	min-height: 44px;
-	min-width: 44px;
-}
 .danger-outline {
-	border-color: rgba(239, 68, 68, 0.35);
-	color: var(--danger, #dc2626);
-}
-.danger-outline:hover:not(:disabled) {
-	background: rgba(239, 68, 68, 0.08);
-	border-color: var(--danger, #dc2626);
+	border-color: #fecaca;
+	color: #b91c1c;
 }
 .dialog-form {
 	display: flex;
@@ -861,6 +1021,7 @@ onBeforeUnmount(() => {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+	min-width: 0;
 }
 .form-label {
 	font-size: 13px;
@@ -868,10 +1029,10 @@ onBeforeUnmount(() => {
 	color: var(--v2-ink, #0f172a);
 }
 .required {
-	color: var(--danger, #dc2626);
+	color: #dc2626;
 }
 .field-control {
-	min-height: 44px;
+	min-height: 42px;
 }
 .form-textarea {
 	padding: 10px 12px;
@@ -888,11 +1049,13 @@ onBeforeUnmount(() => {
 	display: inline-flex;
 	align-items: center;
 	gap: 10px;
-	min-height: 44px;
-	font-size: 14px;
+	min-height: 40px;
+	font-size: 13.5px;
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;
@@ -909,15 +1072,15 @@ onBeforeUnmount(() => {
 .scope-hint {
 	margin: 0;
 	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	line-height: 1.45;
 }
 .allowed-outlets-panel {
-	margin-top: 6px;
+	margin-top: 4px;
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 12px;
-	padding: 14px;
-	background: var(--v2-surface-subtle, #f8fafc);
+	padding: 12px;
+	background: #f8fafc;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
@@ -941,8 +1104,8 @@ onBeforeUnmount(() => {
 	font-weight: 600;
 	padding: 2px 8px;
 	border-radius: 999px;
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+	background: #eaf2fb;
+	color: #0070cc;
 }
 .allowed-outlets-quick {
 	display: inline-flex;
@@ -951,17 +1114,17 @@ onBeforeUnmount(() => {
 	flex-wrap: wrap;
 }
 .quick-btn {
-	min-height: 34px;
+	min-height: 36px;
 	padding: 0 10px;
 	font-size: 12px;
 }
 .outlet-checklist {
 	max-height: 240px;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 10px;
 	background: #ffffff;
-	divide-y: 1px solid var(--v2-border, #e8eef6);
 }
 .outlet-check-row {
 	display: flex;
@@ -973,9 +1136,6 @@ onBeforeUnmount(() => {
 }
 .outlet-check-row:last-child {
 	border-bottom: none;
-}
-.outlet-check-row:hover {
-	background: #f8fafc;
 }
 .outlet-check-row input[type="checkbox"] {
 	width: 18px;
@@ -993,28 +1153,59 @@ onBeforeUnmount(() => {
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .outlet-check-code {
 	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .outlet-check-tags {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
+	flex-shrink: 0;
 }
 .outlet-list-empty {
 	padding: 18px;
 	text-align: center;
 	font-size: 13px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	background: #ffffff;
 	border: 1px solid var(--v2-border, #e8eef6);
 	border-radius: 10px;
 }
+@media (hover: hover) and (pointer: fine) {
+	.supplier-card:hover {
+		border-color: #bfdbfe;
+		background: #fbfdff;
+	}
+	.outlet-check-row:hover {
+		background: #f8fafc;
+	}
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
+	}
+}
+@media (pointer: coarse) {
+	.search-input,
+	.field-control,
+	.form-textarea {
+		font-size: 16px;
+	}
+}
 @media (max-width: 640px) {
 	.form-grid-2 {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.action-btn,
+	.control-btn,
+	.search-input,
+	.field-control,
+	.checkbox-control {
+		min-height: 44px;
+	}
+	.control-btn {
+		min-width: 44px;
 	}
 }
 </style>

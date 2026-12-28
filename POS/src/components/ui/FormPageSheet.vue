@@ -165,12 +165,15 @@ onBeforeUnmount(() => {
 	font-weight: 700;
 	line-height: 1.25;
 	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .fps-header-actions {
-	display: inline-flex;
+	display: flex;
 	align-items: center;
 	gap: 8px;
-	flex-shrink: 0;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
 	flex-wrap: wrap;
 }
 .fps-body {
@@ -199,6 +202,14 @@ onBeforeUnmount(() => {
 @media (max-width: 640px) {
 	.fps-card-shell {
 		border-radius: 12px;
+	}
+	.fps-back-btn,
+	.fps-close-btn {
+		min-width: 44px;
+		min-height: 44px;
+	}
+	.fps-header-actions {
+		width: 100%;
 	}
 	.fps-title {
 		font-size: 16px;

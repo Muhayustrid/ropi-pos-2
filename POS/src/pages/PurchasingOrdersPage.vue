@@ -132,26 +132,39 @@
 				</template>
 			</FilterBar>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					:rows="orders"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-po-row': row.name })"
-					@row-click="openDetailDialog"
+			<p class="count-caption tabular-nums" data-po-count>
+				{{ t("purchasing.ordersCount", { count: formatCount(orders.length) }) }}
+			</p>
+
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+
+			<div v-else-if="!orders.length" class="panel-card">
+				<EmptyState
+					icon="shopping_cart"
+					:title="t('purchasing.emptyOrdersTitle')"
+					:message="t('purchasing.emptyOrdersBody')"
+				/>
+			</div>
+
+			<div v-else class="po-list">
+				<article
+					v-for="row in renderedOrders"
+					:key="row.name"
+					class="panel-card po-card"
+					:data-po-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="openDetailDialog(row)"
+					@keydown.enter.prevent="openDetailDialog(row)"
+					@keydown.space.prevent="openDetailDialog(row)"
 				>
-					<template #cell-po_no="{ row }">
-						<strong class="cell-primary tabular-nums">{{ row.po_no || row.name }}</strong>
-					</template>
-					<template #cell-order_date="{ row }">
-						<span class="tabular-nums">{{ formatPurchasingDate(row.order_date) }}</span>
-					</template>
-					<template #cell-supplier_name="{ row }">
-						<div class="supplier-cell">
-							<span>{{ row.supplier_name || row.supplier }}</span>
+					<div class="po-main">
+						<div class="po-head">
+							<strong class="po-no tabular-nums">{{ row.po_no || row.name }}</strong>
+							<StatusBadge
+								:label="poStatusMeta(row.status).label"
+								:tone="poStatusMeta(row.status).tone"
+							/>
 							<StatusBadge
 								v-if="Number(row.is_hq_order)"
 								data-po-hq-badge
@@ -159,40 +172,50 @@
 								tone="primary"
 							/>
 						</div>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge :label="poStatusMeta(row.status).label" :tone="poStatusMeta(row.status).tone" />
-					</template>
-					<template #cell-hq_delivery_status="{ row }">
-						<span v-if="row.hq_delivery_status">{{ row.hq_delivery_status }}</span>
-						<span v-else class="muted-dash">-</span>
-					</template>
-					<template #cell-receipt_status="{ row }">
-						<StatusBadge
-							:label="receiptStatusMeta(row.receipt_status).label"
-							:tone="receiptStatusMeta(row.receipt_status).tone"
-						/>
-					</template>
-					<template #cell-payment_status="{ row }">
-						<StatusBadge
-							:label="paymentStatusMeta(row.payment_status).label"
-							:tone="paymentStatusMeta(row.payment_status).tone"
-						/>
-					</template>
-					<template #cell-grand_total="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
-					</template>
-					<template #cell-outstanding_amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.outstanding_amount) }}</span>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="shopping_cart"
-							:title="t('purchasing.emptyOrdersTitle')"
-							:message="t('purchasing.emptyOrdersBody')"
-						/>
-					</template>
-				</DataTable>
+
+						<div class="po-meta">
+							<span class="po-supplier">{{ row.supplier_name || row.supplier }}</span>
+							<span class="tabular-nums">{{ formatPurchasingDate(row.order_date) }}</span>
+						</div>
+
+						<div v-if="auth.isInventoryEnabled" class="po-chips">
+							<span class="meta-pill">
+								{{ t("purchasing.receiptShort") }}: {{ receiptStatusMeta(row.receipt_status).label }}
+							</span>
+							<span class="meta-pill">
+								{{ t("purchasing.paymentShort") }}: {{ paymentStatusMeta(row.payment_status).label }}
+							</span>
+							<span v-if="row.hq_delivery_status" class="meta-pill is-hq">
+								HQ: {{ row.hq_delivery_status }}
+							</span>
+						</div>
+					</div>
+
+					<div class="po-side">
+						<div class="po-amounts">
+							<strong class="po-total tabular-nums">{{ formatRupiah(row.grand_total) }}</strong>
+							<span
+								v-if="auth.isInventoryEnabled && Number(row.outstanding_amount) > 0"
+								class="po-outstanding tabular-nums"
+							>
+								{{ t("purchasing.outstandingShort", { amount: formatRupiah(row.outstanding_amount) }) }}
+							</span>
+						</div>
+						<span class="row-chevron" aria-hidden="true">
+							<span class="ms">chevron_right</span>
+						</span>
+					</div>
+				</article>
+
+				<button
+					v-if="remainingOrderCount > 0"
+					type="button"
+					class="btn btn-secondary show-more-btn"
+					data-po-show-more
+					@click="renderLimit += PAGE_BATCH"
+				>
+					{{ t("purchasing.showMore", { count: formatCount(remainingOrderCount) }) }}
+				</button>
 			</div>
 		</template>
 
@@ -281,6 +304,7 @@
 						:id="`${uid}-shortage-reason`"
 						v-model="shortageCloseReason"
 						rows="3"
+						maxlength="240"
 						class="form-input form-textarea"
 						data-shortage-reason
 						:placeholder="t('purchasing.closeShortageReasonPlaceholder')"
@@ -340,7 +364,6 @@ import PoDetailDialog from "@/components/purchasing/PoDetailDialog.vue"
 import PoFormDialog from "@/components/purchasing/PoFormDialog.vue"
 import CashierDialog from "@/components/ui/CashierDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
@@ -357,6 +380,8 @@ import {
 	receiptStatusMeta,
 	safeProofUrl,
 } from "@/utils/purchasingHelpers"
+
+const PAGE_BATCH = 60
 
 const uid = useId()
 const auth = useAuthStore()
@@ -375,6 +400,7 @@ const paymentStatusFilter = ref("")
 const dateFrom = ref("")
 const dateTo = ref("")
 const hqOnly = ref(false)
+const renderLimit = ref(PAGE_BATCH)
 const notice = reactive({ type: "info", message: "" })
 
 const formOpen = ref(false)
@@ -420,26 +446,10 @@ let cancelSeq = 0
 let deleteSeq = 0
 let confirmProofSeq = 0
 
-const columns = computed(() => {
-	const cols = [
-		{ key: "po_no", label: t("purchasing.colPoNo") },
-		{ key: "order_date", label: t("purchasing.colOrderDate") },
-		{ key: "supplier_name", label: t("purchasing.colSupplier") },
-		{ key: "status", label: t("common.status") },
-	]
-	if (auth.isInventoryEnabled) {
-		cols.push(
-			{ key: "hq_delivery_status", label: t("purchasing.colHqDelivery") },
-			{ key: "receipt_status", label: t("purchasing.colReceiptStatus") },
-			{ key: "payment_status", label: t("purchasing.colPaymentStatus") },
-		)
-	}
-	cols.push({ key: "grand_total", label: t("purchasing.colGrandTotal"), class: "text-right" })
-	if (auth.isInventoryEnabled) {
-		cols.push({ key: "outstanding_amount", label: t("purchasing.colOutstanding"), class: "text-right" })
-	}
-	return cols
-})
+const renderedOrders = computed(() => orders.value.slice(0, renderLimit.value))
+const remainingOrderCount = computed(() =>
+	Math.max(0, orders.value.length - renderedOrders.value.length),
+)
 
 const activeFilterCount = computed(() => {
 	let count = [supplierFilter.value, paymentStatusFilter.value, dateFrom.value, dateTo.value].filter(Boolean).length
@@ -462,6 +472,10 @@ const deleteConfirmMessage = computed(() => {
 	if (!target) return ""
 	return t("purchasing.poDeleteMessage", { no: target.po_no || target.name })
 })
+
+function formatCount(value) {
+	return Math.max(0, Math.round(Number(value) || 0)).toLocaleString("id-ID")
+}
 
 function setNotice(type, message) {
 	notice.type = type
@@ -537,6 +551,7 @@ async function loadOrders() {
 	}
 	const seq = ++listSeq
 	loading.value = true
+	renderLimit.value = PAGE_BATCH
 	if (notice.type === "error") clearNotice()
 	try {
 		const args = { outlet }
@@ -1109,31 +1124,149 @@ watch(
 <style scoped>
 .purchasing-page {
 	width: 100%;
-	max-width: 1280px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .toolbar-select-wrap {
-	flex: 1 1 220px;
-	min-width: 180px;
+	flex: 1 1 200px;
+	min-width: 0;
+}
+.count-caption {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 500;
+	color: #475569;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 14px 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
+}
+.po-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.po-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.po-card:active {
+	background: #f8fafc;
+}
+.po-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.po-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.po-no {
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
+}
+.po-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+	font-size: 13px;
+	color: #475569;
+}
+.po-supplier {
+	font-weight: 500;
+	color: #334155;
+	overflow-wrap: anywhere;
+}
+.po-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	margin-top: 2px;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.meta-pill.is-hq {
+	background: #eaf2fb;
+	color: #0369a1;
+}
+.po-side {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-shrink: 0;
+}
+.po-amounts {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 2px;
+}
+.po-total {
+	font-size: 15px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	white-space: nowrap;
+}
+.po-outstanding {
+	font-size: 12px;
+	font-weight: 600;
+	color: #b45309;
+	white-space: nowrap;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
+}
+.show-more-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
 }
 .filter-fields {
 	display: flex;
@@ -1154,36 +1287,13 @@ watch(
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;
 	height: 18px;
 	accent-color: var(--primary, #0070cc);
-}
-.supplier-cell,
-.hq-cell {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
-}
-.hq-so-text {
-	font-size: 12px;
-	color: var(--v2-muted, #64748b);
-}
-.muted-dash {
-	color: var(--v2-muted, #64748b);
-}
-.cell-primary {
-	font-weight: 600;
-	color: var(--v2-ink, #0f172a);
-}
-.row-actions {
-	display: inline-flex;
-	align-items: center;
-	justify-content: flex-end;
-	flex-wrap: wrap;
-	gap: 6px;
 }
 .action-btn,
 .control-btn,
@@ -1192,24 +1302,15 @@ watch(
 }
 .control-btn {
 	min-width: 40px;
-	justify-content: center;
-}
-.row-btn {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
-	padding: 0 10px;
-	font-size: 12.5px;
+	justify-content: center;
+	flex-shrink: 0;
 }
-.danger-outline {
-	color: #b91c1c;
-	border-color: #fecaca;
-}
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
-}
-.tabular-nums {
-	font-variant-numeric: tabular-nums;
+.dialog-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .sr-only {
 	position: absolute;
@@ -1222,7 +1323,19 @@ watch(
 	white-space: nowrap;
 	border: 0;
 }
-@media (max-width: 767px) {
+@media (hover: hover) and (pointer: fine) {
+	.po-card:hover {
+		border-color: #bfdbfe;
+		background: #fbfdff;
+	}
+}
+@media (pointer: coarse) {
+	.field-control,
+	.form-textarea {
+		font-size: 16px;
+	}
+}
+@media (max-width: 640px) {
 	.action-btn,
 	.control-btn,
 	.field-control,
@@ -1231,6 +1344,22 @@ watch(
 	}
 	.control-btn {
 		min-width: 44px;
+	}
+}
+@media (max-width: 540px) {
+	.po-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+		padding: 12px 14px;
+	}
+	.po-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.po-amounts {
+		align-items: flex-start;
 	}
 }
 </style>
