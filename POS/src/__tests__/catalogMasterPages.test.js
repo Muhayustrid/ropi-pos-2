@@ -1204,6 +1204,9 @@ describe("CatalogPackagesPage", () => {
 		expect(wrapper.find('[data-group-sort="0"]').exists()).toBe(false)
 		expect(wrapper.find("[data-package-sheet]").text()).not.toContain("Urutan")
 		await wrapper.find('[data-group-title="0"]').setValue("Pilih Varian")
+		// Raising min above max automatically syncs max to match min (prevents accidental 0/unlimited).
+		await wrapper.find('[data-group-min="0"]').setValue("6")
+		expect(wrapper.find('[data-group-max="0"]').element.value).toBe("6")
 		await wrapper.find('[data-group-min="0"]').setValue("1")
 		await wrapper.find('[data-group-max="0"]').setValue("2")
 

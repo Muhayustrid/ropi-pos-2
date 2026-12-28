@@ -1221,7 +1221,8 @@ def _resolve_package_options(
 		title = group["group_title"]
 		count = counts.get(title, 0)
 		min_select = cint(group.get("min_select"))
-		max_select = cint(group.get("max_select"))
+		raw_max = cint(group.get("max_select"))
+		max_select = raw_max if raw_max > 0 else (min_select if min_select > 0 else 0)
 		if count < min_select:
 			frappe.throw(
 				f"Grup '{title}' pada paket '{package_name}' memerlukan minimal {min_select} pilihan.",

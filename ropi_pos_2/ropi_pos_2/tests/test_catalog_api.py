@@ -527,6 +527,7 @@ class TestCatalogApi(IntegrationTestCase):
 					{"group_title": "BlankMax", "min_select": 0, "max_select": "  "},
 					{"group_title": "Unlimited", "min_select": 0, "max_select": 0},
 					{"group_title": "UnlimitedStr", "min_select": 0, "max_select": "0"},
+					{"group_title": "MandatoryExact", "min_select": 6, "max_select": 0},
 				],
 				"options": [{"group_title": "Omitted", "product": prod.name}],
 			},
@@ -537,6 +538,7 @@ class TestCatalogApi(IntegrationTestCase):
 		self.assertEqual(max_by_title["BlankMax"], 1)
 		self.assertEqual(max_by_title["Unlimited"], 0)
 		self.assertEqual(max_by_title["UnlimitedStr"], 0)
+		self.assertEqual(max_by_title["MandatoryExact"], 6)
 		self.assertEqual(pkg["items"][0]["qty"], 1)
 		self.assertEqual(pkg["options"][0]["extra_price"], 0)
 

@@ -409,6 +409,7 @@
 									step="1"
 									class="form-input field-control tabular-nums"
 									:data-group-min="index"
+									@input="syncGroupMax(group)"
 								/>
 							</div>
 							<div class="form-field">
@@ -786,9 +787,17 @@ function addGroup() {
 	form.groups.push({
 		uid: nextUid(),
 		group_title: "",
-		min_select: 0,
+		min_select: 1,
 		max_select: 1,
 	})
+}
+
+function syncGroupMax(group) {
+	const minVal = parseInteger(group.min_select, 0)
+	const maxVal = parseInteger(group.max_select, 0)
+	if (minVal !== null && minVal > 0 && (maxVal === null || maxVal < minVal)) {
+		group.max_select = minVal
+	}
 }
 
 function removeGroup(index) {
@@ -897,12 +906,16 @@ function openEditDialog(row) {
 			product: item.product || "",
 			qty: toFiniteNumber(item.qty, 1),
 		})),
-		groups: (row.groups || []).map((group) => ({
-			uid: nextUid(),
-			group_title: group.group_title || "",
-			min_select: Number(group.min_select ?? 0),
-			max_select: Number(group.max_select ?? 1),
-		})),
+		groups: (row.groups || []).map((group) => {
+			const minVal = Number(group.min_select ?? 0)
+			const rawMax = Number(group.max_select ?? 1)
+			return {
+				uid: nextUid(),
+				group_title: group.group_title || "",
+				min_select: minVal,
+				max_select: rawMax === 0 && minVal > 0 ? minVal : rawMax,
+			}
+		}),
 		options: (row.options || []).map((opt) => ({
 			uid: nextUid(),
 			group_title: opt.group_title || "",
@@ -965,7 +978,11 @@ function buildValidatedPayload() {
 			return { error: t("packages.groupTitleDuplicate", { title }) }
 		}
 		const minSelect = parseInteger(row.min_select, 0)
-		const maxSelect = parseInteger(row.max_select, 1)
+		const rawMaxSelect = parseInteger(row.max_select, 1)
+		const maxSelect =
+			minSelect !== null && minSelect > 0 && rawMaxSelect === 0
+				? minSelect
+				: rawMaxSelect
 		if (
 			minSelect === null ||
 			maxSelect === null ||

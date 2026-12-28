@@ -554,6 +554,39 @@ describe("PackageBuilderDialog", () => {
 		expect(emitted[0][0].selectedOptions).toHaveLength(6)
 		expect(emitted[0][0].selectedOptions.every((o) => o.name === "OPT-BUTTER")).toBe(true)
 	})
+
+	test("caps mandatory group with max_select=0 at min_select so package quota never overflows", async () => {
+		const pkg = {
+			name: "PKG-GB6-LEGACY",
+			package_name: "Paket Goodiebag 6 Roti",
+			base_price: 60000,
+			items: [{ product: "PROD-BAG", product_name: "Ropi Butter", qty: 1 }],
+			groups: [{ name: "G-RASA", group_title: "Rasa", min_select: 6, max_select: 0 }],
+			options: [
+				{
+					name: "OPT-BUTTER",
+					group_title: "Rasa",
+					product: "PROD-BUTTER",
+					product_name: "Ropi Butter",
+					extra_price: 1000,
+					is_active: 1,
+				},
+			],
+		}
+		const wrapper = mount(PackageBuilderDialog, {
+			props: { open: true, pkg },
+			global: globalMount,
+		})
+
+		const addBtn = () => wrapper.find('[data-pkg-option="OPT-BUTTER"]')
+		for (let i = 0; i < 10; i += 1) {
+			await addBtn().trigger("click")
+		}
+		expect(wrapper.find('[data-pkg-option-qty="OPT-BUTTER"]').text()).toBe("6")
+		expect(addBtn().attributes("disabled")).toBeDefined()
+		expect(wrapper.text()).toContain("6 / 6 dipilih")
+		expect(wrapper.text()).not.toContain("7 / 6")
+	})
 })
 
 describe("CheckoutDialog", () => {

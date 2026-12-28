@@ -54,6 +54,9 @@ class POS2Package(Document):
 					f"Batas pilihan grup '{title}' tidak boleh negatif.",
 					frappe.ValidationError,
 				)
+			if min_select > 0 and max_select == 0:
+				max_select = min_select
+				row.max_select = min_select
 			if max_select > 0 and min_select > max_select:
 				frappe.throw(
 					f"Min pilihan grup '{title}' tidak boleh melebihi max pilihan.",

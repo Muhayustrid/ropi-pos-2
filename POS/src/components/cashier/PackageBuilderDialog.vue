@@ -38,7 +38,10 @@
 					:data-pkg-group="group.group_title"
 				>
 					<div class="pkg-group-head">
-						<h3 class="pkg-group-title">{{ group.group_title }}</h3>
+						<div class="pkg-group-head-copy">
+							<h3 class="pkg-group-title">{{ group.group_title }}</h3>
+							<span class="pkg-group-rule">{{ groupRuleCaption(group) }}</span>
+						</div>
 						<span
 							class="cashier-pkg-progress-pill tabular-nums"
 							:class="groupProgressTone(group)"
@@ -475,8 +478,17 @@ function isOptionInactive(opt) {
 	return opt.is_active !== undefined && Number(opt.is_active) === 0
 }
 
+function effectiveMaxSelect(group) {
+	const min = Math.max(0, Number(group.min_select) || 0)
+	const max = Math.max(0, Number(group.max_select) || 0)
+	if (max > 0) return max
+	// Mandatory groups without an explicit upper cap (min > 0, max = 0) default to exact min
+	// so fixed-price packages cannot overflow past their quota.
+	return min > 0 ? min : 0
+}
+
 function isSingleSelect(group) {
-	return Number(group.max_select) === 1
+	return effectiveMaxSelect(group) === 1
 }
 
 function optionCount(group, key) {
@@ -497,7 +509,7 @@ function selectedCount(group) {
 function isOptionAddDisabled(group, entry) {
 	if (entry.inactive) return true
 	if (isSingleSelect(group)) return false
-	const max = Math.max(0, Number(group.max_select) || 0)
+	const max = effectiveMaxSelect(group)
 	if (max === 0) return false
 	return selectedCount(group) >= max
 }
@@ -505,7 +517,7 @@ function isOptionAddDisabled(group, entry) {
 function groupValidationError(group) {
 	const count = selectedCount(group)
 	const min = Math.max(0, Number(group.min_select) || 0)
-	const max = Math.max(0, Number(group.max_select) || 0)
+	const max = effectiveMaxSelect(group)
 	const selectableCount = optionsForGroup(group).filter(
 		(entry) => !entry.inactive,
 	).length
@@ -528,25 +540,37 @@ function groupValidationError(group) {
 function groupProgressTone(group) {
 	const count = selectedCount(group)
 	const min = Math.max(0, Number(group.min_select) || 0)
-	const max = Math.max(0, Number(group.max_select) || 0)
+	const max = effectiveMaxSelect(group)
 	if (max > 0 && count > max) return "over"
 	if (count >= min && (min > 0 || count > 0)) return "complete"
 	if (min > 0) return "incomplete"
 	return "optional"
 }
 
+function groupRuleCaption(group) {
+	const min = Math.max(0, Number(group.min_select) || 0)
+	const max = effectiveMaxSelect(group)
+	if (min > 0 && max === min) {
+		return t("packageBuilder.ruleExact", { count: max })
+	}
+	if (min > 0 && max > min) {
+		return t("packageBuilder.ruleRange", { min, max })
+	}
+	if (max > 0) {
+		return t("packageBuilder.ruleMax", { max })
+	}
+	return t("packageBuilder.ruleOptional")
+}
+
 function formatGroupBadge(group) {
 	const count = selectedCount(group)
 	const min = Math.max(0, Number(group.min_select) || 0)
-	const max = Math.max(0, Number(group.max_select) || 0)
+	const max = effectiveMaxSelect(group)
 	if (min > 0 && max === min) {
-		return t("packageBuilder.progressCount", { picked: count, required: min })
+		return t("packageBuilder.progressCount", { picked: count, required: max })
 	}
 	if (min > 0 && max > min) {
 		return `${count} / ${min}–${max}`
-	}
-	if (min > 0) {
-		return t("packageBuilder.progressCount", { picked: count, required: min })
 	}
 	if (max > 0) {
 		return count > 0
@@ -662,11 +686,21 @@ watch(
 	gap: 10px;
 	flex-wrap: wrap;
 }
+.pkg-group-head-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
 .pkg-group-title {
 	margin: 0;
 	font-size: 13.5px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
+}
+.pkg-group-rule {
+	font-size: 12px;
+	color: var(--v2-muted, #64748b);
 }
 .cashier-pkg-progress-pill {
 	display: inline-flex;
