@@ -70,7 +70,7 @@
 				</div>
 			</div>
 
-			<div class="search-toolbar panel-card">
+			<div class="search-toolbar">
 				<div class="search-input-wrap">
 					<span class="ms search-icon" aria-hidden="true">search</span>
 					<input
@@ -92,46 +92,50 @@
 				</button>
 			</div>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
 
-				<DataTable
-					v-else
-					:columns="columns"
-					:rows="filteredPriceLists"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-price-list-row': row.name })"
-					@row-click="openEditDialog"
+			<div v-else-if="!filteredPriceLists.length" class="panel-card">
+				<EmptyState
+					icon="sell"
+					:title="t('priceLists.emptyTitle')"
+					:message="t('priceLists.emptyBody')"
+				/>
+			</div>
+
+			<div v-else class="card-list">
+				<article
+					v-for="row in filteredPriceLists"
+					:key="row.name"
+					class="panel-card pl-card"
+					:data-price-list-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="openEditDialog(row)"
+					@keydown.enter.prevent="openEditDialog(row)"
+					@keydown.space.prevent="openEditDialog(row)"
 				>
-					<template #cell-price_list_name="{ row }">
-						<div class="pl-name-cell">
+					<div class="pl-main">
+						<div class="pl-head">
 							<strong class="pl-name">{{ row.price_list_name }}</strong>
+							<StatusBadge
+								:tone="Number(row.is_current) ? 'success' : 'gray'"
+								:label="
+									Number(row.is_current)
+										? t('priceLists.activePill')
+										: t('priceLists.statusSaved')
+								"
+							/>
 						</div>
-					</template>
-
-					<template #cell-item_count="{ row }">
-						<span class="muted-text tabular-nums">
-							{{ t("priceLists.itemCountText", { count: Number(row.item_count || 0) }) }}
-						</span>
-					</template>
-
-					<template #cell-notes="{ row }">
-						<span class="muted-text">{{ row.notes || "-" }}</span>
-					</template>
-
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:tone="Number(row.is_current) ? 'success' : 'gray'"
-							:label="
-								Number(row.is_current)
-									? t('priceLists.activePill')
-									: t('priceLists.statusSaved')
-							"
-						/>
-					</template>
-
-					<template #cell-shortcut="{ row }">
+						<div class="pl-meta">
+							<span class="muted-text tabular-nums">
+								{{ t("priceLists.itemCountText", { count: Number(row.item_count || 0) }) }}
+							</span>
+							<span v-if="row.notes" class="muted-text pl-notes">
+								{{ row.notes }}
+							</span>
+						</div>
+					</div>
+					<div class="pl-side" @click.stop>
 						<span v-if="Number(row.is_current)" class="in-use-tag">
 							<span class="ms" aria-hidden="true">check_circle</span>
 							<span>{{ t("priceLists.inUseLabel") }}</span>
@@ -150,16 +154,11 @@
 									: t("priceLists.useNow")
 							}}
 						</button>
-					</template>
-
-					<template #empty>
-						<EmptyState
-							icon="sell"
-							:title="t('priceLists.emptyTitle')"
-							:message="t('priceLists.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+						<span class="row-chevron" aria-hidden="true">
+							<span class="ms">chevron_right</span>
+						</span>
+					</div>
+				</article>
 			</div>
 		</template>
 
@@ -348,39 +347,30 @@
 					<div v-else-if="!filteredEditorEntries.length" class="editor-empty">
 						{{ t("priceLists.noMatchingItems") }}
 					</div>
-					<div v-else class="editor-table-wrap">
-						<table class="editor-table">
-							<thead>
-								<tr>
-									<th>{{ t("priceLists.colItem") }}</th>
-									<th class="text-right prev-price-col">
-										{{ t("priceLists.colPrevPrice") }}
-									</th>
-									<th class="text-right price-col-header">
-										{{ t("priceLists.colCustomPrice") }}
-									</th>
-									<th class="clear-col" aria-hidden="true"></th>
-								</tr>
-							</thead>
-							<tbody>
-								<tr v-for="entry in filteredEditorEntries" :key="entry.key">
-									<td>
-										<div class="item-cell">
-											<span class="item-name">{{ entry.displayName }}</span>
-											<span
-												class="item-type-pill"
-												:class="entry.item_type === 'Package' ? 'is-pkg' : 'is-prod'"
-											>
-												{{
-													entry.item_type === "Package"
-														? t("priceLists.typePackage")
-														: t("priceLists.typeProduct")
-												}}
-											</span>
-										</div>
-									</td>
-									<td
-										class="text-right tabular-nums prev-price-cell"
+					<div v-else class="editor-list">
+						<div
+							v-for="entry in filteredEditorEntries"
+							:key="entry.key"
+							class="editor-row"
+						>
+							<div class="item-cell">
+								<span class="item-name">{{ entry.displayName }}</span>
+								<span
+									class="item-type-pill"
+									:class="entry.item_type === 'Package' ? 'is-pkg' : 'is-prod'"
+								>
+									{{
+										entry.item_type === "Package"
+											? t("priceLists.typePackage")
+											: t("priceLists.typeProduct")
+									}}
+								</span>
+							</div>
+							<div class="editor-price-controls">
+								<span class="prev-price-wrap">
+									<span class="prev-price-label">{{ t("priceLists.colPrevPrice") }}:</span>
+									<span
+										class="prev-price-cell tabular-nums"
 										:data-pl-prev-price="entry.key"
 									>
 										{{
@@ -388,33 +378,32 @@
 												? formatRupiah(previousPrices[entry.key])
 												: "-"
 										}}
-									</td>
-									<td class="price-input-cell">
-										<IndonesianNumberInput
-											v-model="priceOverrides[entry.key]"
-											class="field-control price-input"
-											:placeholder="t('priceLists.pricePlaceholder')"
-											:data-pl-item-price="entry.key"
-										/>
-									</td>
-									<td class="clear-cell">
-										<button
-											v-if="hasOverride(entry.key)"
-											type="button"
-											class="clear-price-btn"
-											:aria-label="
-												t('priceLists.clearRowAria', {
-													name: entry.displayName,
-												})
-											"
-											@click="clearOverride(entry.key)"
-										>
-											<span class="ms" aria-hidden="true">close</span>
-										</button>
-									</td>
-								</tr>
-							</tbody>
-						</table>
+									</span>
+								</span>
+								<label class="price-input-group">
+									<span class="sr-only-mobile">{{ t("priceLists.colCustomPrice") }}</span>
+									<IndonesianNumberInput
+										v-model="priceOverrides[entry.key]"
+										class="field-control price-input"
+										:placeholder="t('priceLists.pricePlaceholder')"
+										:data-pl-item-price="entry.key"
+									/>
+									<button
+										v-if="hasOverride(entry.key)"
+										type="button"
+										class="clear-price-btn"
+										:aria-label="
+											t('priceLists.clearRowAria', {
+												name: entry.displayName,
+											})
+										"
+										@click="clearOverride(entry.key)"
+									>
+										<span class="ms" aria-hidden="true">close</span>
+									</button>
+								</label>
+							</div>
+						</div>
 					</div>
 				</div>
 			</form>
@@ -437,7 +426,6 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
@@ -497,14 +485,6 @@ let isMounted = true
 onBeforeUnmount(() => {
 	isMounted = false
 })
-
-const columns = computed(() => [
-	{ key: "price_list_name", label: t("priceLists.colName"), width: "24%" },
-	{ key: "item_count", label: t("priceLists.colItemCount"), width: "160px" },
-	{ key: "notes", label: t("priceLists.colNotes") },
-	{ key: "status", label: t("common.status"), width: "160px" },
-	{ key: "shortcut", label: t("priceLists.colShortcut"), width: "150px", class: "text-right" },
-])
 
 const filteredPriceLists = computed(() => {
 	const keyword = searchQuery.value.trim().toLowerCase()
@@ -911,58 +891,73 @@ watch(
 
 <style scoped>
 .catalog-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 12px;
+}
+.page-notice {
+	margin: 0;
+}
+.panel-card {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 14px;
+	padding: 16px;
+}
+.loading-box {
+	padding: 32px;
+	text-align: center;
+	color: #475569;
+	font-size: 14px;
 }
 .active-banner {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 16px;
-	padding: 16px 18px;
-	border: 1px solid var(--v2-border, #e2e8f0);
-	border-radius: 14px;
-	background: #ffffff;
+	gap: 12px;
+	padding: 14px 16px;
 	flex-wrap: wrap;
 }
 .active-banner-info {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
+	min-width: 0;
 }
 .active-banner-kicker {
-	font-size: 11.5px;
-	font-weight: 700;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-	color: #64748b;
+	font-size: 12px;
+	font-weight: 600;
+	color: #475569;
 }
 .active-banner-title-row {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 	flex-wrap: wrap;
 }
 .active-banner-title {
-	font-size: 17px;
+	font-size: 16px;
 	font-weight: 700;
 	color: #0f172a;
+	overflow-wrap: anywhere;
 }
 .active-banner-desc {
 	margin: 0;
 	font-size: 12.5px;
-	color: #64748b;
+	color: #475569;
 }
 .search-toolbar {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 12px 14px;
+	gap: 8px;
 }
 .search-input-wrap {
 	position: relative;
 	flex: 1;
+	min-width: 0;
 	display: flex;
 	align-items: center;
 }
@@ -975,20 +970,92 @@ watch(
 }
 .search-input {
 	width: 100%;
-	height: 38px;
+	min-height: 42px;
 	padding-left: 38px;
+	background: #ffffff;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
 }
-.table-card :deep(th.text-right),
-.table-card :deep(td.text-right) {
-	text-align: right;
+.control-btn {
+	min-width: 42px;
+	min-height: 42px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.pl-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 14px 16px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.pl-card:active {
+	background: #f8fafc;
+}
+.pl-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.pl-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.pl-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
 }
 .pl-name {
-	font-weight: 600;
+	font-size: 14.5px;
+	font-weight: 700;
 	color: #0f172a;
+	overflow-wrap: anywhere;
+}
+.pl-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+}
+.pl-notes {
+	overflow-wrap: anywhere;
+}
+.pl-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
 }
 .muted-text {
-	color: #64748b;
-	font-size: 13px;
+	color: #475569;
+	font-size: 12.5px;
 }
 .in-use-tag {
 	display: inline-flex;
@@ -997,15 +1064,20 @@ watch(
 	font-size: 12.5px;
 	font-weight: 600;
 	color: #15803d;
+	white-space: nowrap;
 }
 .in-use-tag .ms {
 	font-size: 16px;
 }
 .shortcut-btn {
-	height: 32px;
-	padding: 0 14px;
+	min-height: 36px;
+	padding: 0 12px;
 	font-size: 12.5px;
 	font-weight: 600;
+	white-space: nowrap;
+}
+.action-btn {
+	min-height: 40px;
 }
 .dialog-form {
 	display: flex;
@@ -1021,10 +1093,6 @@ watch(
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
-	border-color: #fca5a5;
-}
 .meta-grid {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -1033,45 +1101,55 @@ watch(
 .meta-row {
 	display: flex;
 	align-items: flex-end;
-	gap: 18px;
+	gap: 14px;
 	flex-wrap: wrap;
 }
 .notes-field {
-	flex: 1;
-	min-width: 240px;
+	flex: 1 1 220px;
+	min-width: 0;
 }
 .active-check {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	height: 40px;
+	min-height: 40px;
 	padding: 0 4px;
-	white-space: nowrap;
 	font-size: 13.5px;
 	font-weight: 500;
 	color: #0f172a;
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .active-check input[type="checkbox"] {
-	width: 16px;
-	height: 16px;
+	width: 18px;
+	height: 18px;
 	margin: 0;
 	flex-shrink: 0;
-	accent-color: var(--v2-primary, #0070cc);
+	accent-color: var(--primary, #0070cc);
 	cursor: pointer;
 }
 .form-field {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+	min-width: 0;
+}
+.form-label {
+	font-size: 13px;
+	font-weight: 600;
+	color: #0f172a;
+}
+.field-control {
+	min-height: 42px;
 }
 .required {
 	color: #dc2626;
 }
 .editor-section {
-	border: 1px solid var(--v2-border, #e2e8f0);
+	border: 1px solid #e2e8f0;
 	border-radius: 12px;
-	padding: 16px;
+	padding: 14px;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
@@ -1081,7 +1159,7 @@ watch(
 	display: flex;
 	align-items: flex-start;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
 }
 .editor-heading {
@@ -1093,7 +1171,7 @@ watch(
 .editor-hint {
 	margin: 2px 0 0;
 	font-size: 12px;
-	color: #64748b;
+	color: #475569;
 }
 .override-counter {
 	font-size: 12px;
@@ -1113,102 +1191,86 @@ watch(
 }
 .type-pills {
 	display: inline-flex;
-	gap: 6px;
-	flex-wrap: wrap;
+	gap: 3px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
 }
 .type-pill {
-	border: 1px solid #cbd5e1;
-	background: #ffffff;
-	color: #334155;
-	border-radius: 999px;
-	padding: 5px 12px;
+	border: 0;
+	background: transparent;
+	color: #475569;
+	border-radius: 7px;
+	min-height: 34px;
+	padding: 0 12px;
 	font-size: 12.5px;
-	font-weight: 600;
+	font-weight: 500;
 	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .type-pill.active {
-	background: #0f172a;
-	border-color: #0f172a;
-	color: #ffffff;
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .editor-search {
 	width: 240px;
 	max-width: 100%;
-	height: 36px;
+	min-height: 40px;
+	background: #ffffff;
 }
 .editor-empty {
 	padding: 24px 12px;
 	text-align: center;
 	font-size: 13px;
-	color: #64748b;
+	color: #475569;
 	background: #ffffff;
 	border-radius: 10px;
 	border: 1px dashed #cbd5e1;
 }
-.editor-table-wrap {
+.editor-list {
+	display: flex;
+	flex-direction: column;
 	background: #ffffff;
 	border: 1px solid #e2e8f0;
 	border-radius: 10px;
-	overflow-x: auto;
+	overflow: hidden;
 }
-.editor-table {
-	width: 100%;
-	border-collapse: collapse;
-	font-size: 13px;
-}
-.editor-table th,
-.editor-table td {
+.editor-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
 	padding: 10px 14px;
 	border-bottom: 1px solid #f1f5f9;
-	vertical-align: middle;
 }
-.editor-table tbody tr:last-child td {
+.editor-row:last-child {
 	border-bottom: 0;
-}
-.editor-table thead th {
-	background: #f8fafc;
-	font-size: 11.5px;
-	font-weight: 700;
-	color: #475569;
-	text-align: left;
-	white-space: nowrap;
-}
-.editor-table th.text-right,
-.editor-table td.text-right {
-	text-align: right;
-}
-.editor-table th.prev-price-col,
-.editor-table td.prev-price-cell {
-	width: 170px;
-	padding-right: 20px;
-}
-.editor-table th.price-col-header,
-.editor-table td.price-input-cell {
-	width: 190px;
-	padding-left: 10px;
-	padding-right: 6px;
-}
-.editor-table th.clear-col,
-.editor-table td.clear-cell {
-	width: 44px;
-	padding: 10px 10px 10px 4px;
-	text-align: center;
 }
 .item-cell {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	flex-wrap: wrap;
+	min-width: 0;
+	flex: 1;
 }
 .item-name {
+	font-size: 13.5px;
 	font-weight: 600;
 	color: #0f172a;
+	overflow-wrap: anywhere;
 }
 .item-type-pill {
 	font-size: 11px;
 	font-weight: 700;
 	padding: 1px 7px;
 	border-radius: 999px;
+	flex-shrink: 0;
 }
 .item-type-pill.is-prod {
 	background: #eff6ff;
@@ -1218,40 +1280,154 @@ watch(
 	background: #fef3c7;
 	color: #b45309;
 }
-.prev-price-cell {
-	color: #64748b;
-	white-space: nowrap;
-}
-.price-input {
-	width: 100%;
-	min-width: 130px;
-	height: 36px;
-	text-align: right;
-}
-.clear-price-btn {
-	width: 28px;
-	height: 28px;
-	border: 0;
-	background: transparent;
-	color: #64748b;
-	cursor: pointer;
-	padding: 0;
-	border-radius: 6px;
-	display: inline-flex;
+.editor-price-controls {
+	display: flex;
 	align-items: center;
-	justify-content: center;
+	gap: 12px;
+	flex-shrink: 0;
 }
-.clear-price-btn:hover {
-	background: #f1f5f9;
-	color: #0f172a;
-}
-.clear-price-btn .ms {
-	font-size: 16px;
-}
-.sheet-delete-btn {
-	margin-right: auto;
+.prev-price-wrap {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
+	font-size: 12.5px;
+	color: #475569;
+	white-space: nowrap;
+}
+.prev-price-label {
+	color: #475569;
+}
+.prev-price-cell {
+	font-size: 12.5px;
+	color: #334155;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.sr-only-mobile {
+	font-size: 12px;
+	font-weight: 600;
+	color: #475569;
+	white-space: nowrap;
+}
+.price-input-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+.price-input {
+	width: 150px;
+	min-height: 38px;
+	text-align: right;
+}
+.clear-price-btn {
+	width: 32px;
+	height: 32px;
+	border: 0;
+	background: transparent;
+	color: #475569;
+	cursor: pointer;
+	padding: 0;
+	border-radius: 8px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.clear-price-btn .ms {
+	font-size: 18px;
+}
+.sheet-delete-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.tabular-nums {
+	font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) and (pointer: fine) {
+	.pl-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
+		border-color: #fca5a5;
+	}
+	.clear-price-btn:hover {
+		background: #f1f5f9;
+		color: #0f172a;
+	}
+}
+@media (max-width: 640px) {
+	.search-input,
+	.control-btn,
+	.action-btn,
+	.shortcut-btn,
+	.field-control,
+	.editor-search,
+	.active-check {
+		min-height: 44px;
+	}
+	.control-btn {
+		min-width: 44px;
+	}
+	.type-pills {
+		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.type-pill {
+		min-height: 40px;
+		padding: 0 6px;
+		text-align: center;
+	}
+	.editor-search {
+		width: 100%;
+	}
+	.editor-row {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+		padding: 12px;
+	}
+	.editor-price-controls {
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.price-input-group {
+		flex: 1 1 150px;
+		justify-content: flex-end;
+	}
+	.price-input {
+		flex: 1;
+		min-width: 0;
+		width: auto;
+		min-height: 44px;
+	}
+	.clear-price-btn {
+		width: 44px;
+		height: 44px;
+	}
+}
+@media (max-width: 520px) {
+	.pl-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+	.pl-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+}
+@media (pointer: coarse) {
+	.search-input,
+	.field-control,
+	.editor-search,
+	.price-input {
+		font-size: 16px;
+	}
 }
 </style>

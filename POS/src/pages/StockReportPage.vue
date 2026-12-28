@@ -414,20 +414,20 @@ async function loadReport() {
 }
 .period-tabs {
 	display: inline-flex;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
 	padding: 3px;
 	border-radius: 10px;
-	gap: 4px;
+	gap: 3px;
 }
 .tab-btn {
 	border: none;
 	background: transparent;
 	min-height: 36px;
-	padding: 6px 12px;
-	border-radius: 8px;
+	padding: 0 12px;
+	border-radius: 7px;
 	font-size: 13px;
-	font-weight: 600;
+	font-weight: 500;
 	color: #475569;
 	cursor: pointer;
 	touch-action: manipulation;
@@ -435,11 +435,14 @@ async function loadReport() {
 	-webkit-user-select: none;
 	transition:
 		background-color 120ms ease-out,
-		color 120ms ease-out;
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .tab-btn.active {
-	background: var(--primary, #0070cc);
-	color: #ffffff;
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .control-btn {
 	min-height: 42px;

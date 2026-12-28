@@ -345,15 +345,13 @@ onBeforeUnmount(() => {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
-	padding: 10px 12px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 14px;
+	min-width: 0;
 }
 .erp-search-row {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
+	min-width: 0;
 }
 .erp-search-wrap {
 	position: relative;
@@ -366,14 +364,15 @@ onBeforeUnmount(() => {
 	top: 50%;
 	transform: translateY(-50%);
 	font-size: 18px;
-	color: #94a3b8;
+	color: #64748b;
 	pointer-events: none;
 }
 .erp-search-input {
 	width: 100%;
 	min-height: 40px;
 	padding-left: 38px;
-	border-color: #e2e8f0;
+	background: #ffffff;
+	border: 1px solid #e2e8f0;
 	border-radius: 10px;
 	font-size: 13.5px;
 }
@@ -393,20 +392,35 @@ onBeforeUnmount(() => {
 	justify-content: center;
 	gap: 6px;
 	min-height: 40px;
-	padding: 0 14px;
+	padding: 0 13px;
 	border-radius: 10px;
 	border: 1px solid #e2e8f0;
-	background: #f8fafc;
+	background: #ffffff;
 	color: #1e293b;
 	font: inherit;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 600;
 	cursor: pointer;
-	transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		border-color 120ms ease-out,
+		color 120ms ease-out;
 }
-.erp-filter-btn:hover {
+.erp-filter-btn:active {
 	background: #f1f5f9;
-	border-color: #cbd5e1;
+}
+.erp-filter-btn:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+	.erp-filter-btn:hover {
+		background: #f8fafc;
+		border-color: #cbd5e1;
+	}
 }
 .erp-filter-btn.is-active {
 	background: #eff6ff;
@@ -431,7 +445,7 @@ onBeforeUnmount(() => {
 	top: calc(100% + 8px);
 	right: 0;
 	z-index: 45;
-	width: min(560px, calc(100vw - 32px));
+	width: min(560px, calc(100vw - 24px));
 	padding: 14px;
 	background: #ffffff;
 	border: 1px solid #e2e8f0;
@@ -448,34 +462,36 @@ onBeforeUnmount(() => {
 }
 .erp-condition-row {
 	display: grid;
-	grid-template-columns: minmax(120px, 1.15fr) minmax(110px, 0.9fr) minmax(130px, 1.25fr) 32px;
+	grid-template-columns: minmax(120px, 1.15fr) minmax(110px, 0.9fr) minmax(130px, 1.25fr) 36px;
 	gap: 8px;
 	align-items: center;
 }
 .erp-ctrl {
-	min-height: 34px;
+	min-height: 36px;
 	padding: 4px 10px;
 	font-size: 13px;
 	border-radius: 8px;
 }
 .erp-remove-btn {
-	width: 32px;
-	height: 32px;
+	width: 36px;
+	height: 36px;
 	border: none;
 	border-radius: 8px;
 	background: transparent;
-	color: #64748b;
+	color: #475569;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	cursor: pointer;
 }
-.erp-remove-btn:hover {
-	background: #f1f5f9;
-	color: #0f172a;
+@media (hover: hover) and (pointer: fine) {
+	.erp-remove-btn:hover {
+		background: #f1f5f9;
+		color: #0f172a;
+	}
 }
 .erp-remove-btn .ms {
-	font-size: 17px;
+	font-size: 18px;
 }
 .erp-popover-extra {
 	padding-top: 10px;
@@ -503,12 +519,14 @@ onBeforeUnmount(() => {
 	font: inherit;
 	font-size: 13px;
 	font-weight: 600;
-	padding: 4px 6px;
+	padding: 6px 8px;
 	border-radius: 6px;
 	cursor: pointer;
 }
-.erp-add-link:hover {
-	background: #eff6ff;
+@media (hover: hover) and (pointer: fine) {
+	.erp-add-link:hover {
+		background: #eff6ff;
+	}
 }
 .erp-add-link .ms {
 	font-size: 17px;
@@ -519,7 +537,7 @@ onBeforeUnmount(() => {
 	gap: 8px;
 }
 .erp-foot-btn {
-	min-height: 34px;
+	min-height: 36px;
 	padding: 0 12px;
 	font-size: 13px;
 }
@@ -545,23 +563,35 @@ onBeforeUnmount(() => {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 18px;
-	height: 18px;
+	width: 22px;
+	height: 22px;
 	border: none;
 	border-radius: 999px;
 	background: transparent;
-	color: #64748b;
+	color: #475569;
 	cursor: pointer;
 	padding: 0;
 }
-.erp-pill-x:hover {
-	background: #e2e8f0;
-	color: #0f172a;
+@media (hover: hover) and (pointer: fine) {
+	.erp-pill-x:hover {
+		background: #e2e8f0;
+		color: #0f172a;
+	}
 }
 .erp-pill-x .ms {
 	font-size: 14px;
 }
 @media (max-width: 639px) {
+	.erp-search-input,
+	.erp-filter-btn,
+	.erp-ctrl,
+	.erp-foot-btn {
+		min-height: 44px;
+	}
+	.erp-remove-btn {
+		width: 44px;
+		height: 44px;
+	}
 	.erp-condition-row {
 		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 	}
@@ -570,6 +600,12 @@ onBeforeUnmount(() => {
 	}
 	.erp-remove-btn {
 		justify-self: end;
+	}
+}
+@media (pointer: coarse) {
+	.erp-search-input,
+	.erp-ctrl {
+		font-size: 16px;
 	}
 }
 </style>

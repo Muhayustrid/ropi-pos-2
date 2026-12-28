@@ -1,8 +1,7 @@
 <template>
 	<section class="refund-page">
-		<div class="refund-head">
-			<h1 class="refund-title">{{ t("refundCodes.title") }}</h1>
-			<div v-if="activeOutlet" class="refund-head-actions">
+		<PageHeader title="refundCodes.title">
+			<template v-if="activeOutlet" #actions>
 				<button
 					type="button"
 					class="btn btn-secondary btn-sm head-btn"
@@ -12,8 +11,8 @@
 					<span class="ms" aria-hidden="true">settings</span>
 					<span>{{ t("refundCodes.settingsBtn") }}</span>
 				</button>
-			</div>
-		</div>
+			</template>
+		</PageHeader>
 
 		<NoticeBanner
 			v-if="notice.message"
@@ -229,6 +228,7 @@ import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
 import PeriodBar from "@/components/ui/PeriodBar.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
@@ -524,33 +524,19 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .refund-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
-	max-width: 1440px;
-}
-.refund-head {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	gap: 12px;
-	flex-wrap: wrap;
-}
-.refund-title {
-	margin: 0;
-	font-size: 20px;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
-	letter-spacing: -0.01em;
-}
-.refund-head-actions {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
 }
 .head-btn {
-	min-height: 36px;
+	min-height: 38px;
 	padding: 0 12px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 }
 .surface-card {
 	background: var(--v2-surface, #ffffff);
@@ -563,19 +549,19 @@ onBeforeUnmount(() => {
 .refund-grid {
 	display: grid;
 	grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
-	gap: 16px;
+	gap: 14px;
 	align-items: start;
 }
 .active-card {
-	padding: 20px;
+	padding: 18px;
 	display: flex;
 	flex-direction: column;
-	gap: 18px;
+	gap: 16px;
 }
 .active-card-title {
 	margin: 0;
 	font-size: 15px;
-	font-weight: 600;
+	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
 .active-card-body {
@@ -584,32 +570,33 @@ onBeforeUnmount(() => {
 	align-items: center;
 	text-align: center;
 	gap: 8px;
-	padding: 10px 4px;
+	padding: 8px 4px;
 }
 .active-code-display {
-	font-size: 28px;
+	font-size: clamp(22px, 6vw, 28px);
 	font-weight: 800;
 	line-height: 1.2;
 	letter-spacing: 0.08em;
 	color: var(--primary, #0070cc);
 	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	overflow-wrap: anywhere;
 }
 .active-code-display.is-empty {
 	font-family: inherit;
 	letter-spacing: -0.01em;
-	font-size: 26px;
+	font-size: clamp(20px, 5vw, 24px);
 }
 .active-card-hint {
 	margin: 0;
 	font-size: 12.5px;
 	line-height: 1.45;
-	color: var(--v2-muted, #64748b);
-	max-width: 240px;
+	color: #475569;
+	max-width: 260px;
 }
 .active-card-meta {
 	margin: 0;
-	font-size: 11.5px;
-	color: #94a3b8;
+	font-size: 12px;
+	color: #475569;
 }
 .active-card-actions {
 	display: grid;
@@ -617,7 +604,7 @@ onBeforeUnmount(() => {
 	gap: 10px;
 }
 .active-btn {
-	min-height: 40px;
+	min-height: 42px;
 	justify-content: center;
 	font-weight: 600;
 	border-radius: 10px;
@@ -630,7 +617,7 @@ onBeforeUnmount(() => {
 	padding: 28px 20px;
 	text-align: center;
 	font-size: 14px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .history-list {
 	list-style: none;
@@ -641,8 +628,8 @@ onBeforeUnmount(() => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 14px;
-	padding: 14px 18px;
+	gap: 12px;
+	padding: 13px 16px;
 	border-bottom: 1px solid #f1f5f9;
 }
 .history-item:last-child {
@@ -653,11 +640,12 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	gap: 4px;
 	min-width: 0;
+	flex: 1;
 }
 .history-code-row {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px 8px;
 	flex-wrap: wrap;
 }
 .history-code {
@@ -673,15 +661,16 @@ onBeforeUnmount(() => {
 	padding: 2px 7px;
 	border-radius: 999px;
 	background: #f1f5f9;
-	color: #475569;
+	color: #334155;
 }
 .history-sub {
 	display: flex;
 	align-items: center;
-	gap: 10px;
+	gap: 4px 10px;
 	flex-wrap: wrap;
 	font-size: 12.5px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
+	overflow-wrap: anywhere;
 }
 .history-right {
 	display: flex;
@@ -696,8 +685,8 @@ onBeforeUnmount(() => {
 	color: var(--v2-ink, #0f172a);
 }
 .history-user {
-	font-size: 11.5px;
-	color: #94a3b8;
+	font-size: 12px;
+	color: #475569;
 }
 .settings-form {
 	display: flex;
@@ -712,8 +701,9 @@ onBeforeUnmount(() => {
 }
 .policy-toggle-row input {
 	margin-top: 3px;
-	width: 16px;
-	height: 16px;
+	width: 18px;
+	height: 18px;
+	accent-color: var(--primary, #0070cc);
 }
 .policy-toggle-copy {
 	display: flex;
@@ -726,7 +716,7 @@ onBeforeUnmount(() => {
 }
 .policy-toggle-copy small {
 	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .form-field {
 	display: flex;
@@ -734,7 +724,7 @@ onBeforeUnmount(() => {
 	gap: 6px;
 }
 .field-control {
-	min-height: 40px;
+	min-height: 42px;
 }
 .action-btn {
 	min-height: 40px;
@@ -748,6 +738,31 @@ onBeforeUnmount(() => {
 @media (max-width: 899px) {
 	.refund-grid {
 		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (max-width: 640px) {
+	.head-btn,
+	.active-btn,
+	.field-control,
+	.action-btn {
+		min-height: 44px;
+	}
+}
+@media (max-width: 440px) {
+	.history-item {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 6px;
+	}
+	.history-right {
+		flex-direction: row;
+		align-items: center;
+		justify-content: space-between;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

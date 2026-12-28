@@ -1,8 +1,13 @@
 <template>
 	<section class="report-page">
-		<div class="report-header no-print">
-			<h1 class="report-title">{{ t("reports.profitLossTitle") }}</h1>
-		</div>
+		<PageHeader title="reports.profitLossTitle" class="no-print">
+			<template v-if="activeOutlet" #actions>
+				<ReportActionMenu
+					:items="actionMenuItems"
+					:disabled="loading || exporting"
+				/>
+			</template>
+		</PageHeader>
 
 		<div class="print-only-header">
 			<h1>{{ t("reports.profitLossTitle") }}</h1>
@@ -57,12 +62,6 @@
 							<span>Sertakan Beban Operasional</span>
 						</label>
 					</template>
-					<template #actions>
-						<ReportActionMenu
-							:items="actionMenuItems"
-							:disabled="loading || exporting"
-						/>
-					</template>
 				</ErpFilterPopover>
 			</div>
 
@@ -71,7 +70,7 @@
 					data-pnl-kpi-revenue
 					icon="payments"
 					tone="cyan"
-					label="PENJUALAN BERSIH"
+					label="Penjualan Bersih"
 					:value="formatRupiah(pnl.net_sales_excl_tax)"
 					:sub="`${Number(pnl.order_count || 0).toLocaleString('id-ID')} transaksi`"
 				/>
@@ -79,7 +78,7 @@
 					data-pnl-kpi-hpp
 					icon="shopping_cart"
 					tone="amber"
-					label="HARGA POKOK (HPP)"
+					label="Harga Pokok (HPP)"
 					:value="formatRupiah(pnl.total_hpp)"
 					:sub="hppShareSub"
 				/>
@@ -87,7 +86,7 @@
 					data-pnl-kpi-gross
 					icon="trending_up"
 					tone="blue"
-					label="LABA KOTOR"
+					label="Laba Kotor"
 					:value="formatRupiah(pnl.gross_profit)"
 					:sub="`${formatPct(pnl.gross_margin_pct, 0)} margin kotor`"
 				/>
@@ -95,9 +94,9 @@
 					data-pnl-kpi-net
 					icon="account_balance_wallet"
 					:tone="Number(pnl.net_profit || 0) < 0 ? 'red' : 'cyan'"
-					label="LABA BERSIH OPERASIONAL"
+					label="Laba Bersih"
 					:value="formatRupiah(pnl.net_profit)"
-					:sub="`${formatPct(pnl.net_margin_pct, 0)} margin laba bersih`"
+					:sub="`${formatPct(pnl.net_margin_pct, 0)} margin bersih`"
 					:value-class="Number(pnl.net_profit || 0) < 0 ? 'val-negative' : ''"
 				/>
 			</div>
@@ -215,6 +214,7 @@ import ReportKpiCard from "@/components/reports/ReportKpiCard.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
 import PeriodBar from "@/components/ui/PeriodBar.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
@@ -598,21 +598,15 @@ watch(
 
 <style scoped>
 .report-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
 }
-.report-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-}
-.report-title {
+.page-notice {
 	margin: 0;
-	font-size: 22px;
-	font-weight: 800;
-	letter-spacing: -0.02em;
-	color: var(--v2-ink, #0f172a);
 }
 .print-only-header {
 	display: none;
@@ -628,89 +622,90 @@ watch(
 	user-select: none;
 }
 .opex-filter-option input {
-	width: 15px;
-	height: 15px;
+	width: 18px;
+	height: 18px;
 	accent-color: #0070cc;
 }
 
 .kpi-grid-4 {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 14px;
+	gap: 10px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px 22px;
+	border-radius: 14px;
+	padding: 16px;
 }
 .table-card {
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 12px;
 }
 .table-card-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
 }
 .table-card-title {
 	margin: 0;
-	font-size: 16px;
+	font-size: 15px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
 .currency-note {
-	font-size: 12.5px;
-	color: #64748b;
+	font-size: 12px;
+	color: #475569;
 	font-weight: 500;
 }
 .pnl-table-wrap {
 	width: 100%;
 	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
 }
 .pnl-statement {
 	width: 100%;
 	border-collapse: collapse;
-	font-size: 14px;
+	font-size: 13.5px;
 }
 .pnl-statement thead th {
 	background: #f8fafc;
-	color: #64748b;
-	font-size: 12.5px;
+	color: #475569;
+	font-size: 12px;
 	font-weight: 600;
-	padding: 12px 16px;
+	padding: 10px 12px;
 	text-align: left;
 	border-bottom: 1px solid #e2e8f0;
 	white-space: nowrap;
 }
 .pnl-statement td {
-	padding: 12px 16px;
+	padding: 10px 12px;
 	border-bottom: 1px solid #f1f5f9;
 	color: var(--v2-ink, #0f172a);
 }
 .pnl-section-row th {
 	text-align: left;
-	padding: 13px 16px 10px;
-	font-size: 14px;
-	font-weight: 800;
+	padding: 11px 12px 9px;
+	font-size: 13.5px;
+	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 	background: #f8fafc;
 	border-bottom: 1px solid #edf2f7;
 }
 .label-indent {
-	padding-left: 24px !important;
+	padding-left: 18px !important;
 	color: #1e293b;
 }
 .label-accent {
-	padding-left: 24px !important;
+	padding-left: 18px !important;
 	color: #0070cc !important;
 	font-weight: 700;
 }
 .cat-muted {
-	color: #64748b;
+	color: #475569;
 }
 .cat-bold {
 	font-weight: 700;
@@ -732,17 +727,17 @@ watch(
 	border-bottom: 1px solid #e2e8f0;
 }
 .pnl-empty-row td {
-	color: #94a3b8;
+	color: #475569;
 	font-style: italic;
 }
 .pnl-total-row td {
 	background: #eef6ff;
 	border-top: 2px solid #bfdbfe;
-	padding: 15px 16px;
-	font-size: 14.5px;
+	padding: 13px 12px;
+	font-size: 14px;
 }
 .pnl-total-row .label-accent {
-	padding-left: 16px !important;
+	padding-left: 12px !important;
 }
 .text-right {
 	text-align: right;
@@ -753,16 +748,33 @@ watch(
 .loading-box {
 	padding: 28px 16px;
 	text-align: center;
-	color: #64748b;
+	color: #475569;
 	font-size: 13.5px;
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1024px) {
 	.kpi-grid-4 {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 }
-@media (max-width: 600px) {
+@media (max-width: 640px) {
+	.panel-card {
+		padding: 14px;
+	}
+	.pnl-statement {
+		font-size: 12.5px;
+	}
+	.pnl-statement thead th,
+	.pnl-statement td {
+		padding: 9px 8px;
+	}
+	.col-cat,
+	.cat-muted,
+	.cat-bold {
+		display: none;
+	}
+}
+@media (max-width: 350px) {
 	.kpi-grid-4 {
 		grid-template-columns: 1fr;
 	}

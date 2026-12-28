@@ -1,8 +1,13 @@
 <template>
 	<section class="report-page">
-		<div class="report-header no-print">
-			<h1 class="report-title">{{ t("reports.salesTitle") }}</h1>
-		</div>
+		<PageHeader title="reports.salesTitle" class="no-print">
+			<template v-if="activeOutlet" #actions>
+				<ReportActionMenu
+					:items="actionMenuItems"
+					:disabled="loading || exporting || thermalPrinting"
+				/>
+			</template>
+		</PageHeader>
 
 		<div class="print-only-header">
 			<h1>{{ t("reports.salesTitle") }}</h1>
@@ -26,24 +31,14 @@
 		</div>
 
 		<template v-else>
-			<div class="period-action-row no-print">
-				<div class="period-flex">
-					<PeriodBar
-						v-model:preset="periodPreset"
-						v-model:date-from="dateFrom"
-						v-model:date-to="dateTo"
-						:aria-label="t('reports.salesTitle')"
-						@change="handlePeriodChange"
-					/>
-				</div>
-
-				<div class="header-actions">
-					<ReportActionMenu
-						size="lg"
-						:items="actionMenuItems"
-						:disabled="loading || exporting || thermalPrinting"
-					/>
-				</div>
+			<div class="no-print">
+				<PeriodBar
+					v-model:preset="periodPreset"
+					v-model:date-from="dateFrom"
+					v-model:date-to="dateTo"
+					:aria-label="t('reports.salesTitle')"
+					@change="handlePeriodChange"
+				/>
 			</div>
 
 			<div class="kpi-grid-4">
@@ -51,15 +46,15 @@
 					data-stat-net-sales
 					icon="payments"
 					tone="cyan"
-					label="PENJUALAN BERSIH"
+					label="Penjualan Bersih"
 					:value="formatRupiah(pnl.net_sales_excl_tax)"
-					sub="Setelah diskon dan retur, sebelum pajak"
+					sub="Setelah diskon & retur, sebelum pajak"
 				/>
 				<ReportKpiCard
 					data-stat-order-count
 					icon="receipt_long"
 					tone="blue"
-					label="JUMLAH FAKTUR"
+					label="Jumlah Faktur"
 					:value="Number(pnl.order_count || 0).toLocaleString('id-ID')"
 					:sub="isoRangeBadge"
 				/>
@@ -67,7 +62,7 @@
 					data-stat-avg-order
 					icon="monitoring"
 					tone="indigo"
-					label="RATA-RATA / FAKTUR"
+					label="Rata-rata / Faktur"
 					:value="formatRupiah(avgOrderValue)"
 					sub="Per faktur"
 				/>
@@ -75,7 +70,7 @@
 					data-stat-returns
 					icon="replay"
 					tone="red"
-					label="RETURN PENJUALAN"
+					label="Return Penjualan"
 					:value="formatRupiah(pnl.total_returns)"
 					:sub="isoRangeBadge"
 				/>
@@ -233,7 +228,7 @@
 						</div>
 
 						<p class="breakdown-note">
-							Nilai sudah bersih setelah refund. Kategori dan item adalah tampilan alternatif — jangan dijumlahkan dengan kartu refund.
+							Nilai sudah bersih setelah refund. Kategori dan item adalah tampilan alternatif, jangan dijumlahkan dengan kartu refund.
 						</p>
 					</div>
 				</div>
@@ -297,6 +292,7 @@ import ReportKpiCard from "@/components/reports/ReportKpiCard.vue"
 import ReportLineChart from "@/components/reports/ReportLineChart.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
 import PeriodBar from "@/components/ui/PeriodBar.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
@@ -663,93 +659,79 @@ watch(
 
 <style scoped>
 .report-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
 }
-.report-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-}
-.report-title {
+.page-notice {
 	margin: 0;
-	font-size: 22px;
-	font-weight: 800;
-	letter-spacing: -0.02em;
-	color: var(--v2-ink, #0f172a);
 }
 .print-only-header {
 	display: none;
-}
-.period-action-row {
-	display: flex;
-	align-items: flex-start;
-	gap: 12px;
-}
-.period-flex {
-	flex: 1;
-	min-width: 0;
-}
-.header-actions {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	flex-shrink: 0;
 }
 
 .kpi-grid-4 {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 14px;
+	gap: 10px;
 }
 
 .granularity-group {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: 3px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
 }
 .gran-btn {
-	height: 36px;
-	padding: 0 14px;
-	border-radius: 10px;
-	border: 1px solid #e2e8f0;
-	background: #ffffff;
-	color: #334155;
-	font-size: 13px;
-	font-weight: 600;
+	min-height: 32px;
+	padding: 0 11px;
+	border-radius: 7px;
+	border: 0;
+	background: transparent;
+	color: #475569;
+	font-size: 12.5px;
+	font-weight: 500;
 	cursor: pointer;
-	transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-.gran-btn:hover:not(:disabled):not(.is-active) {
-	background: #f8fafc;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .gran-btn.is-active {
-	background: #0070cc;
-	border-color: #0070cc;
-	color: #ffffff;
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .gran-btn:disabled {
 	opacity: 0.42;
 	cursor: not-allowed;
-	background: #f8fafc;
 }
 
 .payment-grid {
 	display: grid;
 	grid-template-columns: minmax(260px, 1fr) minmax(0, 1.55fr);
-	gap: 16px;
+	gap: 12px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px 22px;
+	border-radius: 14px;
+	padding: 16px;
 	min-width: 0;
 }
 .card-heading {
-	margin: 0 0 14px;
-	font-size: 16px;
+	margin: 0 0 12px;
+	font-size: 15px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
@@ -760,24 +742,24 @@ watch(
 .clean-table {
 	width: 100%;
 	border-collapse: collapse;
-	font-size: 14px;
+	font-size: 13.5px;
 }
 .clean-table thead th {
 	background: #f8fafc;
-	color: #64748b;
-	font-size: 12.5px;
+	color: #475569;
+	font-size: 12px;
 	font-weight: 600;
-	padding: 10px 14px;
+	padding: 9px 10px;
 	text-align: left;
 	border-bottom: 1px solid #edf2f7;
 }
 .clean-table tbody td {
-	padding: 13px 14px;
+	padding: 11px 10px;
 	border-bottom: 1px solid #f1f5f9;
 	color: var(--v2-ink, #0f172a);
 }
 .clean-table tfoot .total-row td {
-	padding: 14px;
+	padding: 12px 10px;
 	font-weight: 800;
 	color: var(--v2-ink, #0f172a);
 	border-top: 1px solid #e2e8f0;
@@ -788,7 +770,7 @@ watch(
 .method-label {
 	display: inline-flex;
 	align-items: center;
-	gap: 9px;
+	gap: 8px;
 	font-weight: 600;
 }
 .method-dot {
@@ -801,7 +783,7 @@ watch(
 .breakdown-grid {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 16px;
+	gap: 12px;
 	align-items: start;
 }
 .cat-list,
@@ -810,20 +792,32 @@ watch(
 	flex-direction: column;
 }
 .cat-block {
-	padding: 14px 0;
+	padding: 12px 0;
 	border-bottom: 1px solid #edf2f7;
 }
 .cat-block:first-child {
-	padding-top: 4px;
+	padding-top: 2px;
 }
 .cat-head-row {
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 12px;
-	margin-bottom: 8px;
-	font-size: 14.5px;
+	gap: 10px;
+	margin-bottom: 6px;
+	font-size: 14px;
 	color: var(--v2-ink, #0f172a);
+}
+.cat-name,
+.cat-item-name,
+.flat-item-name {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.cat-amt,
+.cat-item-amt,
+.flat-item-amt {
+	flex-shrink: 0;
+	white-space: nowrap;
 }
 .cat-item-wrap {
 	display: flex;
@@ -838,8 +832,8 @@ watch(
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 12px;
-	font-size: 13.5px;
+	gap: 10px;
+	font-size: 13px;
 	color: #334155;
 }
 .qty-prefix {
@@ -848,40 +842,40 @@ watch(
 	margin-right: 4px;
 }
 .pkg-comp-row {
-	padding-left: 16px;
-	font-size: 12.5px;
-	color: #64748b;
+	padding-left: 14px;
+	font-size: 12px;
+	color: #475569;
 	line-height: 1.4;
 }
 .flat-item-row {
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	padding: 8px 0;
 	border-bottom: 1px solid #f1f5f9;
-	font-size: 13.5px;
+	font-size: 13px;
 	color: #1e293b;
 }
 .breakdown-total-row {
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 12px;
-	padding-top: 14px;
+	gap: 10px;
+	padding-top: 12px;
 	margin-top: 4px;
-	font-size: 14.5px;
+	font-size: 14px;
 	color: var(--v2-ink, #0f172a);
 }
 .breakdown-note {
-	margin: 14px 0 0;
+	margin: 12px 0 0;
 	font-size: 12px;
 	line-height: 1.5;
-	color: #64748b;
+	color: #475569;
 }
 
 .status-card {
-	min-height: 148px;
+	min-height: 120px;
 	display: flex;
 	flex-direction: column;
 }
@@ -891,9 +885,9 @@ watch(
 	align-items: center;
 	justify-content: center;
 	text-align: center;
-	color: #64748b;
-	font-size: 14px;
-	padding: 20px 10px;
+	color: #475569;
+	font-size: 13.5px;
+	padding: 16px 8px;
 }
 .status-body {
 	display: flex;
@@ -904,8 +898,8 @@ watch(
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 12px;
-	font-size: 13.5px;
+	gap: 10px;
+	font-size: 13px;
 	color: #334155;
 	padding-bottom: 8px;
 	border-bottom: 1px solid #f1f5f9;
@@ -914,19 +908,24 @@ watch(
 	display: flex;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	padding-top: 4px;
-	font-size: 14.5px;
+	font-size: 14px;
 	color: var(--v2-ink, #0f172a);
 }
 .loading-box {
 	padding: 28px 16px;
 	text-align: center;
-	color: #64748b;
+	color: #475569;
 	font-size: 13.5px;
 }
-
-@media (max-width: 1120px) {
+@media (hover: hover) and (pointer: fine) {
+	.gran-btn:hover:not(:disabled):not(.is-active) {
+		background: rgba(255, 255, 255, 0.55);
+		color: #0f172a;
+	}
+}
+@media (max-width: 1024px) {
 	.kpi-grid-4 {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
@@ -935,16 +934,17 @@ watch(
 		grid-template-columns: 1fr;
 	}
 }
-@media (max-width: 760px) {
-	.period-action-row {
-		flex-direction: column;
+@media (max-width: 640px) {
+	.panel-card {
+		padding: 14px;
 	}
-	.header-actions {
-		width: 100%;
-		justify-content: flex-end;
+	.gran-btn {
+		min-height: 36px;
+		padding: 0 9px;
+		font-size: 12px;
 	}
 }
-@media (max-width: 600px) {
+@media (max-width: 350px) {
 	.kpi-grid-4 {
 		grid-template-columns: 1fr;
 	}

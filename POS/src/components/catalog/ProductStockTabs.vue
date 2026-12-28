@@ -62,24 +62,24 @@ const tabs = [
 .ps-tabs {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 4px;
-	padding: 4px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
+	gap: 3px;
+	padding: 3px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
 }
 .ps-tab {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
-	min-height: 40px;
-	padding: 6px 10px;
-	border-radius: 9px;
+	min-height: 36px;
+	padding: 0 10px;
+	border-radius: 7px;
 	text-decoration: none;
 	color: #475569;
 	font-size: 13px;
-	font-weight: 600;
+	font-weight: 500;
 	cursor: pointer;
 	user-select: none;
 	-webkit-user-select: none;
@@ -87,17 +87,20 @@ const tabs = [
 	transition:
 		background-color 120ms ease-out,
 		color 120ms ease-out,
+		box-shadow 120ms ease-out,
 		transform 100ms ease-out;
 }
 .ps-tab:active {
 	transform: scale(0.98);
 }
 .ps-tab.active {
-	background: var(--primary, #0070cc);
-	color: #ffffff;
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .ps-tab-ico {
-	font-size: 18px;
+	font-size: 17px;
 	flex-shrink: 0;
 }
 .ps-tab-label {
@@ -108,19 +111,19 @@ const tabs = [
 }
 @media (hover: hover) and (pointer: fine) {
 	.ps-tab:hover:not(.active) {
-		background: #f1f5f9;
-		color: var(--v2-ink, #0f172a);
+		background: rgba(255, 255, 255, 0.55);
+		color: #0f172a;
 	}
 }
 @media (max-width: 640px) {
 	.ps-tab {
-		min-height: 44px;
+		min-height: 40px;
 		font-size: 12.5px;
-		padding: 6px 6px;
+		padding: 0 6px;
 		gap: 4px;
 	}
 	.ps-tab-ico {
-		font-size: 17px;
+		font-size: 16px;
 	}
 }
 @media (max-width: 360px) {

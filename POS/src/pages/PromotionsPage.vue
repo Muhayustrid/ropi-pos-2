@@ -111,41 +111,50 @@
 				v-show="activeTab === 'promos'"
 				role="tabpanel"
 				aria-labelledby="tab-promos"
-				class="panel-card table-card"
+				class="tab-panel"
 			>
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="filteredPromos" :columns="promoColumns" row-key="name">
-					<template #cell-promo_name="{ row }">
-						<div class="cell-stack">
-							<strong class="cell-primary">{{ row.promo_name }}</strong>
-							<StatusBadge
-								v-if="Number(row.auto_apply)"
-								:label="t('promo.autoBadge')"
-								tone="info"
-							/>
+				<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+				<div v-else-if="!filteredPromos.length" class="panel-card">
+					<EmptyState
+						icon="local_offer"
+						:title="t('promo.emptyPromosTitle')"
+						:message="t('promo.emptyPromosBody')"
+					/>
+				</div>
+				<div v-else class="card-list">
+					<article
+						v-for="row in filteredPromos"
+						:key="row.name"
+						class="panel-card promo-card"
+						:class="{ 'is-inactive': !Number(row.is_active) }"
+						:data-promo-row="row.name"
+					>
+						<div class="promo-main">
+							<div class="promo-head">
+								<strong class="promo-name">{{ row.promo_name }}</strong>
+								<StatusBadge
+									:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
+									:tone="Number(row.is_active) ? 'success' : 'gray'"
+								/>
+								<StatusBadge
+									v-if="Number(row.auto_apply)"
+									:label="t('promo.autoBadge')"
+									tone="info"
+								/>
+							</div>
+							<div class="promo-chips">
+								<span class="meta-pill is-accent tabular-nums">
+									{{ formatDiscountSummary(row, formatRupiah) }}
+								</span>
+								<span class="meta-pill">{{ scopeLabel(row) }}</span>
+								<span v-if="Number(row.min_order_amount) > 0" class="meta-pill tabular-nums">
+									{{ t("promo.colMinOrder") }}: {{ formatRupiah(row.min_order_amount) }}
+								</span>
+								<span class="meta-pill tabular-nums">
+									{{ formatValidityRange(row.valid_from, row.valid_upto) }}
+								</span>
+							</div>
 						</div>
-					</template>
-					<template #cell-discount="{ row }">
-						<span class="tabular-nums cell-strong">
-							{{ formatDiscountSummary(row, formatRupiah) }}
-						</span>
-					</template>
-					<template #cell-scope="{ row }">
-						<span>{{ scopeLabel(row) }}</span>
-					</template>
-					<template #cell-min_order_amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.min_order_amount) }}</span>
-					</template>
-					<template #cell-validity="{ row }">
-						<span>{{ formatValidityRange(row.valid_from, row.valid_upto) }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #cell-actions="{ row }">
 						<div class="row-actions">
 							<button
 								type="button"
@@ -166,15 +175,8 @@
 								<span class="ms" aria-hidden="true">delete</span>
 							</button>
 						</div>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="local_offer"
-							:title="t('promo.emptyPromosTitle')"
-							:message="t('promo.emptyPromosBody')"
-						/>
-					</template>
-				</DataTable>
+					</article>
+				</div>
 			</div>
 
 			<div
@@ -182,40 +184,49 @@
 				v-show="activeTab === 'coupons'"
 				role="tabpanel"
 				aria-labelledby="tab-coupons"
-				class="panel-card table-card"
+				class="tab-panel"
 			>
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="filteredCoupons" :columns="couponColumns" row-key="name">
-					<template #cell-coupon_code="{ row }">
-						<div class="cell-meta">
-							<strong class="coupon-code">{{ row.coupon_code }}</strong>
-							<small v-if="row.description" class="cell-muted">{{ row.description }}</small>
+				<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
+				<div v-else-if="!filteredCoupons.length" class="panel-card">
+					<EmptyState
+						icon="confirmation_number"
+						:title="t('promo.emptyCouponsTitle')"
+						:message="t('promo.emptyCouponsBody')"
+					/>
+				</div>
+				<div v-else class="card-list">
+					<article
+						v-for="row in filteredCoupons"
+						:key="row.name"
+						class="panel-card promo-card"
+						:class="{ 'is-inactive': !Number(row.is_active) }"
+						:data-coupon-row="row.name"
+					>
+						<div class="promo-main">
+							<div class="promo-head">
+								<strong class="coupon-code">{{ row.coupon_code }}</strong>
+								<StatusBadge
+									:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
+									:tone="Number(row.is_active) ? 'success' : 'gray'"
+								/>
+							</div>
+							<p v-if="row.description" class="promo-desc">{{ row.description }}</p>
+							<div class="promo-chips">
+								<span class="meta-pill is-accent tabular-nums">
+									{{ formatDiscountSummary(row, formatRupiah) }}
+								</span>
+								<span class="meta-pill tabular-nums">
+									{{ t("promo.colUsage") }}: {{ Number(row.used_count || 0) }} /
+									{{ Number(row.max_uses || 0) > 0 ? Number(row.max_uses) : t("promo.unlimited") }}
+								</span>
+								<span v-if="Number(row.min_order_amount) > 0" class="meta-pill tabular-nums">
+									{{ t("promo.colMinOrder") }}: {{ formatRupiah(row.min_order_amount) }}
+								</span>
+								<span class="meta-pill tabular-nums">
+									{{ formatValidityRange(row.valid_from, row.valid_upto) }}
+								</span>
+							</div>
 						</div>
-					</template>
-					<template #cell-discount="{ row }">
-						<span class="tabular-nums cell-strong">
-							{{ formatDiscountSummary(row, formatRupiah) }}
-						</span>
-					</template>
-					<template #cell-min_order_amount="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.min_order_amount) }}</span>
-					</template>
-					<template #cell-usage="{ row }">
-						<span class="tabular-nums">
-							{{ Number(row.used_count || 0) }} /
-							{{ Number(row.max_uses || 0) > 0 ? Number(row.max_uses) : t("promo.unlimited") }}
-						</span>
-					</template>
-					<template #cell-validity="{ row }">
-						<span>{{ formatValidityRange(row.valid_from, row.valid_upto) }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #cell-actions="{ row }">
 						<div class="row-actions">
 							<button
 								type="button"
@@ -236,15 +247,8 @@
 								<span class="ms" aria-hidden="true">delete</span>
 							</button>
 						</div>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="confirmation_number"
-							:title="t('promo.emptyCouponsTitle')"
-							:message="t('promo.emptyCouponsBody')"
-						/>
-					</template>
-				</DataTable>
+					</article>
+				</div>
 			</div>
 		</template>
 
@@ -707,7 +711,6 @@
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
@@ -888,26 +891,6 @@ function switchTab(nextTab) {
 	activeTab.value = nextTab
 	filterConditions.value = []
 }
-
-const promoColumns = computed(() => [
-	{ key: "promo_name", label: t("promo.colPromo") },
-	{ key: "discount", label: t("promo.colDiscount"), width: "180px" },
-	{ key: "scope", label: t("promo.colScope") },
-	{ key: "min_order_amount", label: t("promo.colMinOrder"), class: "text-right", width: "130px" },
-	{ key: "validity", label: t("promo.colValidity"), width: "190px" },
-	{ key: "status", label: t("common.status"), width: "100px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "110px" },
-])
-
-const couponColumns = computed(() => [
-	{ key: "coupon_code", label: t("promo.colCoupon") },
-	{ key: "discount", label: t("promo.colDiscount"), width: "180px" },
-	{ key: "min_order_amount", label: t("promo.colMinOrder"), class: "text-right", width: "130px" },
-	{ key: "usage", label: t("promo.colUsage"), class: "text-right", width: "130px" },
-	{ key: "validity", label: t("promo.colValidity"), width: "190px" },
-	{ key: "status", label: t("common.status"), width: "100px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "110px" },
-])
 
 const isEditing = computed(() =>
 	dialogType.value === "promo" ? Boolean(promoForm.name) : Boolean(couponForm.name),
@@ -1412,184 +1395,123 @@ watch(
 .master-page {
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 12px;
 	width: 100%;
-	max-width: 1440px;
+	max-width: 1040px;
+	margin: 0 auto;
 }
 .page-notice {
 	margin: 0;
+}
+.tab-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
 }
 .promo-mode-bar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
 }
 .promo-mode-tabs {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
-	padding: 4px;
-	border-radius: 13px;
-	background: #e9eef5;
-	border: 1px solid #dbe4ef;
+	gap: 3px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
 }
 .promo-mode-tabs.is-compact {
 	padding: 3px;
-	border-radius: 11px;
+	border-radius: 10px;
 }
 .promo-mode-tab {
-	min-height: 40px;
-	padding: 0 16px;
-	border: 0;
-	border-radius: 9px;
-	background: transparent;
-	color: #334155;
-	font: inherit;
-	font-size: 13.5px;
-	font-weight: 600;
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	cursor: pointer;
-	white-space: nowrap;
-	transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-}
-.promo-mode-tabs.is-compact .promo-mode-tab {
 	min-height: 36px;
 	padding: 0 12px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: #475569;
+	font: inherit;
 	font-size: 13px;
-	border-radius: 8px;
+	font-weight: 500;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	cursor: pointer;
+	white-space: nowrap;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
-.promo-mode-tab:hover:not(.is-active):not(:disabled) {
-	background: rgba(255, 255, 255, 0.72);
-	color: var(--v2-ink, #0f172a);
+.promo-mode-tabs.is-compact .promo-mode-tab {
+	min-height: 34px;
+	padding: 0 10px;
+	font-size: 12.5px;
+	border-radius: 7px;
 }
 .promo-mode-tab.is-active {
-	background: var(--primary, #0070cc);
-	color: #ffffff;
-	font-weight: 700;
-	box-shadow: 0 2px 6px rgba(0, 112, 204, 0.22);
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .promo-mode-tab:focus-visible {
 	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 2px;
+	outline-offset: -2px;
 }
 .promo-mode-ico {
-	font-size: 18px;
+	font-size: 17px;
 	line-height: 1;
 	flex-shrink: 0;
 }
 .promo-mode-count {
-	min-width: 22px;
-	height: 22px;
-	padding: 0 7px;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 6px;
 	border-radius: 999px;
-	background: #ffffff;
+	background: rgba(255, 255, 255, 0.72);
 	color: #475569;
-	font-size: 12px;
+	font-size: 11.5px;
 	font-weight: 700;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 }
 .promo-mode-tab.is-active .promo-mode-count {
-	background: rgba(255, 255, 255, 0.22);
-	color: #ffffff;
+	background: #eef2f6;
+	color: #0f172a;
 }
 .toolbar-controls {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 }
-/* Full content-body sheet: fills main body flush below the top header. */
-.promo-sheet-overlay {
-	position: fixed;
-	top: calc(var(--header-height, 56px) + env(safe-area-inset-top, 0px));
-	right: 0;
-	bottom: 0;
-	left: 0;
-	z-index: 92;
-	background: var(--v2-surface, #ffffff);
-	display: flex;
-	flex-direction: column;
-	overflow: hidden;
-}
-.promo-sheet-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 16px;
-	flex-wrap: wrap;
-	padding: 16px 28px;
-	background: var(--v2-surface, #ffffff);
-	border-bottom: 1px solid var(--v2-border, #e8eef6);
-	flex-shrink: 0;
-}
-.promo-sheet-header-left,
-.promo-sheet-header-right {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	min-width: 0;
-}
-.promo-sheet-back,
-.promo-sheet-close {
-	min-width: 40px;
-	min-height: 40px;
-	justify-content: center;
-	flex-shrink: 0;
-}
-.promo-sheet-title {
-	margin: 0;
-	font-size: 18px;
-	font-weight: 700;
-	line-height: 1.25;
-	color: var(--v2-ink, #0f172a);
-}
 .promo-type-badge {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	min-height: 34px;
-	padding: 0 12px;
+	min-height: 32px;
+	padding: 0 10px;
 	border-radius: 999px;
 	background: var(--primary-light, #eaf2fb);
 	color: var(--primary, #0070cc);
-	font-size: 13px;
+	font-size: 12.5px;
 	font-weight: 700;
 	white-space: nowrap;
-}
-.promo-sheet-body {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	padding: 24px 28px 32px;
-}
-.promo-sheet-card {
-	width: 100%;
-	max-width: 1120px;
-}
-.promo-sheet-footer {
-	padding: 14px 28px;
-	background: var(--v2-surface, #ffffff);
-	border-top: 1px solid var(--v2-border, #e8eef6);
-	flex-shrink: 0;
-}
-.promo-sheet-footer-inner {
-	width: 100%;
-	max-width: 1120px;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
 }
 .form-section {
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
-	padding-top: 18px;
+	padding-top: 16px;
 	border-top: 1px solid var(--v2-border, #e8eef6);
 }
 .form-section:first-of-type {
@@ -1600,54 +1522,91 @@ watch(
 	margin: 0;
 	font-size: 13px;
 	font-weight: 700;
-	letter-spacing: 0.03em;
-	text-transform: uppercase;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
-.cell-stack {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
-}
-.cell-meta {
+.card-list {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 8px;
 }
-.cell-primary {
-	font-weight: 600;
+.promo-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 14px;
+}
+.promo-card.is-inactive {
+	opacity: 0.72;
+}
+.promo-main {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+	flex: 1;
+}
+.promo-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.promo-name {
+	font-size: 14.5px;
+	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
+	line-height: 1.3;
+	overflow-wrap: anywhere;
 }
-.cell-strong {
+.promo-desc {
+	margin: 0;
+	font-size: 12.5px;
+	color: #475569;
+	overflow-wrap: anywhere;
+}
+.promo-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
 	font-weight: 600;
-	color: var(--v2-ink, #0f172a);
 }
-.cell-muted {
-	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+.meta-pill.is-accent {
+	background: #eaf2fb;
+	color: #0070cc;
 }
 .coupon-code,
 .coupon-input {
 	font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 	letter-spacing: 0.04em;
 	text-transform: uppercase;
+}
+.coupon-code {
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
@@ -1657,6 +1616,7 @@ watch(
 	align-items: center;
 	justify-content: flex-end;
 	gap: 6px;
+	flex-shrink: 0;
 }
 .action-btn,
 .control-btn,
@@ -1668,67 +1628,74 @@ watch(
 .control-btn,
 .row-action-btn {
 	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
-}
 .dialog-form {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 14px;
 }
 .form-field {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+	min-width: 0;
+}
+.form-label {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.required {
+	color: #dc2626;
 }
 .form-grid-2 {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 14px;
+	gap: 12px;
 }
 .checkbox-control {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;
 	height: 18px;
 	accent-color: var(--primary, #0070cc);
 }
-@media (max-width: 1023px) {
-	.promo-sheet-overlay {
-		top: calc(var(--header-height, 64px) + env(safe-area-inset-top, 0px));
-		left: 0;
+@media (hover: hover) and (pointer: fine) {
+	.promo-mode-tab:hover:not(.is-active):not(:disabled) {
+		background: rgba(255, 255, 255, 0.55);
+		color: #0f172a;
+	}
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
 	}
 }
 @media (max-width: 767px) {
 	.promo-mode-tabs {
 		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 	.promo-mode-tab {
-		flex: 1;
 		justify-content: center;
-		min-height: 44px;
+		min-height: 40px;
 	}
-	.promo-sheet-header,
-	.promo-sheet-footer {
-		padding: 12px 16px;
-	}
-	.promo-sheet-body {
-		padding: 16px;
-	}
-	.promo-sheet-header-right {
+	.toolbar-controls {
 		width: 100%;
 		justify-content: space-between;
 	}
@@ -1745,6 +1712,23 @@ watch(
 	}
 	.form-grid-2 {
 		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (max-width: 520px) {
+	.promo-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+	}
+	.row-actions {
+		justify-content: flex-end;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

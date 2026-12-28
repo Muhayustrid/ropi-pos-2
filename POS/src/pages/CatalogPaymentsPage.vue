@@ -51,81 +51,80 @@
 				</button>
 			</div>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
 
-				<DataTable
-					v-else
-					:rows="methods"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-payment-row': row.name })"
-					@row-click="(row) => !reordering && openEditDialog(row)"
+			<div v-else-if="!methods.length" class="panel-card">
+				<EmptyState
+					icon="payments"
+					:title="t('payments.emptyTitle')"
+					:message="t('payments.emptyBody')"
+				/>
+			</div>
+
+			<div v-else class="card-list">
+				<article
+					v-for="(row, index) in methods"
+					:key="row.name"
+					class="panel-card payment-card"
+					:class="{ 'is-inactive': !Number(row.is_active) }"
+					:data-payment-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="!reordering && openEditDialog(row)"
+					@keydown.enter.prevent="!reordering && openEditDialog(row)"
+					@keydown.space.prevent="!reordering && openEditDialog(row)"
 				>
-					<template #cell-icon="{ row }">
-						<span class="method-chip" aria-hidden="true">
-							<span class="ms">{{ resolveMethodIcon(row) }}</span>
-						</span>
-					</template>
-					<template #cell-method_name="{ row }">
-						<div class="method-name-cell">
-							<strong class="cell-primary">{{ row.method_name }}</strong>
+					<span class="method-chip" aria-hidden="true">
+						<span class="ms">{{ resolveMethodIcon(row) }}</span>
+					</span>
+					<div class="payment-main">
+						<div class="payment-head">
+							<strong class="payment-name">{{ row.method_name }}</strong>
 							<StatusBadge
 								v-if="Number(row.is_default)"
 								:label="t('payments.defaultBadge')"
 								tone="primary"
 							/>
+							<StatusBadge
+								v-if="!Number(row.is_active)"
+								:label="t('common.inactive')"
+								tone="gray"
+							/>
 						</div>
-					</template>
-					<template #cell-payment_category="{ row }">
-						<StatusBadge :label="row.payment_category" tone="info" />
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #cell-reorder="{ row, index }">
-						<div class="row-actions">
-							<button
-								type="button"
-								class="btn btn-secondary btn-icon row-action-btn"
-								:data-move-up="row.name"
-								:aria-label="t('payments.moveUp', { name: row.method_name })"
-								:disabled="index === 0 || reordering || saving || deleting"
-								@click.stop="moveMethod(index, -1)"
-							>
-								<span class="ms" aria-hidden="true">arrow_upward</span>
-							</button>
-							<button
-								type="button"
-								class="btn btn-secondary btn-icon row-action-btn"
-								:data-move-down="row.name"
-								:aria-label="t('payments.moveDown', { name: row.method_name })"
-								:disabled="index === methods.length - 1 || reordering || saving || deleting"
-								@click.stop="moveMethod(index, 1)"
-							>
-								<span class="ms" aria-hidden="true">arrow_downward</span>
-							</button>
+						<div class="payment-meta">
+							<StatusBadge :label="row.payment_category" tone="info" />
 						</div>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="payments"
-							:title="t('payments.emptyTitle')"
-							:message="t('payments.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+					</div>
+					<div class="row-actions" @click.stop>
+						<button
+							type="button"
+							class="btn btn-secondary btn-icon row-action-btn"
+							:data-move-up="row.name"
+							:aria-label="t('payments.moveUp', { name: row.method_name })"
+							:disabled="index === 0 || reordering || saving || deleting"
+							@click.stop="moveMethod(index, -1)"
+						>
+							<span class="ms" aria-hidden="true">arrow_upward</span>
+						</button>
+						<button
+							type="button"
+							class="btn btn-secondary btn-icon row-action-btn"
+							:data-move-down="row.name"
+							:aria-label="t('payments.moveDown', { name: row.method_name })"
+							:disabled="index === methods.length - 1 || reordering || saving || deleting"
+							@click.stop="moveMethod(index, 1)"
+						>
+							<span class="ms" aria-hidden="true">arrow_downward</span>
+						</button>
+					</div>
+				</article>
 			</div>
 		</template>
 
 		<FormPageSheet
 			v-if="dialogOpen"
 			data-payment-sheet
-			max-width="760px"
+			max-width="640px"
 			:title="form.name ? t('payments.edit') : t('payments.add')"
 			:busy="saving"
 			@close="closeDialog"
@@ -275,7 +274,6 @@
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
@@ -308,14 +306,6 @@ let dialogSeq = 0
 let deleteSeq = 0
 let reorderSeq = 0
 let lastCategoryIcon = PAYMENT_CATEGORY_ICONS.Tunai
-
-const columns = computed(() => [
-	{ key: "icon", label: t("payments.colIcon"), width: "72px" },
-	{ key: "method_name", label: t("payments.colName") },
-	{ key: "payment_category", label: t("payments.colCategory"), width: "130px" },
-	{ key: "status", label: t("common.status"), width: "110px" },
-	{ key: "reorder", label: t("payments.colReorder"), class: "text-right", width: "112px" },
-])
 
 function emptyForm() {
 	return {
@@ -617,67 +607,106 @@ watch(
 <style scoped>
 .master-page {
 	width: 100%;
-	max-width: 1120px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .page-toolbar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
-	margin-bottom: 14px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.payment-card {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.payment-card:active {
+	background: #f8fafc;
+}
+.payment-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.payment-card.is-inactive {
+	opacity: 0.72;
+}
 .method-chip {
-	width: 36px;
-	height: 36px;
+	width: 38px;
+	height: 38px;
 	border-radius: 10px;
 	background: var(--primary-light, #eaf2fb);
 	color: var(--primary, #0070cc);
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	flex-shrink: 0;
 }
 .method-chip .ms {
 	font-size: 20px;
 }
-.method-name-cell {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	flex-wrap: wrap;
+.payment-main {
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 }
-.cell-primary {
+.payment-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.payment-name {
+	font-size: 14.5px;
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
+	line-height: 1.3;
+	overflow-wrap: anywhere;
 }
-.tabular-nums {
-	font-variant-numeric: tabular-nums;
+.payment-meta {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 }
 .row-actions {
 	display: inline-flex;
 	align-items: center;
 	justify-content: flex-end;
 	gap: 6px;
+	flex-shrink: 0;
 }
 .action-btn,
 .control-btn,
@@ -689,24 +718,31 @@ watch(
 .control-btn,
 .row-action-btn {
 	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
-}
 .dialog-form {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 14px;
 }
 .form-field {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+}
+.form-label {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.required {
+	color: #dc2626;
 }
 .form-grid-2 {
 	display: grid;
@@ -717,10 +753,12 @@ watch(
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control.is-disabled {
 	opacity: 0.6;
@@ -733,7 +771,7 @@ watch(
 }
 .field-hint {
 	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .icon-grid {
 	display: grid;
@@ -757,6 +795,15 @@ watch(
 	background: var(--primary-light, #eaf2fb);
 	color: var(--primary, #0070cc);
 }
+@media (hover: hover) and (pointer: fine) {
+	.payment-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
+	}
+}
 @media (max-width: 767px) {
 	.action-btn,
 	.control-btn,
@@ -773,6 +820,11 @@ watch(
 	}
 	.form-grid-2 {
 		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

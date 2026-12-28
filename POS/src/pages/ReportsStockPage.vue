@@ -1,12 +1,7 @@
 <template>
 	<section class="report-page">
-		<div class="report-header no-print">
-			<h1 class="report-title">{{ t("reports.stockTitle") }}</h1>
-			<div class="header-right">
-				<span v-if="report.generated_at" class="live-meta tabular-nums">
-					<span class="live-dot" aria-hidden="true" />
-					<span>Langsung · diperbarui {{ report.generated_at }}</span>
-				</span>
+		<PageHeader title="reports.stockTitle" class="no-print">
+			<template v-if="activeOutlet" #actions>
 				<button
 					type="button"
 					class="btn btn-primary create-po-btn"
@@ -16,8 +11,8 @@
 					<span class="ms" aria-hidden="true">shopping_cart</span>
 					<span>Buat PO</span>
 				</button>
-			</div>
-		</div>
+			</template>
+		</PageHeader>
 
 		<div class="print-only-header">
 			<h1>{{ t("reports.stockTitle") }}</h1>
@@ -70,7 +65,7 @@
 				</button>
 			</div>
 
-			<div class="no-print">
+			<div class="no-print filter-stack">
 				<ErpFilterPopover
 					v-model:search="searchQuery"
 					v-model:conditions="filterConditions"
@@ -78,32 +73,31 @@
 					placeholder="Cari nama barang atau SKU..."
 					@update:search="scheduleLoad"
 					@apply="handleFilterApply"
-				>
-					<template #actions>
-						<select
-							v-model.number="lookbackDays"
-							class="form-input compact-select"
-							aria-label="Basis penjualan"
-							data-lookback-select
-							@change="loadPrediction"
-						>
-							<option :value="7">Basis 7 Hari</option>
-							<option :value="14">Basis 14 Hari</option>
-							<option :value="30">Basis 30 Hari</option>
-						</select>
-						<select
-							v-model.number="targetDays"
-							class="form-input compact-select"
-							aria-label="Target stok"
-							data-target-days
-							@change="loadPrediction"
-						>
-							<option :value="7">Target 7 Hari</option>
-							<option :value="14">Target 14 Hari</option>
-							<option :value="30">Target 30 Hari</option>
-						</select>
-					</template>
-				</ErpFilterPopover>
+				/>
+				<div class="horizon-row">
+					<select
+						v-model.number="lookbackDays"
+						class="form-input compact-select"
+						aria-label="Basis penjualan"
+						data-lookback-select
+						@change="loadPrediction"
+					>
+						<option :value="7">Basis 7 Hari</option>
+						<option :value="14">Basis 14 Hari</option>
+						<option :value="30">Basis 30 Hari</option>
+					</select>
+					<select
+						v-model.number="targetDays"
+						class="form-input compact-select"
+						aria-label="Target stok"
+						data-target-days
+						@change="loadPrediction"
+					>
+						<option :value="7">Target 7 Hari</option>
+						<option :value="14">Target 14 Hari</option>
+						<option :value="30">Target 30 Hari</option>
+					</select>
+				</div>
 			</div>
 
 			<div class="kpi-grid-3">
@@ -111,7 +105,7 @@
 					data-pred-stat-today
 					icon="warning"
 					tone="red"
-					label="PERLU DIPESAN HARI INI"
+					label="Perlu Dipesan Hari Ini"
 					:value="summary.order_today_count"
 					:sub="`${summary.overdue_count} terlambat`"
 				/>
@@ -119,7 +113,7 @@
 					data-pred-stat-3d
 					icon="schedule"
 					tone="amber"
-					label="PESAN ≤ 3 HARI"
+					label="Pesan ≤ 3 Hari"
 					:value="summary.order_within_3d_count"
 					sub="segera siapkan PO"
 				/>
@@ -127,7 +121,7 @@
 					data-pred-stat-7d
 					icon="inventory_2"
 					tone="blue"
-					label="HABIS ≤ 7 HARI"
+					label="Habis ≤ 7 Hari"
 					:value="summary.stockout_within_7d_count"
 					:sub="`termasuk ${summary.out_count} sudah habis`"
 				/>
@@ -324,6 +318,7 @@ import StockRunwayChart from "@/components/reports/StockRunwayChart.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
@@ -706,51 +701,24 @@ watch(
 
 <style scoped>
 .report-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
-}
-.report-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	gap: 12px;
-	flex-wrap: wrap;
 }
-.report-title {
+.page-notice {
 	margin: 0;
-	font-size: 22px;
-	font-weight: 800;
-	letter-spacing: -0.02em;
-	color: var(--v2-ink, #0f172a);
-}
-.header-right {
-	display: inline-flex;
-	align-items: center;
-	gap: 14px;
-}
-.live-meta {
-	display: inline-flex;
-	align-items: center;
-	gap: 7px;
-	font-size: 13px;
-	font-weight: 600;
-	color: #334155;
-}
-.live-dot {
-	width: 7px;
-	height: 7px;
-	border-radius: 999px;
-	background: #0f172a;
 }
 .create-po-btn {
-	height: 40px;
-	padding: 0 16px;
+	min-height: 40px;
+	padding: 0 14px;
 	border-radius: 10px;
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
-	font-weight: 700;
+	gap: 6px;
+	font-weight: 600;
 }
 .create-po-btn .ms {
 	font-size: 18px;
@@ -760,130 +728,148 @@ watch(
 }
 
 .tabs-bar {
-	display: flex;
-	align-items: center;
-	gap: 20px;
-	border-bottom: 1px solid #e2e8f0;
-}
-.tab-btn {
-	position: relative;
 	display: inline-flex;
 	align-items: center;
-	gap: 7px;
-	padding: 10px 2px 11px;
-	border: none;
+	gap: 3px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	align-self: flex-start;
+}
+.tab-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 36px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 7px;
 	background: transparent;
-	color: #64748b;
-	font-size: 14px;
-	font-weight: 600;
+	color: #475569;
+	font-size: 13px;
+	font-weight: 500;
 	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .tab-btn.is-active {
-	color: var(--v2-ink, #0f172a);
-	font-weight: 700;
-}
-.tab-btn.is-active::after {
-	content: "";
-	position: absolute;
-	left: 0;
-	right: 0;
-	bottom: -1px;
-	height: 2px;
-	background: #0f172a;
-	border-radius: 2px;
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .tab-count {
-	font-size: 12px;
+	font-size: 11.5px;
 	font-weight: 700;
-	color: #64748b;
+	color: #475569;
+	padding: 1px 6px;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.72);
+}
+.tab-btn.is-active .tab-count {
+	background: #eef2f6;
+	color: #0f172a;
 }
 .tab-count.is-alert {
-	padding: 1px 7px;
-	border-radius: 999px;
 	background: #fee2e2;
-	color: #dc2626;
+	color: #b91c1c;
 }
-
+.filter-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.horizon-row {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 8px;
+}
 .compact-select {
-	height: 40px;
+	min-height: 40px;
 	padding: 0 12px;
 	border-radius: 10px;
 	font-size: 13px;
 	font-weight: 600;
+	background: #ffffff;
 }
 .kpi-grid-3 {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 14px;
+	gap: 10px;
 }
 .charts-grid {
 	display: grid;
 	grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
-	gap: 16px;
+	gap: 12px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px 22px;
+	border-radius: 14px;
+	padding: 16px;
 }
 .table-card {
 	display: flex;
 	flex-direction: column;
-	gap: 14px;
+	gap: 12px;
 }
 .table-card-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
 }
 .table-card-title {
 	margin: 0;
-	font-size: 16px;
+	font-size: 15px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
 .table-head-right {
 	display: inline-flex;
 	align-items: center;
-	gap: 10px;
+	gap: 8px;
 }
 .count-pill {
-	padding: 4px 12px;
+	padding: 4px 10px;
 	border-radius: 999px;
-	background: #e6f2ff;
-	color: #0066cc;
+	background: #eaf2fb;
+	color: #0070cc;
 	font-size: 12px;
 	font-weight: 600;
 }
 .pred-table-wrap {
 	width: 100%;
 	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
 }
 .pred-table {
 	width: 100%;
 	border-collapse: collapse;
-	font-size: 13.5px;
+	font-size: 13px;
 }
 .pred-table thead th {
 	background: #f8fafc;
-	color: #64748b;
-	font-size: 12.5px;
+	color: #475569;
+	font-size: 12px;
 	font-weight: 600;
-	padding: 11px 14px;
+	padding: 10px 12px;
 	text-align: left;
 	border-bottom: 1px solid #edf2f7;
 	white-space: nowrap;
 }
 .pred-table tbody td {
-	padding: 14px;
+	padding: 12px;
 	border-bottom: 1px solid #f1f5f9;
 	vertical-align: middle;
-}
-.pred-table tbody tr:hover {
-	background: #f8fafc;
 }
 .text-right {
 	text-align: right;
@@ -920,13 +906,13 @@ watch(
 }
 .cell-sub {
 	font-size: 12px;
-	color: #64748b;
+	color: #475569;
 }
 .velocity-cell {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-start;
-	gap: 5px;
+	gap: 4px;
 }
 .velocity-top {
 	display: inline-flex;
@@ -945,21 +931,21 @@ watch(
 }
 .trend-arrow.dir-up {
 	background: #dcfce7;
-	color: #16a34a;
+	color: #15803d;
 }
 .trend-arrow.dir-down {
 	background: #e0f2fe;
-	color: #0284c7;
+	color: #0369a1;
 }
 .trend-arrow.dir-flat {
-	color: #64748b;
+	color: #475569;
 }
 .trend-pill {
 	display: inline-flex;
 	align-items: center;
-	padding: 2px 9px;
+	padding: 2px 8px;
 	border-radius: 999px;
-	font-size: 11.5px;
+	font-size: 11px;
 	font-weight: 700;
 }
 .trend-pill.is-surge {
@@ -970,9 +956,8 @@ watch(
 	background: #e0f2fe;
 	color: #0369a1;
 }
-
 .mini-timeline {
-	width: 96px;
+	width: 88px;
 	padding: 6px 0;
 }
 .mt-track {
@@ -1016,16 +1001,42 @@ watch(
 .loading-box {
 	padding: 28px 16px;
 	text-align: center;
-	color: #64748b;
+	color: #475569;
 	font-size: 13.5px;
 }
-
+@media (hover: hover) and (pointer: fine) {
+	.pred-table tbody tr:hover {
+		background: #f8fafc;
+	}
+}
 @media (max-width: 1024px) {
+	.charts-grid {
+		grid-template-columns: 1fr;
+	}
+}
+@media (max-width: 640px) {
+	.tabs-bar {
+		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.tab-btn {
+		min-height: 40px;
+	}
+	.create-po-btn,
+	.compact-select {
+		min-height: 44px;
+	}
 	.kpi-grid-3 {
 		grid-template-columns: 1fr;
 	}
-	.charts-grid {
-		grid-template-columns: 1fr;
+	.panel-card {
+		padding: 14px;
+	}
+}
+@media (pointer: coarse) {
+	.compact-select {
+		font-size: 16px;
 	}
 }
 @media print {

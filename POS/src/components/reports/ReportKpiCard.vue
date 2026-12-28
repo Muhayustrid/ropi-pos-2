@@ -32,28 +32,28 @@ defineProps({
 .report-kpi-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 18px 20px;
+	border-radius: 14px;
+	padding: 14px 16px;
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 12px;
 	min-width: 0;
 }
 .rk-icon {
-	width: 44px;
-	height: 44px;
-	border-radius: 12px;
+	width: 40px;
+	height: 40px;
+	border-radius: 10px;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	flex-shrink: 0;
 }
 .rk-icon .ms {
-	font-size: 22px;
+	font-size: 20px;
 }
 .rk-icon.tone-cyan {
 	background: #e6f7f8;
-	color: #0e9aa7;
+	color: #0e7490;
 }
 .rk-icon.tone-blue {
 	background: #e8f3fd;
@@ -61,19 +61,19 @@ defineProps({
 }
 .rk-icon.tone-indigo {
 	background: #eef2ff;
-	color: #4f46e5;
+	color: #4338ca;
 }
 .rk-icon.tone-amber {
 	background: #fef3c7;
-	color: #d97706;
+	color: #b45309;
 }
 .rk-icon.tone-green {
 	background: #dcfce7;
-	color: #16a34a;
+	color: #15803d;
 }
 .rk-icon.tone-red {
 	background: #fee2e2;
-	color: #dc2626;
+	color: #b91c1c;
 }
 .rk-icon.tone-slate {
 	background: #f1f5f9;
@@ -84,16 +84,16 @@ defineProps({
 	flex-direction: column;
 	gap: 2px;
 	min-width: 0;
+	flex: 1;
 }
 .rk-label {
-	font-size: 11px;
-	font-weight: 700;
-	letter-spacing: 0.05em;
-	text-transform: uppercase;
-	color: var(--v2-muted, #64748b);
+	font-size: 11.5px;
+	font-weight: 600;
+	color: #475569;
+	line-height: 1.25;
 }
 .rk-value {
-	font-size: 22px;
+	font-size: clamp(15px, 4.2vw, 20px);
 	font-weight: 800;
 	line-height: 1.2;
 	color: var(--v2-ink, #0f172a);
@@ -102,8 +102,24 @@ defineProps({
 	text-overflow: ellipsis;
 }
 .rk-sub {
-	font-size: 12px;
-	color: var(--v2-muted, #64748b);
-	line-height: 1.35;
+	font-size: 11.5px;
+	color: #475569;
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+	.report-kpi-card {
+		padding: 12px;
+		gap: 10px;
+		align-items: flex-start;
+	}
+	.rk-icon {
+		width: 34px;
+		height: 34px;
+		border-radius: 9px;
+	}
+	.rk-icon .ms {
+		font-size: 18px;
+	}
 }
 </style>

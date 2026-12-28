@@ -1178,8 +1178,7 @@ describe("CatalogPackagesPage", () => {
 		})
 		await flushPromises()
 
-		expect(wrapper.findAll("th").map((th) => th.text())).toContain("Harga Jual")
-		expect(wrapper.findAll("th").map((th) => th.text())).not.toContain("Harga Dasar")
+		expect(wrapper.text()).not.toContain("Harga Dasar")
 		expect(wrapper.find('[data-package-row="PKG-EXISTING"]').text()).toContain("-")
 
 		await wrapper.find("[data-add-package]").trigger("click")

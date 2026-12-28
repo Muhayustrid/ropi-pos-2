@@ -1037,22 +1037,22 @@ onBeforeUnmount(() => {
 .page-tabs {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
-	padding: 4px;
-	border-radius: 12px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
+	gap: 3px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
 }
 .tab-btn {
 	min-height: 36px;
-	padding: 6px 12px;
+	padding: 0 12px;
 	border: 0;
-	border-radius: 9px;
+	border-radius: 7px;
 	background: transparent;
 	color: #475569;
 	font: inherit;
 	font-size: 13px;
-	font-weight: 600;
+	font-weight: 500;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
@@ -1062,11 +1062,14 @@ onBeforeUnmount(() => {
 	-webkit-user-select: none;
 	transition:
 		background-color 120ms ease-out,
-		color 120ms ease-out;
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .tab-btn.active {
-	background: var(--primary, #0070cc);
-	color: #ffffff;
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .tab-count {
 	display: inline-flex;
@@ -1077,12 +1080,12 @@ onBeforeUnmount(() => {
 	border-radius: 999px;
 	font-size: 11.5px;
 	font-weight: 700;
-	background: #f1f5f9;
-	color: #334155;
+	background: rgba(255, 255, 255, 0.72);
+	color: #475569;
 }
 .tab-btn.active .tab-count {
-	background: rgba(255, 255, 255, 0.2);
-	color: #ffffff;
+	background: #eef2f6;
+	color: #0f172a;
 }
 .toolbar-controls {
 	display: flex;

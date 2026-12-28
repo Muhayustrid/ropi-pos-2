@@ -1,8 +1,19 @@
 <template>
 	<section class="report-page">
-		<div class="report-header no-print">
-			<h1 class="report-title">{{ t("shifts.historyTitle") }}</h1>
-		</div>
+		<PageHeader title="shifts.historyTitle" class="no-print">
+			<template v-if="activeOutlet" #actions>
+				<button
+					type="button"
+					class="btn btn-primary report-print-btn"
+					data-print-report
+					:disabled="loading"
+					@click="handlePrintReport"
+				>
+					<span class="ms" aria-hidden="true">print</span>
+					<span>{{ t("reports.printReport") }}</span>
+				</button>
+			</template>
+		</PageHeader>
 
 		<div class="print-only-header">
 			<h1>{{ t("shifts.historyTitle") }}</h1>
@@ -44,20 +55,7 @@
 					:placeholder="t('reports.shiftSearchPlaceholder')"
 					@update:search="scheduleLoad"
 					@apply="loadReport"
-				>
-					<template #actions>
-						<button
-							type="button"
-							class="btn btn-primary report-print-btn"
-							data-print-report
-							:disabled="loading"
-							@click="handlePrintReport"
-						>
-							<span class="ms" aria-hidden="true">print</span>
-							<span>{{ t("reports.printReport") }}</span>
-						</button>
-					</template>
-				</ErpFilterPopover>
+				/>
 			</div>
 
 			<div class="kpi-grid-4">
@@ -127,7 +125,7 @@
 				/>
 			</div>
 
-			<div class="panel-card table-card">
+			<div class="panel-card list-panel">
 				<div class="table-card-head">
 					<h2 class="table-card-title">{{ t("reports.shiftListHeading") }}</h2>
 					<span class="count-pill tabular-nums" data-shift-count-pill>
@@ -136,63 +134,65 @@
 				</div>
 
 				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable
-					v-else
-					:rows="shifts"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-shift-row': row.name })"
-					@row-click="openDetailDialog"
-				>
-					<template #cell-shift="{ row }">
-						<div class="cell-stack">
-							<strong class="cell-primary tabular-nums">{{ row.name }}</strong>
-							<span class="cell-sub">{{ row.outlet_name || auth.activeOutlet?.outlet_name || row.outlet }}</span>
+				<div v-else-if="!shifts.length" class="empty-wrap">
+					<EmptyState
+						icon="history"
+						:title="t('shifts.emptyTitle')"
+						:message="t('shifts.emptyBody')"
+					/>
+				</div>
+				<div v-else class="shift-list">
+					<article
+						v-for="row in shifts"
+						:key="row.name"
+						class="shift-card"
+						:data-shift-row="row.name"
+						tabindex="0"
+						role="button"
+						@click="openDetailDialog(row)"
+						@keydown.enter.prevent="openDetailDialog(row)"
+						@keydown.space.prevent="openDetailDialog(row)"
+					>
+						<div class="shift-main">
+							<div class="shift-head">
+								<strong class="cell-primary tabular-nums">{{ row.name }}</strong>
+								<span v-if="row.shift_label" class="slot-pill">{{ row.shift_label }}</span>
+								<StatusBadge
+									:label="row.status === 'Open' ? t('shifts.statusOpen') : t('shifts.statusClosed')"
+									:tone="row.status === 'Open' ? 'primary' : 'success'"
+								/>
+							</div>
+							<div class="shift-meta">
+								<span>{{ row.cashier_name || row.cashier }}</span>
+								<span class="tabular-nums">
+									{{ formatDateId(row.opened_at) || "-" }}
+									({{ formatShiftTimeRange(row.opened_at, row.closed_at, row.status) }})
+								</span>
+							</div>
+							<div class="shift-metrics tabular-nums">
+								<span class="metric-chip">
+									{{ t("reports.shiftColOpening") }}: {{ formatRupiah(row.opening_cash) }}
+								</span>
+								<span class="metric-chip">
+									{{ t("reports.shiftColDiff") }}:
+									<strong
+										:class="row.status === 'Closed' ? diffToneClass(row.cash_difference) : ''"
+									>
+										{{ row.status === "Closed" ? formatRupiah(row.cash_difference) : "Rp 0" }}
+									</strong>
+								</span>
+							</div>
 						</div>
-					</template>
-					<template #cell-shift_label="{ row }">
-						<span>{{ row.shift_label || "-" }}</span>
-					</template>
-					<template #cell-opened_at="{ row }">
-						<div class="cell-stack tabular-nums">
-							<span class="cell-date">{{ formatDateId(row.opened_at) || "-" }}</span>
-							<span class="cell-sub">{{ formatShiftTimeRange(row.opened_at, row.closed_at, row.status) }}</span>
+						<div class="shift-side">
+							<strong class="shift-sales tabular-nums">
+								{{ formatRupiah(row.total_net_sales) }}
+							</strong>
+							<span class="row-chevron" aria-hidden="true">
+								<span class="ms">chevron_right</span>
+							</span>
 						</div>
-					</template>
-					<template #cell-cashier_name="{ row }">
-						<span>{{ row.cashier_name || row.cashier }}</span>
-					</template>
-					<template #cell-opening_cash="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.opening_cash) }}</span>
-					</template>
-					<template #cell-total_net_sales="{ row }">
-						<span class="tabular-nums">{{ formatRupiah(row.total_net_sales) }}</span>
-					</template>
-					<template #cell-cash_difference="{ row }">
-						<span
-							v-if="row.status === 'Closed'"
-							class="tabular-nums"
-							:class="diffToneClass(row.cash_difference)"
-						>
-							{{ formatRupiah(row.cash_difference) }}
-						</span>
-						<span v-else class="tabular-nums">Rp 0</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="row.status === 'Open' ? t('shifts.statusOpen') : t('shifts.statusClosed')"
-							:tone="row.status === 'Open' ? 'primary' : 'success'"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="history"
-							:title="t('shifts.emptyTitle')"
-							:message="t('shifts.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+					</article>
+				</div>
 			</div>
 		</template>
 
@@ -252,27 +252,29 @@
 				/>
 				<div class="orders-section">
 					<h3 class="section-heading">{{ t("shifts.ordersHeading") }}</h3>
-					<DataTable
-						:rows="detailData.orders || []"
-						:columns="orderColumns"
-						row-key="name"
-					>
-						<template #cell-order_no="{ row }">
-							<strong class="cell-primary tabular-nums">{{ row.order_no || row.name }}</strong>
-						</template>
-						<template #cell-order_datetime="{ row }">
-							<span class="tabular-nums">{{ formatDateTime(row.order_datetime) || "-" }}</span>
-						</template>
-						<template #cell-status="{ row }">
-							<StatusBadge :label="orderStatusLabel(row.status)" :tone="orderStatusTone(row.status)" />
-						</template>
-						<template #cell-grand_total="{ row }">
-							<span class="tabular-nums">{{ formatRupiah(row.grand_total) }}</span>
-						</template>
-						<template #empty>
-							<p class="muted-note">{{ t("shifts.ordersEmpty") }}</p>
-						</template>
-					</DataTable>
+					<p v-if="!(detailData.orders || []).length" class="muted-note">
+						{{ t("shifts.ordersEmpty") }}
+					</p>
+					<div v-else class="detail-order-list">
+						<div v-for="row in detailData.orders" :key="row.name" class="detail-order-row">
+							<div class="detail-order-main">
+								<div class="shift-head">
+									<strong class="cell-primary tabular-nums">{{ row.order_no || row.name }}</strong>
+									<StatusBadge
+										:label="orderStatusLabel(row.status)"
+										:tone="orderStatusTone(row.status)"
+									/>
+								</div>
+								<div class="shift-meta tabular-nums">
+									<span>{{ formatDateTime(row.order_datetime) || "-" }}</span>
+									<span v-if="row.payment_method_name">{{ row.payment_method_name }}</span>
+								</div>
+							</div>
+							<strong class="detail-order-total tabular-nums">
+								{{ formatRupiah(row.grand_total) }}
+							</strong>
+						</div>
+					</div>
 				</div>
 			</div>
 		</FormPageSheet>
@@ -295,11 +297,11 @@ import ReportDonutChart from "@/components/reports/ReportDonutChart.vue"
 import ReportKpiCard from "@/components/reports/ReportKpiCard.vue"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import ShiftSummaryMetrics from "@/components/shifts/ShiftSummaryMetrics.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import PageHeader from "@/components/ui/PageHeader.vue"
 import PeriodBar from "@/components/ui/PeriodBar.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
@@ -373,25 +375,6 @@ const paymentChartItems = computed(() =>
 		value: Number(row.net_amount || 0),
 	})),
 )
-
-const columns = computed(() => [
-	{ key: "shift", label: t("reports.shiftColShift") },
-	{ key: "shift_label", label: t("reports.shiftColSlot") },
-	{ key: "opened_at", label: t("reports.shiftColDate") },
-	{ key: "cashier_name", label: t("reports.shiftColCashier") },
-	{ key: "opening_cash", label: t("reports.shiftColOpening"), class: "text-right" },
-	{ key: "total_net_sales", label: t("reports.shiftColSales"), class: "text-right" },
-	{ key: "cash_difference", label: t("reports.shiftColDiff"), class: "text-right" },
-	{ key: "status", label: t("common.status") },
-])
-
-const orderColumns = computed(() => [
-	{ key: "order_no", label: t("shifts.colOrderNo") },
-	{ key: "order_datetime", label: t("shifts.colOrderTime") },
-	{ key: "payment_method_name", label: t("shifts.colOrderPayment") },
-	{ key: "status", label: t("common.status") },
-	{ key: "grand_total", label: t("shifts.colOrderTotal"), class: "text-right" },
-])
 
 function emptyReport() {
 	return {
@@ -587,21 +570,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .report-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
-}
-.report-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	gap: 12px;
-}
-.report-title {
-	margin: 0;
-	font-size: 20px;
-	font-weight: 800;
-	color: var(--v2-ink, #0f172a);
 }
 .print-only-header {
 	display: none;
@@ -611,12 +585,12 @@ onBeforeUnmount(() => {
 }
 .report-print-btn {
 	min-height: 40px;
-	padding: 0 16px;
+	padding: 0 14px;
 	border-radius: 10px;
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 600;
 	white-space: nowrap;
 }
@@ -626,21 +600,21 @@ onBeforeUnmount(() => {
 .kpi-grid-4 {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 14px;
+	gap: 10px;
 }
 .charts-grid {
 	display: grid;
-	grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
-	gap: 16px;
+	grid-template-columns: minmax(0, 1.85fr) minmax(280px, 1fr);
+	gap: 12px;
 	align-items: stretch;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
+	border-radius: 14px;
 	padding: 16px;
 }
-.table-card {
+.list-panel {
 	padding: 0;
 	overflow: hidden;
 }
@@ -648,40 +622,129 @@ onBeforeUnmount(() => {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	padding: 16px 20px 12px;
+	gap: 10px;
+	padding: 14px 16px;
 	border-bottom: 1px solid var(--v2-border, #e8eef6);
 }
 .table-card-title {
 	margin: 0;
-	font-size: 16px;
+	font-size: 15px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
 .count-pill {
-	padding: 4px 12px;
+	padding: 3px 10px;
 	border-radius: 999px;
-	background: #e8f3fd;
+	background: #eaf2fb;
 	color: #0070cc;
 	font-size: 12px;
 	font-weight: 700;
 }
-.cell-stack {
+.empty-wrap {
+	padding: 12px;
+}
+.shift-list {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+}
+.shift-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 13px 16px;
+	border-bottom: 1px solid #f1f5f9;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition: background-color 120ms ease-out;
+}
+.shift-card:last-child {
+	border-bottom: 0;
+}
+.shift-card:active {
+	background: #f8fafc;
+}
+.shift-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: -2px;
+}
+.shift-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.shift-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.slot-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.shift-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+	overflow-wrap: anywhere;
+}
+.shift-metrics {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.metric-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f8fafc;
+	border: 1px solid #e2e8f0;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 500;
+}
+.shift-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.shift-sales {
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	white-space: nowrap;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
 }
 .cell-primary {
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
-}
-.cell-date {
-	font-weight: 600;
-	color: var(--v2-ink, #0f172a);
-}
-.cell-sub {
-	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	overflow-wrap: anywhere;
 }
 .diff-short {
 	color: #dc2626;
@@ -694,7 +757,7 @@ onBeforeUnmount(() => {
 .loading-box {
 	padding: 36px 20px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .detail-stack {
 	display: flex;
@@ -712,23 +775,65 @@ onBeforeUnmount(() => {
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
+.detail-order-list {
+	display: flex;
+	flex-direction: column;
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 12px;
+	overflow: hidden;
+}
+.detail-order-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 11px 14px;
+	border-bottom: 1px solid #f1f5f9;
+}
+.detail-order-row:last-child {
+	border-bottom: 0;
+}
+.detail-order-main {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	min-width: 0;
+	flex: 1;
+}
+.detail-order-total {
+	font-size: 13.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	white-space: nowrap;
+	flex-shrink: 0;
+}
 .muted-note {
 	margin: 0;
 	font-size: 13px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .action-btn {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	min-height: 38px;
+	min-height: 40px;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-
-@media (max-width: 1180px) {
+.tabular-nums {
+	font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) and (pointer: fine) {
+	.shift-card:hover {
+		background: #fafcff;
+	}
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
+	}
+}
+@media (max-width: 1024px) {
 	.kpi-grid-4 {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
@@ -737,6 +842,24 @@ onBeforeUnmount(() => {
 	}
 }
 @media (max-width: 640px) {
+	.report-print-btn,
+	.action-btn {
+		min-height: 44px;
+	}
+}
+@media (max-width: 520px) {
+	.shift-card {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 8px;
+	}
+	.shift-side {
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+}
+@media (max-width: 350px) {
 	.kpi-grid-4 {
 		grid-template-columns: 1fr;
 	}

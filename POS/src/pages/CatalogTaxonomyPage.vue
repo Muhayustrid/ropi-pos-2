@@ -52,7 +52,7 @@
 					>
 						<span class="ms" aria-hidden="true">category</span>
 						<span>{{ t("taxonomy.tabCategories") }}</span>
-						<span class="badge badge-gray">{{ categories.length }}</span>
+						<span class="tab-count tabular-nums">{{ categories.length }}</span>
 					</button>
 					<button
 						type="button"
@@ -65,7 +65,7 @@
 					>
 						<span class="ms" aria-hidden="true">view_list</span>
 						<span>{{ t("taxonomy.tabUnits") }}</span>
-						<span class="badge badge-gray">{{ units.length }}</span>
+						<span class="tab-count tabular-nums">{{ units.length }}</span>
 					</button>
 				</div>
 
@@ -91,19 +91,29 @@
 				</div>
 			</div>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
 
-				<DataTable
-					v-else-if="activeTab === 'categories'"
-					:rows="categories"
-					:columns="categoryColumns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-category-row': row.name })"
-					@row-click="openEditCategory"
-				>
-					<template #cell-preview="{ row }">
+			<template v-else-if="activeTab === 'categories'">
+				<div v-if="!categories.length" class="panel-card">
+					<EmptyState
+						icon="category"
+						:title="t('taxonomy.emptyCategoriesTitle')"
+						:message="t('taxonomy.emptyCategoriesBody')"
+					/>
+				</div>
+				<div v-else class="card-list">
+					<article
+						v-for="row in categories"
+						:key="row.name"
+						class="panel-card item-card"
+						:class="{ 'is-inactive': !Number(row.is_active) }"
+						:data-category-row="row.name"
+						tabindex="0"
+						role="button"
+						@click="openEditCategory(row)"
+						@keydown.enter.prevent="openEditCategory(row)"
+						@keydown.space.prevent="openEditCategory(row)"
+					>
 						<span
 							class="category-chip"
 							:style="{ backgroundColor: normalizeColor(row.color) }"
@@ -111,58 +121,64 @@
 						>
 							<span class="ms">{{ row.icon || "category" }}</span>
 						</span>
-					</template>
-					<template #cell-category_name="{ row }">
-						<span class="cell-primary">{{ row.category_name }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="category"
-							:title="t('taxonomy.emptyCategoriesTitle')"
-							:message="t('taxonomy.emptyCategoriesBody')"
-						/>
-					</template>
-				</DataTable>
+						<div class="item-main">
+							<strong class="item-name">{{ row.category_name }}</strong>
+						</div>
+						<div class="item-side">
+							<StatusBadge
+								:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
+								:tone="Number(row.is_active) ? 'success' : 'gray'"
+							/>
+							<span class="row-chevron" aria-hidden="true">
+								<span class="ms">chevron_right</span>
+							</span>
+						</div>
+					</article>
+				</div>
+			</template>
 
-				<DataTable
-					v-else
-					:rows="units"
-					:columns="unitColumns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-unit-row': row.name })"
-					@row-click="openEditUnit"
-				>
-					<template #cell-unit_name="{ row }">
-						<span class="cell-primary">{{ row.unit_name }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="view_list"
-							:title="t('taxonomy.emptyUnitsTitle')"
-							:message="t('taxonomy.emptyUnitsBody')"
-						/>
-					</template>
-				</DataTable>
-			</div>
+			<template v-else>
+				<div v-if="!units.length" class="panel-card">
+					<EmptyState
+						icon="view_list"
+						:title="t('taxonomy.emptyUnitsTitle')"
+						:message="t('taxonomy.emptyUnitsBody')"
+					/>
+				</div>
+				<div v-else class="card-list">
+					<article
+						v-for="row in units"
+						:key="row.name"
+						class="panel-card item-card"
+						:class="{ 'is-inactive': !Number(row.is_active) }"
+						:data-unit-row="row.name"
+						tabindex="0"
+						role="button"
+						@click="openEditUnit(row)"
+						@keydown.enter.prevent="openEditUnit(row)"
+						@keydown.space.prevent="openEditUnit(row)"
+					>
+						<div class="item-main">
+							<strong class="item-name">{{ row.unit_name }}</strong>
+						</div>
+						<div class="item-side">
+							<StatusBadge
+								:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
+								:tone="Number(row.is_active) ? 'success' : 'gray'"
+							/>
+							<span class="row-chevron" aria-hidden="true">
+								<span class="ms">chevron_right</span>
+							</span>
+						</div>
+					</article>
+				</div>
+			</template>
 		</template>
 
 		<FormPageSheet
 			v-if="dialogOpen"
 			data-taxonomy-sheet
-			max-width="760px"
+			max-width="640px"
 			:title="dialogTitle"
 			:busy="saving"
 			@close="closeDialog"
@@ -349,7 +365,6 @@
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
@@ -384,17 +399,6 @@ const unitForm = reactive(emptyUnitForm())
 let loadSeq = 0
 let dialogSeq = 0
 let deleteSeq = 0
-
-const categoryColumns = computed(() => [
-	{ key: "preview", label: t("taxonomy.categoryPreview"), width: "72px" },
-	{ key: "category_name", label: t("taxonomy.categoryName") },
-	{ key: "status", label: t("common.status"), width: "120px" },
-])
-
-const unitColumns = computed(() => [
-	{ key: "unit_name", label: t("taxonomy.unitName") },
-	{ key: "status", label: t("common.status"), width: "120px" },
-])
 
 const dialogTitle = computed(() => {
 	if (dialogType.value === "category") {
@@ -688,51 +692,78 @@ watch(
 <style scoped>
 .catalog-page {
 	width: 100%;
-	max-width: 1120px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .taxonomy-toolbar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
-	margin-bottom: 14px;
 }
 .taxonomy-tabs {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
-	padding: 4px;
-	border-radius: 12px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
+	gap: 3px;
+	padding: 3px;
+	border-radius: 10px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
 }
 .tab-btn {
-	min-height: 40px;
-	padding: 0 14px;
+	min-height: 36px;
+	padding: 0 12px;
 	border: 0;
-	border-radius: 9px;
+	border-radius: 7px;
 	background: transparent;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font: inherit;
-	font-size: 13.5px;
-	font-weight: 600;
+	font-size: 13px;
+	font-weight: 500;
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
 }
 .tab-btn.active {
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .tab-btn:focus-visible {
 	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 1px;
+	outline-offset: -2px;
+}
+.tab-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	font-weight: 700;
+	background: rgba(255, 255, 255, 0.72);
+	color: #475569;
+}
+.tab-btn.active .tab-count {
+	background: #eef2f6;
+	color: #0f172a;
 }
 .toolbar-controls {
 	display: flex;
@@ -744,10 +775,12 @@ watch(
 	align-items: center;
 	gap: 8px;
 	min-height: 40px;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;
@@ -757,73 +790,120 @@ watch(
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.item-card {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.item-card:active {
+	background: #f8fafc;
+}
+.item-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.item-card.is-inactive {
+	opacity: 0.72;
+}
 .category-chip {
-	width: 36px;
-	height: 36px;
+	width: 38px;
+	height: 38px;
 	border-radius: 10px;
 	color: #ffffff;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	flex-shrink: 0;
 }
 .category-chip .ms {
 	font-size: 20px;
 }
-.cell-primary {
+.item-main {
+	flex: 1;
+	min-width: 0;
+}
+.item-name {
+	display: block;
+	font-size: 14.5px;
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
+	line-height: 1.3;
+	overflow-wrap: anywhere;
+}
+.item-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
+}
+.row-chevron .ms {
+	font-size: 20px;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
 }
-.row-actions {
-	display: inline-flex;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 6px;
-}
 .action-btn,
-.control-btn,
-.row-action-btn {
+.control-btn {
 	min-height: 40px;
 }
-.control-btn,
-.row-action-btn {
+.control-btn {
 	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
-}
 .dialog-form {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 14px;
 }
 .form-field {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
 }
+.form-label {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.required {
+	color: #dc2626;
+}
 .field-control {
-	min-height: 40px;
+	min-height: 42px;
 }
 .swatch-row {
 	display: flex;
@@ -875,11 +955,33 @@ watch(
 	background: var(--primary-light, #eaf2fb);
 	color: var(--primary, #0070cc);
 }
+@media (hover: hover) and (pointer: fine) {
+	.item-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
+	}
+}
+@media (max-width: 640px) {
+	.taxonomy-tabs {
+		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.tab-btn {
+		justify-content: center;
+		min-height: 40px;
+	}
+	.toolbar-controls {
+		width: 100%;
+		justify-content: space-between;
+	}
+}
 @media (max-width: 767px) {
 	.action-btn,
 	.control-btn,
-	.row-action-btn,
-	.tab-btn,
 	.checkbox-control,
 	.field-control,
 	.color-swatch,
@@ -887,13 +989,17 @@ watch(
 		min-height: 44px;
 	}
 	.control-btn,
-	.row-action-btn,
 	.color-swatch,
 	.icon-option {
 		min-width: 44px;
 	}
 	.icon-grid {
 		grid-template-columns: repeat(5, minmax(0, 1fr));
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
 	}
 }
 </style>

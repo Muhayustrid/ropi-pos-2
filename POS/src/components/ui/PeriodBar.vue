@@ -148,51 +148,78 @@ function applyCustom() {
 .period-wrap {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: 8px;
+	min-width: 0;
 }
 .period-bar {
-	display: grid;
-	grid-template-columns: repeat(5, minmax(0, 1fr));
-	gap: 4px;
-	padding: 5px;
-	background: var(--v2-surface, #ffffff);
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	padding: 3px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	-webkit-overflow-scrolling: touch;
+	scrollbar-width: none;
+}
+.period-bar::-webkit-scrollbar {
+	display: none;
 }
 .period-btn {
+	flex: 1 0 auto;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 4px;
+	gap: 3px;
 	min-height: 36px;
-	padding: 6px 10px;
-	border: none;
-	border-radius: 8px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 7px;
 	background: transparent;
-	color: #334155;
+	color: #475569;
 	font: inherit;
-	font-size: 13px;
+	font-size: 12.5px;
 	font-weight: 500;
 	cursor: pointer;
-	transition: background-color 0.14s ease, color 0.14s ease;
 	white-space: nowrap;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out,
+		transform 100ms ease-out;
 }
-.period-btn:hover {
-	background: #f8fafc;
-	color: var(--v2-ink, #0f172a);
+.period-btn:active {
+	transform: scale(0.98);
+}
+.period-btn:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: -2px;
+}
+@media (hover: hover) and (pointer: fine) {
+	.period-btn:hover:not(.is-active) {
+		color: #0f172a;
+		background: rgba(255, 255, 255, 0.55);
+	}
 }
 .period-btn.is-active {
-	background: var(--primary, #0070cc);
-	color: #ffffff;
+	background: #ffffff;
+	color: #0f172a;
 	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .period-caret {
 	font-size: 16px;
+	margin-right: -2px;
 }
 .period-subbar {
 	display: flex;
 	align-items: flex-end;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
 	padding: 12px 14px;
 	background: var(--v2-surface, #ffffff);
@@ -203,18 +230,22 @@ function applyCustom() {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
+	flex: 1 1 140px;
+	min-width: 0;
 }
 .period-sub-label {
 	font-size: 12px;
 	font-weight: 600;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .period-sub-input {
-	min-height: 36px;
-	min-width: 160px;
+	min-height: 40px;
+	width: 100%;
+	min-width: 0;
 }
 .period-apply-btn {
-	min-height: 36px;
+	min-height: 40px;
+	flex-shrink: 0;
 }
 .period-error {
 	margin: 0;
@@ -222,9 +253,24 @@ function applyCustom() {
 	font-size: 12px;
 	color: #b91c1c;
 }
-@media (max-width: 639px) {
-	.period-bar {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
+@media (max-width: 640px) {
+	.period-btn {
+		min-height: 40px;
+		padding: 0 9px;
+		font-size: 12px;
+	}
+	.period-sub-input,
+	.period-apply-btn {
+		min-height: 44px;
+	}
+	.period-apply-btn {
+		width: 100%;
+		justify-content: center;
+	}
+}
+@media (pointer: coarse) {
+	.period-sub-input {
+		font-size: 16px;
 	}
 }
 </style>

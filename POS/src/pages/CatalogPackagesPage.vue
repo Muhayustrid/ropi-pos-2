@@ -50,80 +50,84 @@
 				</button>
 			</div>
 
-			<div class="panel-card table-card">
-				<div v-if="loading" class="loading-box">{{ t("common.loading") }}</div>
+			<div v-if="loading" class="panel-card loading-box">{{ t("common.loading") }}</div>
 
-				<DataTable
-					v-else
-					:rows="packages"
-					:columns="columns"
-					row-key="name"
-					:clickable="true"
-					:row-attributes="(row) => ({ 'data-package-row': row.name })"
-					@row-click="openEditDialog"
+			<div v-else-if="!packages.length" class="panel-card">
+				<EmptyState
+					icon="shopping_bag"
+					:title="t('packages.emptyTitle')"
+					:message="t('packages.emptyBody')"
+				/>
+			</div>
+
+			<div v-else class="card-list">
+				<article
+					v-for="row in packages"
+					:key="row.name"
+					class="panel-card pkg-card"
+					:class="{ 'is-inactive': !Number(row.is_active) }"
+					:data-package-row="row.name"
+					tabindex="0"
+					role="button"
+					@click="openEditDialog(row)"
+					@keydown.enter.prevent="openEditDialog(row)"
+					@keydown.space.prevent="openEditDialog(row)"
 				>
-					<template #cell-package="{ row }">
-						<div class="pkg-cell">
-							<img
-								v-if="row.image"
-								:src="row.image"
-								:alt="row.package_name"
-								class="pkg-thumb"
+					<img
+						v-if="row.image && !failedImages[row.name]"
+						:src="row.image"
+						:alt="row.package_name"
+						width="48"
+						height="48"
+						class="pkg-thumb"
+						@error="failedImages[row.name] = true"
+					/>
+					<span v-else class="pkg-thumb-fallback" aria-hidden="true">
+						<span class="ms">shopping_bag</span>
+					</span>
+
+					<div class="pkg-main">
+						<div class="pkg-head">
+							<strong class="pkg-name">{{ row.package_name }}</strong>
+							<StatusBadge
+								:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
+								:tone="Number(row.is_active) ? 'success' : 'gray'"
 							/>
-							<span v-else class="pkg-thumb-fallback" aria-hidden="true">
-								<span class="ms">shopping_bag</span>
-							</span>
-							<div class="pkg-meta">
-								<strong class="cell-primary">{{ row.package_name }}</strong>
-								<small v-if="row.description" class="cell-muted pkg-desc">
-									{{ row.description }}
-								</small>
-							</div>
 						</div>
-					</template>
-					<template #cell-category="{ row }">
-						{{ categoryLabel(row.category) }}
-					</template>
-					<template #cell-base_price="{ row }">
-						<span v-if="hasActivePrice(row)" class="tabular-nums cell-strong">
+						<p v-if="row.description" class="pkg-desc">{{ row.description }}</p>
+						<div class="pkg-chips">
+							<span v-if="row.category" class="meta-pill">
+								{{ categoryLabel(row.category) }}
+							</span>
+							<span class="meta-pill tabular-nums">
+								{{ t("packages.countItems", { count: (row.items || []).length }) }}
+							</span>
+							<span v-if="(row.groups || []).length" class="meta-pill tabular-nums">
+								{{ t("packages.countGroups", { count: (row.groups || []).length }) }}
+							</span>
+							<span v-if="row.valid_from || row.valid_upto" class="meta-pill tabular-nums">
+								{{ formatValidity(row) }}
+							</span>
+						</div>
+					</div>
+
+					<div class="pkg-side">
+						<span v-if="hasActivePrice(row)" class="pkg-price tabular-nums">
 							{{ formatRupiah(row.active_price) }}
 						</span>
-						<span v-else class="cell-muted">-</span>
-					</template>
-					<template #cell-items_count="{ row }">
-						<span class="tabular-nums">
-							{{ t("packages.countItems", { count: (row.items || []).length }) }}
+						<span v-else class="pkg-price is-empty">-</span>
+						<span class="row-chevron" aria-hidden="true">
+							<span class="ms">chevron_right</span>
 						</span>
-					</template>
-					<template #cell-groups_count="{ row }">
-						<span class="tabular-nums">
-							{{ t("packages.countGroups", { count: (row.groups || []).length }) }}
-						</span>
-					</template>
-					<template #cell-validity="{ row }">
-						<span class="tabular-nums validity-text">{{ formatValidity(row) }}</span>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="shopping_bag"
-							:title="t('packages.emptyTitle')"
-							:message="t('packages.emptyBody')"
-						/>
-					</template>
-				</DataTable>
+					</div>
+				</article>
 			</div>
 		</template>
 
 		<FormPageSheet
 			v-if="dialogOpen"
 			data-package-sheet
-			max-width="1040px"
+			max-width="920px"
 			:title="form.name ? t('packages.edit') : t('packages.add')"
 			:busy="saving"
 			@close="closeDialog"
@@ -485,7 +489,6 @@
 import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import ImageUploadField from "@/components/ui/ImageUploadField.vue"
@@ -519,21 +522,12 @@ const formError = ref("")
 const pendingDelete = ref(null)
 const notice = reactive({ type: "info", message: "" })
 const form = reactive(emptyForm())
+const failedImages = reactive({})
 
 let loadSeq = 0
 let dialogSeq = 0
 let deleteSeq = 0
 let rowUid = 0
-
-const columns = computed(() => [
-	{ key: "package", label: t("packages.colPackage") },
-	{ key: "category", label: t("packages.colCategory") },
-	{ key: "base_price", label: t("packages.colBasePrice"), class: "text-right", width: "130px" },
-	{ key: "items_count", label: t("packages.colItems"), width: "110px" },
-	{ key: "groups_count", label: t("packages.colGroups"), width: "110px" },
-	{ key: "validity", label: t("packages.colValidity"), width: "180px" },
-	{ key: "status", label: t("common.status"), width: "100px" },
-])
 
 const categoriesById = computed(() =>
 	Object.fromEntries(categories.value.map((row) => [row.name, row])),
@@ -1038,46 +1032,64 @@ watch(
 <style scoped>
 .catalog-page {
 	width: 100%;
-	max-width: 1200px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
 .package-toolbar {
 	display: flex;
 	align-items: center;
-	justify-content: flex-end;
+	justify-content: space-between;
 	gap: 10px;
-	margin-bottom: 14px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
-.pkg-cell {
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.pkg-card {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	min-width: 180px;
+	gap: 12px;
+	padding: 12px 14px;
+	cursor: pointer;
+	touch-action: manipulation;
+	transition:
+		border-color 120ms ease-out,
+		background-color 120ms ease-out;
+}
+.pkg-card:active {
+	background: #f8fafc;
+}
+.pkg-card:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: 2px;
+}
+.pkg-card.is-inactive {
+	opacity: 0.72;
 }
 .pkg-thumb,
 .pkg-thumb-fallback {
-	width: 40px;
-	height: 40px;
-	flex: 0 0 40px;
+	width: 48px;
+	height: 48px;
+	flex: 0 0 48px;
 	border-radius: 10px;
 }
 .pkg-thumb {
@@ -1091,39 +1103,83 @@ watch(
 	align-items: center;
 	justify-content: center;
 }
-.pkg-meta {
+.pkg-main {
 	display: flex;
 	flex-direction: column;
+	gap: 4px;
 	min-width: 0;
+	flex: 1;
+}
+.pkg-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+}
+.pkg-name {
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	line-height: 1.3;
+	overflow-wrap: anywhere;
 }
 .pkg-desc {
-	max-width: 240px;
+	margin: 0;
+	font-size: 12.5px;
+	color: #475569;
+	line-height: 1.35;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
 	overflow: hidden;
-	text-overflow: ellipsis;
+	overflow-wrap: anywhere;
+}
+.pkg-chips {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+	margin-top: 2px;
+}
+.meta-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.pkg-side {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+.pkg-price {
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
 	white-space: nowrap;
 }
-.cell-primary {
-	font-weight: 600;
-	color: var(--v2-ink, #0f172a);
+.pkg-price.is-empty {
+	color: #475569;
+	font-weight: 500;
 }
-.cell-strong {
-	font-weight: 600;
+.row-chevron {
+	width: 22px;
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: #64748b;
 }
-.cell-muted {
-	color: var(--v2-muted, #64748b);
-	font-size: 12px;
-}
-.validity-text {
-	font-size: 13px;
+.row-chevron .ms {
+	font-size: 20px;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
-}
-.row-actions {
-	display: inline-flex;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 6px;
 }
 .action-btn,
 .control-btn,
@@ -1134,24 +1190,23 @@ watch(
 .control-btn,
 .row-action-btn {
 	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
 }
 .danger-outline {
 	color: #b91c1c;
 	border-color: #fecaca;
 }
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
-}
 .dialog-form {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 14px;
 }
 .form-grid-2 {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 14px;
+	gap: 12px;
 }
 .span-2 {
 	grid-column: span 2;
@@ -1162,15 +1217,30 @@ watch(
 	gap: 6px;
 	min-width: 0;
 }
+.form-label {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--v2-ink, #0f172a);
+}
+.required {
+	color: #dc2626;
+}
+.form-textarea {
+	padding: 10px 12px;
+	font-family: inherit;
+	resize: vertical;
+}
 .checkbox-control {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;
 	min-height: 40px;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;
@@ -1179,7 +1249,7 @@ watch(
 }
 .builder-section {
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 14px;
+	border-radius: 12px;
 	padding: 14px;
 	background: var(--v2-bg, #f7f9fc);
 	display: flex;
@@ -1190,7 +1260,7 @@ watch(
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
 }
 .builder-title {
@@ -1202,12 +1272,12 @@ watch(
 .builder-hint {
 	margin: 2px 0 0;
 	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .builder-empty {
 	margin: 0;
 	font-size: 13px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .builder-rows {
 	display: flex;
@@ -1219,7 +1289,7 @@ watch(
 	gap: 10px;
 	align-items: end;
 	padding: 12px;
-	border-radius: 12px;
+	border-radius: 10px;
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 }
@@ -1234,6 +1304,15 @@ watch(
 }
 .remove-btn {
 	align-self: end;
+}
+@media (hover: hover) and (pointer: fine) {
+	.pkg-card:hover {
+		border-color: #cbd5e1;
+		background: #fafcff;
+	}
+	.danger-outline:hover:not(:disabled) {
+		background: #fef2f2;
+	}
 }
 @media (max-width: 767px) {
 	.action-btn,
@@ -1258,6 +1337,23 @@ watch(
 	}
 	.remove-btn {
 		width: 100%;
+	}
+}
+@media (max-width: 520px) {
+	.pkg-card {
+		flex-wrap: wrap;
+	}
+	.pkg-side {
+		width: 100%;
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
+	}
+}
+@media (pointer: coarse) {
+	.field-control,
+	.form-textarea {
+		font-size: 16px;
 	}
 }
 </style>
