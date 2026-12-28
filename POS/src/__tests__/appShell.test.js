@@ -101,6 +101,9 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 		expect(wrapper.find("[data-sidebar-toggle]").exists()).toBe(false)
 		expect(wrapper.find("[data-bottom-nav]").exists()).toBe(true)
 		expect(wrapper.find("#app-header").exists()).toBe(true)
+		expect(wrapper.find(".shell-brand-name").text()).toBe("ROPI POS 2")
+		expect(wrapper.find(".shell-brand-logo").exists()).toBe(false)
+		expect(wrapper.find(".shell-brand-fallback").exists()).toBe(false)
 	})
 
 	test("renders FreeKasir 5-tab bottom navbar with Produk tab, center CTA, and Lainnya (/more) active states per role", async () => {

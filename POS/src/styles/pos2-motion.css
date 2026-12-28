@@ -162,12 +162,6 @@ a {
 	box-shadow: 0 1px 0 rgba(15, 23, 42, 0.04);
 }
 
-.shell-brand-fallback {
-	background: linear-gradient(135deg, #0a78d4 0%, #005ba6 100%) !important;
-	color: #ffffff !important;
-	box-shadow: 0 2px 8px rgba(0, 112, 204, 0.26);
-}
-
 .shell-user-dropdown {
 	transform-origin: top right;
 }

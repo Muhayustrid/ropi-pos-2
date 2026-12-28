@@ -17,16 +17,6 @@
 							:class="{ 'has-switcher': showOutletSwitcher }"
 							:title="appName"
 						>
-							<img
-								v-if="auth.settings.app_logo && !logoFailed"
-								:src="auth.settings.app_logo"
-								:alt="appName"
-								class="shell-brand-logo"
-								@error="logoFailed = true"
-							/>
-							<span v-else class="shell-brand-fallback" aria-hidden="true">
-								<span class="ms">point_of_sale</span>
-							</span>
 							<strong class="shell-brand-name">{{ appName }}</strong>
 						</router-link>
 
@@ -235,7 +225,6 @@ const shellError = ref("")
 const userMenuWrap = ref(null)
 const bottomNavInnerRef = ref(null)
 const avatarFailed = ref(false)
-const logoFailed = ref(false)
 const nowMs = ref(auth.serverNowMs())
 let shiftClockTimer = null
 
@@ -594,13 +583,6 @@ watch(
 )
 
 watch(
-	() => auth.settings.app_logo,
-	() => {
-		logoFailed.value = false
-	},
-)
-
-watch(
 	() => auth.activeShift?.opened_at,
 	() => {
 		syncShiftClock()
@@ -680,40 +662,16 @@ onBeforeUnmount(() => {
 #app-header .shell-brand {
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
 	min-width: 0;
 	min-height: 38px;
 	text-decoration: none;
 	color: var(--v2-ink, #0f172a);
 	flex-shrink: 0;
 }
-.shell-brand-logo,
-.shell-brand-fallback {
-	width: 32px;
-	height: 32px;
-	border-radius: 8px;
-	flex-shrink: 0;
-}
-.shell-brand-logo {
-	object-fit: contain;
-	border: 1px solid var(--v2-border, #e8eef6);
-	background: var(--v2-surface, #ffffff);
-	padding: 2px;
-}
-.shell-brand-fallback {
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-}
-.shell-brand-fallback .ms {
-	font-size: 18px;
-}
 .shell-brand-name {
-	font-size: 15px;
-	font-weight: 700;
-	letter-spacing: -0.01em;
+	font-size: 15.5px;
+	font-weight: 800;
+	letter-spacing: -0.02em;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -1008,7 +966,8 @@ onBeforeUnmount(() => {
 
 @media (max-width: 520px) {
 	.shell-brand.has-switcher .shell-brand-name {
-		display: none;
+		font-size: 13.5px;
+		max-width: 96px;
 	}
 	.shell-shift-clock {
 		display: none;
