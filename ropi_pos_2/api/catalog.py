@@ -1241,9 +1241,9 @@ def _assert_not_used_as_active_component(outlet: str, product_name: str) -> None
 		FROM `tabPOS 2 Product Component` c
 		INNER JOIN `tabPOS 2 Product` p ON p.name = c.parent
 		WHERE c.parenttype = 'POS 2 Product'
-		  AND c.ingredient = %s
-		  AND p.outlet = %s
-		  AND p.is_active = 1
+		AND c.ingredient = %s
+		AND p.outlet = %s
+		AND p.is_active = 1
 		LIMIT 1
 		""",
 		(product_name, outlet),

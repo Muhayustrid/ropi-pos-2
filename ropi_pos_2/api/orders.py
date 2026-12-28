@@ -24,7 +24,7 @@ from ropi_pos_2.api.common import (
 from ropi_pos_2.api.refund_codes import validate_and_consume_refund_code
 from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_order.pos_2_order import VALID_ORDER_STATUSES
-from ropi_pos_2.security import ROLE_CASHIER, ROLE_MANAGER, require_outlet_access
+from ropi_pos_2.security import ROLE_CASHIER, can_view_hpp, require_outlet_access
 from ropi_pos_2.validation import normalize_code
 
 ORDER_BASE_FIELDS = (
@@ -142,7 +142,7 @@ def list_orders(
 	limit: bool | int | str = 50,
 ) -> list:
 	clean_outlet, access, _ = _require_outlet(outlet, min_role=ROLE_CASHIER)
-	include_hpp = access["role_level"] != ROLE_CASHIER
+	include_hpp = can_view_hpp(access)
 	clamped_limit = max(1, min(200, parse_optional_int(limit, "Batas data", default=50)))
 	rows = _query_orders(
 		clean_outlet=clean_outlet,
@@ -340,7 +340,7 @@ def export_orders_csv(
 	date_to: str | None = None,
 ) -> None:
 	clean_outlet, access, _ = _require_outlet(outlet, min_role=ROLE_CASHIER)
-	include_hpp = access["role_level"] != ROLE_CASHIER
+	include_hpp = can_view_hpp(access)
 	rows = _query_orders(
 		clean_outlet=clean_outlet,
 		include_hpp=include_hpp,
@@ -470,7 +470,7 @@ def _serialize_order_list(
 
 
 def _build_order_detail(clean_outlet: str, order_name: str, access: dict, outlet_row: dict) -> dict:
-	include_hpp = access["role_level"] != ROLE_CASHIER
+	include_hpp = can_view_hpp(access)
 	order_fields = (*ORDER_BASE_FIELDS, *ORDER_HPP_FIELDS) if include_hpp else ORDER_BASE_FIELDS
 	header = frappe.db.get_value("POS 2 Order", order_name, list(order_fields), as_dict=True)
 	if not header:
@@ -1039,7 +1039,7 @@ def _insert_return_order(
 		},
 		update_modified=False,
 	)
-	for child_row, line in zip(ret_doc.items, calc["lines"]):
+	for child_row, line in zip(ret_doc.items, calc["lines"], strict=True):
 		frappe.db.set_value(
 			"POS 2 Order Item",
 			child_row.name,

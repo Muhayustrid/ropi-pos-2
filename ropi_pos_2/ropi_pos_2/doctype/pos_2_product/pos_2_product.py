@@ -103,10 +103,10 @@ class POS2Product(Document):
 				FROM `tabPOS 2 Product Component` c
 				INNER JOIN `tabPOS 2 Product` p ON p.name = c.parent
 				WHERE c.parenttype = 'POS 2 Product'
-				  AND c.ingredient = %s
-				  AND p.outlet = %s
-				  AND p.is_active = 1
-				  AND p.name != %s
+				AND c.ingredient = %s
+				AND p.outlet = %s
+				AND p.is_active = 1
+				AND p.name != %s
 				LIMIT 1
 				""",
 				(self.name, self.outlet, self.name),

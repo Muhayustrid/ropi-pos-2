@@ -8,6 +8,8 @@ __all__ = [
 	"ROLE_MANAGER",
 	"ROLE_CASHIER",
 	"ROLE_RANK",
+	"has_min_role",
+	"can_view_hpp",
 	"OUTLET_SCOPED_DOCTYPES",
 	"PROTECTED_DOCTYPES",
 	"get_user_access",
@@ -24,6 +26,16 @@ ROLE_RANK = {
 	ROLE_MANAGER: 2,
 	ROLE_ADMIN: 3,
 }
+
+
+def has_min_role(access: dict | None, min_role: str) -> bool:
+	if not access or min_role not in ROLE_RANK:
+		return False
+	return ROLE_RANK.get(access.get("role_level"), 0) >= ROLE_RANK[min_role]
+
+
+def can_view_hpp(access: dict | None) -> bool:
+	return has_min_role(access, ROLE_MANAGER)
 
 OUTLET_SCOPED_DOCTYPES = (
 	"POS 2 Unit",

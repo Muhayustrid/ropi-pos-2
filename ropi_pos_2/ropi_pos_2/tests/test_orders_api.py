@@ -709,9 +709,14 @@ class TestOrdersApi(IntegrationTestCase):
 			"Retur 2",
 		)
 		for field in ("subtotal", "rounding_adjustment", "grand_total", "total_hpp", "gross_profit"):
+			ret_1_val = (
+				orig_mgr["returns"][0][field]
+				if field in orig_mgr["returns"][0]
+				else frappe.db.get_value("POS 2 Order", ret_1["name"], field)
+			)
 			total = (
 				Decimal(str(orig_mgr[field]))
-				+ Decimal(str(ret_1_val := orig_mgr["returns"][0][field] if field in orig_mgr["returns"][0] else frappe.db.get_value("POS 2 Order", ret_1["name"], field)))
+				+ Decimal(str(ret_1_val))
 				+ Decimal(str(ret_2[field]))
 			)
 			self.assertEqual(total, Decimal("0"), f"Mismatch on {field}: {total}")

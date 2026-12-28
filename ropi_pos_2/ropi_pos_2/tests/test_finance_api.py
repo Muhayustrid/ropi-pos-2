@@ -6,7 +6,7 @@ from pathlib import Path
 import frappe
 import openpyxl
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, today
+from frappe.utils import today
 
 from ropi_pos_2.api import finance
 from ropi_pos_2.api.common import save_private_outlet_file

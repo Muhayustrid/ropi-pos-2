@@ -2,6 +2,10 @@ import { formatRupiah, t } from "@/utils/i18n"
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
+export function isPlainObject(value) {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value)
+}
+
 export function parseStrictNumber(
 	value,
 	{ allowZero = true, allowEmpty = false, defaultValue = 0 } = {},

@@ -1398,7 +1398,7 @@ def _insert_order_doc(
 		{"total_hpp": float(calc["total_hpp"]), "gross_profit": float(calc["gross_profit"])},
 		update_modified=False,
 	)
-	for child_row, line in zip(order_doc.items, calc["lines"]):
+	for child_row, line in zip(order_doc.items, calc["lines"], strict=True):
 		frappe.db.set_value(
 			"POS 2 Order Item",
 			child_row.name,

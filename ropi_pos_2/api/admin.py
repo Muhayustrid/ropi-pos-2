@@ -30,7 +30,7 @@ from ropi_pos_2.frc_sync import (
 	is_frc_customer_name,
 )
 from ropi_pos_2 import hq_bridge
-from ropi_pos_2.install import ALL_ROLES, ROLE_ADMIN, ROLE_MANAGER
+from ropi_pos_2.install import ALL_ROLES, ROLE_ADMIN
 from ropi_pos_2.suppliers import ensure_default_hq_supplier
 from ropi_pos_2.security import (
 	ROLE_RANK,

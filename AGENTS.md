@@ -1,13 +1,4 @@
-## Agent skills
+# ROPI POS 2
 
-### Issue tracker
-
-Issues are tracked in GitHub Issues for this repo. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Triage uses the five canonical default labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context layout. See `docs/agents/domain.md`.
+- Checks: `npm run check` (`ruff check ropi_pos_2`, `python3 -m unittest ropi_pos_2/tests/test_app_structure.py`, `npm --prefix POS run test:run`)
+- SPA build: `npm --prefix POS run build`

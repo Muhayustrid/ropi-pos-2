@@ -2,7 +2,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, cint, flt, today
 
-from ropi_pos_2.api import admin, auth, cashier, catalog, inventory, orders, purchasing, shifts
+from ropi_pos_2.api import admin, auth, cashier, catalog, inventory, orders, purchasing
 from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 from ropi_pos_2.ropi_pos_2.tests.test_master_doctypes import make_outlet, make_user
 from ropi_pos_2.ropi_pos_2.tests.test_master_helpers import make_product

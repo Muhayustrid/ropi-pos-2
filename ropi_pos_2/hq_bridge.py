@@ -961,7 +961,7 @@ def _validate_po_for_sync(outlet_doc, po_doc) -> tuple[str, list[dict]]:
 		)
 
 	items = []
-	for row, code in zip(rows, resolved_codes):
+	for row, code in zip(rows, resolved_codes, strict=True):
 		row.hq_item_code = code
 		product_meta = products_by_id.get(row.product)
 		uom_name = (

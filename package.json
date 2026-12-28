@@ -3,9 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "Standalone POS and Outlet Operations SPA for Frappe v16",
-  "scripts": {
-    "dev": "npm --prefix POS run dev",
-    "build": "npm --prefix POS run build",
-    "test": "npm --prefix POS test"
-  }
+	"scripts": {
+		"dev": "npm --prefix POS run dev",
+		"build": "npm --prefix POS run build",
+		"lint": "ruff check ropi_pos_2",
+		"test": "npm --prefix POS run test:run",
+		"test:structure": "python3 -m unittest ropi_pos_2/tests/test_app_structure.py",
+		"check": "npm run lint && npm run test:structure && npm --prefix POS run test:run"
+	}
 }

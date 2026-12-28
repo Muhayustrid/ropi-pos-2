@@ -1,0 +1,69 @@
+import { describe, expect, test } from "vitest"
+import {
+	ROLE_ADMIN,
+	ROLE_CASHIER,
+	ROLE_MANAGER,
+	appRoutes,
+} from "@/router"
+import { isPlainObject } from "@/utils/inventoryHelpers"
+
+const VALID_ROLES = new Set([ROLE_CASHIER, ROLE_MANAGER, ROLE_ADMIN])
+
+const INVENTORY_ONLY_PATHS = [
+	"/inventory/stock",
+	"/inventory/production",
+	"/inventory/ledger",
+	"/inventory/entries",
+	"/purchasing/receipts",
+	"/purchasing/payables",
+	"/reports/stock",
+]
+
+describe("SPA router and mode-gating invariants", () => {
+	test("every route has a unique path and name and avoids PlaceholderPage", () => {
+		const paths = new Set()
+		const names = new Set()
+		for (const route of appRoutes) {
+			expect(paths.has(route.path), `duplicate path: ${route.path}`).toBe(false)
+			expect(names.has(route.name), `duplicate name: ${route.name}`).toBe(false)
+			paths.add(route.path)
+			names.add(route.name)
+			expect(String(route.component || "")).not.toContain("PlaceholderPage")
+		}
+	})
+
+	test("every non-public route declares explicit valid POS 2 roles", () => {
+		for (const route of appRoutes) {
+			if (route.meta?.public || route.redirect) {
+				continue
+			}
+			expect(Array.isArray(route.meta?.roles), `missing roles on ${route.path}`).toBe(true)
+			expect(route.meta.roles.length, `empty roles on ${route.path}`).toBeGreaterThan(0)
+			for (const role of route.meta.roles) {
+				expect(VALID_ROLES.has(role), `invalid role ${role} on ${route.path}`).toBe(true)
+			}
+		}
+	})
+
+	test("inventory-only routes require enable_inventory and daily stock requires simple mode", () => {
+		const byPath = new Map(appRoutes.map((route) => [route.path, route]))
+		for (const path of INVENTORY_ONLY_PATHS) {
+			const route = byPath.get(path)
+			expect(route, `missing route ${path}`).toBeDefined()
+			expect(route.meta?.requiresInventory, `${path} must set requiresInventory: true`).toBe(true)
+		}
+		const dailyStock = byPath.get("/daily-stock")
+		expect(dailyStock?.meta?.requiresSimpleMode).toBe(true)
+	})
+
+	test("isPlainObject rejects arrays, null, and primitives while accepting plain API objects", () => {
+		expect(isPlainObject({ count: 1 })).toBe(true)
+		expect(isPlainObject({})).toBe(true)
+		expect(isPlainObject([])).toBe(false)
+		expect(isPlainObject([1, 2])).toBe(false)
+		expect(isPlainObject(null)).toBe(false)
+		expect(isPlainObject(undefined)).toBe(false)
+		expect(isPlainObject("text")).toBe(false)
+		expect(isPlainObject(42)).toBe(false)
+	})
+})
