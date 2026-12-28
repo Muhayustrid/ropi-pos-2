@@ -100,7 +100,7 @@ class TestSkuDashboardAndReadiness(IntegrationTestCase):
 			self.outlet_a.name,
 			{"product_name": "Roti Coklat", "sku": "ROT-0001", "price": 15000, "hpp": 6000},
 		)
-		make_order(
+		paid_order = make_order(
 			self.outlet_a.name,
 			self.cashier_a.name,
 			status="Paid",
@@ -160,6 +160,36 @@ class TestSkuDashboardAndReadiness(IntegrationTestCase):
 			"net_margin_pct",
 		):
 			self.assertNotIn(forbidden, cashier_summary["kpis"])
+
+		# Return orders reduce today_sales so Beranda matches net sales in Transactions & Shift closing.
+		frappe.set_user(self.outlet_admin_a.name)
+		make_order(
+			self.outlet_a.name,
+			self.cashier_a.name,
+			status="Returned",
+			is_return=1,
+			return_against=paid_order.name,
+			return_reason="Uji retur sebagian",
+			subtotal=-15000,
+			grand_total=-15000,
+			total_hpp=-6000,
+			gross_profit=-9000,
+			items=[
+				{
+					"product": prod["name"],
+					"qty": -1,
+					"unit_price": 15000,
+					"line_total": -15000,
+					"unit_hpp": 6000,
+					"total_hpp": -6000,
+				}
+			],
+		)
+		after_return = auth.get_dashboard_summary(self.outlet_a.name)["kpis"]
+		self.assertEqual(after_return["today_sales"], 15000.0)
+		self.assertEqual(after_return["today_orders"], 1)
+		self.assertEqual(after_return["today_gross_profit"], 9000.0)
+		self.assertEqual(after_return["today_net_profit"], 4000.0)
 
 	def test_expanded_outlet_readiness_tracks_required_and_optional_checks(self):
 		frappe.set_user(self.global_admin.name)

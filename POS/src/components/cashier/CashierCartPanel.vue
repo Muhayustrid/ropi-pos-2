@@ -711,7 +711,7 @@ function lineUnit(line) {
 	if (line.is_package) {
 		return ""
 	}
-	return line.unit || productMap.value.get(line.product)?.unit || ""
+	return line.unit_name || productMap.value.get(line.product)?.unit_name || ""
 }
 
 function markThumbBroken(lineKey) {

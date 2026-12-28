@@ -5,7 +5,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, today
 
 from ropi_pos_2.api import admin, purchasing
-from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
+from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER, ROLE_OUTLET_ADMIN
 from ropi_pos_2.suppliers import DEFAULT_HQ_SUPPLIER_NAME, ensure_default_hq_supplier
 
 
@@ -383,3 +383,69 @@ class TestSharedHQSupplier(FrappeTestCase):
 		# duplicate_outlet_catalog never copies global suppliers.
 		dup_res = admin.duplicate_outlet_catalog(outlet_a.name, outlet_b.name, include_suppliers=1)
 		self.assertEqual(dup_res["copied"].get("suppliers", 0), 0)
+
+	def test_outlet_admin_can_manage_own_local_suppliers_but_not_global_or_hq(self):
+		outlet_a = self._create_outlet("SHQ-OA-A", "Outlet Admin A", hq_bridge_mode="Off")
+		outlet_b = self._create_outlet("SHQ-OA-B", "Outlet Admin B", hq_bridge_mode="Off")
+
+		admin_user, _ = self._create_user("shq-oa-global@example.com", ROLE_ADMIN, all_outlets=1)
+		oa_a, _ = self._create_user("shq-oa-a@example.com", ROLE_OUTLET_ADMIN, outlets=[outlet_a.name])
+
+		frappe.set_user(admin_user.name)
+		global_sup = purchasing.save_supplier(
+			outlet_a.name,
+			{
+				"supplier_name": "Global Vendor OA",
+				"is_global": 1,
+				"is_hq_supplier": 0,
+				"allowed_outlets": [outlet_a.name],
+			},
+		)
+		local_hq_sup = purchasing.save_supplier(
+			outlet_a.name,
+			{"supplier_name": "Local HQ Vendor OA", "is_global": 0, "is_hq_supplier": 1},
+		)
+		other_local_sup = purchasing.save_supplier(
+			outlet_b.name,
+			{"supplier_name": "Other Outlet Vendor", "is_global": 0, "is_hq_supplier": 0},
+		)
+
+		frappe.set_user(oa_a.name)
+		created = purchasing.save_supplier(
+			outlet_a.name,
+			{"supplier_name": "Supplier Lokal OA", "phone": "081312345678", "is_active": 1},
+		)
+		self.assertEqual(created["is_global"], 0)
+		self.assertEqual(created["is_hq_supplier"], 0)
+		self.assertEqual(created["can_edit"], 1)
+
+		updated = purchasing.save_supplier(
+			outlet_a.name,
+			{"name": created["name"], "supplier_name": "Supplier Lokal OA Edited", "is_active": 1},
+		)
+		self.assertEqual(updated["supplier_name"], "Supplier Lokal OA Edited")
+
+		rows = {row["name"]: row for row in purchasing.list_suppliers(outlet_a.name)}
+		self.assertEqual(rows[created["name"]]["can_edit"], 1)
+		self.assertEqual(rows[global_sup["name"]]["can_edit"], 0)
+		self.assertEqual(rows[local_hq_sup["name"]]["can_edit"], 0)
+
+		# Outlet Admin cannot create/edit/delete global, HQ, or other-outlet suppliers.
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.save_supplier(outlet_a.name, {"supplier_name": "Bad Global", "is_global": 1})
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.save_supplier(outlet_a.name, {"supplier_name": "Bad HQ", "is_hq_supplier": 1})
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.save_supplier(outlet_a.name, {"name": global_sup["name"], "supplier_name": "Hijack"})
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.save_supplier(outlet_a.name, {"name": local_hq_sup["name"], "supplier_name": "Hijack HQ"})
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.delete_supplier(outlet_a.name, global_sup["name"])
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.delete_supplier(outlet_a.name, local_hq_sup["name"])
+		with self.assertRaises(frappe.PermissionError):
+			purchasing.delete_supplier(outlet_b.name, other_local_sup["name"])
+
+		# Outlet Admin can delete their own unused local supplier.
+		del_res = purchasing.delete_supplier(outlet_a.name, created["name"])
+		self.assertEqual(del_res["action"], "deleted")

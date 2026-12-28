@@ -898,6 +898,10 @@ onMounted(() => {
 @media (pointer: coarse) {
 	.field-control {
 		font-size: 16px;
+		height: auto;
+		min-height: 44px;
+		padding-top: 6px;
+		padding-bottom: 6px;
 	}
 }
 </style>

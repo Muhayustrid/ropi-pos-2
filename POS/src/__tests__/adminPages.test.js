@@ -259,10 +259,9 @@ describe("OutletsPage", () => {
 		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
 		expect(wrapper.find('[data-archive-outlet="OUT-1"]').exists()).toBe(false)
 		expect(wrapper.find('[data-training-outlet="OUT-1"]').exists()).toBe(false)
-		expect(wrapper.find("[data-hq-section]").exists()).toBe(true)
+		expect(wrapper.find("[data-hq-section]").exists()).toBe(false)
 		expect(wrapper.find("[data-outlet-is-training]").exists()).toBe(false)
 		expect(wrapper.find("[data-outlet-is-active]").exists()).toBe(false)
-		expect(wrapper.text()).toContain("Tersimpan (terenkripsi)")
 
 		await wrapper.find("[data-outlet-form]").trigger("submit.prevent")
 		await flushPromises()
@@ -271,9 +270,9 @@ describe("OutletsPage", () => {
 		expect(updateCall).toBeTruthy()
 		expect(updateCall.body.data).not.toHaveProperty("is_training")
 		expect(updateCall.body.data).not.toHaveProperty("is_active")
+		expect(updateCall.body.data).not.toHaveProperty("hq_bridge_mode")
 		expect(updateCall.body.data).not.toHaveProperty("hq_api_key")
 		expect(updateCall.body.data).not.toHaveProperty("hq_api_secret")
-		expect(updateCall.body.data.hq_bridge_mode).toBe("Remote REST API")
 	})
 
 	test("Global Admin sees HQ masked status, fail-closed warning, duplicate menu, and reset training confirmation gate", async () => {

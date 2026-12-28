@@ -319,12 +319,12 @@
 				</div>
 
 				<div class="form-grid-2">
-					<label class="checkbox-control">
+					<label v-if="isGlobalAdmin || form.is_hq_supplier" class="checkbox-control">
 						<input
 							v-model="form.is_hq_supplier"
 							type="checkbox"
 							data-supplier-hq
-							:disabled="isReadOnly"
+							:disabled="isReadOnly || !isGlobalAdmin"
 						/>
 						<span>{{ t("suppliers.hqLabel") }}</span>
 					</label>
@@ -701,10 +701,10 @@ async function submitForm() {
 		phone: String(form.phone || "").trim(),
 		address: String(form.address || "").trim(),
 		notes: String(form.notes || "").trim(),
-		is_hq_supplier: form.is_hq_supplier ? 1 : 0,
 		is_active: form.is_active ? 1 : 0,
 	}
 	if (isGlobalAdmin.value) {
+		data.is_hq_supplier = form.is_hq_supplier ? 1 : 0
 		if (!form.name) data.is_global = form.is_global ? 1 : 0
 		if (form.is_global) data.allowed_outlets = [...form.allowed_outlets]
 	}

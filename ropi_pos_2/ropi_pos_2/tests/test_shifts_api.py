@@ -48,6 +48,12 @@ class TestShiftsApi(IntegrationTestCase):
 		self.pm_qris_a = self._make_payment_method(self.outlet_a.name, "QRIS", "QRIS")
 		self.pm_transfer_a = self._make_payment_method(self.outlet_a.name, "Transfer BCA", "Transfer")
 
+		# Isolate from any site-level global shift slots so free-label shift tests stay deterministic.
+		settings = frappe.get_single("POS 2 Settings")
+		if settings.get("shift_slots"):
+			settings.set("shift_slots", [])
+			settings.save(ignore_permissions=True)
+
 	def tearDown(self):
 		frappe.set_user(self.orig_user)
 		frappe.db.rollback()

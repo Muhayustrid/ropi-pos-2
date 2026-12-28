@@ -547,6 +547,14 @@ def build_closing_summary(
 	summary = build_shift_summary(shift_doc, metrics, cash_difference=cash_difference, outlet_info=outlet_info)
 	summary["blind_closing"] = blind_closing
 	summary["server_now"] = str(now_datetime())
+	if shift_doc.status == "Open":
+		summary["expense_categories"] = frappe.get_all(
+			"POS 2 Expense Category",
+			filters={"outlet": shift_doc.outlet, "is_active": 1},
+			fields=["name", "category_name"],
+			order_by="category_name asc",
+			limit=100,
+		)
 	if blind_closing:
 		summary["expected_cash"] = None
 		summary["cash_difference"] = None

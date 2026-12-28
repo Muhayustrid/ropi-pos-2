@@ -100,6 +100,7 @@ export const useCartStore = defineStore("cart", () => {
 			name: product.product_name || productId,
 			image: product.image || "",
 			unit: product.unit || "",
+			unit_name: product.unit_name || "",
 			unit_price: toNumber(product.price, 0),
 			qty: qtyNum,
 			item_note: "",

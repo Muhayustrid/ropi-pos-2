@@ -593,7 +593,8 @@ describe("PurchasingSuppliersPage", () => {
 		vi.unstubAllGlobals()
 	})
 
-	test("renders Supplier HQ badge and submits is_hq_supplier on save", async () => {
+	test("Global Admin renders Supplier HQ badge and submits is_hq_supplier on save", async () => {
+		seedUser("POS 2 Admin")
 		const calls = []
 		fetch.mockImplementation(async (url, options) => {
 			const method = parseMethodFromUrl(url)
@@ -614,6 +615,9 @@ describe("PurchasingSuppliersPage", () => {
 						},
 					],
 				})
+			}
+			if (method === "ropi_pos_2.api.admin.list_outlets") {
+				return jsonResponse({ message: [] })
 			}
 			if (method === "ropi_pos_2.api.purchasing.save_supplier") {
 				return jsonResponse({ message: { name: "SUP-NEW", ...body.data } })
@@ -640,6 +644,41 @@ describe("PurchasingSuppliersPage", () => {
 		expect(saveCall.body.outlet).toBe("OUT-1")
 		expect(saveCall.body.data.supplier_name).toBe("PT Tepung Sejahtera")
 		expect(saveCall.body.data.is_hq_supplier).toBe(1)
+	})
+
+	test("Outlet Admin hides HQ toggle and submits local supplier without is_hq_supplier", async () => {
+		seedUser("POS 2 Outlet Admin")
+		const calls = []
+		fetch.mockImplementation(async (url, options) => {
+			const method = parseMethodFromUrl(url)
+			const body = parseJsonBody(options)
+			calls.push({ method, body })
+
+			if (method === "ropi_pos_2.api.purchasing.list_suppliers") {
+				return jsonResponse({ message: [] })
+			}
+			if (method === "ropi_pos_2.api.purchasing.save_supplier") {
+				return jsonResponse({ message: { name: "SUP-LOC", ...body.data } })
+			}
+			throw new Error(`Unexpected call: ${method}`)
+		})
+
+		const wrapper = mount(PurchasingSuppliersPage, {
+			global: { stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		await wrapper.find("[data-add-supplier]").trigger("click")
+		expect(wrapper.find("[data-supplier-hq]").exists()).toBe(false)
+		await wrapper.find("[data-supplier-name]").setValue("Supplier Tepung Lokal")
+		await wrapper.find("[data-supplier-form]").trigger("submit")
+		await flushPromises()
+
+		const saveCall = calls.find(
+			(c) => c.method === "ropi_pos_2.api.purchasing.save_supplier",
+		)
+		expect(saveCall.body.data.supplier_name).toBe("Supplier Tepung Lokal")
+		expect(saveCall.body.data).not.toHaveProperty("is_hq_supplier")
 	})
 
 	test("opens Manager global supplier in read-only sheet on row click", async () => {

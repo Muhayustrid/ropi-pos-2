@@ -178,7 +178,7 @@
 
 							<tr class="pnl-total-row">
 								<td class="label-accent">Laba Bersih Operasional</td>
-								<td class="label-accent">Hasil Akhir</td>
+								<td class="label-accent col-cat">Hasil Akhir</td>
 								<td
 									v-for="col in visibleMonths"
 									:key="`net-${col.month}`"

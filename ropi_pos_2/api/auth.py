@@ -196,19 +196,30 @@ def get_dashboard_summary(outlet: str) -> dict:
 	day_start = f"{today_str} 00:00:00"
 	day_end = f"{today_str} 23:59:59"
 
-	paid_rows = frappe.get_all(
+	order_rows = frappe.get_all(
 		"POS 2 Order",
 		filters={
 			"outlet": clean_outlet,
-			"status": "Paid",
-			"is_return": 0,
+			"status": ["in", ["Paid", "Returned"]],
 			"order_datetime": ["between", [day_start, day_end]],
 		},
-		fields=["grand_total"],
+		fields=["status", "is_return", "grand_total"],
 		limit=0,
 	)
-	today_sales = sum(flt(row.grand_total) for row in paid_rows)
-	today_orders = len(paid_rows)
+	paid_sales = sum(
+		flt(row.grand_total)
+		for row in order_rows
+		if row.status == "Paid" and not cint(row.is_return)
+	)
+	return_sales = sum(
+		abs(flt(row.grand_total))
+		for row in order_rows
+		if row.status == "Returned"
+	)
+	today_sales = paid_sales - return_sales
+	today_orders = sum(
+		1 for row in order_rows if row.status == "Paid" and not cint(row.is_return)
+	)
 	pending_drafts = cint(
 		frappe.db.count("POS 2 Order", {"outlet": clean_outlet, "status": "Draft"})
 	)

@@ -116,7 +116,7 @@
 							:disabled="generatingSku || !selectedPrefix"
 							@click="generateAutoSku"
 						>
-							<span class="ms" aria-hidden="true">auto_awesome</span>
+							<span class="ms" aria-hidden="true">sync</span>
 							<span>{{
 								generatingSku ? t("products.skuAutoGenerating") : t("products.skuAutoGenerate")
 							}}</span>
@@ -865,6 +865,7 @@ function copySkuToBarcode() {
 }
 .sku-auto-row {
 	margin-top: 2px;
+	flex-wrap: wrap;
 }
 .sku-prefix-select,
 .select-grow {
@@ -872,6 +873,8 @@ function copySkuToBarcode() {
 	min-width: 0;
 }
 .sku-prefix-select {
+	flex: 1 1 130px;
+	min-width: 110px;
 	min-height: 36px;
 	font-size: 13px;
 }

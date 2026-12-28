@@ -681,7 +681,7 @@
 					</div>
 				</div>
 
-				<div v-if="isAdmin" class="form-section" data-hq-section>
+				<div v-if="isGlobalAdmin" class="form-section" data-hq-section>
 					<h3 class="section-title">{{ t("outlets.sectionHq") }}</h3>
 					<div class="form-grid-2">
 						<div class="form-field">
@@ -1362,6 +1362,15 @@ const STAT_LABEL_KEYS = Object.freeze({
 	"POS 2 Promo": "outlets.statPromos",
 	"POS 2 Coupon": "outlets.statCoupons",
 	"POS 2 Customer": "outlets.statCustomers",
+	"POS 2 Purchase Order": "outlets.statPurchaseOrders",
+	"POS 2 Purchase Receipt": "outlets.statPurchaseReceipts",
+	"POS 2 Purchase Payment": "outlets.statPurchasePayments",
+	"POS 2 Stock Entry": "outlets.statStockEntries",
+	"POS 2 Stock Ledger": "outlets.statStockLedgers",
+	"POS 2 HPP History": "outlets.statHppHistories",
+	"POS 2 Expense": "outlets.statExpenseEntries",
+	"POS 2 Refund Code": "outlets.statRefundCodes",
+	"POS 2 Price List": "outlets.statPriceLists",
 })
 
 const auth = useAuthStore()
@@ -1376,7 +1385,7 @@ const hqPriceLists = ref([])
 let hqPriceListsLoaded = false
 
 async function ensureHqPriceListsLoaded() {
-	if (!isAdmin.value || hqPriceListsLoaded) return
+	if (!isGlobalAdmin.value || hqPriceListsLoaded) return
 	hqPriceListsLoaded = true
 	try {
 		const res = await callMethod("ropi_pos_2.api.admin.list_hq_price_lists")
@@ -2095,9 +2104,6 @@ function buildOutletPayload(creating) {
 		data.is_active = form.is_active ? 1 : 0
 		data.is_training = form.is_training ? 1 : 0
 		data.enable_inventory = form.enable_inventory ? 1 : 0
-	}
-
-	if (isAdmin.value) {
 		data.hq_bridge_mode = form.hq_bridge_mode || "Off"
 		data.hq_base_url = String(form.hq_base_url || "").trim()
 		data.hq_customer_name = String(form.hq_customer_name || "").trim()

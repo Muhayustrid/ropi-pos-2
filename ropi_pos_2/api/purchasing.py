@@ -53,7 +53,12 @@ from ropi_pos_2.ropi_pos_2.doctype.pos_2_purchase_order.pos_2_purchase_order imp
 	VALID_PAYMENT_STATUSES,
 	VALID_PO_STATUSES,
 )
-from ropi_pos_2.access_policy import require_any_capability, require_capability, require_global_admin
+from ropi_pos_2.access_policy import (
+	has_capability,
+	require_any_capability,
+	require_capability,
+	require_global_admin,
+)
 from ropi_pos_2.suppliers import (
 	get_allowed_global_supplier_names,
 	get_supplier_allowed_outlets_map,
@@ -183,6 +188,13 @@ def list_suppliers(
 	clean_outlet = require_str(outlet, "Outlet")
 	access = require_any_capability(clean_outlet, ("can_manage_purchasing", "can_manage_inventory"))
 	is_admin = bool(access and access.get("is_global_admin"))
+	can_manage_local = bool(
+		is_admin
+		or (
+			has_capability(access, "can_manage_outlet_settings")
+			and has_capability(access, "can_manage_purchasing")
+		)
+	)
 	show_inactive = bool(_parse_flag(include_inactive, "Tampilkan nonaktif"))
 	show_all_global = is_admin and bool(_parse_flag(include_all_global, "Tampilkan semua supplier global"))
 	clean_search = (search or "").strip()
@@ -222,7 +234,13 @@ def list_suppliers(
 		else {}
 	)
 	serialized = [
-		_serialize_supplier_row(row, outlet=clean_outlet, is_admin=is_admin, allowed_map=allowed_map)
+		_serialize_supplier_row(
+			row,
+			outlet=clean_outlet,
+			is_admin=is_admin,
+			can_manage_local=can_manage_local,
+			allowed_map=allowed_map,
+		)
 		for row in [*global_rows, *local_rows]
 	]
 	serialized.sort(
@@ -237,12 +255,18 @@ def list_suppliers(
 
 @frappe.whitelist(methods=["POST"])
 def save_supplier(outlet: str, data: dict | str) -> dict:
-	require_global_admin()
 	clean_outlet = require_str(outlet, "Outlet")
+	access = require_capability(clean_outlet, "can_manage_outlet_settings")
 	require_capability(clean_outlet, "can_manage_purchasing")
+	is_global_admin = bool(access.get("is_global_admin"))
 	payload = parse_dict_arg(data, "Data supplier")
 
 	doc = _load_or_new_supplier_doc(clean_outlet, payload)
+	if not is_global_admin and cint(doc.is_hq_supplier):
+		frappe.throw(
+			"Hanya Admin global POS 2 yang dapat mengelola Supplier HQ (Pusat).",
+			frappe.PermissionError,
+		)
 	_apply_required_name(doc, payload, "supplier_name", "Nama supplier")
 	_apply_optional_text(
 		doc,
@@ -250,7 +274,13 @@ def save_supplier(outlet: str, data: dict | str) -> dict:
 		(("phone", "Nomor telepon"), ("address", "Alamat"), ("notes", "Catatan")),
 	)
 	if "is_hq_supplier" in payload:
-		doc.is_hq_supplier = _parse_flag(payload["is_hq_supplier"], "Supplier HQ")
+		want_hq = _parse_flag(payload["is_hq_supplier"], "Supplier HQ")
+		if want_hq and not is_global_admin:
+			frappe.throw(
+				"Hanya Admin global POS 2 yang dapat menandai Supplier HQ (Pusat).",
+				frappe.PermissionError,
+			)
+		doc.is_hq_supplier = want_hq
 	_apply_common_flags(doc, payload)
 	if cint(doc.is_global) and "allowed_outlets" in payload:
 		cleaned_outlets = _parse_allowed_outlets(payload.get("allowed_outlets"))
@@ -260,21 +290,29 @@ def save_supplier(outlet: str, data: dict | str) -> dict:
 	return _serialize_supplier_row(
 		doc,
 		outlet=clean_outlet,
-		is_admin=True,
+		is_admin=is_global_admin,
+		can_manage_local=True,
 		allowed_map={doc.name: allowed_outlets},
 	)
 
 
 @frappe.whitelist(methods=["POST"])
 def delete_supplier(outlet: str, name: str) -> dict:
-	require_global_admin()
 	clean_outlet = require_str(outlet, "Outlet")
+	require_capability(clean_outlet, "can_manage_outlet_settings")
 	require_capability(clean_outlet, "can_manage_purchasing")
 	clean_name = require_str(name, "Supplier")
-	row = frappe.db.get_value("POS 2 Supplier", clean_name, ["name", "outlet", "is_global"], as_dict=True)
+	row = frappe.db.get_value(
+		"POS 2 Supplier",
+		clean_name,
+		["name", "outlet", "is_global", "is_hq_supplier"],
+		as_dict=True,
+	)
 	if not row:
 		frappe.throw(f"Supplier '{clean_name}' tidak ditemukan.", frappe.DoesNotExistError)
-	if not cint(row.is_global):
+	if cint(row.is_global) or cint(row.is_hq_supplier):
+		require_global_admin()
+	else:
 		_require_scoped_record("POS 2 Supplier", clean_outlet, clean_name, "Supplier", capability="can_manage_purchasing")
 	reference_checks = [
 		("POS 2 Purchase Order", {"supplier": clean_name}),
@@ -1927,6 +1965,7 @@ def _serialize_supplier_row(
 	*,
 	outlet: str,
 	is_admin: bool,
+	can_manage_local: bool = False,
 	allowed_map: dict[str, list[str]],
 ) -> dict:
 	data = {field: row.get(field) for field in SUPPLIER_FIELDS}
@@ -1934,7 +1973,8 @@ def _serialize_supplier_row(
 	is_hq = 1 if cint(data.get("is_hq_supplier")) else 0
 	data["is_global"] = is_global
 	data["applies_to_all_frc"] = 1 if (is_global and is_hq) else 0
-	data["can_edit"] = 1 if is_admin else 0
+	# Outlet Admin can manage local non-HQ suppliers; Global Admin can manage all.
+	data["can_edit"] = 1 if (is_admin or (can_manage_local and not is_global and not is_hq)) else 0
 	if is_global:
 		if is_admin:
 			outlets = list(allowed_map.get(data["name"], []))

@@ -220,12 +220,117 @@
 
 				<ShiftSummaryMetrics :shift="summary" />
 
-				<div v-if="summaryCashExpenses.length" class="collapsible-card" data-closing-expenses-list>
+				<div
+					v-if="summaryCashExpenses.length || canRecordShiftExpense"
+					class="collapsible-card"
+					data-closing-expenses-list
+				>
 					<div class="collapsible-head-static">
 						<span>{{ t("shifts.cashExpensesHeading", { count: summaryCashExpenses.length }) }}</span>
-						<strong class="tabular-nums">-{{ formatRupiah(summary.total_cash_expenses) }}</strong>
+						<div class="expense-head-right">
+							<strong v-if="summaryCashExpenses.length" class="tabular-nums">
+								-{{ formatRupiah(summary.total_cash_expenses) }}
+							</strong>
+							<button
+								v-if="canRecordShiftExpense"
+								type="button"
+								class="btn btn-secondary btn-sm expense-toggle-btn"
+								data-toggle-shift-expense
+								:aria-expanded="String(expenseFormOpen)"
+								:disabled="expenseSaving"
+								@click="toggleShiftExpenseForm"
+							>
+								<span class="ms" aria-hidden="true">{{ expenseFormOpen ? "close" : "add" }}</span>
+								<span>{{ expenseFormOpen ? t("common.cancel") : t("shifts.recordExpenseBtn") }}</span>
+							</button>
+						</div>
 					</div>
-					<ul class="mini-list">
+					<NoticeBanner
+						v-if="expenseNotice"
+						type="success"
+						:inline="true"
+						class="expense-inline-banner"
+						data-shift-expense-notice
+						:message="expenseNotice"
+						@close="expenseNotice = ''"
+					/>
+					<div v-if="expenseFormOpen && canRecordShiftExpense" class="shift-expense-form" data-shift-expense-form>
+						<NoticeBanner
+							v-if="expenseError"
+							type="error"
+							:inline="true"
+							:message="expenseError"
+							@close="expenseError = ''"
+						/>
+						<p v-if="!shiftExpenseCategories.length" class="field-hint">
+							{{ t("shifts.expenseNoCategory") }}
+						</p>
+						<template v-else>
+							<div class="expense-grid">
+								<div class="form-field">
+									<label :for="expenseCatId" class="form-label">
+										{{ t("shifts.expenseCategoryLabel") }} <span class="required">*</span>
+									</label>
+									<select
+										:id="expenseCatId"
+										v-model="expenseCategory"
+										class="form-input form-select field-control"
+										data-shift-expense-category
+										:disabled="expenseSaving"
+									>
+										<option
+											v-for="cat in shiftExpenseCategories"
+											:key="cat.name"
+											:value="cat.name"
+										>
+											{{ cat.category_name }}
+										</option>
+									</select>
+								</div>
+								<div class="form-field">
+									<label :for="expenseAmountId" class="form-label">
+										{{ t("shifts.expenseAmountLabel") }} <span class="required">*</span>
+									</label>
+									<IndonesianNumberInput
+										:id="expenseAmountId"
+										v-model="expenseAmount"
+										class="field-control"
+										data-shift-expense-amount
+										:disabled="expenseSaving"
+									/>
+								</div>
+							</div>
+							<div class="form-field">
+								<label :for="expenseDescId" class="form-label">
+									{{ t("shifts.expenseDescLabel") }} <span class="required">*</span>
+								</label>
+								<input
+									:id="expenseDescId"
+									v-model="expenseDescription"
+									type="text"
+									maxlength="160"
+									class="form-input field-control"
+									data-shift-expense-desc
+									:disabled="expenseSaving"
+									:placeholder="t('shifts.expenseDescPlaceholder')"
+									@keydown.enter.prevent="submitShiftExpense"
+								/>
+							</div>
+							<div class="expense-form-actions">
+								<button
+									type="button"
+									class="btn btn-primary btn-sm"
+									data-shift-expense-submit
+									:disabled="expenseSaving"
+									@click="submitShiftExpense"
+								>
+									<span class="ms" aria-hidden="true">save</span>
+									<span>{{ expenseSaving ? t("shifts.expenseSaving") : t("shifts.expenseSaveBtn") }}</span>
+								</button>
+							</div>
+						</template>
+					</div>
+					<ul v-if="summaryCashExpenses.length" class="mini-list">
 						<li v-for="exp in summaryCashExpenses" :key="exp.name" class="mini-list-row">
 							<span>{{ exp.description }} <small>({{ exp.category_name }})</small></span>
 							<strong class="tabular-nums">{{ formatRupiah(exp.amount) }}</strong>
@@ -456,6 +561,9 @@ const shiftLabelId = `${formId}-label`
 const closingCashId = `${formId}-closing-cash`
 const closingNotesId = `${formId}-closing-notes`
 const closingNotesErrorId = `${formId}-closing-notes-error`
+const expenseCatId = `${formId}-expense-category`
+const expenseAmountId = `${formId}-expense-amount`
+const expenseDescId = `${formId}-expense-desc`
 
 const openingCash = ref(0)
 const shiftLabel = ref("")
@@ -473,6 +581,13 @@ const joining = ref(false)
 const printing = ref(false)
 const errorMessage = ref("")
 const printError = ref("")
+const expenseFormOpen = ref(false)
+const expenseCategory = ref("")
+const expenseAmount = ref("")
+const expenseDescription = ref("")
+const expenseSaving = ref(false)
+const expenseError = ref("")
+const expenseNotice = ref("")
 
 let loadSeq = 0
 
@@ -505,6 +620,16 @@ const isMandatoryOpen = computed(
 const isBlindClosing = computed(() => Boolean(summary.value?.blind_closing))
 const summaryCashExpenses = computed(() =>
 	Array.isArray(summary.value?.cash_expenses) ? summary.value.cash_expenses : [],
+)
+const shiftExpenseCategories = computed(() =>
+	Array.isArray(summary.value?.expense_categories) ? summary.value.expense_categories : [],
+)
+const canRecordShiftExpense = computed(
+	() =>
+		props.mode === "close" &&
+		Boolean(summary.value) &&
+		summary.value?.status === "Open" &&
+		auth.hasAnyCapability(["can_sell", "can_join_shift", "can_manage_expenses"]),
 )
 const summaryOrders = computed(() =>
 	Array.isArray(summary.value?.orders) ? summary.value.orders : [],
@@ -666,6 +791,57 @@ function resetState() {
 	printing.value = false
 	errorMessage.value = ""
 	printError.value = ""
+	expenseFormOpen.value = false
+	expenseCategory.value = ""
+	expenseAmount.value = ""
+	expenseDescription.value = ""
+	expenseSaving.value = false
+	expenseError.value = ""
+	expenseNotice.value = ""
+}
+
+function toggleShiftExpenseForm() {
+	expenseError.value = ""
+	expenseNotice.value = ""
+	expenseFormOpen.value = !expenseFormOpen.value
+	if (expenseFormOpen.value && !expenseCategory.value && shiftExpenseCategories.value.length) {
+		expenseCategory.value = shiftExpenseCategories.value[0].name
+	}
+}
+
+async function submitShiftExpense() {
+	if (expenseSaving.value || !props.outlet) {
+		return
+	}
+	expenseError.value = ""
+	expenseNotice.value = ""
+	const category = expenseCategory.value || shiftExpenseCategories.value[0]?.name || ""
+	const amount = Number(expenseAmount.value)
+	const description = expenseDescription.value.trim()
+	if (!category || !Number.isFinite(amount) || amount <= 0 || !description) {
+		expenseError.value = t("shifts.expenseInvalid")
+		return
+	}
+	expenseSaving.value = true
+	try {
+		await callMethod("ropi_pos_2.api.shifts.record_shift_expense", {
+			outlet: props.outlet,
+			data: {
+				category,
+				amount,
+				description,
+			},
+		})
+		expenseFormOpen.value = false
+		expenseAmount.value = ""
+		expenseDescription.value = ""
+		expenseNotice.value = t("shifts.expenseSaved")
+		await loadSummary()
+	} catch (error) {
+		expenseError.value = error?.message || t("common.saveFailed")
+	} finally {
+		expenseSaving.value = false
+	}
 }
 
 async function fetchOpeningContext() {
@@ -918,7 +1094,7 @@ async function handlePrintClosing() {
 }
 
 function closeDialog() {
-	if (isMandatoryOpen.value || submitting.value || printing.value || joining.value) {
+	if (isMandatoryOpen.value || submitting.value || printing.value || joining.value || expenseSaving.value) {
 		return
 	}
 	emit("update:open", false)
@@ -1089,6 +1265,49 @@ watch(
 }
 .collapsible-toggle {
 	cursor: pointer;
+}
+.expense-head-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
+.expense-toggle-btn {
+	min-height: 32px;
+	padding: 0 10px;
+	font-size: 12px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.expense-toggle-btn .ms {
+	font-size: 16px;
+}
+.expense-inline-banner {
+	margin: 8px 12px 0;
+}
+.shift-expense-form {
+	padding: 12px 14px;
+	border-top: 1px solid var(--v2-border, #e8eef6);
+	background: #ffffff;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.expense-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+.expense-form-actions {
+	display: flex;
+	justify-content: flex-end;
+}
+@media (max-width: 640px) {
+	.expense-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 .mini-list {
 	list-style: none;

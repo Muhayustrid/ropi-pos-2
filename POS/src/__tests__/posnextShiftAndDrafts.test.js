@@ -595,4 +595,73 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		await flushPromises()
 		expect(router.currentRoute.value.fullPath).toBe("/cashier?draft=DRF-9")
 	})
+
+	test("ShiftActionDialogs close mode allows Cashier to record a shift cash expense and reloads summary", async () => {
+		let summaryCalls = 0
+		const calls = []
+		fetch.mockImplementation((url, opts) => {
+			const method = parseUrlMethod(url)
+			const body = opts?.body ? JSON.parse(opts.body) : {}
+			calls.push({ method, body })
+			if (method === "ropi_pos_2.api.shifts.get_shift_summary") {
+				summaryCalls += 1
+				const hasExpense = summaryCalls > 1
+				return Promise.resolve(
+					jsonResponse({
+						message: {
+							name: "SHF-EXP",
+							outlet: "OUT-1",
+							status: "Open",
+							cashier: "kasir@example.com",
+							cashier_name: "Kasir Uji",
+							opening_cash: 200000,
+							expected_cash: hasExpense ? 185000 : 200000,
+							total_cash_expenses: hasExpense ? 15000 : 0,
+							cash_expenses: hasExpense
+								? [{ name: "EXP-1", description: "Beli es batu", category_name: "Operasional", amount: 15000 }]
+								: [],
+							expense_categories: [{ name: "CAT-OPS", category_name: "Operasional" }],
+							payments: [],
+							orders: [],
+							pending_drafts: [],
+							blind_closing: false,
+						},
+					}),
+				)
+			}
+			if (method === "ropi_pos_2.api.shifts.record_shift_expense") {
+				return Promise.resolve(jsonResponse({ message: { name: "EXP-1" } }))
+			}
+			return Promise.resolve(jsonResponse({ message: {} }))
+		})
+
+		const pinia = createPinia()
+		setActivePinia(pinia)
+		const auth = useAuthStore()
+		auth.applyContext(makeAuthContext("POS 2 Cashier"))
+
+		const wrapper = mount(ShiftActionDialogs, {
+			props: { open: true, mode: "close", outlet: "OUT-1", shift: { name: "SHF-EXP" } },
+			global: { plugins: [pinia], stubs: { Teleport: true } },
+		})
+		await flushPromises()
+
+		expect(wrapper.find("[data-toggle-shift-expense]").exists()).toBe(true)
+		await wrapper.find("[data-toggle-shift-expense]").trigger("click")
+		await flushPromises()
+
+		await wrapper.find("[data-shift-expense-amount]").setValue("15000")
+		await wrapper.find("[data-shift-expense-desc]").setValue("Beli es batu")
+		await wrapper.find("[data-shift-expense-submit]").trigger("click")
+		await flushPromises()
+
+		const expCall = calls.find((c) => c.method === "ropi_pos_2.api.shifts.record_shift_expense")
+		expect(expCall).toBeTruthy()
+		expect(expCall.body).toEqual({
+			outlet: "OUT-1",
+			data: { category: "CAT-OPS", amount: 15000, description: "Beli es batu" },
+		})
+		expect(summaryCalls).toBe(2)
+		expect(wrapper.text()).toContain("Beli es batu")
+	})
 })

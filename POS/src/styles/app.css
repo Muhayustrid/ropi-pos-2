@@ -2962,8 +2962,11 @@ a:focus-visible {
 	}
 	.filter-bar .form-input,
 	.filter-bar .form-select {
-		height: 38px;
-		font-size: 12px;
+		min-height: 44px;
+		height: auto;
+		padding-top: 6px;
+		padding-bottom: 6px;
+		font-size: 16px;
 	}
 
 	.card {

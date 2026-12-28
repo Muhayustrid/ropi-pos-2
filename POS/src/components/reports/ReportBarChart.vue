@@ -153,14 +153,25 @@ const chart = computed(() => {
 	const step = count > 0 ? Math.max(20, Math.min(44, Math.floor(targetWidth / count))) : 28
 	const width = Math.max(targetWidth, padLeft + padRight + count * step)
 	const maxRaw = Math.max(0, ...list.map((d) => Number(d?.value || 0)))
-	const maxVal = niceUpperBound(maxRaw, props.valueFormat === "count" ? 5 : 1000)
+	const maxVal =
+		props.valueFormat === "count"
+			? Math.max(1, Math.ceil(niceUpperBound(maxRaw, 1)))
+			: niceUpperBound(maxRaw, 1000)
 
-	const tickCount = 5
+	const tickCount =
+		props.valueFormat === "count" ? Math.min(5, Math.max(1, Math.round(maxVal))) : 5
 	const yTicks = []
+	const seenLabels = new Set()
 	for (let i = 0; i <= tickCount; i += 1) {
-		const value = (maxVal / tickCount) * i
+		const rawVal = (maxVal / tickCount) * i
+		const value = props.valueFormat === "count" ? Math.round(rawVal) : rawVal
+		const label = formatAxisVal(value)
+		if (seenLabels.has(label)) {
+			continue
+		}
+		seenLabels.add(label)
 		const y = plotBottom - (value / maxVal) * plotHeight
-		yTicks.push({ value, y, label: formatAxisVal(value) })
+		yTicks.push({ value, y, label })
 	}
 
 	const labelStride = count > 32 ? 2 : 1
