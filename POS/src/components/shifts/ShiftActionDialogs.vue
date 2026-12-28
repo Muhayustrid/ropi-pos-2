@@ -44,14 +44,6 @@
 
 		<div v-else-if="mode === 'open'" class="dialog-form">
 			<NoticeBanner
-				v-if="isMandatoryOpen"
-				type="warning"
-				:inline="true"
-				:dismissible="false"
-				:message="t('cashier.shiftGateBody')"
-			/>
-
-			<NoticeBanner
 				v-if="errorMessage"
 				type="error"
 				:inline="true"
@@ -96,22 +88,20 @@
 				class="dialog-form"
 				@submit.prevent="submitOpen"
 			>
-				<div v-if="handoverInfo" class="handover-card" data-handover-card>
+				<div v-if="showHandoverCard" class="handover-card" data-handover-card>
 					<div class="handover-copy">
-						<strong>{{ t("shifts.handoverTitle") }}</strong>
-						<p>
-							{{
-								t("shifts.handoverBody", {
-									label: handoverShiftLabel,
-									cashier: handoverInfo.cashier_name || handoverInfo.cashier,
-									amount: formatRupiah(handoverInfo.closing_cash),
-								})
-							}}
-						</p>
+						<span class="handover-caption">{{ t("shifts.handoverTitle") }}</span>
+						<div class="handover-main">
+							<strong class="handover-amount tabular-nums">
+								{{ formatRupiah(handoverInfo.closing_cash) }}
+							</strong>
+							<span v-if="handoverMeta" class="handover-meta">{{ handoverMeta }}</span>
+						</div>
 					</div>
 					<button
+						v-if="handoverDiff !== 0"
 						type="button"
-						class="btn btn-secondary btn-sm"
+						class="btn btn-secondary btn-sm handover-use-btn"
 						data-use-handover-cash
 						@click="applyHandoverCash"
 					>
@@ -156,9 +146,6 @@
 					<label :for="openingCashId" class="form-label">
 						{{ t("shifts.openingCashLabel") }}
 						<span v-if="isOpeningCashRequired" class="required">*</span>
-						<span v-else-if="shiftSlots.length" class="optional-tag">
-							{{ t("shifts.openingCashOptionalTag") }}
-						</span>
 					</label>
 					<IndonesianNumberInput
 						:id="openingCashId"
@@ -166,29 +153,16 @@
 						class="field-control"
 						data-opening-cash
 					/>
-					<div v-if="handoverDiff !== null" class="live-diff-row" data-handover-diff>
+					<div
+						v-if="showHandoverCard && handoverDiff !== null && handoverDiff !== 0"
+						class="live-diff-row"
+						data-handover-diff
+					>
 						<span>{{ t("shifts.handoverDiffLabel") }}</span>
 						<strong class="tabular-nums" :class="toneClassForValue(handoverDiff)">
 							{{ formatSignedRupiah(handoverDiff) }}
 						</strong>
 					</div>
-				</div>
-
-				<div v-if="!shiftSlots.length" class="form-field" data-shift-label-field>
-					<label :for="shiftLabelId" class="form-label">
-						{{ t("shifts.shiftLabel") }}
-					</label>
-					<input
-						:id="shiftLabelId"
-						v-model="shiftLabel"
-						type="text"
-						class="form-input field-control"
-						data-shift-label
-						:placeholder="t('shifts.shiftLabelPlaceholder')"
-					/>
-					<p class="field-hint" data-no-slots-hint>
-						{{ t("shifts.noSlotsConfiguredHint") }}
-					</p>
 				</div>
 			</form>
 		</div>
@@ -559,7 +533,6 @@ const auth = useAuthStore()
 const dialogRef = ref(null)
 const formId = useId()
 const openingCashId = `${formId}-opening-cash`
-const shiftLabelId = `${formId}-label`
 const closingCashId = `${formId}-closing-cash`
 const closingNotesId = `${formId}-closing-notes`
 const closingNotesErrorId = `${formId}-closing-notes-error`
@@ -603,12 +576,23 @@ const occupiedShift = computed(() => {
 })
 const canJoinOccupied = computed(() => Boolean(effectiveOpeningCtx.value?.can_join))
 const handoverInfo = computed(() => effectiveOpeningCtx.value?.handover || null)
-const handoverShiftLabel = computed(() => {
-	const raw = String(handoverInfo.value?.shift_label || handoverInfo.value?.shift || "").trim()
-	if (!raw) {
-		return "Shift"
+const showHandoverCard = computed(
+	() => Boolean(handoverInfo.value && Number(handoverInfo.value.closing_cash || 0) > 0),
+)
+const handoverMeta = computed(() => {
+	if (!handoverInfo.value) {
+		return ""
 	}
-	return /^shift\b/i.test(raw) ? raw : `Shift ${raw}`
+	const parts = []
+	const label = String(handoverInfo.value.shift_label || "").trim()
+	if (label) {
+		parts.push(/^shift\b/i.test(label) ? label : `Shift ${label}`)
+	}
+	const cashier = String(handoverInfo.value.cashier_name || handoverInfo.value.cashier || "").trim()
+	if (cashier) {
+		parts.push(cashier)
+	}
+	return parts.join(" · ")
 })
 const shiftSlots = computed(() =>
 	Array.isArray(effectiveOpeningCtx.value?.slots) ? effectiveOpeningCtx.value.slots : [],
@@ -1222,8 +1206,44 @@ watch(
 	background: var(--v2-bg, #f8fafc);
 }
 .handover-card {
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 14px;
 	border-color: #bfdaf5;
 	background: var(--primary-light, #eaf2fb);
+}
+.handover-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.handover-caption {
+	font-size: 12px;
+	font-weight: 500;
+	color: #475569;
+}
+.handover-main {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 4px 8px;
+}
+.handover-amount {
+	font-size: 15px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.handover-meta {
+	font-size: 12.5px;
+	color: #475569;
+}
+.handover-use-btn {
+	flex-shrink: 0;
+	min-height: 34px;
+	padding: 0 12px;
 }
 .pending-drafts-card {
 	border-color: #fde68a;

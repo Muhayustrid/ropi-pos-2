@@ -416,14 +416,14 @@ describe("ShiftActionDialogs", () => {
 		return { wrapper, auth }
 	}
 
-	test("open mode has no hardcoded presets when slots are empty, submits label, and updates auth.activeShift", async () => {
-		const created = makeShiftSummary({ name: "SHIFT-009", shift_label: "Malam", opening_cash: 250000 })
+	test("open mode stays clean with no label or hint clutter when slots are empty and submits opening_cash", async () => {
+		const created = makeShiftSummary({ name: "SHIFT-009", shift_label: "", opening_cash: 250000 })
 		fetch.mockResolvedValueOnce(jsonResponse({ message: created }))
 		const { wrapper, auth } = mountDialog({ mode: "open" })
 
 		expect(wrapper.find("[data-shift-preset]").exists()).toBe(false)
-		expect(wrapper.find("[data-no-slots-hint]").exists()).toBe(true)
-		await wrapper.find("[data-shift-label]").setValue("Malam")
+		expect(wrapper.find("[data-no-slots-hint]").exists()).toBe(false)
+		expect(wrapper.find("[data-shift-label]").exists()).toBe(false)
 		await wrapper.find("[data-opening-cash]").setValue("250.000")
 		expect(wrapper.find("[data-shift-submit]").attributes("form")).toBe(
 			wrapper.find("[data-shift-form]").attributes("id"),
@@ -434,7 +434,6 @@ describe("ShiftActionDialogs", () => {
 		expect(lastCallArgs("ropi_pos_2.api.shifts.open_shift")).toEqual({
 			outlet: "OUT-1",
 			opening_cash: 250000,
-			shift_label: "Malam",
 		})
 		expect(auth.activeShift.name).toBe("SHIFT-009")
 		expect(wrapper.emitted("completed")).toEqual([[created]])

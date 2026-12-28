@@ -410,12 +410,8 @@
 							: t("cashier.shiftGateTitle")
 					}}
 				</h2>
-				<p class="shift-inline-body">
-					{{
-						occupiedDrawerShift
-							? t("cashier.shiftGateOccupiedBody")
-							: t("cashier.shiftGateBody")
-					}}
+				<p v-if="occupiedDrawerShift" class="shift-inline-body">
+					{{ t("cashier.shiftGateOccupiedBody") }}
 				</p>
 				<div class="shift-inline-actions">
 					<button
