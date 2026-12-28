@@ -6,19 +6,6 @@
 
 		<div class="auth-form-wrap">
 			<div class="auth-card">
-				<div class="login-brand">
-					<img
-						v-if="auth.settings.app_logo"
-						:src="auth.settings.app_logo"
-						:alt="appName"
-						class="auth-logo-img"
-					/>
-					<div v-else class="login-logo-fallback" aria-hidden="true">
-						<span class="ms">point_of_sale</span>
-					</div>
-					<span class="login-tagline">{{ t("app.tagline") }}</span>
-				</div>
-
 				<h1 class="auth-title">{{ t("login.title", { app: appName }) }}</h1>
 				<p class="auth-subtitle">{{ t("login.subtitle") }}</p>
 
@@ -264,41 +251,6 @@ onMounted(async () => {
 	z-index: 1;
 	width: 100%;
 	max-width: 420px;
-}
-.login-brand {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	margin-bottom: 20px;
-}
-.auth-logo-img {
-	width: 44px;
-	height: 44px;
-	border-radius: 12px;
-	object-fit: contain;
-	border: 1px solid var(--v2-border, #e8eef6);
-	background: var(--v2-surface, #ffffff);
-	padding: 4px;
-}
-.login-logo-fallback {
-	width: 44px;
-	height: 44px;
-	border-radius: 12px;
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	flex-shrink: 0;
-}
-.login-logo-fallback .ms {
-	font-size: 24px;
-}
-.login-tagline {
-	font-size: 12px;
-	font-weight: 600;
-	color: var(--v2-muted, #64748b);
-	line-height: 1.3;
 }
 .login-alert {
 	margin-top: 16px;

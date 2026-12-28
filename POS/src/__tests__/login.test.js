@@ -96,8 +96,11 @@ describe("LoginPage", () => {
 		await flushPromises()
 
 		expect(wrapper.find("h1").text()).toContain("ROPI Uji")
-		expect(wrapper.find("img.auth-logo-img").attributes("src")).toBe(
-			"/files/uji-logo.png",
+		expect(wrapper.find(".login-brand").exists()).toBe(false)
+		expect(wrapper.find("img.auth-logo-img").exists()).toBe(false)
+		expect(wrapper.find(".login-logo-fallback").exists()).toBe(false)
+		expect(wrapper.text()).not.toContain(
+			"Sistem kasir & operasional outlet mandiri",
 		)
 
 		await wrapper.find("#login-username").setValue("kasir@example.com")

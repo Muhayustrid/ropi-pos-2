@@ -1879,17 +1879,6 @@ footer a:hover {
 	position: relative;
 	overflow: hidden;
 }
-.auth-card::before {
-	content: "";
-	position: absolute;
-	top: 0;
-	left: 0;
-	right: 0;
-	height: 4px;
-	background: linear-gradient(90deg, var(--primary), #3b82f6, var(--primary));
-	background-size: 200% 100%;
-	animation: shimmer 3s linear infinite;
-}
 .auth-card:hover {
 	box-shadow: 0 12px 48px rgba(0, 0, 0, 0.12);
 	transform: translateY(-2px);
