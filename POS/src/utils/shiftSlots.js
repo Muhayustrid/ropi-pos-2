@@ -1,9 +1,7 @@
-import { parseCleanInteger } from "@/utils/masterHelpers"
-
 const TIME_HM_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/
 let slotRowKey = 1
 
-export function makeShiftSlotRow(item = {}, index = 0) {
+export function makeShiftSlotRow(item = {}) {
 	return {
 		_key: slotRowKey++,
 		slot_name: String(item?.slot_name || "").trim(),
@@ -11,7 +9,6 @@ export function makeShiftSlotRow(item = {}, index = 0) {
 		end_time: formatTimeInputValue(item?.end_time),
 		require_opening_cash:
 			item?.require_opening_cash === undefined ? true : Boolean(Number(item.require_opening_cash)),
-		sort_order: Number(item?.sort_order ?? (index + 1) * 10),
 	}
 }
 
@@ -51,20 +48,13 @@ export function validateAndNormalizeShiftSlots(rows, messages) {
 			return { ok: false, error: messages.timeInvalid }
 		}
 
-		const sortOrder = parseCleanInteger(row.sort_order, {
-			defaultValue: (idx + 1) * 10,
-			min: 0,
-		})
-		if (sortOrder === null) {
-			return { ok: false, error: messages.sortInvalid }
-		}
-
+		// Derive sort_order from visual card position so users never manage raw order numbers.
 		normalized.push({
 			slot_name: name,
 			start_time: start ? formatTimeInputValue(start) : "",
 			end_time: end ? formatTimeInputValue(end) : "",
 			require_opening_cash: row.require_opening_cash ? 1 : 0,
-			sort_order: sortOrder,
+			sort_order: (idx + 1) * 10,
 		})
 	}
 	return { ok: true, rows: normalized }

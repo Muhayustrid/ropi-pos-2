@@ -278,13 +278,6 @@
 									check
 								</span>
 							</button>
-							<input
-								v-model="categoryForm.color"
-								type="text"
-								class="form-input field-control hex-input"
-								:aria-label="t('taxonomy.colorHexLabel')"
-								:placeholder="t('taxonomy.colorHexPlaceholder')"
-							/>
 						</div>
 					</div>
 
@@ -928,10 +921,6 @@ watch(
 }
 .swatch-check {
 	font-size: 18px;
-}
-.hex-input {
-	width: 112px;
-	font-variant-numeric: tabular-nums;
 }
 .icon-grid {
 	display: grid;

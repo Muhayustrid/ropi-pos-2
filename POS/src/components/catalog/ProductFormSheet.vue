@@ -168,29 +168,6 @@
 									placeholder="Roti"
 								/>
 							</label>
-							<label class="quick-field">
-								<span class="quick-label">{{ t("settings.skuPrefixSeparator") }}</span>
-								<input
-									v-model="quickPrefixForm.separator"
-									type="text"
-									maxlength="3"
-									class="form-input quick-input"
-									data-quick-prefix-sep
-									placeholder="-"
-								/>
-							</label>
-							<label class="quick-field">
-								<span class="quick-label">{{ t("settings.skuPrefixDigits") }}</span>
-								<input
-									v-model.number="quickPrefixForm.digits"
-									type="number"
-									min="2"
-									max="8"
-									class="form-input quick-input tabular-nums"
-									data-quick-prefix-digits
-									placeholder="4"
-								/>
-							</label>
 						</div>
 						<p v-if="quickPrefixError" class="inline-error">{{ quickPrefixError }}</p>
 						<div class="quick-add-footer">

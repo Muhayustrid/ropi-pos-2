@@ -390,63 +390,6 @@
 				</div>
 
 				<div class="form-section">
-					<h3 class="section-title">{{ t("outlets.sectionReceipt") }}</h3>
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label for="outlet-receipt-header" class="form-label">
-								{{ t("outlets.receiptHeaderLabel") }}
-							</label>
-							<textarea
-								id="outlet-receipt-header"
-								v-model="form.receipt_header"
-								rows="2"
-								class="form-input form-textarea"
-								:placeholder="t('outlets.receiptHeaderPlaceholder')"
-							/>
-						</div>
-						<div class="form-field">
-							<label for="outlet-receipt-footer" class="form-label">
-								{{ t("outlets.receiptFooterLabel") }}
-							</label>
-							<textarea
-								id="outlet-receipt-footer"
-								v-model="form.receipt_footer"
-								rows="2"
-								class="form-input form-textarea"
-								:placeholder="t('outlets.receiptFooterPlaceholder')"
-							/>
-						</div>
-					</div>
-					<div class="form-grid-3">
-						<div class="form-field">
-							<label for="outlet-paper-width" class="form-label">
-								{{ t("outlets.paperWidthLabel") }}
-							</label>
-							<select
-								id="outlet-paper-width"
-								v-model="form.receipt_paper_width"
-								class="form-input form-select field-control"
-							>
-								<option value="58mm">58mm</option>
-								<option value="80mm">80mm</option>
-							</select>
-						</div>
-						<div class="form-field checkbox-field">
-							<label for="outlet-queue-number" class="checkbox-control">
-								<input id="outlet-queue-number" v-model="form.enable_queue_number" type="checkbox" />
-								<span>{{ t("outlets.enableQueueLabel") }}</span>
-							</label>
-						</div>
-						<div class="form-field checkbox-field">
-							<label for="outlet-kitchen-slip" class="checkbox-control">
-								<input id="outlet-kitchen-slip" v-model="form.enable_kitchen_slip" type="checkbox" />
-								<span>{{ t("outlets.enableKitchenSlipLabel") }}</span>
-							</label>
-						</div>
-					</div>
-				</div>
-
-				<div class="form-section">
 					<h3 class="section-title">{{ t("outlets.sectionPolicy") }}</h3>
 					<div class="checkbox-grid">
 						<label for="outlet-require-shift" class="checkbox-control">
@@ -471,44 +414,13 @@
 							/>
 							<span>{{ t("outlets.enableBlindClosingLabel") }}</span>
 						</label>
-						<label
-							v-if="isGlobalAdmin"
-							for="outlet-enable-inventory"
-							class="checkbox-control"
-						>
-							<input
-								id="outlet-enable-inventory"
-								v-model="form.enable_inventory"
-								type="checkbox"
-								data-outlet-enable-inventory
-							/>
-							<span>{{ t("outlets.enableInventoryLabel") }}</span>
-						</label>
-						<label for="outlet-production-bom" class="checkbox-control">
-							<input
-								id="outlet-production-bom"
-								v-model="form.enable_production_bom"
-								type="checkbox"
-								data-outlet-production-bom
-							/>
-							<span>{{ t("outlets.enableProductionBomLabel") }}</span>
-						</label>
-						<label for="outlet-supplier-payables" class="checkbox-control">
-							<input
-								id="outlet-supplier-payables"
-								v-model="form.enable_supplier_payables"
-								type="checkbox"
-								data-outlet-supplier-payables
-							/>
-							<span>{{ t("outlets.enableSupplierPayablesLabel") }}</span>
+						<label for="outlet-cashier-void" class="checkbox-control">
+							<input id="outlet-cashier-void" v-model="form.allow_cashier_void" type="checkbox" />
+							<span>{{ t("outlets.allowCashierVoidLabel") }}</span>
 						</label>
 						<label for="outlet-negative-stock" class="checkbox-control">
 							<input id="outlet-negative-stock" v-model="form.allow_negative_stock" type="checkbox" />
 							<span>{{ t("outlets.allowNegativeStockLabel") }}</span>
-						</label>
-						<label for="outlet-cashier-void" class="checkbox-control">
-							<input id="outlet-cashier-void" v-model="form.allow_cashier_void" type="checkbox" />
-							<span>{{ t("outlets.allowCashierVoidLabel") }}</span>
 						</label>
 						<label for="outlet-allow-discount" class="checkbox-control">
 							<input
@@ -520,13 +432,34 @@
 							<span>{{ t("outlets.allowCashierDiscountLabel") }}</span>
 						</label>
 					</div>
-					<p v-if="isGlobalAdmin" class="field-hint">
-						{{
-							form.enable_inventory
-								? t("outlets.enableInventoryOnHint")
-								: t("outlets.enableInventoryOffHint")
-						}}
-					</p>
+
+					<div v-if="form.allow_cashier_manual_discount" class="conditional-subbox">
+						<div class="form-grid-2">
+							<div class="form-field">
+								<label for="outlet-max-discount" class="form-label">
+									{{ t("outlets.maxDiscountPctLabel") }}
+								</label>
+								<input
+									id="outlet-max-discount"
+									v-model="form.max_cashier_discount_pct"
+									type="number"
+									min="0"
+									max="100"
+									step="0.01"
+									class="form-input field-control tabular-nums"
+									data-outlet-max-discount
+								/>
+							</div>
+						</div>
+						<NoticeBanner
+							v-if="showDiscountFailClosedWarning"
+							type="warning"
+							:inline="true"
+							:dismissible="false"
+							data-discount-fail-closed
+							:message="t('outlets.discountFailClosedWarning')"
+						/>
+					</div>
 
 					<div class="outlet-shift-slots-box" data-outlet-shift-slots-box>
 						<ShiftSlotsEditor
@@ -542,346 +475,441 @@
 							{{ outletShiftInheritText }}
 						</p>
 					</div>
-
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label for="outlet-max-discount" class="form-label">
-								{{ t("outlets.maxDiscountPctLabel") }}
-							</label>
-							<input
-								id="outlet-max-discount"
-								v-model="form.max_cashier_discount_pct"
-								type="number"
-								min="0"
-								max="100"
-								step="0.01"
-								class="form-input field-control tabular-nums"
-								data-outlet-max-discount
-							/>
-						</div>
-					</div>
-					<NoticeBanner
-						v-if="showDiscountFailClosedWarning"
-						type="warning"
-						:inline="true"
-						:dismissible="false"
-						data-discount-fail-closed
-						:message="t('outlets.discountFailClosedWarning')"
-					/>
 				</div>
 
-				<div class="form-section">
-					<h3 class="section-title">{{ t("outlets.sectionTax") }}</h3>
-					<div class="form-grid-3">
-						<div class="form-field checkbox-field">
-							<label for="outlet-enable-tax" class="checkbox-control">
-								<input id="outlet-enable-tax" v-model="form.enable_tax" type="checkbox" />
-								<span>{{ t("outlets.enableTaxLabel") }}</span>
-							</label>
-						</div>
-						<div class="form-field">
-							<label for="outlet-tax-label" class="form-label">{{ t("outlets.taxLabelField") }}</label>
-							<input
-								id="outlet-tax-label"
-								v-model="form.tax_label"
-								type="text"
-								class="form-input field-control"
-							/>
-						</div>
-						<div class="form-field">
-							<label for="outlet-tax-pct" class="form-label">{{ t("outlets.taxPctField") }}</label>
-							<input
-								id="outlet-tax-pct"
-								v-model="form.tax_pct"
-								type="number"
-								min="0"
-								max="100"
-								step="0.01"
-								class="form-input field-control tabular-nums"
-							/>
-						</div>
-					</div>
-					<div class="form-grid-3">
-						<div class="form-field checkbox-field">
-							<label for="outlet-enable-service" class="checkbox-control">
-								<input
-									id="outlet-enable-service"
-									v-model="form.enable_service_charge"
-									type="checkbox"
-								/>
-								<span>{{ t("outlets.enableServiceChargeLabel") }}</span>
-							</label>
-						</div>
-						<div class="form-field">
-							<label for="outlet-service-label" class="form-label">
-								{{ t("outlets.serviceChargeLabelField") }}
-							</label>
-							<input
-								id="outlet-service-label"
-								v-model="form.service_charge_label"
-								type="text"
-								class="form-input field-control"
-							/>
-						</div>
-						<div class="form-field">
-							<label for="outlet-service-pct" class="form-label">
-								{{ t("outlets.serviceChargePctField") }}
-							</label>
-							<input
-								id="outlet-service-pct"
-								v-model="form.service_charge_pct"
-								type="number"
-								min="0"
-								max="100"
-								step="0.01"
-								class="form-input field-control tabular-nums"
-							/>
-						</div>
-					</div>
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label for="outlet-rounding-step" class="form-label">
-								{{ t("outlets.roundingStepLabel") }}
-							</label>
-							<select
-								id="outlet-rounding-step"
-								v-model="form.rounding_step"
-								class="form-input form-select field-control tabular-nums"
-							>
-								<option value="0">{{ t("outlets.roundingNone") }}</option>
-								<option value="100">{{ t("outlets.roundingStepOption", { step: "100" }) }}</option>
-								<option value="500">{{ t("outlets.roundingStepOption", { step: "500" }) }}</option>
-								<option value="1000">{{ t("outlets.roundingStepOption", { step: "1.000" }) }}</option>
-							</select>
-						</div>
-					</div>
-				</div>
-
-				<div v-if="isGlobalAdmin" class="form-section" data-global-section>
-					<h3 class="section-title">{{ t("outlets.sectionGlobal") }}</h3>
-					<div class="checkbox-grid">
-						<label for="outlet-is-active" class="checkbox-control">
-							<input
-								id="outlet-is-active"
-								v-model="form.is_active"
-								type="checkbox"
-								data-outlet-is-active
-							/>
-							<span>{{ t("outlets.isActiveLabel") }}</span>
-						</label>
-						<label for="outlet-is-training" class="checkbox-control">
-							<input
-								id="outlet-is-training"
-								v-model="form.is_training"
-								type="checkbox"
-								data-outlet-is-training
-							/>
-							<span>{{ t("outlets.isTrainingLabel") }}</span>
-						</label>
-					</div>
-				</div>
-
-				<div v-if="isGlobalAdmin" class="form-section" data-hq-section>
-					<h3 class="section-title">{{ t("outlets.sectionHq") }}</h3>
-					<div class="form-grid-2">
-						<div class="form-field">
-							<label for="outlet-hq-mode" class="form-label">{{ t("outlets.hqModeLabel") }}</label>
-							<select
-								id="outlet-hq-mode"
-								v-model="form.hq_bridge_mode"
-								class="form-input form-select field-control"
-								data-hq-mode
-							>
-								<option value="Off">{{ t("outlets.hqOff") }}</option>
-								<option value="Same-Site">{{ t("outlets.hqSameSite") }}</option>
-								<option value="Remote REST API">{{ t("outlets.hqRemote") }}</option>
-							</select>
-							<span class="field-hint">{{ hqModeHint(form.hq_bridge_mode) }}</span>
-						</div>
-						<div v-if="form.hq_bridge_mode === 'Remote REST API'" class="form-field">
-							<label for="outlet-hq-base-url" class="form-label">
-								{{ t("outlets.hqBaseUrlLabel") }}
-							</label>
-							<input
-								id="outlet-hq-base-url"
-								v-model="form.hq_base_url"
-								type="url"
-								class="form-input field-control"
-								data-hq-base-url
-								:placeholder="t('outlets.hqBaseUrlPlaceholder')"
-							/>
-						</div>
-					</div>
-					<template v-if="form.hq_bridge_mode !== 'Off'">
-						<div class="form-grid-2">
-							<div class="form-field">
-								<label for="outlet-hq-customer" class="form-label">
-									{{ t("outlets.hqCustomerNameLabel") }}
+				<details class="form-details" data-outlet-receipt-tax-details>
+					<summary class="form-details-summary">
+						<span class="details-summary-main">
+							<span class="ms details-chevron" aria-hidden="true">expand_more</span>
+							<span class="details-summary-title">{{ t("outlets.sectionReceiptAndTax") }}</span>
+						</span>
+						<span class="details-summary-pill tabular-nums">{{ receiptTaxSummary }}</span>
+					</summary>
+					<div class="form-details-body">
+						<div class="details-subblock">
+							<div class="checkbox-row-stack">
+								<label for="outlet-enable-tax" class="checkbox-control">
+									<input id="outlet-enable-tax" v-model="form.enable_tax" type="checkbox" />
+									<span>{{ t("outlets.enableTaxLabel") }}</span>
 								</label>
-								<input
-									id="outlet-hq-customer"
-									v-model="form.hq_customer_name"
-									type="text"
-									class="form-input field-control"
-									:placeholder="t('outlets.hqCustomerNamePlaceholder')"
-								/>
+								<div v-if="form.enable_tax" class="form-grid-2 conditional-subbox">
+									<div class="form-field">
+										<label for="outlet-tax-label" class="form-label">{{ t("outlets.taxLabelField") }}</label>
+										<input
+											id="outlet-tax-label"
+											v-model="form.tax_label"
+											type="text"
+											class="form-input field-control"
+										/>
+									</div>
+									<div class="form-field">
+										<label for="outlet-tax-pct" class="form-label">{{ t("outlets.taxPctField") }}</label>
+										<input
+											id="outlet-tax-pct"
+											v-model="form.tax_pct"
+											type="number"
+											min="0"
+											max="100"
+											step="0.01"
+											class="form-input field-control tabular-nums"
+										/>
+									</div>
+								</div>
 							</div>
-							<div class="form-field checkbox-field">
-								<label for="outlet-hq-auto-submit" class="checkbox-control">
+
+							<div class="checkbox-row-stack">
+								<label for="outlet-enable-service" class="checkbox-control">
 									<input
-										id="outlet-hq-auto-submit"
-										v-model="form.hq_auto_submit_so"
+										id="outlet-enable-service"
+										v-model="form.enable_service_charge"
 										type="checkbox"
 									/>
-									<span>{{ t("outlets.hqAutoSubmitSoLabel") }}</span>
+									<span>{{ t("outlets.enableServiceChargeLabel") }}</span>
 								</label>
+								<div v-if="form.enable_service_charge" class="form-grid-2 conditional-subbox">
+									<div class="form-field">
+										<label for="outlet-service-label" class="form-label">
+											{{ t("outlets.serviceChargeLabelField") }}
+										</label>
+										<input
+											id="outlet-service-label"
+											v-model="form.service_charge_label"
+											type="text"
+											class="form-input field-control"
+										/>
+									</div>
+									<div class="form-field">
+										<label for="outlet-service-pct" class="form-label">
+											{{ t("outlets.serviceChargePctField") }}
+										</label>
+										<input
+											id="outlet-service-pct"
+											v-model="form.service_charge_pct"
+											type="number"
+											min="0"
+											max="100"
+											step="0.01"
+											class="form-input field-control tabular-nums"
+										/>
+									</div>
+								</div>
 							</div>
-						</div>
-						<div class="form-grid-2">
-							<div class="form-field">
-								<label for="outlet-hq-item-groups" class="form-label">
-									{{ t("outlets.hqItemGroupsLabel") }}
-								</label>
-								<input
-									id="outlet-hq-item-groups"
-									v-model="form.hq_item_groups"
-									type="text"
-									class="form-input field-control"
-									data-hq-item-groups
-									:placeholder="t('outlets.hqItemGroupsPlaceholder')"
-								/>
-							</div>
-							<div class="form-field">
-								<label for="outlet-hq-price-list" class="form-label">
-									{{ t("outlets.hqPriceListLabel") }}
-								</label>
-								<input
-									id="outlet-hq-price-list"
-									v-model="form.hq_price_list"
-									type="text"
-									list="outlet-hq-price-lists"
-									class="form-input field-control"
-									data-hq-price-list
-									:placeholder="t('outlets.hqPriceListPlaceholder')"
-								/>
-								<datalist v-if="hqPriceLists.length" id="outlet-hq-price-lists">
-									<option v-for="pl in hqPriceLists" :key="pl" :value="pl" />
-								</datalist>
-							</div>
-						</div>
-					</template>
-					<template v-if="form.hq_bridge_mode === 'Remote REST API'">
-						<div class="form-grid-2">
-							<div class="form-field">
-								<div class="label-with-badge">
-									<label for="outlet-hq-api-key" class="form-label">
-										{{ t("outlets.hqApiKeyLabel") }}
+
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="outlet-rounding-step" class="form-label">
+										{{ t("outlets.roundingStepLabel") }}
 									</label>
-									<StatusBadge
-										v-if="isEditing"
-										:label="form.has_hq_api_key ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
-										:tone="form.has_hq_api_key ? 'success' : 'gray'"
+									<select
+										id="outlet-rounding-step"
+										v-model="form.rounding_step"
+										class="form-input form-select field-control tabular-nums"
+									>
+										<option value="0">{{ t("outlets.roundingNone") }}</option>
+										<option value="100">{{ t("outlets.roundingStepOption", { step: "100" }) }}</option>
+										<option value="500">{{ t("outlets.roundingStepOption", { step: "500" }) }}</option>
+										<option value="1000">{{ t("outlets.roundingStepOption", { step: "1.000" }) }}</option>
+									</select>
+								</div>
+								<div class="form-field">
+									<label for="outlet-paper-width" class="form-label">
+										{{ t("outlets.paperWidthLabel") }}
+									</label>
+									<select
+										id="outlet-paper-width"
+										v-model="form.receipt_paper_width"
+										class="form-input form-select field-control"
+									>
+										<option value="58mm">58mm</option>
+										<option value="80mm">80mm</option>
+									</select>
+								</div>
+							</div>
+						</div>
+
+						<div class="details-subblock">
+							<div class="checkbox-grid">
+								<label for="outlet-queue-number" class="checkbox-control">
+									<input id="outlet-queue-number" v-model="form.enable_queue_number" type="checkbox" />
+									<span>{{ t("outlets.enableQueueLabel") }}</span>
+								</label>
+								<label for="outlet-kitchen-slip" class="checkbox-control">
+									<input id="outlet-kitchen-slip" v-model="form.enable_kitchen_slip" type="checkbox" />
+									<span>{{ t("outlets.enableKitchenSlipLabel") }}</span>
+								</label>
+							</div>
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="outlet-receipt-header" class="form-label">
+										{{ t("outlets.receiptHeaderLabel") }}
+									</label>
+									<textarea
+										id="outlet-receipt-header"
+										v-model="form.receipt_header"
+										rows="2"
+										class="form-input form-textarea"
+										:placeholder="t('outlets.receiptHeaderPlaceholder')"
 									/>
 								</div>
-								<input
-									id="outlet-hq-api-key"
-									v-model="form.hq_api_key"
-									type="text"
-									autocomplete="new-password"
-									class="form-input field-control"
-									data-hq-api-key
-									:placeholder="form.has_hq_api_key ? t('outlets.hqRotatePlaceholder') : ''"
-								/>
-							</div>
-							<div class="form-field">
-								<div class="label-with-badge">
-									<label for="outlet-hq-api-secret" class="form-label">
-										{{ t("outlets.hqApiSecretLabel") }}
+								<div class="form-field">
+									<label for="outlet-receipt-footer" class="form-label">
+										{{ t("outlets.receiptFooterLabel") }}
 									</label>
-									<StatusBadge
-										v-if="isEditing"
-										:label="form.has_hq_api_secret ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
-										:tone="form.has_hq_api_secret ? 'success' : 'gray'"
+									<textarea
+										id="outlet-receipt-footer"
+										v-model="form.receipt_footer"
+										rows="2"
+										class="form-input form-textarea"
+										:placeholder="t('outlets.receiptFooterPlaceholder')"
 									/>
 								</div>
-								<input
-									id="outlet-hq-api-secret"
-									v-model="form.hq_api_secret"
-									type="password"
-									autocomplete="new-password"
-									class="form-input field-control"
-									data-hq-api-secret
-									:placeholder="form.has_hq_api_secret ? t('outlets.hqRotatePlaceholder') : ''"
-								/>
 							</div>
 						</div>
-						<div class="form-field">
-							<div class="label-with-badge">
-								<label for="outlet-hq-webhook-secret" class="form-label">
-									{{ t("outlets.hqWebhookSecretLabel") }}
-								</label>
-								<StatusBadge
-									v-if="isEditing"
-									:label="form.has_hq_webhook_secret ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
-									:tone="form.has_hq_webhook_secret ? 'success' : 'gray'"
-								/>
-							</div>
-							<input
-								id="outlet-hq-webhook-secret"
-								v-model="form.hq_webhook_secret"
-								type="password"
-								autocomplete="new-password"
-								class="form-input field-control"
-								data-hq-webhook-secret
-								:placeholder="form.has_hq_webhook_secret ? t('outlets.hqRotatePlaceholder') : ''"
-							/>
-							<span class="field-hint">{{ t("outlets.hqWebhookUrlHint") }}</span>
-						</div>
-						<div v-if="isEditing" class="form-field">
-							<label for="outlet-clear-hq" class="checkbox-control">
-								<input
-									id="outlet-clear-hq"
-									v-model="form.clear_hq_credentials"
-									type="checkbox"
-									data-hq-clear-creds
-								/>
-								<span>{{ t("outlets.clearHqCredentialsLabel") }}</span>
-							</label>
-							<span class="field-hint">{{ t("outlets.clearHqCredentialsHint") }}</span>
-							<label for="outlet-clear-hq-webhook" class="checkbox-control">
-								<input
-									id="outlet-clear-hq-webhook"
-									v-model="form.clear_hq_webhook_secret"
-									type="checkbox"
-									data-hq-clear-webhook
-								/>
-								<span>{{ t("outlets.clearHqWebhookSecretLabel") }}</span>
-							</label>
-						</div>
-					</template>
-					<div v-if="isEditing && isGlobalAdmin && form.hq_bridge_mode !== 'Off'" class="form-field">
-						<div class="hq-test-row">
-							<button
-								type="button"
-								class="btn btn-secondary action-btn"
-								data-test-hq-connection
-								:disabled="testingHq || saving"
-								@click="runTestHqConnection"
-							>
-								<span class="ms" aria-hidden="true">wifi</span>
-								<span>{{ testingHq ? t("outlets.testingHqConnection") : t("outlets.testHqConnectionAction") }}</span>
-							</button>
-						</div>
-						<NoticeBanner
-							v-if="hqTestResult.message"
-							:type="hqTestResult.type"
-							:inline="true"
-							:dismissible="false"
-							data-hq-test-result
-							:message="hqTestResult.message"
-						/>
 					</div>
-				</div>
+				</details>
+
+				<details class="form-details" data-outlet-advanced-details>
+					<summary class="form-details-summary">
+						<span class="details-summary-main">
+							<span class="ms details-chevron" aria-hidden="true">expand_more</span>
+							<span class="details-summary-title">
+								{{ isGlobalAdmin ? t("outlets.sectionAdvancedGlobal") : t("outlets.sectionAdvancedOutlet") }}
+							</span>
+						</span>
+						<span class="details-summary-pill">{{ advancedSummary }}</span>
+					</summary>
+					<div class="form-details-body">
+						<div class="details-subblock">
+							<span class="subblock-label">{{ t("outlets.sectionOptionalFeatures") }}</span>
+							<div class="checkbox-grid">
+								<label for="outlet-production-bom" class="checkbox-control">
+									<input
+										id="outlet-production-bom"
+										v-model="form.enable_production_bom"
+										type="checkbox"
+										data-outlet-production-bom
+									/>
+									<span>{{ t("outlets.enableProductionBomLabel") }}</span>
+								</label>
+								<label for="outlet-supplier-payables" class="checkbox-control">
+									<input
+										id="outlet-supplier-payables"
+										v-model="form.enable_supplier_payables"
+										type="checkbox"
+										data-outlet-supplier-payables
+									/>
+									<span>{{ t("outlets.enableSupplierPayablesLabel") }}</span>
+								</label>
+								<label
+									v-if="isGlobalAdmin"
+									for="outlet-enable-inventory"
+									class="checkbox-control"
+								>
+									<input
+										id="outlet-enable-inventory"
+										v-model="form.enable_inventory"
+										type="checkbox"
+										data-outlet-enable-inventory
+									/>
+									<span>{{ t("outlets.enableInventoryLabel") }}</span>
+								</label>
+							</div>
+							<p v-if="isGlobalAdmin" class="field-hint">
+								{{
+									form.enable_inventory
+										? t("outlets.enableInventoryOnHint")
+										: t("outlets.enableInventoryOffHint")
+								}}
+							</p>
+						</div>
+
+						<div v-if="isGlobalAdmin" class="details-subblock" data-global-section>
+							<span class="subblock-label">{{ t("outlets.sectionGlobal") }}</span>
+							<div class="checkbox-grid">
+								<label for="outlet-is-active" class="checkbox-control">
+									<input
+										id="outlet-is-active"
+										v-model="form.is_active"
+										type="checkbox"
+										data-outlet-is-active
+									/>
+									<span>{{ t("outlets.isActiveLabel") }}</span>
+								</label>
+								<label for="outlet-is-training" class="checkbox-control">
+									<input
+										id="outlet-is-training"
+										v-model="form.is_training"
+										type="checkbox"
+										data-outlet-is-training
+									/>
+									<span>{{ t("outlets.isTrainingLabel") }}</span>
+								</label>
+							</div>
+						</div>
+
+						<div v-if="isGlobalAdmin" class="details-subblock" data-hq-section>
+							<span class="subblock-label">{{ t("outlets.sectionHq") }}</span>
+							<div class="form-grid-2">
+								<div class="form-field">
+									<label for="outlet-hq-mode" class="form-label">{{ t("outlets.hqModeLabel") }}</label>
+									<select
+										id="outlet-hq-mode"
+										v-model="form.hq_bridge_mode"
+										class="form-input form-select field-control"
+										data-hq-mode
+									>
+										<option value="Off">{{ t("outlets.hqOff") }}</option>
+										<option value="Same-Site">{{ t("outlets.hqSameSite") }}</option>
+										<option value="Remote REST API">{{ t("outlets.hqRemote") }}</option>
+									</select>
+									<span class="field-hint">{{ hqModeHint(form.hq_bridge_mode) }}</span>
+								</div>
+								<div v-if="form.hq_bridge_mode === 'Remote REST API'" class="form-field">
+									<label for="outlet-hq-base-url" class="form-label">
+										{{ t("outlets.hqBaseUrlLabel") }}
+									</label>
+									<input
+										id="outlet-hq-base-url"
+										v-model="form.hq_base_url"
+										type="url"
+										class="form-input field-control"
+										data-hq-base-url
+										:placeholder="t('outlets.hqBaseUrlPlaceholder')"
+									/>
+								</div>
+							</div>
+							<template v-if="form.hq_bridge_mode !== 'Off'">
+								<div class="form-grid-2">
+									<div class="form-field">
+										<label for="outlet-hq-customer" class="form-label">
+											{{ t("outlets.hqCustomerNameLabel") }}
+										</label>
+										<input
+											id="outlet-hq-customer"
+											v-model="form.hq_customer_name"
+											type="text"
+											class="form-input field-control"
+											:placeholder="t('outlets.hqCustomerNamePlaceholder')"
+										/>
+									</div>
+									<div class="form-field checkbox-field">
+										<label for="outlet-hq-auto-submit" class="checkbox-control">
+											<input
+												id="outlet-hq-auto-submit"
+												v-model="form.hq_auto_submit_so"
+												type="checkbox"
+											/>
+											<span>{{ t("outlets.hqAutoSubmitSoLabel") }}</span>
+										</label>
+									</div>
+								</div>
+								<div class="form-grid-2">
+									<div class="form-field">
+										<label for="outlet-hq-item-groups" class="form-label">
+											{{ t("outlets.hqItemGroupsLabel") }}
+										</label>
+										<input
+											id="outlet-hq-item-groups"
+											v-model="form.hq_item_groups"
+											type="text"
+											class="form-input field-control"
+											data-hq-item-groups
+											:placeholder="t('outlets.hqItemGroupsPlaceholder')"
+										/>
+									</div>
+									<div class="form-field">
+										<label for="outlet-hq-price-list" class="form-label">
+											{{ t("outlets.hqPriceListLabel") }}
+										</label>
+										<input
+											id="outlet-hq-price-list"
+											v-model="form.hq_price_list"
+											type="text"
+											list="outlet-hq-price-lists"
+											class="form-input field-control"
+											data-hq-price-list
+											:placeholder="t('outlets.hqPriceListPlaceholder')"
+										/>
+										<datalist v-if="hqPriceLists.length" id="outlet-hq-price-lists">
+											<option v-for="pl in hqPriceLists" :key="pl" :value="pl" />
+										</datalist>
+									</div>
+								</div>
+							</template>
+							<template v-if="form.hq_bridge_mode === 'Remote REST API'">
+								<div class="form-grid-2">
+									<div class="form-field">
+										<div class="label-with-badge">
+											<label for="outlet-hq-api-key" class="form-label">
+												{{ t("outlets.hqApiKeyLabel") }}
+											</label>
+											<StatusBadge
+												v-if="isEditing"
+												:label="form.has_hq_api_key ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
+												:tone="form.has_hq_api_key ? 'success' : 'gray'"
+											/>
+										</div>
+										<input
+											id="outlet-hq-api-key"
+											v-model="form.hq_api_key"
+											type="text"
+											autocomplete="new-password"
+											class="form-input field-control"
+											data-hq-api-key
+											:placeholder="form.has_hq_api_key ? t('outlets.hqRotatePlaceholder') : ''"
+										/>
+									</div>
+									<div class="form-field">
+										<div class="label-with-badge">
+											<label for="outlet-hq-api-secret" class="form-label">
+												{{ t("outlets.hqApiSecretLabel") }}
+											</label>
+											<StatusBadge
+												v-if="isEditing"
+												:label="form.has_hq_api_secret ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
+												:tone="form.has_hq_api_secret ? 'success' : 'gray'"
+											/>
+										</div>
+										<input
+											id="outlet-hq-api-secret"
+											v-model="form.hq_api_secret"
+											type="password"
+											autocomplete="new-password"
+											class="form-input field-control"
+											data-hq-api-secret
+											:placeholder="form.has_hq_api_secret ? t('outlets.hqRotatePlaceholder') : ''"
+										/>
+									</div>
+								</div>
+								<div class="form-field">
+									<div class="label-with-badge">
+										<label for="outlet-hq-webhook-secret" class="form-label">
+											{{ t("outlets.hqWebhookSecretLabel") }}
+										</label>
+										<StatusBadge
+											v-if="isEditing"
+											:label="form.has_hq_webhook_secret ? t('outlets.hqCredentialSaved') : t('outlets.hqCredentialNotSet')"
+											:tone="form.has_hq_webhook_secret ? 'success' : 'gray'"
+										/>
+									</div>
+									<input
+										id="outlet-hq-webhook-secret"
+										v-model="form.hq_webhook_secret"
+										type="password"
+										autocomplete="new-password"
+										class="form-input field-control"
+										data-hq-webhook-secret
+										:placeholder="form.has_hq_webhook_secret ? t('outlets.hqRotatePlaceholder') : ''"
+									/>
+									<span class="field-hint">{{ t("outlets.hqWebhookUrlHint") }}</span>
+								</div>
+								<div v-if="isEditing" class="form-field">
+									<label for="outlet-clear-hq" class="checkbox-control">
+										<input
+											id="outlet-clear-hq"
+											v-model="form.clear_hq_credentials"
+											type="checkbox"
+											data-hq-clear-creds
+										/>
+										<span>{{ t("outlets.clearHqCredentialsLabel") }}</span>
+									</label>
+									<span class="field-hint">{{ t("outlets.clearHqCredentialsHint") }}</span>
+									<label for="outlet-clear-hq-webhook" class="checkbox-control">
+										<input
+											id="outlet-clear-hq-webhook"
+											v-model="form.clear_hq_webhook_secret"
+											type="checkbox"
+											data-hq-clear-webhook
+										/>
+										<span>{{ t("outlets.clearHqWebhookSecretLabel") }}</span>
+									</label>
+								</div>
+							</template>
+							<div v-if="isEditing && isGlobalAdmin && form.hq_bridge_mode !== 'Off'" class="form-field">
+								<div class="hq-test-row">
+									<button
+										type="button"
+										class="btn btn-secondary action-btn"
+										data-test-hq-connection
+										:disabled="testingHq || saving"
+										@click="runTestHqConnection"
+									>
+										<span class="ms" aria-hidden="true">wifi</span>
+										<span>{{ testingHq ? t("outlets.testingHqConnection") : t("outlets.testHqConnectionAction") }}</span>
+									</button>
+								</div>
+								<NoticeBanner
+									v-if="hqTestResult.message"
+									:type="hqTestResult.type"
+									:inline="true"
+									:dismissible="false"
+									data-hq-test-result
+									:message="hqTestResult.message"
+								/>
+							</div>
+						</div>
+					</div>
+				</details>
 			</form>
 		</FormPageSheet>
 
@@ -1489,6 +1517,27 @@ const outletShiftInheritText = computed(() => {
 		names,
 	})
 })
+const receiptTaxSummary = computed(() => {
+	const parts = [form.receipt_paper_width || "58mm"]
+	if (form.enable_tax) {
+		parts.push(`${form.tax_label || "Pajak"} ${Number(form.tax_pct || 0)}%`)
+	} else {
+		parts.push(t("outlets.taxSummaryOff"))
+	}
+	if (form.enable_service_charge) {
+		parts.push(`${form.service_charge_label || "Layanan"} ${Number(form.service_charge_pct || 0)}%`)
+	}
+	return parts.join(" · ")
+})
+const advancedSummary = computed(() => {
+	if (isGlobalAdmin.value) {
+		return hqModeLabel(form.hq_bridge_mode)
+	}
+	const enabled = [form.enable_production_bom, form.enable_supplier_payables].filter(Boolean).length
+	return enabled > 0
+		? t("outlets.advancedActiveCount", { count: enabled })
+		: t("outlets.advancedOptional")
+})
 const activeFilterCount = computed(() => (includeInactive.value ? 1 : 0))
 const frcActiveFilterCount = computed(() => (frcStatusFilter.value !== "all" ? 1 : 0))
 
@@ -2051,7 +2100,6 @@ function buildOutletPayload(creating) {
 			duplicate: t("shifts.slotDuplicate"),
 			timePair: t("shifts.slotTimePair"),
 			timeInvalid: t("shifts.slotTimeInvalid"),
-			sortInvalid: t("shifts.slotSortInvalid"),
 		})
 		if (!slotsValidation.ok) {
 			formError.value = slotsValidation.error
@@ -2742,6 +2790,101 @@ onBeforeUnmount(() => {
 	font-size: 14px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
+}
+.conditional-subbox {
+	padding: 12px 14px;
+	border-radius: 10px;
+	background: #f8fafc;
+	border: 1px solid #e2e8f0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.checkbox-row-stack {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.form-details {
+	border: 1px solid var(--v2-border, #e2e8f0);
+	border-radius: 12px;
+	background: #ffffff;
+	overflow: hidden;
+}
+.form-details-summary {
+	list-style: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 12px 14px;
+	min-height: 46px;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	background: #f8fafc;
+}
+.form-details-summary::-webkit-details-marker {
+	display: none;
+}
+.details-summary-main {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.details-chevron {
+	font-size: 20px;
+	color: #475569;
+	flex-shrink: 0;
+	transform: rotate(-90deg);
+}
+.form-details[open] > .form-details-summary .details-chevron {
+	transform: rotate(0deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.details-chevron {
+		transition: transform 160ms ease;
+	}
+}
+.details-summary-title {
+	font-size: 14px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.details-summary-pill {
+	font-size: 12px;
+	font-weight: 600;
+	color: #475569;
+	background: #ffffff;
+	border: 1px solid #e2e8f0;
+	padding: 2px 9px;
+	border-radius: 999px;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+.form-details-body {
+	padding: 14px;
+	border-top: 1px solid #e2e8f0;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+.details-subblock {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding-top: 12px;
+	border-top: 1px solid #eef2f6;
+}
+.details-subblock:first-child {
+	padding-top: 0;
+	border-top: 0;
+}
+.subblock-label {
+	font-size: 13px;
+	font-weight: 700;
+	color: #334155;
 }
 .form-grid-2 {
 	display: grid;

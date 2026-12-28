@@ -189,42 +189,21 @@
 					/>
 				</div>
 
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="pm-category" class="form-label">
-							{{ t("payments.categoryLabel") }} <span class="required">*</span>
-						</label>
-						<select
-							id="pm-category"
-							:value="form.payment_category"
-							class="form-input form-select field-control"
-							data-payment-category
-							@change="handleCategoryChange($event.target.value)"
-						>
-							<option v-for="category in PAYMENT_CATEGORIES" :key="category" :value="category">
-								{{ category }}
-							</option>
-						</select>
-					</div>
-				</div>
-
 				<div class="form-field">
-					<span class="form-label">{{ t("payments.iconLabel") }}</span>
-					<div class="icon-grid">
-						<button
-							v-for="iconName in ICON_OPTIONS"
-							:key="iconName"
-							type="button"
-							class="icon-option"
-							:class="{ selected: form.icon === iconName }"
-							:data-icon-option="iconName"
-							:aria-label="iconName"
-							:aria-pressed="String(form.icon === iconName)"
-							@click="form.icon = iconName"
-						>
-							<span class="ms" aria-hidden="true">{{ iconName }}</span>
-						</button>
-					</div>
+					<label for="pm-category" class="form-label">
+						{{ t("payments.categoryLabel") }} <span class="required">*</span>
+					</label>
+					<select
+						id="pm-category"
+						:value="form.payment_category"
+						class="form-input form-select field-control"
+						data-payment-category
+						@change="handleCategoryChange($event.target.value)"
+					>
+						<option v-for="category in PAYMENT_CATEGORIES" :key="category" :value="category">
+							{{ category }}
+						</option>
+					</select>
 				</div>
 
 				<div class="form-grid-2">
@@ -284,7 +263,6 @@ import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
 
 const PAYMENT_CATEGORIES = Object.freeze(Object.keys(PAYMENT_CATEGORY_ICONS))
-const ICON_OPTIONS = Object.freeze(Object.values(PAYMENT_CATEGORY_ICONS))
 
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
@@ -305,7 +283,6 @@ let loadSeq = 0
 let dialogSeq = 0
 let deleteSeq = 0
 let reorderSeq = 0
-let lastCategoryIcon = PAYMENT_CATEGORY_ICONS.Tunai
 
 function emptyForm() {
 	return {
@@ -333,11 +310,7 @@ function clearNotice() {
 
 function handleCategoryChange(nextCategory) {
 	form.payment_category = nextCategory
-	const nextDefault = PAYMENT_CATEGORY_ICONS[nextCategory] || "payments"
-	if (!form.name || form.icon === lastCategoryIcon) {
-		form.icon = nextDefault
-	}
-	lastCategoryIcon = nextDefault
+	form.icon = PAYMENT_CATEGORY_ICONS[nextCategory] || "payments"
 }
 
 function handleActiveChange(isActive) {
@@ -385,7 +358,6 @@ function openCreateDialog() {
 	dialogSeq += 1
 	formError.value = ""
 	Object.assign(form, emptyForm())
-	lastCategoryIcon = form.icon
 	dialogOpen.value = true
 }
 
@@ -405,7 +377,6 @@ function openEditDialog(row) {
 		is_active: isActive,
 		is_default: isActive && Boolean(Number(row.is_default)),
 	})
-	lastCategoryIcon = PAYMENT_CATEGORY_ICONS[category] || "payments"
 	dialogOpen.value = true
 }
 
@@ -773,28 +744,6 @@ watch(
 	font-size: 12px;
 	color: #475569;
 }
-.icon-grid {
-	display: grid;
-	grid-template-columns: repeat(5, minmax(0, 1fr));
-	gap: 8px;
-}
-.icon-option {
-	min-width: 40px;
-	min-height: 40px;
-	border-radius: 10px;
-	border: 1px solid var(--v2-border, #e8eef6);
-	background: var(--v2-bg, #f7f9fc);
-	color: var(--v2-ink, #0f172a);
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	cursor: pointer;
-}
-.icon-option.selected {
-	border-color: var(--primary, #0070cc);
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
-}
 @media (hover: hover) and (pointer: fine) {
 	.payment-card:hover {
 		border-color: #cbd5e1;
@@ -809,13 +758,11 @@ watch(
 	.control-btn,
 	.row-action-btn,
 	.checkbox-control,
-	.field-control,
-	.icon-option {
+	.field-control {
 		min-height: 44px;
 	}
 	.control-btn,
-	.row-action-btn,
-	.icon-option {
+	.row-action-btn {
 		min-width: 44px;
 	}
 	.form-grid-2 {

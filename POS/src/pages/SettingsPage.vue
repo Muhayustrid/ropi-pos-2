@@ -195,63 +195,6 @@
 				</div>
 
 				<div v-if="deviceForm.adapter === 'android-usb'" class="adapter-extra" data-device-usb-section>
-					<div class="form-grid-3">
-						<div class="form-field">
-							<label for="device-usb-vendor" class="form-label">
-								{{ t("settings.deviceUsbVendorLabel") }}
-							</label>
-							<input
-								id="device-usb-vendor"
-								v-model="deviceForm.usb_vendor_id"
-								type="number"
-								min="0"
-								step="1"
-								class="form-input field-control tabular-nums"
-								data-device-usb-vendor-id
-							/>
-						</div>
-						<div class="form-field">
-							<label for="device-usb-product" class="form-label">
-								{{ t("settings.deviceUsbProductLabel") }}
-							</label>
-							<input
-								id="device-usb-product"
-								v-model="deviceForm.usb_product_id"
-								type="number"
-								min="0"
-								step="1"
-								class="form-input field-control tabular-nums"
-								data-device-usb-product-id
-							/>
-						</div>
-						<div class="form-field">
-							<label for="device-usb-device" class="form-label">
-								{{ t("settings.deviceUsbDeviceLabel") }}
-							</label>
-							<input
-								id="device-usb-device"
-								v-model="deviceForm.usb_device_id"
-								type="number"
-								min="0"
-								step="1"
-								class="form-input field-control tabular-nums"
-								data-device-usb-device-id
-							/>
-						</div>
-					</div>
-					<div class="form-field">
-						<label for="device-usb-name" class="form-label">
-							{{ t("settings.deviceUsbNameLabel") }}
-						</label>
-						<input
-							id="device-usb-name"
-							v-model="deviceForm.usb_name"
-							type="text"
-							class="form-input field-control"
-							data-device-usb-name
-							:placeholder="t('settings.deviceUsbNamePlaceholder')"
-						/>
-					</div>
 					<div v-if="canScanUsb || canRequestUsbPermission" class="scan-row">
 						<button
 							v-if="canScanUsb"
@@ -300,6 +243,74 @@
 							</button>
 						</div>
 					</div>
+					<details class="form-details" data-device-usb-manual>
+						<summary class="form-details-summary">
+							<span class="details-summary-main">
+								<span class="ms details-chevron" aria-hidden="true">expand_more</span>
+								<span class="details-summary-title">{{ t("settings.deviceUsbManualTitle") }}</span>
+							</span>
+							<span v-if="deviceForm.usb_name" class="details-summary-pill">{{ deviceForm.usb_name }}</span>
+						</summary>
+						<div class="form-details-body">
+							<div class="form-field">
+								<label for="device-usb-name" class="form-label">
+									{{ t("settings.deviceUsbNameLabel") }}
+								</label>
+								<input
+									id="device-usb-name"
+									v-model="deviceForm.usb_name"
+									type="text"
+									class="form-input field-control"
+									data-device-usb-name
+									:placeholder="t('settings.deviceUsbNamePlaceholder')"
+								/>
+							</div>
+							<div class="form-grid-3">
+								<div class="form-field">
+									<label for="device-usb-vendor" class="form-label">
+										{{ t("settings.deviceUsbVendorLabel") }}
+									</label>
+									<input
+										id="device-usb-vendor"
+										v-model="deviceForm.usb_vendor_id"
+										type="number"
+										min="0"
+										step="1"
+										class="form-input field-control tabular-nums"
+										data-device-usb-vendor-id
+									/>
+								</div>
+								<div class="form-field">
+									<label for="device-usb-product" class="form-label">
+										{{ t("settings.deviceUsbProductLabel") }}
+									</label>
+									<input
+										id="device-usb-product"
+										v-model="deviceForm.usb_product_id"
+										type="number"
+										min="0"
+										step="1"
+										class="form-input field-control tabular-nums"
+										data-device-usb-product-id
+									/>
+								</div>
+								<div class="form-field">
+									<label for="device-usb-device" class="form-label">
+										{{ t("settings.deviceUsbDeviceLabel") }}
+									</label>
+									<input
+										id="device-usb-device"
+										v-model="deviceForm.usb_device_id"
+										type="number"
+										min="0"
+										step="1"
+										class="form-input field-control tabular-nums"
+										data-device-usb-device-id
+									/>
+								</div>
+							</div>
+						</div>
+					</details>
 				</div>
 
 				<div class="checkbox-stack">
@@ -389,34 +400,18 @@
 					</button>
 				</div>
 
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="branding-app-name" class="form-label">
-							{{ t("settings.appNameLabel") }} <span class="required">*</span>
-						</label>
-						<input
-							id="branding-app-name"
-							v-model="siteForm.app_name"
-							type="text"
-							class="form-input field-control"
-							data-branding-app-name
-							:placeholder="t('settings.appNamePlaceholder')"
-						/>
-					</div>
-					<div class="form-field">
-						<label for="branding-min-apk" class="form-label">
-							{{ t("settings.minApkVersionLabel") }}
-						</label>
-						<input
-							id="branding-min-apk"
-							v-model="siteForm.min_supported_apk_version_code"
-							type="number"
-							min="1"
-							step="1"
-							class="form-input field-control tabular-nums"
-							data-branding-min-apk
-						/>
-					</div>
+				<div class="form-field">
+					<label for="branding-app-name" class="form-label">
+						{{ t("settings.appNameLabel") }} <span class="required">*</span>
+					</label>
+					<input
+						id="branding-app-name"
+						v-model="siteForm.app_name"
+						type="text"
+						class="form-input field-control"
+						data-branding-app-name
+						:placeholder="t('settings.appNamePlaceholder')"
+					/>
 				</div>
 
 				<ImageUploadField
@@ -503,35 +498,6 @@
 										placeholder="Roti"
 									/>
 								</div>
-								<div class="form-field">
-									<label :for="`sku-sep-${row._key}`" class="form-label">
-										{{ t("settings.skuPrefixSeparator") }}
-									</label>
-									<input
-										:id="`sku-sep-${row._key}`"
-										v-model="row.separator"
-										type="text"
-										maxlength="3"
-										class="form-input field-control"
-										:data-sku-prefix-separator="idx"
-										placeholder="-"
-									/>
-								</div>
-								<div class="form-field">
-									<label :for="`sku-digits-${row._key}`" class="form-label">
-										{{ t("settings.skuPrefixDigits") }}
-									</label>
-									<input
-										:id="`sku-digits-${row._key}`"
-										v-model.number="row.digits"
-										type="number"
-										min="2"
-										max="8"
-										step="1"
-										class="form-input field-control tabular-nums"
-										:data-sku-prefix-digits="idx"
-									/>
-								</div>
 							</div>
 
 							<div class="sku-prefix-foot">
@@ -572,6 +538,35 @@
 						:disabled="siteSaving || siteLoading || !siteLoaded"
 					/>
 				</div>
+
+				<details class="form-details" data-settings-tech-details>
+					<summary class="form-details-summary">
+						<span class="details-summary-main">
+							<span class="ms details-chevron" aria-hidden="true">expand_more</span>
+							<span class="details-summary-title">{{ t("settings.androidTechTitle") }}</span>
+						</span>
+						<span class="details-summary-pill tabular-nums">
+							{{ t("settings.androidTechSummary", { code: siteForm.min_supported_apk_version_code || 1 }) }}
+						</span>
+					</summary>
+					<div class="form-details-body">
+						<div class="form-field">
+							<label for="branding-min-apk" class="form-label">
+								{{ t("settings.minApkVersionLabel") }}
+							</label>
+							<input
+								id="branding-min-apk"
+								v-model="siteForm.min_supported_apk_version_code"
+								type="number"
+								min="1"
+								step="1"
+								class="form-input field-control tabular-nums"
+								data-branding-min-apk
+							/>
+							<span class="field-hint">{{ t("settings.minApkVersionHint") }}</span>
+						</div>
+					</div>
+				</details>
 
 				<div class="form-actions">
 					<button
@@ -1085,7 +1080,6 @@ async function saveSiteSettings() {
 		duplicate: t("shifts.slotDuplicate"),
 		timePair: t("shifts.slotTimePair"),
 		timeInvalid: t("shifts.slotTimeInvalid"),
-		sortInvalid: t("shifts.slotSortInvalid"),
 	})
 	if (!slotsValidation.ok) {
 		siteError.value = slotsValidation.error
@@ -1396,8 +1390,73 @@ onBeforeUnmount(() => {
 }
 .sku-prefix-grid {
 	display: grid;
-	grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.5fr) minmax(0, 0.7fr) minmax(0, 0.7fr);
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
 	gap: 10px;
+}
+.form-details {
+	border: 1px solid var(--v2-border, #e2e8f0);
+	border-radius: 12px;
+	background: #ffffff;
+	overflow: hidden;
+}
+.form-details-summary {
+	list-style: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 12px 14px;
+	min-height: 46px;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	background: #f8fafc;
+}
+.form-details-summary::-webkit-details-marker {
+	display: none;
+}
+.details-summary-main {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.details-chevron {
+	font-size: 20px;
+	color: #475569;
+	flex-shrink: 0;
+	transform: rotate(-90deg);
+}
+.form-details[open] > .form-details-summary .details-chevron {
+	transform: rotate(0deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.details-chevron {
+		transition: transform 160ms ease;
+	}
+}
+.details-summary-title {
+	font-size: 13.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+}
+.details-summary-pill {
+	font-size: 12px;
+	font-weight: 600;
+	color: #475569;
+	background: #ffffff;
+	border: 1px solid #e2e8f0;
+	padding: 2px 9px;
+	border-radius: 999px;
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+.form-details-body {
+	padding: 14px;
+	border-top: 1px solid #e2e8f0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .sku-code-input {
 	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

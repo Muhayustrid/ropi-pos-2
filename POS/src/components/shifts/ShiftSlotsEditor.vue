@@ -83,21 +83,6 @@
 							:disabled="disabled"
 						/>
 					</div>
-					<div class="form-field">
-						<label :for="`slot-order-${uid}-${row._key}`" class="form-label">
-							{{ t("shifts.slotSortOrder") }}
-						</label>
-						<input
-							:id="`slot-order-${uid}-${row._key}`"
-							v-model.number="row.sort_order"
-							type="number"
-							min="0"
-							step="1"
-							class="form-input field-control tabular-nums"
-							:data-shift-slot-order="idx"
-							:disabled="disabled"
-						/>
-					</div>
 				</div>
 
 				<div class="slot-card-foot">
@@ -110,16 +95,40 @@
 						/>
 						<span>{{ t("shifts.slotRequireOpeningCash") }}</span>
 					</label>
-					<button
-						type="button"
-						class="btn btn-outline slot-remove-btn"
-						:data-remove-shift-slot="idx"
-						:disabled="disabled"
-						:aria-label="t('shifts.removeSlotAria', { name: row.slot_name || idx + 1 })"
-						@click="removeRow(idx)"
-					>
-						<span class="ms" aria-hidden="true">delete</span>
-					</button>
+					<div class="slot-row-actions">
+						<template v-if="rows.length > 1">
+							<button
+								type="button"
+								class="btn btn-secondary slot-move-btn"
+								:data-move-shift-slot-up="idx"
+								:disabled="disabled || idx === 0"
+								:aria-label="t('shifts.moveSlotUp', { name: row.slot_name || idx + 1 })"
+								@click="moveRow(idx, -1)"
+							>
+								<span class="ms" aria-hidden="true">arrow_upward</span>
+							</button>
+							<button
+								type="button"
+								class="btn btn-secondary slot-move-btn"
+								:data-move-shift-slot-down="idx"
+								:disabled="disabled || idx === rows.length - 1"
+								:aria-label="t('shifts.moveSlotDown', { name: row.slot_name || idx + 1 })"
+								@click="moveRow(idx, 1)"
+							>
+								<span class="ms" aria-hidden="true">arrow_downward</span>
+							</button>
+						</template>
+						<button
+							type="button"
+							class="btn btn-outline slot-remove-btn"
+							:data-remove-shift-slot="idx"
+							:disabled="disabled"
+							:aria-label="t('shifts.removeSlotAria', { name: row.slot_name || idx + 1 })"
+							@click="removeRow(idx)"
+						>
+							<span class="ms" aria-hidden="true">delete</span>
+						</button>
+					</div>
 				</div>
 			</div>
 		</div>
@@ -150,9 +159,18 @@ const showCopyButton = computed(
 )
 
 function addRow() {
-	const nextOrder =
-		rows.value.reduce((max, item) => Math.max(max, Number(item?.sort_order) || 0), 0) + 10
-	emit("update:modelValue", [...rows.value, makeShiftSlotRow({ sort_order: nextOrder }, rows.value.length)])
+	emit("update:modelValue", [...rows.value, makeShiftSlotRow()])
+}
+
+function moveRow(index, delta) {
+	const target = index + delta
+	if (target < 0 || target >= rows.value.length) {
+		return
+	}
+	const next = [...rows.value]
+	const [moved] = next.splice(index, 1)
+	next.splice(target, 0, moved)
+	emit("update:modelValue", next)
 }
 
 function removeRow(index) {
@@ -164,7 +182,7 @@ function copyFromSource() {
 	if (!showCopyButton.value) {
 		return
 	}
-	const cloned = props.copySource.map((item, idx) => makeShiftSlotRow(item, idx))
+	const cloned = props.copySource.map((item) => makeShiftSlotRow(item))
 	emit("update:modelValue", cloned)
 }
 </script>
@@ -244,7 +262,7 @@ function copyFromSource() {
 }
 .slot-fields-grid {
 	display: grid;
-	grid-template-columns: minmax(150px, 1.8fr) repeat(2, minmax(112px, 1fr)) minmax(76px, 0.7fr);
+	grid-template-columns: minmax(160px, 1.8fr) repeat(2, minmax(112px, 1fr));
 	gap: 10px;
 }
 .form-field {
@@ -284,6 +302,13 @@ function copyFromSource() {
 	height: 17px;
 	accent-color: var(--primary, #0070cc);
 }
+.slot-row-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.slot-move-btn,
 .slot-remove-btn {
 	flex-shrink: 0;
 	min-width: 38px;
@@ -292,12 +317,15 @@ function copyFromSource() {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	color: #b91c1c;
-	border-color: #fecaca;
 	touch-action: manipulation;
 	user-select: none;
 	-webkit-user-select: none;
 }
+.slot-remove-btn {
+	color: #b91c1c;
+	border-color: #fecaca;
+}
+.slot-move-btn .ms,
 .slot-remove-btn .ms {
 	font-size: 18px;
 }
@@ -320,9 +348,11 @@ function copyFromSource() {
 	}
 	.slots-action-btn,
 	.field-control,
+	.slot-move-btn,
 	.slot-remove-btn {
 		min-height: 44px;
 	}
+	.slot-move-btn,
 	.slot-remove-btn {
 		min-width: 44px;
 	}

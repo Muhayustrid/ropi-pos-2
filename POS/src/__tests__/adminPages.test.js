@@ -1741,19 +1741,19 @@ describe("SettingsPage", () => {
 		await wrapper.find('[data-tab="branding"]').trigger("click")
 
 		expect(wrapper.find('[data-sku-prefix-row="0"]').text()).toContain("ROT-0001")
+		expect(wrapper.find('[data-sku-prefix-separator="0"]').exists()).toBe(false)
+		expect(wrapper.find('[data-sku-prefix-digits="0"]').exists()).toBe(false)
 		await wrapper.find("[data-add-sku-prefix]").trigger("click")
 		await wrapper.find('[data-sku-prefix-code="1"]').setValue("mnm")
 		await wrapper.find('[data-sku-prefix-label="1"]').setValue("Minuman")
-		await wrapper.find('[data-sku-prefix-separator="1"]').setValue("")
-		await wrapper.find('[data-sku-prefix-digits="1"]').setValue("3")
-		expect(wrapper.find('[data-sku-prefix-row="1"]').text()).toContain("MNM001")
+		expect(wrapper.find('[data-sku-prefix-row="1"]').text()).toContain("MNM-0001")
 
 		await wrapper.find("[data-branding-form]").trigger("submit.prevent")
 		await flushPromises()
 
 		expect(savedPayload.sku_prefixes).toEqual([
 			{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1 },
-			{ prefix: "MNM", label: "Minuman", separator: "", digits: 3, is_default: 0 },
+			{ prefix: "MNM", label: "Minuman", separator: "-", digits: 4, is_default: 0 },
 		])
 	})
 
@@ -1805,10 +1805,15 @@ describe("SettingsPage", () => {
 		await settingsWrapper.find('[data-tab="branding"]').trigger("click")
 
 		await settingsWrapper.find("[data-add-shift-slot]").trigger("click")
+		expect(settingsWrapper.find('[data-shift-slot-order="0"]').exists()).toBe(false)
+		expect(settingsWrapper.find("[data-shift-slots-editor]").text()).not.toContain("Urutan")
 		await settingsWrapper.find('[data-shift-slot-name="1"]').setValue("Shift 2")
 		await settingsWrapper.find('[data-shift-slot-start="1"]').setValue("15:00")
 		await settingsWrapper.find('[data-shift-slot-end="1"]').setValue("22:00")
 		await settingsWrapper.find('[data-shift-slot-require-cash="1"]').setValue(false)
+		// Reorder via up/down buttons updates visual order and auto-derived sort_order cleanly.
+		await settingsWrapper.find('[data-move-shift-slot-up="1"]').trigger("click")
+		await settingsWrapper.find('[data-move-shift-slot-down="0"]').trigger("click")
 		await settingsWrapper.find("[data-branding-form]").trigger("submit.prevent")
 		await flushPromises()
 
