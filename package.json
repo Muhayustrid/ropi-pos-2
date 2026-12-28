@@ -1,11 +1,13 @@
 {
-  "name": "ropi_pos_2",
-  "version": "0.1.0",
-  "private": true,
-  "description": "Standalone POS and Outlet Operations SPA for Frappe v16",
+	"name": "ropi_pos_2",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Standalone POS and Outlet Operations SPA for Frappe v16",
 	"scripts": {
+		"install:pos": "npm --prefix POS ci --include=dev --no-audit --no-fund || npm --prefix POS install --include=dev --no-audit --no-fund",
+		"postinstall": "npm run install:pos",
 		"dev": "npm --prefix POS run dev",
-		"build": "npm --prefix POS run build",
+		"build": "(test -x POS/node_modules/.bin/vite || npm run install:pos) && npm --prefix POS run build",
 		"lint": "ruff check ropi_pos_2",
 		"test": "npm --prefix POS run test:run",
 		"test:structure": "python3 -m unittest ropi_pos_2/tests/test_app_structure.py",
