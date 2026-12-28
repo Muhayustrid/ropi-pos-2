@@ -301,15 +301,6 @@
 		>
 			<template #actions>
 				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-close-entry-sheet
-					:disabled="submitting"
-					@click="closeCreateDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
 					type="submit"
 					:form="`${uid}-entry-form`"
 					class="btn btn-primary action-btn"

@@ -6,94 +6,33 @@
 		:busy="actionBusy || hqBusy"
 		@close="emit('close')"
 	>
-		<template #actions>
-			<template v-if="po && (po.status === 'Draft' || po.status === 'Ordered')">
-				<button
-					v-if="po.status === 'Draft'"
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-detail-edit-po
-					:disabled="actionBusy || hqBusy"
-					@click="emit('edit', po)"
-				>
-					<span class="ms" aria-hidden="true">edit</span>
-					<span>{{ t("purchasing.editDraftAction") }}</span>
-				</button>
-				<button
-					v-if="po.status === 'Ordered' && hasRemainingItems"
-					type="button"
-					class="btn btn-primary action-btn"
-					data-detail-confirm-receipt
-					:disabled="actionBusy || hqBusy"
-					@click="emit('confirm-receipt', po)"
-				>
-					<span class="ms" aria-hidden="true">task_alt</span>
-					<span>{{ t("purchasing.confirmReceiptAction") }}</span>
-				</button>
-				<button
-					v-if="po.status === 'Ordered' && po.receipt_status === 'Sebagian'"
-					type="button"
-					class="btn btn-outline action-btn"
-					data-detail-close-shortage
-					:disabled="actionBusy || hqBusy"
-					@click="emit('close-shortage', po)"
-				>
-					<span class="ms" aria-hidden="true">fact_check</span>
-					<span>{{ t("purchasing.closeShortageAction") }}</span>
-				</button>
-				<button
-					v-if="canRevisePo(po)"
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-detail-revise-po
-					:disabled="actionBusy || hqBusy"
-					@click="emit('revise', po)"
-				>
-					<span class="ms" aria-hidden="true">edit</span>
-					<span>{{ t("purchasing.revisePoAction") }}</span>
-				</button>
-				<button
-					v-if="po.status === 'Draft'"
-					type="button"
-					class="btn btn-primary action-btn"
-					data-detail-submit-po
-					:disabled="actionBusy || hqBusy"
-					@click="emit('submit-po', po)"
-				>
-					<span class="ms" aria-hidden="true">check_circle</span>
-					<span>{{ t("purchasing.poSubmit") }}</span>
-				</button>
-				<button
-					v-if="canDeletePo(po)"
-					type="button"
-					class="btn btn-outline action-btn danger-outline"
-					data-detail-delete-po
-					:disabled="actionBusy || hqBusy"
-					@click="emit('delete-po', po)"
-				>
-					<span class="ms" aria-hidden="true">delete</span>
-					<span>{{ t("purchasing.poDelete") }}</span>
-				</button>
-				<button
-					v-if="canCancelPo(po)"
-					type="button"
-					class="btn btn-outline action-btn danger-outline"
-					data-detail-cancel-po
-					:disabled="actionBusy || hqBusy"
-					@click="emit('cancel-po', po)"
-				>
-					<span class="ms" aria-hidden="true">cancel</span>
-					<span>{{ t("purchasing.poCancel") }}</span>
-				</button>
-			</template>
-			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				data-drawer-close
+		<template v-if="po && (po.status === 'Draft' || po.status === 'Ordered')" #actions>
+			<ActionMenu
+				v-if="secondaryActions.length"
+				:items="secondaryActions"
 				:disabled="actionBusy || hqBusy"
-				@click="emit('close')"
+			/>
+			<button
+				v-if="po.status === 'Ordered' && hasRemainingItems"
+				type="button"
+				class="btn btn-primary action-btn"
+				data-detail-confirm-receipt
+				:disabled="actionBusy || hqBusy"
+				@click="emit('confirm-receipt', po)"
 			>
-				{{ t("common.close") }}
+				<span class="ms" aria-hidden="true">task_alt</span>
+				<span>{{ t("purchasing.confirmReceiptAction") }}</span>
+			</button>
+			<button
+				v-else-if="po.status === 'Draft'"
+				type="button"
+				class="btn btn-primary action-btn"
+				data-detail-submit-po
+				:disabled="actionBusy || hqBusy"
+				@click="emit('submit-po', po)"
+			>
+				<span class="ms" aria-hidden="true">check_circle</span>
+				<span>{{ t("purchasing.poSubmit") }}</span>
 			</button>
 		</template>
 
@@ -359,6 +298,7 @@
 
 <script setup>
 import { computed } from "vue"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
@@ -414,6 +354,61 @@ const showHqPanel = computed(() => {
 })
 const showSyncHqButton = computed(() => canSyncPoToHq(props.po, isHqBridgeActive.value))
 const hqErrorBanner = computed(() => props.hqActionError || props.po?.hq_sync_error || "")
+const secondaryActions = computed(() => {
+	const po = props.po
+	if (!po || (po.status !== "Draft" && po.status !== "Ordered")) {
+		return []
+	}
+	const items = []
+	if (po.status === "Draft") {
+		items.push({
+			key: "edit",
+			label: t("purchasing.editDraftAction"),
+			icon: "edit",
+			attrs: { "data-detail-edit-po": "" },
+			onClick: () => emit("edit", po),
+		})
+	}
+	if (po.status === "Ordered" && po.receipt_status === "Sebagian") {
+		items.push({
+			key: "close-shortage",
+			label: t("purchasing.closeShortageAction"),
+			icon: "fact_check",
+			attrs: { "data-detail-close-shortage": "" },
+			onClick: () => emit("close-shortage", po),
+		})
+	}
+	if (canRevisePo(po)) {
+		items.push({
+			key: "revise",
+			label: t("purchasing.revisePoAction"),
+			icon: "edit",
+			attrs: { "data-detail-revise-po": "" },
+			onClick: () => emit("revise", po),
+		})
+	}
+	if (canDeletePo(po)) {
+		items.push({
+			key: "delete",
+			label: t("purchasing.poDelete"),
+			icon: "delete",
+			tone: "danger",
+			attrs: { "data-detail-delete-po": "" },
+			onClick: () => emit("delete-po", po),
+		})
+	}
+	if (canCancelPo(po)) {
+		items.push({
+			key: "cancel",
+			label: t("purchasing.poCancel"),
+			icon: "cancel",
+			tone: "danger",
+			attrs: { "data-detail-cancel-po": "" },
+			onClick: () => emit("cancel-po", po),
+		})
+	}
+	return items
+})
 
 const itemRows = computed(() =>
 	(props.po?.items || []).map((line) => ({

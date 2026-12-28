@@ -169,26 +169,18 @@
 			@close="closeDialog"
 		>
 			<template #actions>
-				<button
+				<ActionMenu
 					v-if="form.name"
-					type="button"
-					class="btn btn-outline action-btn danger-outline sheet-delete-btn"
-					data-pl-delete
+					:items="[{
+						key: 'delete',
+						label: t('common.delete'),
+						icon: 'delete',
+						tone: 'danger',
+						attrs: { 'data-pl-delete': '' },
+						onClick: () => { confirmDeleteOpen = true },
+					}]"
 					:disabled="saving || deleting"
-					@click="confirmDeleteOpen = true"
-				>
-					<span class="ms" aria-hidden="true">delete</span>
-					<span>{{ t("common.delete") }}</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-pl-cancel
-					:disabled="saving || deleting"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
+				/>
 				<button
 					type="submit"
 					form="price-list-form"
@@ -426,6 +418,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"

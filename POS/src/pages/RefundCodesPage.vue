@@ -154,14 +154,6 @@
 			<template #actions>
 				<button
 					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="savingSettings"
-					@click="settingsOpen = false"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
-					type="button"
 					class="btn btn-primary action-btn"
 					data-refund-save-settings
 					:disabled="savingSettings"

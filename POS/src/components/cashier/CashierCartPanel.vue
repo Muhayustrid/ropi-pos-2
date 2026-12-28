@@ -454,13 +454,13 @@
 
 					<div v-if="line.selected_options?.length" class="cart-opt-chips">
 						<span
-							v-for="(opt, idx) in line.selected_options"
-							:key="opt.name || `${opt.group_title}-${opt.product}-${idx}`"
+							v-for="opt in summarizeLineOptions(line.selected_options)"
+							:key="opt.key"
 							class="cart-opt-chip"
 						>
-							+ {{ opt.product_name || opt.product }}
-							<template v-if="Number(opt.extra_price) > 0">
-								(+{{ formatRupiah(opt.extra_price) }})
+							<template v-if="opt.count > 1">{{ opt.count }}× </template><template v-else>+ </template>{{ opt.label }}
+							<template v-if="opt.extraPrice > 0">
+								(+{{ formatRupiah(opt.extraPrice) }})
 							</template>
 						</span>
 					</div>
@@ -792,6 +792,25 @@ function lineUnit(line) {
 		return ""
 	}
 	return line.unit_name || productMap.value.get(line.product)?.unit_name || ""
+}
+
+function summarizeLineOptions(options) {
+	const grouped = new Map()
+	for (const opt of options || []) {
+		const key = opt?.name || `${opt?.group_title || ""}:${opt?.product || ""}`
+		const prev = grouped.get(key)
+		if (prev) {
+			prev.count += 1
+		} else {
+			grouped.set(key, {
+				key,
+				label: opt?.product_name || opt?.product || "",
+				extraPrice: Number(opt?.extra_price) || 0,
+				count: 1,
+			})
+		}
+	}
+	return [...grouped.values()]
 }
 
 function markThumbBroken(lineKey) {

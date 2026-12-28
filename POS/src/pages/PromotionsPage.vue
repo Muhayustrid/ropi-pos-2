@@ -305,15 +305,6 @@
 
 			<template #actions>
 				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-close-promo-sheet
-					:disabled="saving"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
 					type="submit"
 					:form="dialogType === 'promo' ? 'promo-form' : 'coupon-form'"
 					class="btn btn-primary action-btn"

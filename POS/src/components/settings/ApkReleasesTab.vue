@@ -167,14 +167,6 @@
 		>
 			<template #actions>
 				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="actionBusy"
-					@click="closeUploadDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
 					type="submit"
 					form="apk-upload-form"
 					class="btn btn-primary action-btn"

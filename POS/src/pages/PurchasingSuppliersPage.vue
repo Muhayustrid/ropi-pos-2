@@ -190,47 +190,29 @@
 			:busy="saving || deleting"
 			@close="closeDialog"
 		>
-			<template #actions>
-				<template v-if="isReadOnly">
-					<button
-						type="button"
-						class="btn btn-secondary action-btn"
-						@click="closeDialog"
-					>
-						{{ t("common.close") }}
-					</button>
-				</template>
-				<template v-else>
-					<button
-						v-if="form.name"
-						type="button"
-						class="btn btn-outline danger-outline action-btn"
-						:data-delete-supplier="form.name"
-						:disabled="saving || deleting"
-						@click="requestDelete(form)"
-					>
-						<span class="ms" aria-hidden="true">delete</span>
-						<span>{{ t("common.delete") }}</span>
-					</button>
-					<button
-						type="button"
-						class="btn btn-secondary action-btn"
-						:disabled="saving || deleting"
-						@click="closeDialog"
-					>
-						{{ t("common.cancel") }}
-					</button>
-					<button
-						type="submit"
-						form="supplier-form"
-						class="btn btn-primary action-btn"
-						data-save-supplier
-						:disabled="saving || deleting"
-					>
-						<span class="ms" aria-hidden="true">save</span>
-						<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
-					</button>
-				</template>
+			<template v-if="!isReadOnly" #actions>
+				<ActionMenu
+					v-if="form.name"
+					:items="[{
+						key: 'delete',
+						label: t('common.delete'),
+						icon: 'delete',
+						tone: 'danger',
+						attrs: { 'data-delete-supplier': form.name },
+						onClick: () => requestDelete(form),
+					}]"
+					:disabled="saving || deleting"
+				/>
+				<button
+					type="submit"
+					form="supplier-form"
+					class="btn btn-primary action-btn"
+					data-save-supplier
+					:disabled="saving || deleting"
+				>
+					<span class="ms" aria-hidden="true">save</span>
+					<span>{{ saving ? t("common.saving") : t("common.save") }}</span>
+				</button>
 			</template>
 
 			<form
@@ -459,6 +441,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"

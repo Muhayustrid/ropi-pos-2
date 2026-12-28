@@ -183,36 +183,30 @@
 			@close="closeDialog"
 		>
 			<template #actions>
-				<button
+				<ActionMenu
 					v-if="dialogType === 'category' && categoryForm.name"
-					type="button"
-					class="btn btn-outline action-btn danger-outline"
-					:data-delete-category="categoryForm.name"
+					:items="[{
+						key: 'delete',
+						label: t('common.delete'),
+						icon: 'delete',
+						tone: 'danger',
+						attrs: { 'data-delete-category': categoryForm.name },
+						onClick: () => requestDelete('category', { name: categoryForm.name, category_name: categoryForm.category_name }),
+					}]"
 					:disabled="saving || deleting"
-					@click="requestDelete('category', { name: categoryForm.name, category_name: categoryForm.category_name })"
-				>
-					<span class="ms" aria-hidden="true">delete</span>
-					<span>{{ t("common.delete") }}</span>
-				</button>
-				<button
+				/>
+				<ActionMenu
 					v-else-if="dialogType === 'unit' && unitForm.name"
-					type="button"
-					class="btn btn-outline action-btn danger-outline"
-					:data-delete-unit="unitForm.name"
+					:items="[{
+						key: 'delete',
+						label: t('common.delete'),
+						icon: 'delete',
+						tone: 'danger',
+						attrs: { 'data-delete-unit': unitForm.name },
+						onClick: () => requestDelete('unit', { name: unitForm.name, unit_name: unitForm.unit_name }),
+					}]"
 					:disabled="saving || deleting"
-					@click="requestDelete('unit', { name: unitForm.name, unit_name: unitForm.unit_name })"
-				>
-					<span class="ms" aria-hidden="true">delete</span>
-					<span>{{ t("common.delete") }}</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="saving || deleting"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
+				/>
 				<button
 					type="submit"
 					form="taxonomy-form"
@@ -358,6 +352,7 @@ import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"

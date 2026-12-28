@@ -203,11 +203,6 @@
 			:title="t('purchasing.receiptDetailTitle', { no: detailTarget.receipt_no || detailTarget.name })"
 			@close="closeDetailDialog"
 		>
-			<template #actions>
-				<button type="button" class="btn btn-secondary action-btn" @click="closeDetailDialog">
-					{{ t("common.close") }}
-				</button>
-			</template>
 			<div v-if="detailLoading" class="loading-box">{{ t("common.loading") }}</div>
 			<NoticeBanner
 				v-else-if="detailError"

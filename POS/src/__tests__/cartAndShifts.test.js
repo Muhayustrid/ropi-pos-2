@@ -767,6 +767,7 @@ describe("ReportsShiftsPage", () => {
 		await flushPromises()
 		expect(printShiftClosing).toHaveBeenCalledWith(openDetail, openDetail.outlet_info)
 
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find("[data-force-close-detail]").trigger("click")
 		await flushPromises()
 		await wrapper.find("[data-closing-notes]").setValue("Ditutup manajer")

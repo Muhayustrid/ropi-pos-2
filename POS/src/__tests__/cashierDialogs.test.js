@@ -312,8 +312,8 @@ describe("PackageBuilderDialog", () => {
 		).toBeDefined()
 		expect(confirmBtn().attributes("disabled")).toBeUndefined()
 
-		// Deselecting one re-enables the 3rd option.
-		await wrapper.find('[data-pkg-option="OPT-TOP-B"]').trigger("click")
+		// Decrementing one via '-' stepper re-enables the 3rd option.
+		await wrapper.find('[data-pkg-option-dec="OPT-TOP-B"]').trigger("click")
 		expect(
 			wrapper.find('[data-pkg-option="OPT-TOP-C"]').attributes("disabled"),
 		).toBeUndefined()
@@ -468,7 +468,7 @@ describe("PackageBuilderDialog", () => {
 				{ group_title: "Pilih Rasa", product: "PROD-DUP", product_name: "Dup A", extra_price: 1000, is_active: 1 },
 				{ group_title: "Pilih Rasa", product: "PROD-DUP", product_name: "Dup B", extra_price: 2000, is_active: 1 },
 				{ name: "OPT-OFF", group_title: "Pilih Rasa", product: "PROD-OFF", product_name: "Habis", extra_price: 0, is_active: 0 },
-				{ name: "OPT-B1", group_title: "Bonus", product: "PROD-B1", product_name: "Bonus 1", extra_price: 0, is_active: 1 },
+				{ name: "OPT-B1", group_title: "Bonus", product: "PROD-B1", product_name: "Bonus 1", extra_price: 0, is_active: 0 },
 			],
 		}
 		const wrapper = mount(PackageBuilderDialog, {
@@ -476,12 +476,12 @@ describe("PackageBuilderDialog", () => {
 			global: globalMount,
 		})
 
-		// Inactive option is disabled and marked.
+		// Inactive option is disabled and marked inside its card.
 		const offBtn = wrapper.find('[data-pkg-option="OPT-OFF"]')
 		expect(offBtn.attributes("disabled")).toBeDefined()
-		expect(offBtn.text()).toContain("Nonaktif")
+		expect(wrapper.find('[data-pkg-group="Pilih Rasa"]').text()).toContain("Nonaktif")
 
-		// Missing opt.name options have distinct keys and toggle independently.
+		// Missing opt.name options have distinct keys and increment independently.
 		const rasaButtons = wrapper
 			.find('[data-pkg-group="Pilih Rasa"]')
 			.findAll("[data-pkg-option]")
@@ -495,9 +495,9 @@ describe("PackageBuilderDialog", () => {
 		expect(freshButtons[0].attributes("aria-pressed")).toBe("true")
 		expect(freshButtons[1].attributes("aria-pressed")).toBe("false")
 
-		// min_select > selectable options renders alert error and disables confirm.
+		// Group with min_select > 0 and 0 active options renders alert error and disables confirm.
 		const bonusGroup = wrapper.find('[data-pkg-group="Bonus"]')
-		expect(bonusGroup.find('[role="alert"]').text()).toContain("tidak mencukupi")
+		expect(bonusGroup.find('[role="alert"]').text()).toContain("Belum ada opsi aktif")
 		expect(bonusGroup.attributes("aria-describedby")).toBeTruthy()
 		expect(wrapper.find("[data-pkg-confirm]").attributes("disabled")).toBeDefined()
 
@@ -513,6 +513,46 @@ describe("PackageBuilderDialog", () => {
 		})
 		expect(wrapper.find("[data-pkg-unit-price]").text()).toContain("Rp 20.000")
 		expect(wrapper.find("[data-pkg-confirm]").attributes("disabled")).toBeDefined()
+	})
+
+	test("allows repeating a single flavor up to min_select/max_select like POS Next (e.g. Paket Goodiebag 6 Roti)", async () => {
+		const pkg = {
+			name: "PKG-GB6",
+			package_name: "Paket Goodiebag 6 Roti",
+			base_price: 60000,
+			items: [{ product: "PROD-BAG", product_name: "Goodiebag", qty: 1 }],
+			groups: [{ name: "G-RASA", group_title: "Rasa", min_select: 6, max_select: 6 }],
+			options: [
+				{
+					name: "OPT-BUTTER",
+					group_title: "Rasa",
+					product: "PROD-BUTTER",
+					product_name: "Ropi Butter",
+					extra_price: 1000,
+					is_active: 1,
+				},
+			],
+		}
+		const wrapper = mount(PackageBuilderDialog, {
+			props: { open: true, pkg },
+			global: globalMount,
+		})
+
+		const addBtn = () => wrapper.find('[data-pkg-option="OPT-BUTTER"]')
+		expect(wrapper.find("[data-pkg-confirm]").attributes("disabled")).toBeDefined()
+		for (let i = 0; i < 6; i += 1) {
+			await addBtn().trigger("click")
+		}
+		expect(wrapper.find('[data-pkg-option-qty="OPT-BUTTER"]').text()).toBe("6")
+		expect(addBtn().attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-pkg-unit-price]").text()).toContain("Rp 66.000")
+		expect(wrapper.find("[data-pkg-confirm]").attributes("disabled")).toBeUndefined()
+
+		await wrapper.find("[data-pkg-confirm]").trigger("click")
+		const emitted = wrapper.emitted("confirm")
+		expect(emitted).toHaveLength(1)
+		expect(emitted[0][0].selectedOptions).toHaveLength(6)
+		expect(emitted[0][0].selectedOptions.every((o) => o.name === "OPT-BUTTER")).toBe(true)
 	})
 })
 

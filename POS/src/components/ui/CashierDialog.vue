@@ -284,6 +284,18 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.cashier-modal-backdrop {
+	background: rgba(15, 23, 42, 0.45);
+	backdrop-filter: blur(3px);
+	-webkit-backdrop-filter: blur(3px);
+	animation: pn-dialog-fade 180ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.cashier-modal-window {
+	border: 1px solid #e2e8f0;
+	border-radius: 18px;
+	box-shadow: 0 24px 64px rgba(15, 23, 42, 0.2);
+	animation: pn-dialog-in 220ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
 .drawer-backdrop {
 	justify-content: flex-end;
 	padding: 0;
@@ -303,8 +315,8 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 }
 .cashier-modal-window.large {
-	width: min(1040px, calc(100vw - 48px));
-	max-width: 1040px;
+	width: min(860px, calc(100vw - 48px));
+	max-width: 860px;
 	max-height: calc(100dvh - 48px);
 	display: flex;
 	flex-direction: column;
@@ -315,6 +327,7 @@ onBeforeUnmount(() => {
 	height: 100dvh;
 	max-height: none;
 	border-radius: 0;
+	animation: none;
 	display: flex;
 	flex-direction: column;
 }
@@ -326,12 +339,34 @@ onBeforeUnmount(() => {
 	-webkit-overflow-scrolling: touch;
 }
 .cashier-modal-close {
-	min-width: 44px;
-	min-height: 44px;
+	min-width: 40px;
+	min-height: 40px;
 	flex-shrink: 0;
 }
 .cashier-modal-footer :deep(> button) {
-	min-height: 40px;
+	min-height: 42px;
+}
+.cashier-modal-footer :deep(> button.btn-secondary:first-child),
+.cashier-modal-footer :deep(> button.btn-cancel:first-child) {
+	margin-right: auto;
+}
+@keyframes pn-dialog-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+@keyframes pn-dialog-in {
+	from {
+		opacity: 0;
+		transform: translateY(10px) scale(0.975);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
 }
 .form-sheet-backdrop {
 	align-items: flex-end !important;
@@ -345,8 +380,19 @@ onBeforeUnmount(() => {
 	max-width: none !important;
 	height: var(--form-sheet-drag-height, auto) !important;
 	max-height: min(var(--form-sheet-drag-height, 86dvh), 100dvh) !important;
-	border-radius: 16px 16px 0 0 !important;
+	border-radius: 18px 18px 0 0 !important;
 	overflow: hidden;
+	animation: pn-sheet-up 240ms var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+}
+@keyframes pn-sheet-up {
+	from {
+		transform: translateY(28px);
+		opacity: 0.7;
+	}
+	to {
+		transform: translateY(0);
+		opacity: 1;
+	}
 }
 .cashier-modal-window.form-sheet-full {
 	height: 100dvh !important;
@@ -356,7 +402,7 @@ onBeforeUnmount(() => {
 .form-sheet-handle {
 	display: grid;
 	place-items: center;
-	flex: 0 0 44px;
+	flex: 0 0 36px;
 	width: 100%;
 	border: 0;
 	background: transparent;
@@ -367,10 +413,14 @@ onBeforeUnmount(() => {
 	width: 44px;
 	height: 4px;
 	border-radius: 2px;
-	background: currentColor;
-	opacity: 0.3;
+	background: #94a3b8;
+	opacity: 0.45;
 }
 @media (max-width: 767px) {
+	.cashier-modal-close {
+		min-width: 44px;
+		min-height: 44px;
+	}
 	.cashier-modal-footer {
 		flex-wrap: wrap;
 		gap: 10px;
@@ -378,6 +428,13 @@ onBeforeUnmount(() => {
 	}
 	.cashier-modal-footer :deep(> button) {
 		min-height: 44px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.cashier-modal-backdrop,
+	.cashier-modal-window,
+	.cashier-modal-window.form-sheet {
+		animation: none;
 	}
 }
 </style>

@@ -248,7 +248,7 @@ describe("CatalogPriceListsPage", () => {
 		expect(wrapper.find('[data-pl-prev-price="Product:PROD-1"]').text()).toContain("10.000")
 		expect(wrapper.find('[data-pl-prev-price="Product:PROD-2"]').text().trim()).toBe("-")
 
-		expect(wrapper.find("[data-pl-cancel]").exists()).toBe(true)
+		expect(wrapper.find("[data-sheet-back]").exists()).toBe(true)
 		expect(wrapper.find("[data-pl-save]").exists()).toBe(true)
 		expect(wrapper.find("[data-pl-save-activate]").exists()).toBe(false)
 
@@ -371,7 +371,7 @@ describe("CatalogPriceListsPage", () => {
 		expect(wrapper.find('[data-pl-prev-price="Product:PROD-1"]').text()).toContain("10.000")
 		expect(wrapper.find('[data-pl-item-price="Product:PROD-1"]').element.value).toBe("12.000")
 
-		await wrapper.find("[data-pl-cancel]").trigger("click")
+		await wrapper.find("[data-sheet-back]").trigger("click")
 		await flushPromises()
 
 		// Editing active PL-ACTIVE snapshots its own saved price (10.000) even when user changes input to 13000.
@@ -383,7 +383,7 @@ describe("CatalogPriceListsPage", () => {
 		expect(wrapper.find('[data-pl-prev-price="Product:PROD-1"]').text()).toContain("10.000")
 	})
 
-	test("closes sheet cleanly on Batal button click", async () => {
+	test("closes sheet cleanly on back arrow click", async () => {
 		fetch.mockImplementation((url) => {
 			const method = parseMethod(url)
 			if (method === "ropi_pos_2.api.catalog.list_price_lists") {
@@ -405,7 +405,7 @@ describe("CatalogPriceListsPage", () => {
 		await flushPromises()
 		expect(wrapper.find("[data-price-list-form]").exists()).toBe(true)
 
-		await wrapper.find("[data-pl-cancel]").trigger("click")
+		await wrapper.find("[data-sheet-back]").trigger("click")
 		await flushPromises()
 		expect(wrapper.find("[data-price-list-form]").exists()).toBe(false)
 	})

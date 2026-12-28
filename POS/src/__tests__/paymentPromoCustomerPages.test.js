@@ -133,6 +133,7 @@ describe("CatalogPaymentsPage", () => {
 
 		await wrapper.find('[data-payment-row="PM-1"]').trigger("click")
 		expect(wrapper.find("[data-payment-sheet]").exists()).toBe(true)
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find('[data-delete-payment="PM-1"]').trigger("click")
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()

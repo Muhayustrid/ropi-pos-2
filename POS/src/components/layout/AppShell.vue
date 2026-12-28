@@ -381,7 +381,7 @@ const bottomNavItems = computed(() => {
 			path: "/transactions",
 			label: t("shell.navInvoices"),
 			icon: "receipt_long",
-			matchPrefixes: ["/transactions", "/sales", "/promotions"],
+			matchPrefixes: ["/transactions"],
 		})
 	} else if (auth.hasCapability("can_manage_inventory")) {
 		items.push({

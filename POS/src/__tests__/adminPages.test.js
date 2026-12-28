@@ -390,9 +390,10 @@ describe("OutletsPage", () => {
 		expect(dupSummary.text()).toContain("2")
 		expect(dupSummary.text()).toContain("1")
 
-		// Close duplicate dialog, click TRN-1 row -> open training modal from sheet header
-		await wrapper.find("[data-close-duplicate]").trigger("click")
+		// Close duplicate dialog, click TRN-1 row -> open training modal from ActionMenu
+		await wrapper.find("[data-sheet-back]").trigger("click")
 		await wrapper.find('[data-outlet-row="TRN-1"]').trigger("click")
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find('[data-training-outlet="TRN-1"]').trigger("click")
 
 		await wrapper.find("[data-seed-training]").trigger("click")
@@ -662,6 +663,7 @@ describe("OutletsPage", () => {
 		// Archive outlet from sheet header when loadContext fails post-mutation -> preserves success + warning notice
 		failContext = true
 		await wrapper.find('[data-outlet-row="OUT-1"]').trigger("click")
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find('[data-archive-outlet="OUT-1"]').trigger("click")
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
@@ -907,6 +909,7 @@ describe("OutletsPage", () => {
 		const toggleCall = calls.find((c) => c.method === "ropi_pos_2.api.admin.set_frc_outlet_access")
 		expect(toggleCall.body).toEqual({ customer: "CUST-260204", enabled: 1 })
 		expect(loadContextSpy).toHaveBeenCalledTimes(1)
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		expect(wrapper.find('[data-frc-configure="CUST-260204"]').exists()).toBe(true)
 
 		// Click Atur Outlet -> calls get_outlet and opens FormPageSheet with Same-Site HQ fields only.

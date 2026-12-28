@@ -119,14 +119,6 @@
 		>
 			<template #actions>
 				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="saving"
-					@click="dialogOpen = false"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
 					type="submit"
 					form="stock-in-form"
 					class="btn btn-primary action-btn"

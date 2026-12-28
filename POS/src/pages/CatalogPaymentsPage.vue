@@ -129,25 +129,18 @@
 			@close="closeDialog"
 		>
 			<template #actions>
-				<button
+				<ActionMenu
 					v-if="form.name"
-					type="button"
-					class="btn btn-outline action-btn danger-outline"
-					:data-delete-payment="form.name"
+					:items="[{
+						key: 'delete',
+						label: t('common.delete'),
+						icon: 'delete',
+						tone: 'danger',
+						attrs: { 'data-delete-payment': form.name },
+						onClick: () => requestDelete({ name: form.name, method_name: form.method_name }),
+					}]"
 					:disabled="saving || deleting || reordering"
-					@click="requestDelete({ name: form.name, method_name: form.method_name })"
-				>
-					<span class="ms" aria-hidden="true">delete</span>
-					<span>{{ t("common.delete") }}</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="saving || deleting"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
+				/>
 				<button
 					type="submit"
 					form="payment-form"
@@ -253,6 +246,7 @@ import { computed, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"

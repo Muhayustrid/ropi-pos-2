@@ -204,16 +204,18 @@
 			@close="closeDetailDialog"
 		>
 			<template #actions>
-				<button
+				<ActionMenu
 					v-if="detailData && detailData.status === 'Open'"
-					type="button"
-					class="btn btn-outline action-btn danger-outline"
-					data-force-close-detail
-					@click="openForceClose(detailData)"
-				>
-					<span class="ms" aria-hidden="true">lock_clock</span>
-					<span>{{ t("shifts.forceCloseAction") }}</span>
-				</button>
+					:items="[{
+						key: 'force-close',
+						label: t('shifts.forceCloseAction'),
+						icon: 'lock_clock',
+						tone: 'danger',
+						attrs: { 'data-force-close-detail': '' },
+						onClick: () => openForceClose(detailData),
+					}]"
+					:disabled="detailPrinting"
+				/>
 				<button
 					type="button"
 					class="btn btn-primary action-btn"
@@ -223,9 +225,6 @@
 				>
 					<span class="ms" aria-hidden="true">print</span>
 					<span>{{ detailPrinting ? t("shifts.printing") : t("shifts.printClosing") }}</span>
-				</button>
-				<button type="button" class="btn btn-secondary action-btn" @click="closeDetailDialog">
-					{{ t("common.close") }}
 				</button>
 			</template>
 
@@ -297,6 +296,7 @@ import ReportKpiCard from "@/components/reports/ReportKpiCard.vue"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import ShiftSummaryMetrics from "@/components/shifts/ShiftSummaryMetrics.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import ErpFilterPopover from "@/components/ui/ErpFilterPopover.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"

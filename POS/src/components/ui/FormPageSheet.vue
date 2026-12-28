@@ -26,19 +26,8 @@
 						</div>
 					</div>
 
-					<div class="fps-header-actions">
-						<slot name="actions">
-							<button
-								type="button"
-								class="btn btn-secondary btn-icon fps-close-btn"
-								data-sheet-close
-								:disabled="busy"
-								:aria-label="t('common.close')"
-								@click="handleClose"
-							>
-								<span class="ms" aria-hidden="true">close</span>
-							</button>
-						</slot>
+					<div v-if="$slots.actions" class="fps-header-actions">
+						<slot name="actions" />
 					</div>
 				</header>
 
@@ -128,7 +117,7 @@ onBeforeUnmount(() => {
 .fps-header {
 	flex-shrink: 0;
 	position: relative;
-	z-index: 2;
+	z-index: 15;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -226,6 +215,7 @@ onBeforeUnmount(() => {
 	}
 	.fps-header-actions {
 		width: 100%;
+		justify-content: flex-end;
 	}
 	.fps-title {
 		font-size: 16px;

@@ -14,26 +14,11 @@
 		</template>
 
 		<template #actions>
-			<button
-				v-if="!reviseMode && form.name"
-				type="button"
-				class="btn btn-outline action-btn danger-outline"
-				data-po-delete-draft
+			<ActionMenu
+				v-if="secondaryActions.length"
+				:items="secondaryActions"
 				:disabled="submitting"
-				@click="emit('delete-po', { name: form.name, po_no: savedPoNo })"
-			>
-				<span class="ms" aria-hidden="true">delete</span>
-				<span>{{ t("purchasing.poDelete") }}</span>
-			</button>
-			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				data-po-cancel-sheet
-				:disabled="submitting"
-				@click="emit('close')"
-			>
-				{{ t("common.cancel") }}
-			</button>
+			/>
 			<button
 				v-if="reviseMode"
 				type="button"
@@ -85,7 +70,6 @@
 				<NoticeBanner
 					v-if="formSuccess"
 					type="success"
-					:inline="true"
 					data-po-saved-banner
 					:message="formSuccess"
 					@close="emit('clear-success')"
@@ -357,6 +341,7 @@
 <script setup>
 import { computed, reactive, ref, useId, watch } from "vue"
 import { callMethod } from "@/api/client"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
@@ -405,6 +390,21 @@ const isHqBridgeActive = computed(() => {
 })
 
 const displayError = computed(() => localError.value || props.formError)
+const secondaryActions = computed(() => {
+	if (props.reviseMode || !form.name) {
+		return []
+	}
+	return [
+		{
+			key: "delete",
+			label: t("purchasing.poDelete"),
+			icon: "delete",
+			tone: "danger",
+			attrs: { "data-po-delete-draft": "" },
+			onClick: () => emit("delete-po", { name: form.name, po_no: savedPoNo.value }),
+		},
+	]
+})
 const activeSuppliers = computed(() =>
 	props.suppliers.filter((sup) => Number(sup.is_active) === 1),
 )

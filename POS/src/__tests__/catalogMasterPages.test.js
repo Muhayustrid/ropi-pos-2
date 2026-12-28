@@ -373,6 +373,7 @@ describe("CatalogTaxonomyPage", () => {
 
 		await wrapper.find('[data-unit-row="UNIT-1"]').trigger("click")
 		expect(wrapper.find("[data-taxonomy-sheet]").exists()).toBe(true)
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find('[data-delete-unit="UNIT-1"]').trigger("click")
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
@@ -554,6 +555,7 @@ describe("CatalogProductsPage", () => {
 		expect(wrapper.find("[data-product-hq-linked]").exists()).toBe(false)
 		expect(wrapper.find("[data-hq-picker-toggle]").exists()).toBe(false)
 		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("tautan HQ")
+		await wrapper.find("[data-product-sheet] [data-action-menu-trigger]").trigger("click")
 		expect(wrapper.find('[data-product-sheet] [data-delete-product="PROD-1"]').exists()).toBe(true)
 		expect(wrapper.find("[data-product-price]").exists()).toBe(true)
 		expect(wrapper.find("[data-product-sheet]").text()).not.toContain("Urutan")

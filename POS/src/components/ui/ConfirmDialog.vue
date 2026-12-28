@@ -8,7 +8,12 @@
 		:described-by="messageId"
 		@close="!loading && emit('close')"
 	>
-		<p :id="messageId" class="confirm-dialog-message">{{ displayMessage }}</p>
+		<div class="confirm-dialog-strip" :class="tone === 'danger' ? 'is-danger' : 'is-info'">
+			<span class="confirm-dialog-icon" aria-hidden="true">
+				<span class="ms">{{ tone === "danger" ? "warning" : "info" }}</span>
+			</span>
+			<p :id="messageId" class="confirm-dialog-message">{{ displayMessage }}</p>
+		</div>
 		<template #footer>
 			<button
 				type="button"
@@ -77,13 +82,46 @@ const displayMessage = computed(() =>
 </script>
 
 <style scoped>
+.confirm-dialog-strip {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	padding: 12px 14px;
+	border-radius: 12px;
+	border: 1px solid #dbeafe;
+	background: #f0f7ff;
+}
+.confirm-dialog-strip.is-danger {
+	border-color: #fecaca;
+	background: #fef2f2;
+}
+.confirm-dialog-icon {
+	width: 34px;
+	height: 34px;
+	border-radius: 9px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	background: #dbeafe;
+	color: var(--primary, #0070cc);
+}
+.confirm-dialog-strip.is-danger .confirm-dialog-icon {
+	background: #fee2e2;
+	color: #dc2626;
+}
+.confirm-dialog-icon .ms {
+	font-size: 20px;
+}
 .confirm-dialog-message {
+	margin: 2px 0 0;
 	font-size: 14px;
 	line-height: 1.5;
 	color: var(--v2-ink, #0f172a);
 }
 .confirm-btn {
-	min-height: 40px;
+	min-height: 42px;
+	padding: 0 18px;
 }
 .confirm-spinner {
 	display: inline-block;

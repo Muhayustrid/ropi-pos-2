@@ -150,14 +150,6 @@
 		>
 			<template #actions>
 				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="saving"
-					@click="closeCreateSheet"
-				>
-					{{ t("common.cancel") }}
-				</button>
-				<button
 					type="submit"
 					form="production-create-form"
 					class="btn btn-primary action-btn"

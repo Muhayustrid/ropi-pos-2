@@ -5,10 +5,11 @@
 	>
 		<div class="page-topbar-leading">
 			<RouterLink
-				v-if="backTo"
+				v-if="effectiveBackTo"
 				:id="backId || undefined"
-				:to="backTo"
+				:to="effectiveBackTo"
 				class="btn btn-secondary btn-icon page-back"
+				data-page-back
 				:aria-label="resolvedBackLabel"
 			>
 				<span class="ms" aria-hidden="true">arrow_back</span>
@@ -18,6 +19,7 @@
 				:id="backId || undefined"
 				type="button"
 				class="btn btn-secondary btn-icon page-back"
+				data-page-back
 				:aria-label="resolvedBackLabel"
 				@click="$emit('back')"
 			>
@@ -40,11 +42,21 @@
 </template>
 
 <script setup>
-import { computed } from "vue"
-import { RouterLink } from "vue-router"
+import { computed, inject } from "vue"
+import { RouterLink, routeLocationKey, routerKey } from "vue-router"
 import { t } from "@/utils/i18n"
 
 const ACTION_CRUMBS = new Set(["Tambah", "Baru", "Edit", "Buat"])
+const PRIMARY_NAV_PATHS = new Set([
+	"/",
+	"/login",
+	"/cashier",
+	"/transactions",
+	"/more",
+	"/catalog/products",
+	"/inventory/in",
+	"/inventory/out",
+])
 
 const props = defineProps({
 	title: { type: String, required: true },
@@ -59,6 +71,26 @@ const props = defineProps({
 })
 
 defineEmits(["back"])
+
+const currentRoute = inject(routeLocationKey, null)
+const router = inject(routerKey, null)
+
+const effectiveBackTo = computed(() => {
+	if (props.backTo) {
+		return props.backTo
+	}
+	if (props.back) {
+		return ""
+	}
+	const path = currentRoute?.path
+	if (!path || PRIMARY_NAV_PATHS.has(path)) {
+		return ""
+	}
+	if (router && typeof router.hasRoute === "function" && !router.hasRoute("MoreSettings")) {
+		return ""
+	}
+	return "/more"
+})
 
 const resolvedBackLabel = computed(() => props.backLabel || t("common.back"))
 

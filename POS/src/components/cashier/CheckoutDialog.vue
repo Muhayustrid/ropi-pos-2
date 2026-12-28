@@ -5,6 +5,7 @@
 		:class="['checkout-dialog-shell', completedOrder ? 'is-success-mode' : 'is-payment-mode']"
 		:size="completedOrder ? 'compact' : 'medium'"
 		:title="dialogTitle"
+		:footer-close="Boolean(completedOrder)"
 		:busy="submitting || printing"
 		@close="closeDialog"
 	>
@@ -14,30 +15,25 @@
 				<span>{{ t("checkout.trainingBanner") }}</span>
 			</div>
 
-			<div class="success-head">
-				<svg
-					class="pn-pay-check success-icon"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2.6"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M5 12.5l4.2 4.2L19 7" />
-				</svg>
-				<div>
-					<strong class="success-title">{{ t("checkout.successTitle") }}</strong>
-					<div class="success-order-no tabular-nums">
-						{{ t("checkout.orderNoLabel") }}: {{ completedOrder.order_no || completedOrder.name }}
-					</div>
+			<div class="success-hero">
+				<div class="success-icon-ring" aria-hidden="true">
+					<svg
+						class="success-check-svg"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="3"
+						stroke-linecap="round"
+						stroke-linejoin="round"
+					>
+						<path d="M5 12.5l4.2 4.2L19 7" />
+					</svg>
 				</div>
-			</div>
-
-			<div v-if="completedQueueNumber > 0" class="queue-badge">
-				<span class="queue-label">{{ t("checkout.queueLabel") }}</span>
-				<strong class="queue-number tabular-nums">#{{ completedQueueNumber }}</strong>
+				<h2 class="success-heading">{{ t("checkout.successTitle") }}</h2>
+				<div v-if="completedQueueNumber > 0" class="queue-pill">
+					<span>{{ t("checkout.queueLabel") }}</span>
+					<strong class="tabular-nums">#{{ completedQueueNumber }}</strong>
+				</div>
 			</div>
 
 			<NoticeBanner
@@ -48,27 +44,33 @@
 				@close="printWarning = ''"
 			/>
 
-			<div class="breakdown-card">
-				<div class="breakdown-row breakdown-total">
-					<span>{{ t("checkout.grandTotal") }}</span>
-					<strong class="tabular-nums">{{ formatRupiah(completedOrder.grand_total) }}</strong>
-				</div>
-				<div class="breakdown-row">
-					<span>{{ t("checkout.paymentLabel") }}</span>
+			<div class="success-receipt-card">
+				<div class="success-receipt-method">
 					<span>{{ completedOrder.payment_method_name || completedOrder.payment_category || "-" }}</span>
+					<span class="ms" aria-hidden="true">payments</span>
 				</div>
-				<template v-if="completedOrder.payment_category === 'Tunai'">
-					<div class="breakdown-row">
-						<span>{{ t("checkout.tenderedLabel") }}</span>
-						<span class="tabular-nums">{{ formatRupiah(completedOrder.tender_amount) }}</span>
+				<dl class="success-receipt-rows">
+					<div class="success-receipt-row is-total">
+						<dt>{{ t("checkout.grandTotal") }}</dt>
+						<dd class="tabular-nums">{{ formatRupiah(completedOrder.grand_total) }}</dd>
 					</div>
-					<div class="breakdown-row">
-						<span>{{ t("checkout.changeLabel") }}</span>
-						<strong class="tabular-nums change-positive">
-							{{ formatRupiah(completedOrder.change_amount) }}
-						</strong>
+					<template v-if="completedOrder.payment_category === 'Tunai'">
+						<div class="success-receipt-row">
+							<dt>{{ t("checkout.tenderedLabel") }}</dt>
+							<dd class="tabular-nums">{{ formatRupiah(completedOrder.tender_amount) }}</dd>
+						</div>
+						<div class="success-receipt-row">
+							<dt>{{ t("checkout.changeLabel") }}</dt>
+							<dd class="tabular-nums change-positive">
+								{{ formatRupiah(completedOrder.change_amount) }}
+							</dd>
+						</div>
+					</template>
+					<div class="success-receipt-row">
+						<dt>{{ t("checkout.orderNoLabel") }}</dt>
+						<dd class="tabular-nums">{{ completedOrder.order_no || completedOrder.name }}</dd>
 					</div>
-				</template>
+				</dl>
 			</div>
 		</div>
 
@@ -115,7 +117,7 @@
 			<NoticeBanner
 				v-if="errorMessage"
 				type="error"
-				:inline="true"
+				:within-dialog="true"
 				:message="errorMessage"
 				@close="errorMessage = ''"
 			/>
@@ -123,7 +125,12 @@
 			<div class="checkout-grid">
 				<section class="summary-card" data-checkout-summary>
 					<div class="summary-top">
-						<span class="summary-heading">{{ t("checkout.summaryTitle") }}</span>
+						<div class="summary-head-row">
+							<span class="summary-heading">{{ t("checkout.summaryTitle") }}</span>
+							<span v-if="cart.itemCount > 0" class="summary-count-pill tabular-nums">
+								{{ t("checkout.itemCountBadge", { count: formatQty(cart.itemCount) }) }}
+							</span>
+						</div>
 
 						<div v-if="cart.items.length" class="summary-items">
 							<div
@@ -295,7 +302,10 @@
 										<div class="cash-status-copy">
 											<span class="cash-status-label">{{ t("checkout.changeLabel") }}</span>
 											<strong class="cash-status-amount tabular-nums">
-												{{ formatRupiah(cashDiff) }}
+												<AnimatedNumber
+													:text="formatRupiah(cashDiff)"
+													:value="cashDiff"
+												/>
 											</strong>
 										</div>
 										<span class="ms cash-status-icon" aria-hidden="true">check_circle</span>
@@ -304,7 +314,10 @@
 										<div class="cash-status-copy">
 											<span class="cash-status-label">{{ t("checkout.shortfallTitle") }}</span>
 											<strong class="cash-status-amount tabular-nums">
-												{{ formatRupiah(shortfallAmount) }}
+												<AnimatedNumber
+													:text="formatRupiah(shortfallAmount)"
+													:value="shortfallAmount"
+												/>
 											</strong>
 										</div>
 										<span class="ms cash-status-icon" aria-hidden="true">error_outline</span>
@@ -337,10 +350,10 @@
 		</div>
 
 		<template #footer>
-			<template v-if="completedOrder">
+			<div v-if="completedOrder" class="success-actions-stack">
 				<button
 					type="button"
-					class="btn btn-secondary action-btn"
+					class="btn btn-primary success-action-btn"
 					data-print-receipt
 					:disabled="printing"
 					@click="handlePrintReceipt"
@@ -350,7 +363,7 @@
 				</button>
 				<button
 					type="button"
-					class="btn btn-secondary action-btn"
+					class="btn btn-secondary success-action-btn"
 					data-print-kitchen
 					:disabled="printing"
 					@click="handlePrintKitchen"
@@ -360,14 +373,14 @@
 				</button>
 				<button
 					type="button"
-					class="btn btn-primary action-btn"
+					class="btn btn-secondary success-action-btn"
 					data-checkout-new-order
 					:disabled="printing"
 					@click="closeDialog"
 				>
 					{{ t("checkout.newOrder") }}
 				</button>
-			</template>
+			</div>
 			<template v-else>
 				<button
 					type="button"
@@ -1095,6 +1108,17 @@ watch(activePaymentMethods, (methods) => {
 .checkout-dialog-shell .cashier-modal-body {
 	padding: 6px 24px 14px;
 }
+.checkout-dialog-shell.is-success-mode .cashier-modal-header {
+	display: none;
+}
+.checkout-dialog-shell.is-success-mode .cashier-modal-body {
+	padding: 26px 24px 16px;
+}
+.checkout-dialog-shell.is-success-mode .cashier-modal-footer {
+	padding: 14px 24px 20px;
+	border-top: 1px solid #e2e8f0;
+	background: #ffffff;
+}
 .checkout-dialog-shell.is-payment-mode .cashier-modal-footer {
 	justify-content: space-between;
 	padding: 14px 24px 22px;
@@ -1108,7 +1132,18 @@ watch(activePaymentMethods, (methods) => {
 	.checkout-dialog-shell .cashier-modal-body {
 		padding: 4px 16px 12px;
 	}
-	.checkout-dialog-shell.is-payment-mode .cashier-modal-footer {
+	.checkout-dialog-shell.is-success-mode .cashier-modal-header {
+	display: none;
+}
+.checkout-dialog-shell.is-success-mode .cashier-modal-body {
+	padding: 26px 24px 16px;
+}
+.checkout-dialog-shell.is-success-mode .cashier-modal-footer {
+	padding: 14px 24px 20px;
+	border-top: 1px solid #e2e8f0;
+	background: #ffffff;
+}
+.checkout-dialog-shell.is-payment-mode .cashier-modal-footer {
 		padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px));
 	}
 }
@@ -1152,10 +1187,26 @@ watch(activePaymentMethods, (methods) => {
 	gap: 12px;
 	min-width: 0;
 }
+.summary-head-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
 .summary-heading {
 	font-size: 12.5px;
-	font-weight: 600;
-	color: #475569;
+	font-weight: 700;
+	color: #334155;
+}
+.summary-count-pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 9px;
+	border-radius: 999px;
+	background: #eaf2fb;
+	color: var(--primary-dark, #005ba6);
+	font-size: 11.5px;
+	font-weight: 700;
 }
 .summary-items {
 	display: flex;
@@ -1575,57 +1626,172 @@ watch(activePaymentMethods, (methods) => {
 	font-weight: 800;
 	letter-spacing: 0.04em;
 }
-.success-head {
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	padding: 12px 14px;
-	border-radius: 12px;
-	background: #ecfdf3;
-	border: 1px solid #bbf7d0;
-	color: #15803d;
-}
-.success-icon {
-	font-size: 28px;
-	flex-shrink: 0;
-}
-.success-title {
-	display: block;
-	font-size: 16px;
-}
-.success-order-no {
-	font-size: 13px;
-	margin-top: 2px;
-}
-.queue-badge {
+.success-hero {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	gap: 2px;
-	padding: 14px;
-	border-radius: 12px;
+	text-align: center;
+	gap: 10px;
+}
+.success-icon-ring {
+	position: relative;
+	width: 72px;
+	height: 72px;
+	border-radius: 50%;
+	background: #dcfce7;
+	color: #16a34a;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	animation: pn-success-settle 240ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 30ms both;
+}
+.success-icon-ring::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: 50%;
+	border: 2px solid currentColor;
+	opacity: 0;
+	pointer-events: none;
+	animation: pn-success-ring 460ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 45ms both;
+}
+.success-check-svg {
+	width: 36px;
+	height: 36px;
+}
+.success-check-svg path {
+	stroke-dasharray: 28;
+	stroke-dashoffset: 0;
+	animation: pn-success-check-draw 220ms var(--ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+.success-heading {
+	margin: 2px 0 0;
+	font-size: 21px;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: #0f172a;
+}
+.queue-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 12px;
+	border-radius: 999px;
 	background: var(--primary-light, #eaf2fb);
 	border: 1px solid #bfdaf5;
 	color: var(--primary-dark, #005ba6);
+	font-size: 13px;
+	font-weight: 700;
 }
-.queue-label {
-	font-size: 12px;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
+.success-receipt-card {
+	padding: 16px;
+	border-radius: 14px;
+	border: 1px solid #e2e8f0;
+	background: #ffffff;
 }
-.queue-number {
-	font-size: 32px;
-	line-height: 1.1;
+.success-receipt-method {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid #e2e8f0;
+	color: #0f172a;
+	font-size: 13px;
+	font-weight: 700;
 }
-.breakdown-card {
+.success-receipt-method .ms {
+	color: var(--primary, #0070cc);
+	font-size: 20px;
+}
+.success-receipt-rows {
+	display: grid;
+	gap: 10px;
+	margin: 12px 0 0;
+}
+.success-receipt-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 13px;
+}
+.success-receipt-row.is-total {
+	padding-bottom: 10px;
+	border-bottom: 1px solid #e2e8f0;
+}
+.success-receipt-row.is-total dt {
+	color: #0f172a;
+	font-weight: 700;
+}
+.success-receipt-row.is-total dd {
+	font-size: 20px;
+	font-weight: 800;
+	color: #0f172a;
+}
+.success-receipt-row dt {
+	color: #64748b;
+	font-weight: 500;
+}
+.success-receipt-row dd {
+	margin: 0;
+	color: #0f172a;
+	font-weight: 700;
+	text-align: right;
+	overflow-wrap: anywhere;
+}
+.success-actions-stack {
+	width: 100%;
 	display: flex;
 	flex-direction: column;
-	gap: 6px;
-	padding: 12px 14px;
-	border-radius: 12px;
-	background: var(--v2-bg, #f7f9fc);
-	border: 1px solid var(--v2-border, #e8eef6);
+	gap: 8px;
+}
+.success-action-btn {
+	width: 100%;
+	min-height: 46px;
+	border-radius: 10px;
+	font-size: 14.5px;
+	font-weight: 700;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+}
+@keyframes pn-success-settle {
+	0% {
+		transform: scale(0.92);
+	}
+	50% {
+		transform: scale(1.05);
+	}
+	100% {
+		transform: scale(1);
+	}
+}
+@keyframes pn-success-ring {
+	from {
+		transform: scale(1);
+		opacity: 0.5;
+	}
+	to {
+		transform: scale(1.55);
+		opacity: 0;
+	}
+}
+@keyframes pn-success-check-draw {
+	from {
+		stroke-dashoffset: 28;
+	}
+	to {
+		stroke-dashoffset: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.success-icon-ring,
+	.success-icon-ring::after,
+	.success-check-svg path {
+		animation: none;
+	}
 }
 .preview-loading {
 	font-size: 12px;

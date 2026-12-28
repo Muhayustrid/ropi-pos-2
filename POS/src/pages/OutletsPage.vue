@@ -259,41 +259,29 @@
 			@close="closeDialog"
 		>
 			<template #actions>
-				<button
-					v-if="isEditing && editingOutlet && isGlobalAdmin && Number(editingOutlet.is_training)"
-					type="button"
-					class="btn btn-secondary action-btn"
-					:data-training-outlet="editingOutlet.outlet_code || editingOutlet.name"
-					:disabled="saving || logoUploading"
-					@click="openTrainingFromEdit"
-				>
-					<span class="ms" aria-hidden="true">sync</span>
-					<span>{{ t("outlets.trainingAction") }}</span>
-				</button>
-				<button
+				<ActionMenu
 					v-if="isEditing && editingOutlet && isGlobalAdmin"
-					type="button"
-					class="btn btn-outline action-btn"
-					:class="{ 'danger-outline': Boolean(Number(editingOutlet.is_active)) }"
-					:data-archive-outlet="editingOutlet.outlet_code || editingOutlet.name"
-					:disabled="saving || logoUploading || archiving"
-					@click="requestArchiveToggle(editingOutlet)"
-				>
-					<span class="ms" aria-hidden="true">
-						{{ Number(editingOutlet.is_active) ? "inventory_2" : "restore" }}
-					</span>
-					<span>
-						{{ Number(editingOutlet.is_active) ? t("outlets.archiveAction") : t("outlets.activateAction") }}
-					</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
+					:items="[
+						{
+							key: 'training',
+							show: Boolean(Number(editingOutlet.is_training)),
+							label: t('outlets.trainingAction'),
+							icon: 'sync',
+							attrs: { 'data-training-outlet': editingOutlet.outlet_code || editingOutlet.name },
+							onClick: openTrainingFromEdit,
+						},
+						{
+							key: 'archive',
+							label: Number(editingOutlet.is_active) ? t('outlets.archiveAction') : t('outlets.activateAction'),
+							icon: Number(editingOutlet.is_active) ? 'inventory_2' : 'restore',
+							tone: Number(editingOutlet.is_active) ? 'danger' : 'default',
+							disabled: archiving,
+							attrs: { 'data-archive-outlet': editingOutlet.outlet_code || editingOutlet.name },
+							onClick: () => requestArchiveToggle(editingOutlet),
+						},
+					]"
 					:disabled="saving || logoUploading"
-					@click="closeDialog"
-				>
-					{{ t("common.cancel") }}
-				</button>
+				/>
 				<button
 					type="submit"
 					form="outlet-form"
@@ -922,17 +910,17 @@
 			@close="closeFrcDetail"
 		>
 			<template #actions>
-				<button
+				<ActionMenu
 					v-if="selectedFrcCustomer.outlet"
-					type="button"
-					class="btn btn-secondary action-btn"
-					:data-frc-configure="selectedFrcCustomer.customer_id"
+					:items="[{
+						key: 'configure',
+						label: t('outlets.frcConfigureAction'),
+						icon: 'edit',
+						attrs: { 'data-frc-configure': selectedFrcCustomer.customer_id },
+						onClick: () => openFrcOutletConfig(selectedFrcCustomer),
+					}]"
 					:disabled="togglingCustomerId === selectedFrcCustomer.customer_id"
-					@click="openFrcOutletConfig(selectedFrcCustomer)"
-				>
-					<span class="ms" aria-hidden="true">edit</span>
-					<span>{{ t("outlets.frcConfigureAction") }}</span>
-				</button>
+				/>
 				<button
 					type="button"
 					class="btn action-btn"
@@ -952,14 +940,6 @@
 								: t("outlets.frcEnableAction")
 						}}
 					</span>
-				</button>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="togglingCustomerId === selectedFrcCustomer.customer_id"
-					@click="closeFrcDetail"
-				>
-					{{ t("common.close") }}
 				</button>
 			</template>
 
@@ -1037,15 +1017,6 @@
 			@close="closeDuplicateDialog"
 		>
 			<template #actions>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					data-close-duplicate
-					:disabled="duplicating"
-					@click="closeDuplicateDialog"
-				>
-					{{ t("common.close") }}
-				</button>
 				<button
 					type="submit"
 					form="duplicate-catalog-form"
@@ -1163,16 +1134,6 @@
 			:busy="trainingBusy"
 			@close="closeTrainingDialog"
 		>
-			<template #actions>
-				<button
-					type="button"
-					class="btn btn-secondary action-btn"
-					:disabled="trainingBusy"
-					@click="closeTrainingDialog"
-				>
-					{{ t("common.close") }}
-				</button>
-			</template>
 
 			<div class="dialog-form">
 				<NoticeBanner
@@ -1354,6 +1315,7 @@ import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import ShiftSlotsEditor from "@/components/shifts/ShiftSlotsEditor.vue"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
+import ActionMenu from "@/components/ui/ActionMenu.vue"
 import FormPageSheet from "@/components/ui/FormPageSheet.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
 import ImageUploadField from "@/components/ui/ImageUploadField.vue"

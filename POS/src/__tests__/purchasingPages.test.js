@@ -396,9 +396,10 @@ describe("PurchasingOrdersPage", () => {
 		expect(submitCall.body).toEqual({ outlet: "OUT-1", name: "PO-NEW" })
 		expect(wrapper.find("[data-po-sheet]").exists()).toBe(false)
 
-		// Click Draft row -> open detail drawer -> Edit Draft -> stays clean with Pesan ready
+		// Click Draft row -> open detail drawer -> Edit Draft via ActionMenu -> stays clean with Pesan ready
 		await wrapper.find('[data-po-row="PO-DOC-1"]').trigger("click")
 		await flushPromises()
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find("[data-detail-edit-po]").trigger("click")
 		expect(wrapper.find("[data-po-sheet]").exists()).toBe(true)
 		expect(wrapper.find('[data-po-row-unit="0"]').text()).toBe("Kg")
@@ -451,7 +452,8 @@ describe("PurchasingOrdersPage", () => {
 
 		await wrapper.find('[data-po-row="PO-DOC-1"]').trigger("click")
 		await flushPromises()
-		// Draft PO exposes Hapus (not Batalkan) until submitted to Ordered.
+		// Draft PO exposes Hapus (not Batalkan) inside ActionMenu until submitted to Ordered.
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		expect(wrapper.find("[data-detail-delete-po]").exists()).toBe(true)
 		expect(wrapper.find("[data-detail-cancel-po]").exists()).toBe(false)
 
@@ -461,6 +463,7 @@ describe("PurchasingOrdersPage", () => {
 			outlet: "OUT-1",
 			name: "PO-DOC-1",
 		})
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		expect(wrapper.find("[data-detail-delete-po]").exists()).toBe(false)
 		expect(wrapper.find("[data-detail-cancel-po]").exists()).toBe(true)
 
@@ -507,6 +510,7 @@ describe("PurchasingOrdersPage", () => {
 
 		await wrapper.find('[data-po-row="PO-DOC-1"]').trigger("click")
 		await flushPromises()
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find("[data-detail-delete-po]").trigger("click")
 		expect(wrapper.find("[data-confirm]").exists()).toBe(true)
 		await wrapper.find("[data-confirm]").trigger("click")
@@ -772,7 +776,7 @@ describe("PurchasingOrdersPage", () => {
 
 		expect(wrapper.find("[data-detail-sync-hq]").attributes("disabled")).toBeDefined()
 		expect(wrapper.find("[data-detail-pull-hq]").attributes("disabled")).toBeDefined()
-		expect(wrapper.find("[data-detail-cancel-po]").attributes("disabled")).toBeDefined()
+		expect(wrapper.find("[data-action-menu-trigger]").attributes("disabled")).toBeDefined()
 		expect(syncCalls).toHaveLength(1)
 
 		syncPo1.resolve(
@@ -787,7 +791,7 @@ describe("PurchasingOrdersPage", () => {
 		await flushPromises()
 
 		expect(wrapper.find("[data-detail-pull-hq]").attributes("disabled")).toBeUndefined()
-		expect(wrapper.find("[data-detail-cancel-po]").attributes("disabled")).toBeUndefined()
+		expect(wrapper.find("[data-action-menu-trigger]").attributes("disabled")).toBeUndefined()
 	})
 
 	test("canSyncPoToHq strictly scopes to Failed Ordered/Completed HQ POs when HQ bridge is active", () => {
@@ -850,7 +854,7 @@ describe("PurchasingOrdersPage", () => {
 		await wrapper.find('[data-po-row="PO-OFF-ORD"]').trigger("click")
 		await flushPromises()
 		expect(wrapper.find("[data-hq-panel]").exists()).toBe(false)
-		await wrapper.find("[data-drawer-close]").trigger("click")
+		await wrapper.find("[data-sheet-back]").trigger("click")
 
 		// Active HQ outlet still hides HQ panel on Draft PO
 		auth.activeOutlet = { ...auth.activeOutlet, hq_bridge_mode: "Same-Site" }
@@ -977,7 +981,7 @@ describe("PurchasingOrdersPage", () => {
 		])
 
 		// Reopen with HQ offline -> shows warning banner and falls back to locally linked HQ products.
-		await wrapper.find("[data-po-cancel-sheet]").trigger("click")
+		await wrapper.find("[data-sheet-back]").trigger("click")
 		hqOffline = true
 		await wrapper.find("[data-create-po]").trigger("click")
 		await wrapper.find("[data-po-supplier]").setValue("SUP-HQ")
@@ -1199,10 +1203,11 @@ describe("PurchasingOrdersPage", () => {
 		})
 		await flushPromises()
 
-		// Open mutable Ordered HQ PO -> shows Gudang HQ & Revisi PO button.
+		// Open mutable Ordered HQ PO -> shows Gudang HQ & Revisi PO inside ActionMenu.
 		await wrapper.find('[data-po-row="PO-MUTABLE"]').trigger("click")
 		await flushPromises()
 		expect(wrapper.text()).toContain("Gudang Jakarta - JURI")
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		expect(wrapper.find("[data-detail-revise-po]").exists()).toBe(true)
 		expect(wrapper.find("[data-detail-cancel-po]").exists()).toBe(true)
 
@@ -1329,7 +1334,9 @@ describe("PurchasingOrdersPage", () => {
 		expect(wrapper.find("[data-po-detail-payments]").exists()).toBe(false)
 		expect(wrapper.find("[data-po-detail-receipts]").exists()).toBe(true)
 		expect(wrapper.find("[data-detail-confirm-receipt]").exists()).toBe(true)
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		expect(wrapper.find("[data-detail-close-shortage]").exists()).toBe(true)
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 
 		// Open Confirm Receipt sheet -> reducing qty below remaining requires notes.
 		await wrapper.find("[data-detail-confirm-receipt]").trigger("click")
@@ -1351,7 +1358,8 @@ describe("PurchasingOrdersPage", () => {
 		expect(rcptCall.body.data.purchase_order).toBe("PO-DOC-HQ")
 		expect(rcptCall.body.data.notes).toBe("Susulan 2, sisa 4 batal")
 
-		// Close PO with shortage -> calls close_po_with_shortage.
+		// Close PO with shortage via ActionMenu -> calls close_po_with_shortage.
+		await wrapper.find("[data-action-menu-trigger]").trigger("click")
 		await wrapper.find("[data-detail-close-shortage]").trigger("click")
 		await wrapper.vm.$nextTick()
 		await wrapper.find("[data-shortage-reason]").setValue("Dikompensasi nota kredit HQ")

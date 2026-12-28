@@ -156,6 +156,14 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 			"active",
 		)
 
+		// Promo & Kupon and Kode Refund stay under Lainnya, never hijacking the Faktur tab.
+		for (const morePath of ["/promotions", "/sales/refund-codes"]) {
+			const sub = await mountShell("POS 2 Outlet Admin", {}, morePath)
+			expect(sub.wrapper.find('[data-bottom-nav-item="more"]').classes()).toContain("active")
+			expect(sub.wrapper.find('[data-bottom-nav-item="sales"]').classes()).not.toContain("active")
+			sub.wrapper.unmount()
+		}
+
 		// Inventory-only custom role gets Produk tab, Opname as center CTA, and Stock Report tab.
 		const gudang = await mountShell(
 			"POS 2 Manager",

@@ -7,14 +7,6 @@
 	>
 		<template #actions>
 			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				:disabled="submitting"
-				@click="emit('close')"
-			>
-				{{ t("common.cancel") }}
-			</button>
-			<button
 				type="submit"
 				:form="`${uid}-receipt-form`"
 				class="btn btn-primary action-btn"
