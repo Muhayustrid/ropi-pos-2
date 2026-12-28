@@ -1,5 +1,5 @@
 <template>
-	<section class="master-page">
+	<section class="expenses-page">
 		<PageHeader title="expenses.title">
 			<template #actions>
 				<button
@@ -61,9 +61,8 @@
 						@click="selectTab('entries')"
 						@keydown="onTabKeydown"
 					>
-						<span class="ms" aria-hidden="true">payments</span>
 						<span>{{ t("expenses.tabEntries") }}</span>
-						<span class="badge badge-gray tabular-nums">{{ expenseSummary.count }}</span>
+						<span class="tab-count tabular-nums">{{ formatCount(expenseSummary.count) }}</span>
 					</button>
 					<button
 						:id="`${uid}-tab-categories`"
@@ -79,9 +78,8 @@
 						@click="selectTab('categories')"
 						@keydown="onTabKeydown"
 					>
-						<span class="ms" aria-hidden="true">category</span>
 						<span>{{ t("expenses.tabCategories") }}</span>
-						<span class="badge badge-gray tabular-nums">{{ categories.length }}</span>
+						<span class="tab-count tabular-nums">{{ formatCount(categories.length) }}</span>
 					</button>
 				</div>
 
@@ -112,24 +110,8 @@
 				:id="`${uid}-panel-entries`"
 				role="tabpanel"
 				:aria-labelledby="`${uid}-tab-entries`"
+				class="tab-panel"
 			>
-				<div class="stats-grid">
-					<StatCard
-						data-expense-stat-count
-						icon="receipt_long"
-						tone="primary"
-						:label="t('expenses.statCount')"
-						:value="formatQuantity(expenseSummary.count)"
-					/>
-					<StatCard
-						data-expense-stat-total
-						icon="payments"
-						tone="danger"
-						:label="t('expenses.statTotal')"
-						:value="formatRupiah(expenseSummary.total_amount)"
-					/>
-				</div>
-
 				<FilterBar
 					v-model:search="expenseSearch"
 					v-model:open="expenseFilterOpen"
@@ -200,40 +182,70 @@
 					</template>
 				</FilterBar>
 
-				<div class="panel-card table-card">
-					<div v-if="expensesLoading" class="loading-box">{{ t("common.loading") }}</div>
-					<DataTable v-else :rows="expenses" :columns="expenseColumns" row-key="name">
-						<template #cell-expense_no="{ row }">
-							<strong class="cell-primary tabular-nums">{{ row.expense_no || row.name }}</strong>
-						</template>
-						<template #cell-expense_date="{ row }">
-							<span class="tabular-nums">{{ formatPurchasingDate(row.expense_date) }}</span>
-						</template>
-						<template #cell-category_name="{ row }">
-							<span>{{ row.category_name || row.category || "-" }}</span>
-						</template>
-						<template #cell-amount="{ row }">
-							<span class="tabular-nums cell-primary">{{ formatRupiah(row.amount) }}</span>
-						</template>
-						<template #cell-proof_file="{ row }">
-							<a
-								v-if="safeProofUrl(row.proof_file)"
-								:href="safeProofUrl(row.proof_file)"
-								target="_blank"
-								rel="noopener noreferrer"
-								class="proof-link"
-								data-expense-proof-link
-							>
-								<span class="ms" aria-hidden="true">open_in_new</span>
-								<span>{{ t("expenses.viewProof") }}</span>
-							</a>
-							<span v-else class="muted-dash">-</span>
-						</template>
-						<template #cell-actions="{ row }">
+				<div class="summary-strip" data-expense-summary>
+					<strong class="summary-total tabular-nums" data-expense-stat-total>
+						{{ formatRupiah(expenseSummary.total_amount) }}
+					</strong>
+					<span class="summary-sep" aria-hidden="true">·</span>
+					<span class="summary-count tabular-nums" data-expense-stat-count>
+						{{ t("expenses.countUnit", { count: formatQuantity(expenseSummary.count) }) }}
+					</span>
+				</div>
+
+				<div v-if="expensesLoading" class="panel-card loading-box">
+					{{ t("common.loading") }}
+				</div>
+
+				<div v-else-if="!expenses.length" class="panel-card">
+					<EmptyState
+						icon="payments"
+						:title="t('expenses.emptyEntriesTitle')"
+						:message="t('expenses.emptyEntriesBody')"
+					/>
+				</div>
+
+				<div v-else class="card-list">
+					<article
+						v-for="row in renderedExpenses"
+						:key="row.name"
+						class="panel-card expense-card"
+						:data-expense-row="row.name"
+					>
+						<div class="expense-main">
+							<div class="expense-head">
+								<strong class="expense-desc">
+									{{ row.description || row.expense_no || row.name }}
+								</strong>
+								<span v-if="row.category_name || row.category" class="cat-chip">
+									{{ row.category_name || row.category }}
+								</span>
+							</div>
+							<div class="expense-meta">
+								<span class="tabular-nums">{{ row.expense_no || row.name }}</span>
+								<span class="tabular-nums">{{ formatPurchasingDate(row.expense_date) }}</span>
+								<span v-if="row.payment_method_name">{{ row.payment_method_name }}</span>
+								<a
+									v-if="safeProofUrl(row.proof_file)"
+									:href="safeProofUrl(row.proof_file)"
+									target="_blank"
+									rel="noopener noreferrer"
+									class="proof-link"
+									data-expense-proof-link
+								>
+									<span class="ms" aria-hidden="true">attach_file</span>
+									<span>{{ t("expenses.viewProof") }}</span>
+								</a>
+							</div>
+						</div>
+
+						<div class="expense-side">
+							<strong class="expense-amount tabular-nums">
+								{{ formatRupiah(row.amount) }}
+							</strong>
 							<div class="row-actions">
 								<button
 									type="button"
-									class="btn btn-secondary btn-icon row-action-btn"
+									class="icon-action-btn"
 									:data-edit-expense="row.name"
 									:aria-label="`${t('common.edit')} ${row.expense_no || row.name}`"
 									@click="openEditExpense(row)"
@@ -242,7 +254,7 @@
 								</button>
 								<button
 									type="button"
-									class="btn btn-outline btn-icon row-action-btn danger-outline"
+									class="icon-action-btn is-danger"
 									:data-delete-expense="row.name"
 									:aria-label="`${t('common.delete')} ${row.expense_no || row.name}`"
 									@click="requestDeleteExpense(row)"
@@ -250,15 +262,18 @@
 									<span class="ms" aria-hidden="true">delete</span>
 								</button>
 							</div>
-						</template>
-						<template #empty>
-							<EmptyState
-								icon="payments"
-								:title="t('expenses.emptyEntriesTitle')"
-								:message="t('expenses.emptyEntriesBody')"
-							/>
-						</template>
-					</DataTable>
+						</div>
+					</article>
+
+					<button
+						v-if="remainingExpenseCount > 0"
+						type="button"
+						class="btn btn-secondary show-more-btn"
+						data-expenses-show-more
+						@click="renderLimit += PAGE_BATCH"
+					>
+						{{ t("expenses.showMore", { count: formatCount(remainingExpenseCount) }) }}
+					</button>
 				</div>
 			</div>
 
@@ -267,24 +282,39 @@
 				:id="`${uid}-panel-categories`"
 				role="tabpanel"
 				:aria-labelledby="`${uid}-tab-categories`"
-				class="panel-card table-card"
+				class="tab-panel"
 			>
-				<div v-if="categoriesLoading" class="loading-box">{{ t("common.loading") }}</div>
-				<DataTable v-else :rows="categories" :columns="categoryColumns" row-key="name">
-					<template #cell-category_name="{ row }">
-						<strong class="cell-primary">{{ row.category_name }}</strong>
-					</template>
-					<template #cell-status="{ row }">
-						<StatusBadge
-							:label="Number(row.is_active) ? t('common.active') : t('common.inactive')"
-							:tone="Number(row.is_active) ? 'success' : 'gray'"
-						/>
-					</template>
-					<template #cell-actions="{ row }">
+				<div v-if="categoriesLoading" class="panel-card loading-box">
+					{{ t("common.loading") }}
+				</div>
+
+				<div v-else-if="!categories.length" class="panel-card">
+					<EmptyState
+						icon="category"
+						:title="t('expenses.emptyCategoriesTitle')"
+						:message="t('expenses.emptyCategoriesBody')"
+					/>
+				</div>
+
+				<div v-else class="card-list">
+					<article
+						v-for="row in categories"
+						:key="row.name"
+						class="panel-card cat-card"
+						:data-expense-category-row="row.name"
+					>
+						<div class="cat-main">
+							<strong class="cat-title">{{ row.category_name }}</strong>
+							<StatusBadge
+								v-if="!Number(row.is_active)"
+								:label="t('common.inactive')"
+								tone="gray"
+							/>
+						</div>
 						<div class="row-actions">
 							<button
 								type="button"
-								class="btn btn-secondary btn-icon row-action-btn"
+								class="icon-action-btn"
 								:data-edit-expense-category="row.name"
 								:aria-label="`${t('common.edit')} ${row.category_name}`"
 								@click="openEditCategory(row)"
@@ -293,7 +323,7 @@
 							</button>
 							<button
 								type="button"
-								class="btn btn-outline btn-icon row-action-btn danger-outline"
+								class="icon-action-btn is-danger"
 								:data-delete-expense-category="row.name"
 								:aria-label="`${t('common.delete')} ${row.category_name}`"
 								@click="requestDeleteCategory(row)"
@@ -301,15 +331,8 @@
 								<span class="ms" aria-hidden="true">delete</span>
 							</button>
 						</div>
-					</template>
-					<template #empty>
-						<EmptyState
-							icon="category"
-							:title="t('expenses.emptyCategoriesTitle')"
-							:message="t('expenses.emptyCategoriesBody')"
-						/>
-					</template>
-				</DataTable>
+					</article>
+				</div>
 			</div>
 		</template>
 
@@ -360,6 +383,7 @@
 						id="exp-cat-name"
 						v-model="catForm.category_name"
 						type="text"
+						maxlength="80"
 						class="form-input field-control"
 						data-expense-category-name
 						:placeholder="t('expenses.namePlaceholder')"
@@ -427,13 +451,11 @@ import { computed, onBeforeUnmount, reactive, ref, useId, watch } from "vue"
 import { callMethod, uploadFile } from "@/api/client"
 import ExpenseFormDialog from "@/components/finance/ExpenseFormDialog.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
-import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import FilterBar from "@/components/ui/FilterBar.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
-import StatCard from "@/components/ui/StatCard.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
@@ -442,6 +464,7 @@ import { formatOptionLabel } from "@/utils/masterHelpers"
 import { formatPurchasingDate, safeProofUrl } from "@/utils/purchasingHelpers"
 
 const SEARCH_DEBOUNCE_MS = 300
+const PAGE_BATCH = 60
 
 const uid = useId()
 const auth = useAuthStore()
@@ -460,6 +483,7 @@ const expenseSearch = ref("")
 const expenseCategoryFilter = ref("")
 const expenseDateFrom = ref("")
 const expenseDateTo = ref("")
+const renderLimit = ref(PAGE_BATCH)
 
 const expenseDialogOpen = ref(false)
 const expenseEditing = ref(null)
@@ -495,6 +519,10 @@ let catDialogSeq = 0
 let catDeleteSeq = 0
 let searchTimer = null
 
+const renderedExpenses = computed(() => expenses.value.slice(0, renderLimit.value))
+const remainingExpenseCount = computed(() =>
+	Math.max(0, expenses.value.length - renderedExpenses.value.length),
+)
 const activeCategoryOptions = computed(() =>
 	allCategoryOptions.value.filter((cat) => Number(cat.is_active) === 1),
 )
@@ -505,25 +533,12 @@ const expenseFilterCount = computed(
 	() => [expenseCategoryFilter.value, expenseDateFrom.value, expenseDateTo.value].filter(Boolean).length,
 )
 
-const expenseColumns = computed(() => [
-	{ key: "expense_no", label: t("expenses.colExpenseNo") },
-	{ key: "expense_date", label: t("expenses.colDate") },
-	{ key: "category_name", label: t("expenses.colCategory") },
-	{ key: "description", label: t("expenses.colDescription") },
-	{ key: "payment_method_name", label: t("expenses.colPaymentMethod") },
-	{ key: "amount", label: t("expenses.colAmount"), class: "text-right" },
-	{ key: "proof_file", label: t("expenses.colProof") },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "120px" },
-])
-
-const categoryColumns = computed(() => [
-	{ key: "category_name", label: t("expenses.colCategory") },
-	{ key: "status", label: t("common.status"), width: "120px" },
-	{ key: "actions", label: t("common.actions"), class: "text-right", width: "120px" },
-])
-
 function emptyCategoryForm() {
 	return { name: "", category_name: "", is_active: true }
+}
+
+function formatCount(value) {
+	return Math.max(0, Math.round(Number(value) || 0)).toLocaleString("id-ID")
 }
 
 function setNotice(type, message) {
@@ -635,6 +650,7 @@ async function loadExpenses({ preserveNotice = false } = {}) {
 	}
 	const seq = ++expensesSeq
 	expensesLoading.value = true
+	renderLimit.value = PAGE_BATCH
 	if (!preserveNotice && notice.type === "error") clearNotice()
 	try {
 		const args = { outlet, limit: 100 }
@@ -964,6 +980,7 @@ function resetOutletState() {
 	expenseDateFrom.value = ""
 	expenseDateTo.value = ""
 	expenseFilterOpen.value = false
+	renderLimit.value = PAGE_BATCH
 	expensesLoading.value = false
 	categoriesLoading.value = false
 	catSaving.value = false
@@ -994,107 +1011,254 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.master-page {
+.expenses-page {
 	width: 100%;
-	max-width: 1280px;
+	max-width: 1040px;
 	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-notice {
-	margin-bottom: 14px;
+	margin: 0;
 }
-.stats-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 14px;
-	margin-bottom: 16px;
-}
-.stats-grid :deep(.stat-value) {
-	font-variant-numeric: tabular-nums;
-	font-size: 22px;
+.tab-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .page-toolbar {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 10px;
 	flex-wrap: wrap;
-	margin-bottom: 14px;
 }
 .page-tabs {
 	display: inline-flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
 	padding: 4px;
 	border-radius: 12px;
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
 }
 .tab-btn {
-	min-height: 40px;
-	padding: 0 14px;
+	min-height: 36px;
+	padding: 6px 12px;
 	border: 0;
 	border-radius: 9px;
 	background: transparent;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font: inherit;
-	font-size: 13.5px;
+	font-size: 13px;
 	font-weight: 600;
 	display: inline-flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out;
 }
 .tab-btn.active {
-	background: var(--primary-light, #eaf2fb);
-	color: var(--primary, #0070cc);
+	background: var(--primary, #0070cc);
+	color: #ffffff;
 }
-.tab-btn:focus-visible {
-	outline: 2px solid var(--primary, #0070cc);
-	outline-offset: 1px;
+.tab-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	padding: 1px 6px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	font-weight: 700;
+	background: #f1f5f9;
+	color: #334155;
+}
+.tab-btn.active .tab-count {
+	background: rgba(255, 255, 255, 0.2);
+	color: #ffffff;
 }
 .toolbar-controls {
 	display: flex;
 	align-items: center;
 	gap: 10px;
 }
+.summary-strip {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	flex-wrap: wrap;
+	padding: 10px 14px;
+	border-radius: 12px;
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+}
+.summary-total {
+	font-size: 16px;
+	font-weight: 700;
+	color: #b91c1c;
+}
+.summary-sep,
+.summary-count {
+	font-size: 13px;
+	color: #475569;
+	font-weight: 500;
+}
 .panel-card {
 	background: var(--v2-surface, #ffffff);
 	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 16px;
-	padding: 20px;
-}
-.table-card {
-	padding: 0;
-	overflow: hidden;
+	border-radius: 14px;
+	padding: 14px 16px;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 	font-size: 14px;
 }
-.cell-primary {
-	font-weight: 600;
+.card-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.expense-card {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 14px;
+}
+.expense-main {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	min-width: 0;
+	flex: 1;
+}
+.expense-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.expense-desc {
+	font-size: 14.5px;
+	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
+	line-height: 1.35;
+	overflow-wrap: anywhere;
 }
-.tabular-nums {
-	font-variant-numeric: tabular-nums;
+.cat-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: #f1f5f9;
+	color: #334155;
+	font-size: 11.5px;
+	font-weight: 600;
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
-.muted-dash {
-	color: var(--v2-muted, #64748b);
+.expense-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
+	font-size: 12.5px;
+	color: #475569;
+	min-width: 0;
 }
 .proof-link {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
+	gap: 3px;
 	color: var(--primary, #0070cc);
-	font-size: 13px;
+	font-size: 12.5px;
 	font-weight: 600;
 	text-decoration: none;
-	min-height: 40px;
+	touch-action: manipulation;
 }
-.proof-link:hover {
-	text-decoration: underline;
+.proof-link .ms {
+	font-size: 15px;
+}
+.expense-side {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	flex-shrink: 0;
+}
+.expense-amount {
+	font-size: 15px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	white-space: nowrap;
+}
+.cat-card {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.cat-main {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+	flex: 1;
+}
+.cat-title {
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
+}
+.row-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.icon-action-btn {
+	width: 38px;
+	height: 38px;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
+	background: #ffffff;
+	color: #334155;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		border-color 120ms ease-out,
+		transform 100ms ease-out;
+}
+.icon-action-btn .ms {
+	font-size: 18px;
+}
+.icon-action-btn:active {
+	transform: scale(0.95);
+}
+.icon-action-btn.is-danger {
+	color: #b91c1c;
+	border-color: #fecaca;
+}
+.show-more-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
 }
 .filter-fields {
 	display: grid;
@@ -1104,30 +1268,18 @@ onBeforeUnmount(() => {
 .filter-wide {
 	grid-column: 1 / -1;
 }
-.row-actions {
-	display: inline-flex;
-	align-items: center;
-	justify-content: flex-end;
-	gap: 6px;
-}
 .action-btn,
 .control-btn,
-.row-action-btn,
 .checkbox-control,
 .field-control {
 	min-height: 40px;
 }
-.control-btn,
-.row-action-btn {
+.control-btn {
 	min-width: 40px;
+	display: inline-flex;
+	align-items: center;
 	justify-content: center;
-}
-.danger-outline {
-	color: #b91c1c;
-	border-color: #fecaca;
-}
-.danger-outline:hover:not(:disabled) {
-	background: #fef2f2;
+	flex-shrink: 0;
 }
 .dialog-form {
 	display: flex;
@@ -1157,14 +1309,7 @@ onBeforeUnmount(() => {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-}
-.form-grid-2 {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 14px;
-}
-.checkbox-field {
-	justify-content: flex-end;
+	min-width: 0;
 }
 .checkbox-control {
 	display: inline-flex;
@@ -1174,30 +1319,65 @@ onBeforeUnmount(() => {
 	font-weight: 500;
 	color: var(--v2-ink, #0f172a);
 	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 .checkbox-control input[type="checkbox"] {
 	width: 18px;
 	height: 18px;
 	accent-color: var(--primary, #0070cc);
 }
-@media (max-width: 767px) {
-	.stats-grid,
-	.filter-fields,
-	.form-grid-2 {
+@media (hover: hover) and (pointer: fine) {
+	.tab-btn:hover:not(.active) {
+		background: #f1f5f9;
+		color: var(--v2-ink, #0f172a);
+	}
+	.proof-link:hover {
+		text-decoration: underline;
+	}
+	.icon-action-btn:hover {
+		background: #f8fafc;
+		border-color: #cbd5e1;
+	}
+	.icon-action-btn.is-danger:hover {
+		background: #fef2f2;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
+	}
+}
+@media (max-width: 640px) {
+	.filter-fields {
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.action-btn,
 	.control-btn,
-	.row-action-btn,
 	.tab-btn,
 	.checkbox-control,
-	.field-control,
-	.proof-link {
+	.field-control {
 		min-height: 44px;
 	}
-	.control-btn,
-	.row-action-btn {
+	.control-btn {
 		min-width: 44px;
+	}
+	.icon-action-btn {
+		width: 44px;
+		height: 44px;
+	}
+}
+@media (max-width: 560px) {
+	.expense-card {
+		flex-direction: column;
+		gap: 10px;
+		padding: 12px 14px;
+	}
+	.expense-side {
+		width: 100%;
+		justify-content: space-between;
+		padding-top: 8px;
+		border-top: 1px solid #f1f5f9;
 	}
 }
 </style>

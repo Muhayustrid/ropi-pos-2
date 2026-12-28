@@ -43,6 +43,7 @@
 			type="error"
 			:inline="true"
 			:message="errorMsg"
+			class="page-notice"
 			@close="errorMsg = ''"
 		/>
 
@@ -56,17 +57,23 @@
 			<div class="kpi-grid-3" data-stock-report-kpis>
 				<div class="panel-card kpi-card">
 					<span class="ms kpi-ico is-in" aria-hidden="true">download</span>
-					<strong class="kpi-val tabular-nums">{{ formatQuantity(report.summary.total_stock_in) }}</strong>
+					<strong class="kpi-val tabular-nums">
+						{{ formatQuantity(report.summary.total_stock_in) }}
+					</strong>
 					<span class="kpi-label">{{ t("stockReport.cardIn") }}</span>
 				</div>
 				<div class="panel-card kpi-card">
 					<span class="ms kpi-ico is-out" aria-hidden="true">upload</span>
-					<strong class="kpi-val tabular-nums">{{ formatQuantity(report.summary.total_stock_out) }}</strong>
+					<strong class="kpi-val tabular-nums">
+						{{ formatQuantity(report.summary.total_stock_out) }}
+					</strong>
 					<span class="kpi-label">{{ t("stockReport.cardOut") }}</span>
 				</div>
 				<div class="panel-card kpi-card">
 					<span class="ms kpi-ico is-stock" aria-hidden="true">inventory_2</span>
-					<strong class="kpi-val tabular-nums">{{ formatQuantity(report.summary.total_current_stock) }}</strong>
+					<strong class="kpi-val tabular-nums">
+						{{ formatQuantity(report.summary.total_current_stock) }}
+					</strong>
 					<span class="kpi-label">{{ t("stockReport.cardAvailable") }}</span>
 				</div>
 			</div>
@@ -87,7 +94,11 @@
 						{{ formatRupiah(report.summary.total_inventory_value) }}
 					</strong>
 					<span class="value-sub tabular-nums">
-						{{ t("stockReport.trackedProductsLabel", { count: report.summary.tracked_product_count }) }}
+						{{
+							t("stockReport.trackedProductsLabel", {
+								count: formatCount(report.summary.tracked_product_count),
+							})
+						}}
 					</span>
 				</div>
 			</div>
@@ -96,8 +107,14 @@
 				<div class="card-head">
 					<h2 class="card-title">{{ t("stockReport.chartTitle") }}</h2>
 					<div class="chart-legend">
-						<span class="legend-item"><span class="dot is-in" /> {{ t("stockReport.cardIn") }}</span>
-						<span class="legend-item"><span class="dot is-out" /> {{ t("stockReport.cardOut") }}</span>
+						<span class="legend-item">
+							<span class="dot is-in" aria-hidden="true" />
+							<span>{{ t("stockReport.cardIn") }}</span>
+						</span>
+						<span class="legend-item">
+							<span class="dot is-out" aria-hidden="true" />
+							<span>{{ t("stockReport.cardOut") }}</span>
+						</span>
 					</div>
 				</div>
 				<div class="chart-scroll">
@@ -125,7 +142,9 @@
 								rx="3"
 								fill="#16a34a"
 							>
-								<title>{{ bar.label }} — {{ t("stockReport.cardIn") }}: {{ formatQuantity(bar.stockIn) }}</title>
+								<title>
+									{{ bar.label }}: {{ t("stockReport.cardIn") }} {{ formatQuantity(bar.stockIn) }}
+								</title>
 							</rect>
 							<rect
 								:x="bar.xOut"
@@ -135,7 +154,9 @@
 								rx="3"
 								fill="#dc2626"
 							>
-								<title>{{ bar.label }} — {{ t("stockReport.cardOut") }}: {{ formatQuantity(bar.stockOut) }}</title>
+								<title>
+									{{ bar.label }}: {{ t("stockReport.cardOut") }} {{ formatQuantity(bar.stockOut) }}
+								</title>
 							</rect>
 							<text
 								v-if="bar.showLabel"
@@ -158,10 +179,14 @@
 			>
 				<h2 class="card-title">{{ t("stockReport.reasonsTitle") }}</h2>
 				<div class="alert-list">
-					<div v-for="row in report.stock_out_by_reason" :key="row.reason" class="alert-row">
+					<div
+						v-for="row in report.stock_out_by_reason"
+						:key="row.reason"
+						class="alert-row"
+					>
 						<span class="alert-name">{{ row.reason }}</span>
 						<span class="alert-val is-danger tabular-nums">
-							{{ formatQuantity(row.qty) }} ({{ row.count }}x)
+							{{ formatQuantity(row.qty) }} ({{ formatCount(row.count) }}x)
 						</span>
 					</div>
 				</div>
@@ -171,7 +196,11 @@
 				<div class="panel-card detail-card" data-low-stock-card>
 					<div class="card-head">
 						<h2 class="card-title is-warning">
-							{{ t("stockReport.lowStockTitle", { count: report.low_stock_products.length }) }}
+							{{
+								t("stockReport.lowStockTitle", {
+									count: formatCount(report.low_stock_products.length),
+								})
+							}}
 						</h2>
 						<router-link to="/inventory/in" class="quick-link">
 							{{ t("stockReport.restockLink") }}
@@ -181,19 +210,35 @@
 						{{ t("stockReport.noLowStock") }}
 					</p>
 					<div v-else class="alert-list">
-						<div v-for="item in report.low_stock_products" :key="item.product" class="alert-row">
+						<div
+							v-for="item in renderedLowStock"
+							:key="item.product"
+							class="alert-row"
+						>
 							<span class="alert-name">{{ item.product_name }}</span>
 							<span class="alert-val is-warning tabular-nums">
-								{{ formatQuantity(item.current_stock) }} {{ item.unit_name }}
+								{{ formatQuantity(item.current_stock) }}{{ item.unit_name ? ` ${item.unit_name}` : "" }}
 							</span>
 						</div>
+						<button
+							v-if="remainingLowStock > 0"
+							type="button"
+							class="btn btn-secondary show-more-btn"
+							@click="lowStockLimit += ALERT_BATCH"
+						>
+							{{ t("stockReport.showMore", { count: formatCount(remainingLowStock) }) }}
+						</button>
 					</div>
 				</div>
 
 				<div class="panel-card detail-card" data-out-of-stock-card>
 					<div class="card-head">
 						<h2 class="card-title is-danger">
-							{{ t("stockReport.outOfStockTitle", { count: report.out_of_stock_products.length }) }}
+							{{
+								t("stockReport.outOfStockTitle", {
+									count: formatCount(report.out_of_stock_products.length),
+								})
+							}}
 						</h2>
 						<router-link to="/inventory/in" class="quick-link">
 							{{ t("stockReport.restockLink") }}
@@ -203,12 +248,24 @@
 						{{ t("stockReport.noOutOfStock") }}
 					</p>
 					<div v-else class="alert-list">
-						<div v-for="item in report.out_of_stock_products" :key="item.product" class="alert-row">
+						<div
+							v-for="item in renderedOutOfStock"
+							:key="item.product"
+							class="alert-row"
+						>
 							<span class="alert-name">{{ item.product_name }}</span>
 							<span class="alert-val is-danger tabular-nums">
-								{{ formatQuantity(item.current_stock) }} {{ item.unit_name }}
+								{{ formatQuantity(item.current_stock) }}{{ item.unit_name ? ` ${item.unit_name}` : "" }}
 							</span>
 						</div>
+						<button
+							v-if="remainingOutOfStock > 0"
+							type="button"
+							class="btn btn-secondary show-more-btn"
+							@click="outOfStockLimit += ALERT_BATCH"
+						>
+							{{ t("stockReport.showMore", { count: formatCount(remainingOutOfStock) }) }}
+						</button>
 					</div>
 				</div>
 			</div>
@@ -226,6 +283,8 @@ import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
 import { formatQuantity, toFiniteNumber } from "@/utils/inventoryHelpers"
 
+const ALERT_BATCH = 20
+
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 
@@ -233,8 +292,29 @@ const periodDays = ref(7)
 const report = ref(null)
 const loading = ref(false)
 const errorMsg = ref("")
+const lowStockLimit = ref(ALERT_BATCH)
+const outOfStockLimit = ref(ALERT_BATCH)
 
 let loadSeq = 0
+
+const renderedLowStock = computed(() =>
+	(report.value?.low_stock_products || []).slice(0, lowStockLimit.value),
+)
+const remainingLowStock = computed(() =>
+	Math.max(
+		0,
+		(report.value?.low_stock_products || []).length - renderedLowStock.value.length,
+	),
+)
+const renderedOutOfStock = computed(() =>
+	(report.value?.out_of_stock_products || []).slice(0, outOfStockLimit.value),
+)
+const remainingOutOfStock = computed(() =>
+	Math.max(
+		0,
+		(report.value?.out_of_stock_products || []).length - renderedOutOfStock.value.length,
+	),
+)
 
 const svgChart = computed(() => {
 	const list = report.value?.daily_movements || []
@@ -277,6 +357,10 @@ const svgChart = computed(() => {
 
 watch(activeOutlet, () => loadReport(), { immediate: true })
 
+function formatCount(value) {
+	return Math.max(0, Math.round(Number(value) || 0)).toLocaleString("id-ID")
+}
+
 function setPeriod(days) {
 	if (periodDays.value === days) return
 	periodDays.value = days
@@ -292,6 +376,8 @@ async function loadReport() {
 	const seq = ++loadSeq
 	loading.value = true
 	errorMsg.value = ""
+	lowStockLimit.value = ALERT_BATCH
+	outOfStockLimit.value = ALERT_BATCH
 	try {
 		const res = await callMethod("ropi_pos_2.api.inventory.get_stock_report", {
 			outlet,
@@ -310,13 +396,26 @@ async function loadReport() {
 
 <style scoped>
 .stock-report-page {
+	width: 100%;
+	max-width: 1040px;
+	margin: 0 auto;
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
+}
+.page-notice {
+	margin: 0;
+}
+.panel-card {
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
+	border-radius: 14px;
+	padding: 14px 16px;
 }
 .period-tabs {
 	display: inline-flex;
-	background: #f1f5f9;
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e8eef6);
 	padding: 3px;
 	border-radius: 10px;
 	gap: 4px;
@@ -324,33 +423,48 @@ async function loadReport() {
 .tab-btn {
 	border: none;
 	background: transparent;
+	min-height: 36px;
 	padding: 6px 12px;
 	border-radius: 8px;
 	font-size: 13px;
 	font-weight: 600;
 	color: #475569;
 	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out;
 }
 .tab-btn.active {
-	background: #ffffff;
-	color: #0f172a;
-	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+	background: var(--primary, #0070cc);
+	color: #ffffff;
+}
+.control-btn {
+	min-height: 42px;
+	min-width: 42px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
 }
 .kpi-grid-3 {
 	display: grid;
 	grid-template-columns: repeat(3, minmax(0, 1fr));
-	gap: 12px;
+	gap: 10px;
 }
 .kpi-card {
-	padding: 16px;
+	padding: 14px 10px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 4px;
 	text-align: center;
+	min-width: 0;
 }
 .kpi-ico {
-	font-size: 22px;
+	font-size: 21px;
 }
 .kpi-ico.is-in {
 	color: #16a34a;
@@ -359,15 +473,18 @@ async function loadReport() {
 	color: #dc2626;
 }
 .kpi-ico.is-stock {
-	color: #0070cc;
+	color: var(--primary, #0070cc);
 }
 .kpi-val {
-	font-size: 22px;
-	color: #0f172a;
+	font-size: clamp(16px, 4.2vw, 22px);
+	color: var(--v2-ink, #0f172a);
+	line-height: 1.2;
+	overflow-wrap: anywhere;
 }
 .kpi-label {
-	font-size: 12.5px;
-	color: #64748b;
+	font-size: 12px;
+	font-weight: 500;
+	color: #475569;
 }
 .value-grid-2,
 .alerts-grid-2 {
@@ -378,26 +495,27 @@ async function loadReport() {
 .value-card,
 .chart-card,
 .detail-card {
-	padding: 16px;
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
+	min-width: 0;
 }
 .value-label {
 	font-size: 13px;
-	color: #64748b;
+	color: #475569;
 	font-weight: 600;
 }
 .value-amount {
-	font-size: 20px;
-	color: #0f172a;
+	font-size: clamp(17px, 4.5vw, 21px);
+	color: var(--v2-ink, #0f172a);
+	overflow-wrap: anywhere;
 }
 .value-amount.is-in {
 	color: #15803d;
 }
 .value-sub {
 	font-size: 12.5px;
-	color: #64748b;
+	color: #475569;
 }
 .card-head {
 	display: flex;
@@ -410,7 +528,7 @@ async function loadReport() {
 	margin: 0;
 	font-size: 14.5px;
 	font-weight: 700;
-	color: #0f172a;
+	color: var(--v2-ink, #0f172a);
 }
 .card-title.is-warning {
 	color: #b45309;
@@ -442,6 +560,7 @@ async function loadReport() {
 }
 .chart-scroll {
 	overflow-x: auto;
+	-webkit-overflow-scrolling: touch;
 }
 .movement-svg {
 	width: 100%;
@@ -450,7 +569,7 @@ async function loadReport() {
 }
 .axis-label {
 	font-size: 10px;
-	fill: #64748b;
+	fill: #475569;
 }
 .alert-list {
 	display: flex;
@@ -460,9 +579,9 @@ async function loadReport() {
 .alert-row {
 	display: flex;
 	justify-content: space-between;
-	align-items: center;
+	align-items: flex-start;
 	gap: 12px;
-	padding-bottom: 6px;
+	padding-bottom: 8px;
 	border-bottom: 1px solid #f1f5f9;
 	font-size: 13.5px;
 }
@@ -471,15 +590,16 @@ async function loadReport() {
 	padding-bottom: 0;
 }
 .alert-name {
-	color: #0f172a;
+	color: var(--v2-ink, #0f172a);
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	flex: 1;
+	overflow-wrap: anywhere;
+	line-height: 1.35;
 }
 .alert-val {
 	font-weight: 700;
 	flex-shrink: 0;
+	white-space: nowrap;
 }
 .alert-val.is-warning {
 	color: #b45309;
@@ -488,25 +608,59 @@ async function loadReport() {
 	color: #b91c1c;
 }
 .quick-link {
+	display: inline-flex;
+	align-items: center;
+	min-height: 36px;
 	font-size: 12.5px;
 	font-weight: 600;
-	color: #0070cc;
+	color: var(--primary, #0070cc);
 	text-decoration: none;
+	touch-action: manipulation;
+}
+.show-more-btn {
+	width: 100%;
+	min-height: 44px;
+	justify-content: center;
+	margin-top: 4px;
 }
 .empty-hint {
 	margin: 0;
 	font-size: 13px;
-	color: #64748b;
+	color: #475569;
 }
 .loading-box {
 	padding: 32px;
 	text-align: center;
-	color: #64748b;
+	color: #475569;
+}
+@media (hover: hover) and (pointer: fine) {
+	.tab-btn:hover:not(.active) {
+		background: #f1f5f9;
+		color: var(--v2-ink, #0f172a);
+	}
+	.quick-link:hover {
+		text-decoration: underline;
+	}
 }
 @media (max-width: 720px) {
 	.value-grid-2,
 	.alerts-grid-2 {
-		grid-template-columns: 1fr;
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+@media (max-width: 640px) {
+	.tab-btn {
+		min-height: 40px;
+	}
+	.control-btn {
+		min-height: 44px;
+		min-width: 44px;
+	}
+	.kpi-grid-3 {
+		gap: 8px;
+	}
+	.kpi-card {
+		padding: 12px 6px;
 	}
 }
 </style>

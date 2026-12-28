@@ -1,7 +1,7 @@
 <template>
 	<FormPageSheet
 		data-expense-dialog
-		max-width="820px"
+		max-width="640px"
 		:busy="submitting || uploadingProof"
 		:title="isEditing ? t('expenses.editExpense') : t('expenses.addExpense')"
 		@close="!(submitting || uploadingProof) && emit('close')"
@@ -94,6 +94,7 @@
 						:id="`${uid}-exp-desc`"
 						v-model="description"
 						type="text"
+						maxlength="200"
 						class="form-input field-control"
 						data-expense-description
 						:placeholder="t('expenses.descriptionPlaceholder')"
@@ -396,7 +397,7 @@ watch(methodOptions, (options) => {
 .proof-hint {
 	margin: 0;
 	font-size: 12px;
-	color: var(--v2-muted, #64748b);
+	color: #475569;
 }
 .proof-warn {
 	color: #9a3412;
@@ -413,23 +414,28 @@ watch(methodOptions, (options) => {
 .proof-name {
 	flex: 1 1 auto;
 	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+	overflow-wrap: anywhere;
 }
 .proof-link {
 	color: var(--primary, #0070cc);
 	text-decoration: none;
-}
-.proof-link:hover {
-	text-decoration: underline;
 }
 .action-btn,
 .field-control,
 .clear-proof-btn {
 	min-height: 40px;
 }
-@media (max-width: 767px) {
+@media (hover: hover) and (pointer: fine) {
+	.proof-link:hover {
+		text-decoration: underline;
+	}
+}
+@media (pointer: coarse) {
+	.field-control {
+		font-size: 16px;
+	}
+}
+@media (max-width: 640px) {
 	.form-grid-2 {
 		grid-template-columns: minmax(0, 1fr);
 	}

@@ -2543,6 +2543,9 @@ const MESSAGES = {
 	"stockOpname.noMatchTitle": "Produk tidak ditemukan",
 	"stockOpname.noMatchBody": "Ubah kata kunci pencarian atau matikan filter selisih.",
 	"stockOpname.clearSearch": "Bersihkan pencarian",
+	"expenses.countUnit": "{count} catatan",
+	"expenses.showMore": "Tampilkan lebih banyak ({count} lagi)",
+	"stockReport.showMore": "Tampilkan lebih banyak ({count} lagi)",
 }
 
 const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("id-ID", {
