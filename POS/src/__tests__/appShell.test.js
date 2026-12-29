@@ -159,8 +159,8 @@ describe("AppShell (Mobile-First FreeKasir Unified Shell)", () => {
 			"active",
 		)
 
-		// Promo & Kupon and Kode Refund stay under Lainnya, never hijacking the Faktur tab.
-		for (const morePath of ["/promotions", "/sales/refund-codes"]) {
+		// Promo & Kupon stays under Lainnya, never hijacking the Faktur tab.
+		for (const morePath of ["/promotions"]) {
 			const sub = await mountShell("POS 2 Outlet Admin", {}, morePath)
 			expect(sub.wrapper.find('[data-bottom-nav-item="more"]').classes()).toContain("active")
 			expect(sub.wrapper.find('[data-bottom-nav-item="sales"]').classes()).not.toContain("active")

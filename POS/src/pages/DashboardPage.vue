@@ -715,7 +715,8 @@ onBeforeUnmount(() => {
 }
 .dash-readiness-head {
 	width: 100%;
-	padding: 0;
+	min-height: 36px;
+	padding: 2px 0;
 	border: 0;
 	background: transparent;
 	text-align: left;
@@ -1056,6 +1057,10 @@ onBeforeUnmount(() => {
 	gap: 12px;
 }
 .dash-inline-link {
+	display: inline-flex;
+	align-items: center;
+	min-height: 36px;
+	padding: 4px 2px;
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--primary, #0070cc);
@@ -1160,6 +1165,13 @@ onBeforeUnmount(() => {
 	}
 }
 
+@media (pointer: coarse) {
+	.dash-readiness-head,
+	.dash-inline-link {
+		min-height: 44px;
+	}
+}
+
 @media (max-width: 900px) {
 	.dash-kpi-grid.is-four {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1167,6 +1179,10 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 767px) {
+	.dash-inline-link {
+		min-height: 44px;
+		padding: 6px 4px;
+	}
 	.dash-lists-grid.has-low-stock {
 		grid-template-columns: minmax(0, 1fr);
 	}

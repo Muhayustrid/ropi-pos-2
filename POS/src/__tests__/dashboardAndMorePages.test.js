@@ -172,8 +172,9 @@ describe("DashboardPage (Beranda /) & MoreSettingsPage (Lainnya /more)", () => {
 
 		// Clicking a Draft order in Beranda jumps straight to /cashier?draft=<name>.
 		await wrapper.find('[data-recent-order="DRF-001"]').trigger("click")
-		await flushPromises()
-		expect(router.currentRoute.value.fullPath).toBe("/cashier?draft=DRF-001")
+		await vi.waitFor(() => {
+			expect(router.currentRoute.value.fullPath).toBe("/cashier?draft=DRF-001")
+		})
 	})
 
 	test("DashboardPage shows 4 KPI cards (Sales, Expenses, Gross & Net Profit) and collapsible Setup Outlet bar for Admin Outlet", async () => {

@@ -29,9 +29,6 @@
   "enable_supplier_payables",
   "allow_negative_stock",
   "allow_cashier_void",
-  "require_cashier_refund_code",
-  "refund_code_auto_mode",
-  "refund_code_length",
   "allow_cashier_manual_discount",
   "max_cashier_discount_pct",
   "tax_section",
@@ -195,25 +192,6 @@
   },
   {
    "default": "0",
-   "fieldname": "require_cashier_refund_code",
-   "fieldtype": "Check",
-   "label": "Require Cashier Refund Code"
-  },
-  {
-   "default": "Off",
-   "fieldname": "refund_code_auto_mode",
-   "fieldtype": "Select",
-   "label": "Refund Code Auto Mode",
-   "options": "Off\nDaily\nPer Shift"
-  },
-  {
-   "default": "6",
-   "fieldname": "refund_code_length",
-   "fieldtype": "Int",
-   "label": "Refund Code Length"
-  },
-  {
-   "default": "0",
    "fieldname": "allow_cashier_manual_discount",
    "fieldtype": "Check",
    "label": "Allow Cashier Manual Discount"
@@ -342,7 +320,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-23 14:10:00.000000",
+ "modified": "2026-12-29 11:20:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 Outlet",

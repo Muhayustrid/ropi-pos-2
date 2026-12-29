@@ -610,6 +610,9 @@ body {
 	background-repeat: no-repeat;
 	background-position: right 12px center;
 	padding-right: 36px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	cursor: pointer;
 }
 .dark .form-select {
@@ -3552,4 +3555,22 @@ a:focus-visible {
 		min-width: 44px;
 		height: 44px;
 	}
+}
+
+/* Hide native WebKit/Chromium clear 'x' on search inputs that render a custom clear button. */
+.catalog-search-input[type="search"]::-webkit-search-decoration,
+.catalog-search-input[type="search"]::-webkit-search-cancel-button,
+.catalog-search-input[type="search"]::-webkit-search-results-button,
+.catalog-search-input[type="search"]::-webkit-search-results-decoration,
+.more-search-input[type="search"]::-webkit-search-decoration,
+.more-search-input[type="search"]::-webkit-search-cancel-button,
+.more-search-input[type="search"]::-webkit-search-results-button,
+.more-search-input[type="search"]::-webkit-search-results-decoration,
+.search-wrap .search-input[type="search"]::-webkit-search-decoration,
+.search-wrap .search-input[type="search"]::-webkit-search-cancel-button,
+.search-wrap .search-input[type="search"]::-webkit-search-results-button,
+.search-wrap .search-input[type="search"]::-webkit-search-results-decoration {
+	-webkit-appearance: none;
+	appearance: none;
+	display: none;
 }

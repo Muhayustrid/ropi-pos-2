@@ -25,7 +25,7 @@
 		</div>
 
 		<a
-			v-if="auth.allowDeskAccess && !searchQuery.trim()"
+			v-if="auth.allowDeskAccess && !isNative && !searchQuery.trim()"
 			href="/desk/ropi-pos-2"
 			class="desk-admin-card"
 			data-desk-admin-card
@@ -119,9 +119,11 @@ import PageHeader from "@/components/ui/PageHeader.vue"
 import { appRoutes } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
+import { isNativeAndroid } from "@/utils/native/nativeApp"
 
 const auth = useAuthStore()
 const router = useRouter()
+const isNative = computed(() => isNativeAndroid())
 
 const searchQuery = ref("")
 const loggingOut = ref(false)
@@ -133,7 +135,6 @@ const SECTION_DEFS = [
 		key: "operations",
 		labelKey: "more.sectionOperations",
 		items: [
-			{ path: "/sales/refund-codes", icon: "key", subtitleKey: "more.subRefundCodes" },
 			{ path: "/promotions", icon: "sell", subtitleKey: "more.subPromotions" },
 		],
 	},

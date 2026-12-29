@@ -17,6 +17,7 @@ __all__ = [
 	"ROLE_CASHIER",
 	"ROLE_RANK",
 	"CAPABILITY_KEYS",
+	"OPT_IN_ELEVATED_CAPABILITIES",
 	"DOCTYPE_CAPABILITY_MAP",
 	"OUTLET_SCOPED_DOCTYPES",
 	"PROTECTED_DOCTYPES",
@@ -54,6 +55,8 @@ CAPABILITY_KEYS = (
 	"can_join_shift",
 	"can_view_hpp",
 	"can_manage_catalog",
+	"can_copy_erpnext_items",
+	"can_manage_global_price_lists",
 	"can_manage_inventory",
 	"can_manage_purchasing",
 	"can_manage_expenses",
@@ -61,6 +64,11 @@ CAPABILITY_KEYS = (
 	"can_manage_outlet_settings",
 	"can_manage_outlet_users",
 	"can_manage_global_admin",
+)
+
+OPT_IN_ELEVATED_CAPABILITIES = (
+	"can_copy_erpnext_items",
+	"can_manage_global_price_lists",
 )
 
 _ALL_CAPABILITIES_TRUE = {key: True for key in CAPABILITY_KEYS}
@@ -77,7 +85,6 @@ OUTLET_SCOPED_DOCTYPES = (
 	"POS 2 Expense Category",
 	"POS 2 Promo",
 	"POS 2 Coupon",
-	"POS 2 Refund Code",
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
@@ -95,12 +102,12 @@ PROTECTED_DOCTYPES = (
 	"POS 2 Role Profile",
 	"POS 2 User Access",
 	"POS 2 APK Release",
+	"POS 2 Global Price List",
 	*OUTLET_SCOPED_DOCTYPES,
 )
 
 # Maps sensitive operational DocTypes to the role capability required to access them.
 DOCTYPE_CAPABILITY_MAP: dict[str, tuple[str, ...]] = {
-	"POS 2 Refund Code": ("can_join_shift",),
 	"POS 2 Supplier": ("can_manage_purchasing",),
 	"POS 2 Expense Category": ("can_manage_expenses",),
 	"POS 2 Expense": ("can_manage_expenses",),
@@ -201,7 +208,7 @@ def has_capability(access: dict | None, capability: str) -> bool:
 	caps = access.get("capabilities")
 	if isinstance(caps, dict) and capability in caps:
 		return bool(caps[capability])
-	if capability == "can_manage_global_admin":
+	if capability in ("can_manage_global_admin", *OPT_IN_ELEVATED_CAPABILITIES):
 		return bool(access.get("is_global_admin"))
 	if capability in ("can_manage_outlet_settings", "can_manage_outlet_users"):
 		return has_min_role(access, ROLE_OUTLET_ADMIN)
@@ -337,6 +344,9 @@ def list_manageable_role_profiles(access: dict | None) -> list[dict]:
 		# Non-global Outlet Admin cannot assign peer Outlet Admin / user-manager profiles.
 		filters["can_manage_outlet_users"] = 0
 		filters["can_manage_outlet_settings"] = 0
+		for cap in OPT_IN_ELEVATED_CAPABILITIES:
+			if not has_capability(access, cap):
+				filters[cap] = 0
 	fields = [
 		"name",
 		"role_name",
@@ -393,6 +403,8 @@ def _resolve_access_policy(row, profile_doc) -> tuple[str, bool, bool, dict[str,
 				"can_join_shift",
 				"can_view_hpp",
 				"can_manage_catalog",
+				"can_copy_erpnext_items",
+				"can_manage_global_price_lists",
 				"can_manage_inventory",
 				"can_manage_purchasing",
 				"can_manage_expenses",
@@ -417,11 +429,15 @@ def _legacy_capabilities(role_level: str, all_outlets: bool) -> dict[str, bool]:
 	if role_level in (ROLE_ADMIN, ROLE_OUTLET_ADMIN):
 		return {
 			**{key: True for key in CAPABILITY_KEYS},
+			"can_copy_erpnext_items": False,
+			"can_manage_global_price_lists": False,
 			"can_manage_global_admin": False,
 		}
 	if role_level == ROLE_MANAGER:
 		return {
 			**{key: True for key in CAPABILITY_KEYS},
+			"can_copy_erpnext_items": False,
+			"can_manage_global_price_lists": False,
 			"can_manage_outlet_settings": False,
 			"can_manage_outlet_users": False,
 			"can_manage_global_admin": False,
@@ -445,6 +461,8 @@ def _serialize_role_profile(row) -> dict:
 			"can_join_shift",
 			"can_view_hpp",
 			"can_manage_catalog",
+			"can_copy_erpnext_items",
+			"can_manage_global_price_lists",
 			"can_manage_inventory",
 			"can_manage_purchasing",
 			"can_manage_expenses",

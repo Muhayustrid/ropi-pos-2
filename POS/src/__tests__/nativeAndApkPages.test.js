@@ -762,6 +762,19 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 			if (method === "ropi_pos_2.api.updates.list_apk_releases") {
 				return jsonResponse({ message: releases })
 			}
+			if (method === "ropi_pos_2.api.updates.inspect_apk_file") {
+				return jsonResponse({
+					message: {
+						manifest_detected: false,
+						package_name: "",
+						version_name: "",
+						version_code: 0,
+						size_bytes: 4,
+						sha256: "c".repeat(64),
+						already_exists: false,
+					},
+				})
+			}
 			if (method === "ropi_pos_2.api.updates.upload_apk_release") {
 				releases = [
 					{
@@ -811,6 +824,9 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		// Roving tabindex keyboard nav.
 		const deviceTab = wrapper.find('[data-tab="device"]')
 		const brandingTab = wrapper.find('[data-tab="branding"]')
+		const numberingTab = wrapper.find('[data-tab="numbering"]')
+		const skuTab = wrapper.find('[data-tab="sku"]')
+		const shiftsTab = wrapper.find('[data-tab="shifts"]')
 		const apkTab = wrapper.find('[data-tab="apk"]')
 		expect(deviceTab.attributes("tabindex")).toBe("0")
 		expect(apkTab.attributes("tabindex")).toBe("-1")
@@ -821,8 +837,14 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		expect(apkTab.attributes("aria-selected")).toBe("true")
 
 		await apkTab.trigger("keydown", { key: "ArrowLeft" })
+		expect(shiftsTab.attributes("tabindex")).toBe("0")
+		await shiftsTab.trigger("keydown", { key: "ArrowLeft" })
+		expect(skuTab.attributes("tabindex")).toBe("0")
+		await skuTab.trigger("keydown", { key: "ArrowLeft" })
+		expect(numberingTab.attributes("tabindex")).toBe("0")
+		await numberingTab.trigger("keydown", { key: "ArrowLeft" })
 		expect(brandingTab.attributes("tabindex")).toBe("0")
-		await brandingTab.trigger("keydown", { key: "ArrowRight" })
+		await brandingTab.trigger("keydown", { key: "End" })
 		await flushPromises()
 
 		// List rendered: published row hides delete; draft row shows publish + delete.
@@ -919,6 +941,33 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		await wrapper.find("[data-confirm]").trigger("click")
 		await flushPromises()
 		expect(calls.some((c) => c.method === "ropi_pos_2.api.updates.delete_apk_release")).toBe(true)
+
+		// Auto-detect APK manifest fills version_name & version_code automatically without typing.
+		fetchMock.mockImplementationOnce(async (url) => {
+			if (parseMethodFromUrl(url) === "ropi_pos_2.api.updates.inspect_apk_file") {
+				return jsonResponse({
+					message: {
+						manifest_detected: true,
+						package_name: "id.ropi.pos2",
+						version_name: "1.5.0",
+						version_code: 5,
+						size_bytes: 1876000,
+						sha256: "d".repeat(64),
+						already_exists: false,
+					},
+				})
+			}
+			throw new Error(`Unexpected call: ${url}`)
+		})
+		await wrapper.find("[data-upload-apk-release]").trigger("click")
+		const autoInput = wrapper.find("[data-apk-file]")
+		Object.defineProperty(autoInput.element, "files", { value: [goodFile], configurable: true })
+		await autoInput.trigger("change")
+		await flushPromises()
+		expect(wrapper.find("[data-apk-detected-card]").text()).toContain("v1.5.0")
+		expect(wrapper.find("[data-apk-detected-card]").text()).toContain("id.ropi.pos2")
+		expect(wrapper.find("[data-apk-version-name]").element.value).toBe("1.5.0")
+		expect(wrapper.find("[data-apk-version-code]").element.value).toBe("5")
 		expect(wrapper.find(".page-notice").text()).toMatch(/1\.4\.0 berhasil dihapus/i)
 		expect(wrapper.find("#panel-settings-apk tbody").text()).not.toContain("1.4.0")
 
@@ -930,7 +979,7 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		}
 	})
 
-	test("renders BT/USB printer pickers and NativeUpdateCard on native Android", async () => {
+	test("renders auto-saving BT/USB printer pickers and simplified NativeUpdateCard on native Android", async () => {
 		seedAdminAuth({
 			user: { role_level: "POS 2 Cashier", is_global_admin: false, all_outlets: false },
 		})
@@ -944,17 +993,42 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 			devices: [{ name: "Epson USB", deviceId: 7, vendorId: 1208, productId: 514 }],
 		}))
 		const requestUsbPermission = vi.fn(async () => ({ ok: true }))
-		const checkApk = vi.fn(async () => ({
-			installedVersionCode: 1,
-			update: { versionName: "1.2.0", versionCode: 2, sizeBytes: 1024 * 1024 },
-		}))
-		const checkAndStage = vi.fn(async () => ({
-			status: "ready",
-			bundleId: "abcdef0123456789",
-			sizeBytes: 512 * 1024,
-		}))
-		const applyNow = vi.fn(async () => ({ applied: true }))
-		const resetToBuiltIn = vi.fn(async () => ({ reset: true }))
+		const checkApk = vi
+			.fn()
+			.mockResolvedValueOnce({
+				installedVersionName: "1.0.0",
+				installedVersionCode: 1,
+				update: {
+					versionName: "1.2.0",
+					versionCode: 2,
+					sizeBytes: 1024 * 1024,
+					notes: "Perbaikan cetak struk",
+				},
+			})
+			.mockResolvedValueOnce({
+				installedVersionName: "1.0.0",
+				installedVersionCode: 1,
+				update: null,
+			})
+			.mockResolvedValueOnce({
+				installedVersionName: "1.0.0",
+				installedVersionCode: 1,
+				update: null,
+			})
+		const downloadAndInstall = vi
+			.fn()
+			.mockResolvedValueOnce({ status: "permission-required" })
+			.mockResolvedValueOnce({ status: "installer-opened" })
+		const openInstallPermissionSettings = vi.fn(async () => ({}))
+		const checkAndStage = vi
+			.fn()
+			.mockResolvedValueOnce({ status: "up-to-date" })
+			.mockResolvedValueOnce({
+				status: "ready",
+				bundleId: "abcdef0123456789",
+				sizeBytes: 512 * 1024,
+			})
+			.mockResolvedValueOnce({ status: "up-to-date" })
 
 		window.Capacitor = {
 			getPlatform: () => "android",
@@ -964,19 +1038,11 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 				ApkUpdater: {
 					getInfo: vi.fn(async () => ({ versionName: "1.0.0", versionCode: 1, canInstall: true })),
 					check: checkApk,
-					downloadAndInstall: vi.fn(async () => ({ status: "installer-opened" })),
-					openInstallPermissionSettings: vi.fn(async () => ({})),
+					downloadAndInstall,
+					openInstallPermissionSettings,
 				},
 				WebBundleUpdater: {
-					getStatus: vi.fn(async () => ({
-						installedVersionCode: 1,
-						activeBundleId: "",
-						pendingBundleId: "",
-						isUsingOta: false,
-					})),
 					checkAndStage,
-					applyNow,
-					resetToBuiltIn,
 				},
 			},
 		}
@@ -986,38 +1052,35 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 		})
 		await flushPromises()
 
-		// Bluetooth scan, selection, invalid MAC check, and save.
-		await wrapper.find("[data-device-adapter]").setValue("android-bt")
-		await wrapper.find("[data-device-bt-address]").setValue("INVALID")
-		await wrapper.find("[data-device-form]").trigger("submit.prevent")
-		await flushPromises()
-		expect(wrapper.text()).toMatch(/MAC Bluetooth tidak valid/i)
+		// Simplified PrinterSettingsSection: no manual MAC input, no separate USB permission button, no Save button.
+		expect(wrapper.find("[data-device-bt-address]").exists()).toBe(false)
+		expect(wrapper.find("[data-request-usb-permission]").exists()).toBe(false)
+		expect(wrapper.find("[data-save-device]").exists()).toBe(false)
 
+		// Bluetooth scan and selection auto-saves immediately.
 		await wrapper.find("[data-scan-bt-printers]").trigger("click")
 		await flushPromises()
 		await wrapper.find('[data-select-bt="11:22:33:44:55:66"]').trigger("click")
-		await wrapper.find("[data-device-form]").trigger("submit.prevent")
 		await flushPromises()
+		expect(wrapper.find('[data-selected-printer="receipt"]').text()).toContain("RPP02N")
 		expect(JSON.parse(localStorage.getItem(DEVICE_SETTINGS_KEY))).toMatchObject({
 			adapter: "android-bt",
 			bt_address: "11:22:33:44:55:66",
 			bt_name: "RPP02N",
 		})
 
-		// USB scan, selection, permission request, and save.
-		await wrapper.find("[data-device-adapter]").setValue("android-usb")
+		// USB scan and pick automatically requests USB permission behind the scenes and auto-saves.
+		await wrapper.find('[data-printer-transport="receipt-android-usb"]').trigger("click")
 		await wrapper.find("[data-scan-usb-printers]").trigger("click")
 		await flushPromises()
 		await wrapper.find('[data-select-usb="7"]').trigger("click")
-		await wrapper.find("[data-request-usb-permission]").trigger("click")
 		await flushPromises()
 		expect(requestUsbPermission).toHaveBeenCalledWith({
 			deviceId: 7,
 			vendorId: 1208,
 			productId: 514,
 		})
-		await wrapper.find("[data-device-form]").trigger("submit.prevent")
-		await flushPromises()
+		expect(wrapper.find('[data-selected-printer="receipt"]').text()).toContain("Epson USB")
 		expect(JSON.parse(localStorage.getItem(DEVICE_SETTINGS_KEY))).toMatchObject({
 			adapter: "android-usb",
 			usb_device_id: 7,
@@ -1026,26 +1089,47 @@ describe("SettingsPage.vue Rilis APK CRUD, BT/USB device settings, and native up
 			usb_name: "Epson USB",
 		})
 
-		// NativeUpdateCard actions.
-		expect(wrapper.find("[data-native-update-card]").exists()).toBe(true)
-		await wrapper.find("[data-native-check-apk]").trigger("click")
+		// Simplified NativeUpdateCard: clean version only, zero OTA buttons/dialogs.
+		const updateCard = wrapper.find("[data-native-update-card]")
+		expect(updateCard.exists()).toBe(true)
+		expect(updateCard.find("[data-native-installed-version]").text()).toBe("v1.0.0")
+		expect(updateCard.text()).not.toContain("(1)")
+		expect(updateCard.find("[data-native-check-ota]").exists()).toBe(false)
+		expect(updateCard.find("[data-native-apply-ota]").exists()).toBe(false)
+		expect(updateCard.find("[data-native-reset-ota]").exists()).toBe(false)
+		expect(updateCard.find("[data-native-open-permission]").exists()).toBe(false)
+
+		// Click "Periksa Pembaruan": checks APK and silently checks OTA; shows APK install CTA + notes.
+		await updateCard.find("[data-native-check-update]").trigger("click")
 		await flushPromises()
 		expect(checkApk).toHaveBeenCalledTimes(1)
-		expect(wrapper.find("[data-native-install-apk]").exists()).toBe(true)
-
-		await wrapper.find("[data-native-check-ota]").trigger("click")
-		await flushPromises()
 		expect(checkAndStage).toHaveBeenCalledTimes(1)
-		expect(wrapper.find("[data-native-apply-ota]").exists()).toBe(true)
+		expect(updateCard.find("[data-native-available-version]").text()).toBe("v1.2.0")
+		expect(updateCard.find("[data-native-release-notes]").text()).toContain("Perbaikan cetak struk")
+		expect(updateCard.find("[data-native-install-apk]").exists()).toBe(true)
 
-		await wrapper.find("[data-native-apply-ota]").trigger("click")
+		// Install returns permission-required -> reveals "Buka Izin Instalasi", then opens settings.
+		await updateCard.find("[data-native-install-apk]").trigger("click")
 		await flushPromises()
-		expect(applyNow).toHaveBeenCalledTimes(1)
+		expect(downloadAndInstall).toHaveBeenCalledTimes(1)
+		expect(updateCard.find("[data-native-open-permission]").exists()).toBe(true)
 
-		await wrapper.find("[data-native-reset-ota]").trigger("click")
-		await wrapper.find("[data-confirm]").trigger("click")
+		await updateCard.find("[data-native-open-permission]").trigger("click")
 		await flushPromises()
-		expect(resetToBuiltIn).toHaveBeenCalledTimes(1)
+		expect(openInstallPermissionSettings).toHaveBeenCalledTimes(1)
+
+		// Second check: no APK update, silent OTA stages ready -> shows calm notice without bundle ID jargon.
+		await updateCard.find("[data-native-check-update]").trigger("click")
+		await flushPromises()
+		expect(checkAndStage).toHaveBeenCalledTimes(2)
+		expect(updateCard.find("[data-native-install-apk]").exists()).toBe(false)
+		expect(updateCard.find("[data-native-update-status]").text()).toContain("diterapkan otomatis")
+		expect(updateCard.text()).not.toContain("abcdef0123456789")
+
+		// Third check: already up to date -> shows calm up-to-date message.
+		await updateCard.find("[data-native-check-update]").trigger("click")
+		await flushPromises()
+		expect(updateCard.find("[data-native-update-status]").text()).toContain("versi terbaru")
 	})
 
 	test("disables Unduh APK and Unggah APK on native Android WebView with web-only tooltips", async () => {

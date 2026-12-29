@@ -3,6 +3,17 @@
 		<PageHeader title="products.title">
 			<template #actions>
 				<button
+					v-if="canCopyErpnextItems"
+					type="button"
+					class="btn btn-secondary action-btn"
+					data-open-erpnext-copy
+					:disabled="!activeOutlet"
+					@click="openCopyErpnext"
+				>
+					<span class="ms" aria-hidden="true">download</span>
+					<span>{{ t("products.copyErpnextBtn") }}</span>
+				</button>
+				<button
 					v-if="canManageCatalog"
 					type="button"
 					class="btn btn-primary action-btn"
@@ -254,7 +265,22 @@
 									class="price-override-pill"
 									data-product-price-override
 								>
-									{{ t("products.priceOverrideBadge") }}
+									{{
+										row.price_list_label
+											? t("products.priceSourceLocal", { name: row.price_list_label })
+											: t("products.priceOverrideBadge")
+									}}
+								</span>
+								<span
+									v-else-if="
+										hasActivePrice(row) &&
+										row.price_source === 'global_price_list' &&
+										row.price_list_label
+									"
+									class="price-source-global"
+									data-product-price-global
+								>
+									{{ t("products.priceSourceGlobal", { name: row.price_list_label }) }}
 								</span>
 							</div>
 
@@ -346,7 +372,6 @@
 			:form="form"
 			:categories="categories"
 			:units="units"
-			:can-manage-global-admin="Boolean(auth.isGlobalAdmin)"
 			:is-inventory-enabled="isInventoryEnabled"
 			:is-hq-bridge-active="isHqBridgeActive"
 			:stock-mode="stockMode"
@@ -385,6 +410,13 @@
 			@category-created="handleCategoryCreated"
 		/>
 
+		<ErpnextItemCopySheet
+			v-if="copyErpnextOpen && activeOutlet"
+			:outlet="activeOutlet"
+			@close="copyErpnextOpen = false"
+			@copied="handleErpnextCopied"
+		/>
+
 		<ConfirmDialog
 			v-if="pendingDelete"
 			tone="danger"
@@ -401,6 +433,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
+import ErpnextItemCopySheet from "@/components/catalog/ErpnextItemCopySheet.vue"
 import ProductFormSheet from "@/components/catalog/ProductFormSheet.vue"
 import ProductStockTabs from "@/components/catalog/ProductStockTabs.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
@@ -417,6 +450,11 @@ const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 const isInventoryEnabled = computed(() => auth.isInventoryEnabled)
 const canManageCatalog = computed(() => auth.hasCapability("can_manage_catalog"))
+const canCopyErpnextItems = computed(
+	() =>
+		auth.hasCapability("can_manage_catalog") &&
+		auth.hasCapability("can_copy_erpnext_items"),
+)
 const canManageInventory = computed(() => auth.hasCapability("can_manage_inventory"))
 const canViewHpp = computed(() => auth.hasCapability("can_view_hpp"))
 const canFetchTaxonomies = computed(
@@ -449,6 +487,7 @@ const selectedCategory = ref("")
 const includeInactive = ref(false)
 const showInPosFilter = ref("")
 const dialogOpen = ref(false)
+const copyErpnextOpen = ref(false)
 const pendingDelete = ref(null)
 const formError = ref("")
 const formCurrentStock = ref(0)
@@ -1067,6 +1106,25 @@ function handleCategoryCreated(created) {
 	}
 }
 
+function openCopyErpnext() {
+	if (!canCopyErpnextItems.value || !activeOutlet.value) return
+	copyErpnextOpen.value = true
+}
+
+async function handleErpnextCopied(result) {
+	copyErpnextOpen.value = false
+	const created = Number(result?.created_count) || 0
+	const skipped = Number(result?.skipped_count) || 0
+	if (created > 0 && skipped > 0) {
+		setNotice("success", t("erpnextCopy.successMixed", { created, skipped }))
+	} else if (created > 0) {
+		setNotice("success", t("erpnextCopy.successAll", { created }))
+	} else {
+		setNotice("info", t("erpnextCopy.skippedOnly", { skipped }))
+	}
+	await loadAll()
+}
+
 function closeDialog() {
 	if (!saving.value) {
 		dialogSeq += 1
@@ -1296,6 +1354,7 @@ watch(
 		imageUploading.value = false
 		deleting.value = false
 		dialogOpen.value = false
+		copyErpnextOpen.value = false
 		pendingDelete.value = null
 		selectedCategory.value = ""
 		showInPosFilter.value = ""
@@ -1637,6 +1696,12 @@ onBeforeUnmount(() => {
 	background: #eff6ff;
 	color: #1d4ed8;
 }
+.price-source-global {
+	font-size: 11.5px;
+	font-weight: 500;
+	color: #475569;
+	overflow-wrap: anywhere;
+}
 .hpp-metric {
 	font-size: 12.5px;
 	color: #475569;
@@ -1778,6 +1843,20 @@ onBeforeUnmount(() => {
 	.icon-action-btn {
 		width: 44px;
 		height: 44px;
+	}
+}
+@media (max-width: 480px) {
+	:deep(.page-topbar-actions) {
+		width: 100%;
+		justify-content: flex-start;
+		flex-wrap: wrap;
+		max-width: 100%;
+	}
+	.action-btn {
+		min-height: 44px;
+		max-width: 100%;
+		flex: 1 1 auto;
+		justify-content: center;
 	}
 }
 </style>

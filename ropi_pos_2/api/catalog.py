@@ -4,7 +4,7 @@ import frappe
 from frappe.query_builder import Order
 from frappe.utils import cint, flt, getdate, now_datetime
 
-from ropi_pos_2 import hq_bridge
+from ropi_pos_2 import erpnext_import, global_price_list, hq_bridge
 from ropi_pos_2.api.common import (
 	MAX_UPLOAD_BYTES,
 	delete_or_archive,
@@ -24,7 +24,7 @@ from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.inventory_policy import is_production_bom_enabled
 from ropi_pos_2.pricing_policy import (
 	get_outlet_active_price_list_meta,
-	load_active_price_list_overrides,
+	load_effective_pricing,
 	load_outlet_active_price_floats,
 	resolve_package_selling_price,
 	resolve_product_selling_price,
@@ -303,7 +303,9 @@ def list_products(
 			limit=len(category_ids),
 		)
 		category_map = {c.name: c for c in category_rows}
-	_, active_prod_overrides, _ = load_active_price_list_overrides(clean_outlet)
+	effective_pricing = load_effective_pricing(clean_outlet)
+	active_prod_overrides = effective_pricing["product_overrides"]
+	active_prod_sources = effective_pricing["product_sources"]
 	for row in rows:
 		row["unit_name"] = unit_names.get(row.unit, row.unit) if row.unit else None
 		cat = category_map.get(row.category) if row.category else None
@@ -311,9 +313,16 @@ def list_products(
 		row["category_color"] = (cat.color or "").strip() if cat else ""
 		row["purchase_uom"] = (row.get("purchase_uom") or "").strip()
 		row["purchase_conversion_factor"] = flt(row.get("purchase_conversion_factor") or 1.0) or 1.0
-		resolved, price_source = resolve_product_selling_price(row, active_prod_overrides)
+		resolved, price_source = resolve_product_selling_price(
+			row, active_prod_overrides, active_prod_sources
+		)
 		row["active_price"] = float(resolved) if resolved is not None else None
 		row["price_source"] = price_source
+		row["price_list_label"] = (
+			(active_prod_sources.get(row["name"]) or {}).get("price_list_name")
+			if price_source in ("price_list", "global_price_list")
+			else None
+		)
 	_enrich_product_rows_with_components(clean_outlet, rows, include_hpp=can_view_hpp)
 	return rows
 
@@ -340,6 +349,110 @@ def list_hq_catalog_items(outlet: str, search: str | None = None, limit: int = 5
 		local_match = local_by_code.get(code_key)
 		enriched.append({**item, "local_product": local_match})
 	return {"bridge_enabled": True, "items": enriched, "error": None}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_erpnext_import_options(outlet: str) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	access = _require_erpnext_copy_access(clean_outlet)
+	outlet_doc = frappe.get_doc("POS 2 Outlet", clean_outlet)
+	return erpnext_import.get_import_options(
+		outlet_doc,
+		include_hpp=check_can_view_hpp(access),
+	)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_erpnext_import_items(
+	outlet: str,
+	source_type: str = "item_master",
+	item_group: str | None = None,
+	item_type: str = "all",
+	price_group: str | None = None,
+	selling_price_list: str | None = None,
+	hpp_price_list: str | None = None,
+	search: str | None = None,
+	limit: int = 100,
+	offset: int = 0,
+) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	access = _require_erpnext_copy_access(clean_outlet)
+	outlet_doc = frappe.get_doc("POS 2 Outlet", clean_outlet)
+	return erpnext_import.list_import_items(
+		outlet_doc,
+		source_type=source_type,
+		item_group=item_group,
+		item_type=item_type,
+		price_group=price_group,
+		selling_price_list=selling_price_list,
+		hpp_price_list=hpp_price_list,
+		search=search,
+		limit=limit,
+		offset=offset,
+		include_hpp=check_can_view_hpp(access),
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def copy_erpnext_items(
+	outlet: str,
+	item_codes: list | str,
+	options: dict | str | None = None,
+) -> dict:
+	clean_outlet = require_str(outlet, "Outlet")
+	access = _require_erpnext_copy_access(clean_outlet)
+	outlet_doc = frappe.get_doc("POS 2 Outlet", clean_outlet)
+	codes = parse_list_arg(item_codes, "Daftar item")
+	opts = parse_dict_arg(options, "Opsi salin item") if options is not None else {}
+	return erpnext_import.copy_items_to_outlet(
+		outlet_doc,
+		codes,
+		opts,
+		include_hpp=check_can_view_hpp(access),
+		ensure_unit_fn=ensure_outlet_unit,
+		ensure_category_fn=ensure_outlet_category,
+	)
+
+
+def _require_erpnext_copy_access(clean_outlet: str) -> dict:
+	require_capability(clean_outlet, "can_manage_catalog")
+	return require_capability(clean_outlet, "can_copy_erpnext_items")
+
+
+def ensure_outlet_category(outlet: str, category_name: str | None) -> str | None:
+	clean_cat = (category_name or "").strip()
+	if not clean_cat:
+		return None
+	existing = frappe.get_all(
+		"POS 2 Category",
+		filters={"outlet": outlet},
+		fields=["name", "category_name", "is_active"],
+		limit=0,
+	)
+	target_key = clean_cat.lower()
+	active_match = next(
+		(row.name for row in existing if (row.category_name or "").strip().lower() == target_key and cint(row.is_active)),
+		None,
+	)
+	if active_match:
+		return active_match
+	inactive_match = next(
+		(row.name for row in existing if (row.category_name or "").strip().lower() == target_key),
+		None,
+	)
+	if inactive_match:
+		frappe.db.set_value("POS 2 Category", inactive_match, "is_active", 1)
+		return inactive_match
+	cat_doc = frappe.get_doc(
+		{
+			"doctype": "POS 2 Category",
+			"outlet": outlet,
+			"category_name": clean_cat,
+			"sort_order": 0,
+			"is_active": 1,
+		}
+	).insert(ignore_permissions=True)
+	return cat_doc.name
 
 
 def ensure_outlet_unit(outlet: str, unit_name: str | None) -> str | None:
@@ -404,10 +517,19 @@ def save_product(outlet: str, data: dict | str) -> dict:
 	serialized["unit_name"] = (
 		frappe.db.get_value("POS 2 Unit", doc.unit, "unit_name") if doc.unit else None
 	)
-	_, active_prod_overrides, _ = load_active_price_list_overrides(clean_outlet)
-	resolved, price_source = resolve_product_selling_price(serialized, active_prod_overrides)
+	effective_pricing = load_effective_pricing(clean_outlet)
+	active_prod_overrides = effective_pricing["product_overrides"]
+	active_prod_sources = effective_pricing["product_sources"]
+	resolved, price_source = resolve_product_selling_price(
+		serialized, active_prod_overrides, active_prod_sources
+	)
 	serialized["active_price"] = float(resolved) if resolved is not None else None
 	serialized["price_source"] = price_source
+	serialized["price_list_label"] = (
+		(active_prod_sources.get(serialized["name"]) or {}).get("price_list_name")
+		if price_source in ("price_list", "global_price_list")
+		else None
+	)
 	_enrich_product_rows_with_components(clean_outlet, [serialized], include_hpp=True)
 	return serialized
 
@@ -447,13 +569,22 @@ def list_packages(outlet: str, include_inactive: int = 0) -> list:
 
 	package_names = [row["name"] for row in packages]
 	grouped = {key: _fetch_package_children(doctype, fields, key, package_names) for key, doctype, fields in _PACKAGE_CHILD_SPECS}
-	_, _, active_pkg_overrides = load_active_price_list_overrides(clean_outlet)
+	effective_pricing = load_effective_pricing(clean_outlet)
+	active_pkg_overrides = effective_pricing["package_overrides"]
+	active_pkg_sources = effective_pricing["package_sources"]
 	for row in packages:
 		for key, _, _ in _PACKAGE_CHILD_SPECS:
 			row[key] = grouped[key].get(row["name"], [])
-		resolved, price_source = resolve_package_selling_price(row, active_pkg_overrides)
+		resolved, price_source = resolve_package_selling_price(
+			row, active_pkg_overrides, active_pkg_sources
+		)
 		row["active_price"] = float(resolved) if resolved is not None else None
 		row["price_source"] = price_source
+		row["price_list_label"] = (
+			(active_pkg_sources.get(row["name"]) or {}).get("price_list_name")
+			if price_source in ("price_list", "global_price_list")
+			else None
+		)
 	return packages
 
 
@@ -529,9 +660,11 @@ def list_price_lists(outlet: str, include_inactive: int = 0) -> dict:
 		}
 		for row in rows
 	]
+	effective_pricing = load_effective_pricing(clean_outlet)
 	return {
 		"active_price_list": active_meta,
 		"reference_price_list": reference_meta,
+		"applicable_global_price_lists": effective_pricing["applicable_global_price_lists"],
 		"items": items,
 	}
 
@@ -683,6 +816,53 @@ def delete_price_list(outlet: str, name: str) -> dict:
 		"name": clean_name,
 		"active_price_list": _get_outlet_active_price_list_meta(clean_outlet),
 	}
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_global_price_lists(include_inactive: int = 0) -> dict:
+	access = require_capability(None, "can_manage_global_price_lists")
+	return global_price_list.list_global_price_lists_for_actor(
+		access,
+		include_inactive=bool(parse_flag(include_inactive, "Tampilkan nonaktif")),
+	)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_global_price_list(name: str) -> dict:
+	access = require_capability(None, "can_manage_global_price_lists")
+	return global_price_list.get_global_price_list_for_actor(access, name)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def list_global_price_list_catalog(
+	outlets: list | str | None = None,
+	apply_to_all_outlets: int = 0,
+) -> dict:
+	access = require_capability(None, "can_manage_global_price_lists")
+	return global_price_list.list_merged_catalog_for_global_price_list(
+		access,
+		outlets=outlets,
+		apply_to_all_outlets=apply_to_all_outlets,
+	)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def get_price_group_items(price_group: str) -> dict:
+	require_any_capability(None, ("can_manage_global_price_lists", "can_copy_erpnext_items"))
+	return erpnext_import.load_price_group_items(price_group)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_global_price_list(data: dict | str) -> dict:
+	access = require_capability(None, "can_manage_global_price_lists")
+	payload = parse_dict_arg(data, "Data price list global")
+	return global_price_list.save_global_price_list_for_actor(access, payload)
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_global_price_list(name: str) -> dict:
+	access = require_capability(None, "can_manage_global_price_lists")
+	return global_price_list.delete_global_price_list_for_actor(access, name)
 
 
 @frappe.whitelist(methods=["POST"])

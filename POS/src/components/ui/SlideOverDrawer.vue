@@ -1,15 +1,50 @@
 <template>
 	<Teleport to="body">
 		<div
+			:ref="(el) => { backdropRef = el }"
 			class="slide-drawer-backdrop"
+			:class="{ 'is-mobile-sheet': isMobileSheet }"
 			v-bind="$attrs"
 			role="dialog"
 			aria-modal="true"
 			:aria-label="title"
 			@click.self="handleClose"
 		>
-			<div class="slide-drawer-panel" :class="sizeClass">
-				<header class="drawer-head">
+			<div
+				:ref="(el) => { panelRef = el }"
+				class="slide-drawer-panel"
+				:class="[
+					sizeClass,
+					{
+						'is-sheet-expanded': isMobileSheet && sheetDrag.isExpanded.value,
+						'is-sheet-dragging': isMobileSheet && sheetDrag.isDragging.value,
+					},
+				]"
+				:style="sheetDrag.sheetStyle.value"
+			>
+				<button
+					type="button"
+					class="drawer-sheet-handle"
+					data-sheet-handle
+					:aria-expanded="String(sheetDrag.isExpanded.value)"
+					:aria-label="t('common.sheetDragHandle')"
+					@click="sheetDrag.toggleExpanded($event)"
+					@pointerdown="sheetDrag.handlePointerDown"
+					@pointermove="sheetDrag.handlePointerMove"
+					@pointerup="sheetDrag.handlePointerUp"
+					@pointercancel="sheetDrag.handlePointerCancel"
+					@lostpointercapture="sheetDrag.handlePointerCancel"
+				>
+					<span aria-hidden="true" />
+				</button>
+				<header
+					class="drawer-head"
+					@pointerdown="sheetDrag.handlePointerDown"
+					@pointermove="sheetDrag.handlePointerMove"
+					@pointerup="sheetDrag.handlePointerUp"
+					@pointercancel="sheetDrag.handlePointerCancel"
+					@lostpointercapture="sheetDrag.handlePointerCancel"
+				>
 					<h2 class="drawer-title">{{ title }}</h2>
 					<button
 						type="button"
@@ -36,10 +71,13 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted } from "vue"
+import { computed, onBeforeUnmount, onMounted, ref } from "vue"
+import { useDraggableSheet } from "@/composables/useDraggableSheet"
 import { t } from "@/utils/i18n"
 
 defineOptions({ inheritAttrs: false })
+
+const MOBILE_SHEET_QUERY = "(max-width: 767px)"
 
 const props = defineProps({
 	title: { type: String, required: true },
@@ -49,6 +87,11 @@ const props = defineProps({
 
 const emit = defineEmits(["close"])
 
+const backdropRef = ref(null)
+const panelRef = ref(null)
+const mediaQuery = globalThis.matchMedia?.(MOBILE_SHEET_QUERY)
+const isMobileSheet = ref(Boolean(mediaQuery?.matches))
+
 const sizeClass = computed(() =>
 	props.size === "large" ? "is-large" : "is-medium",
 )
@@ -57,6 +100,26 @@ function handleClose() {
 	if (!props.busy) {
 		emit("close")
 	}
+}
+
+const sheetDrag = useDraggableSheet({
+	sheetRef: panelRef,
+	backdropRef,
+	isOpen: true,
+	enabled: () =>
+		isMobileSheet.value &&
+		!props.busy &&
+		!(globalThis.__ropiPos2DialogStack?.length > 0),
+	onClose: handleClose,
+	initialHeightRatio: 0.82,
+	fullHeightRatio: 1,
+	dismissThresholdPx: 100,
+	dismissVelocity: 0.55,
+	expandDeltaPx: 48,
+})
+
+function syncMobileQuery() {
+	isMobileSheet.value = Boolean(mediaQuery?.matches)
 }
 
 function onKeydown(event) {
@@ -72,10 +135,12 @@ function onKeydown(event) {
 
 onMounted(() => {
 	document.addEventListener("keydown", onKeydown)
+	mediaQuery?.addEventListener?.("change", syncMobileQuery)
 })
 
 onBeforeUnmount(() => {
 	document.removeEventListener("keydown", onKeydown)
+	mediaQuery?.removeEventListener?.("change", syncMobileQuery)
 })
 </script>
 
@@ -126,6 +191,9 @@ onBeforeUnmount(() => {
 }
 .slide-drawer-panel.is-large {
 	width: min(560px, 100vw);
+}
+.drawer-sheet-handle {
+	display: none;
 }
 .drawer-head {
 	display: flex;
@@ -181,5 +249,87 @@ onBeforeUnmount(() => {
 	gap: 8px;
 	flex-shrink: 0;
 	background: #ffffff;
+}
+@keyframes slideDrawerSheetUp {
+	from {
+		transform: translateY(32px);
+		opacity: 0.7;
+	}
+	to {
+		transform: translateY(0);
+		opacity: 1;
+	}
+}
+@media (max-width: 767px) {
+	.slide-drawer-backdrop {
+		align-items: flex-end;
+		justify-content: center;
+	}
+	.slide-drawer-panel,
+	.slide-drawer-panel.is-large {
+		width: 100%;
+		height: 82dvh;
+		max-height: 82dvh;
+		border-radius: 20px 20px 0 0;
+		box-shadow: 0 -20px 50px rgba(15, 23, 42, 0.22);
+		animation: slideDrawerSheetUp 280ms var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+	}
+	.slide-drawer-panel.is-sheet-expanded {
+		height: 100dvh !important;
+		max-height: 100dvh !important;
+		border-radius: 0 !important;
+		padding-top: env(safe-area-inset-top, 0px);
+	}
+	.slide-drawer-panel.is-sheet-dragging {
+		transition: none !important;
+	}
+	.drawer-sheet-handle {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 100%;
+		height: 32px;
+		padding: 10px 0 6px;
+		border: 0;
+		background: transparent;
+		cursor: grab;
+		touch-action: none;
+		flex-shrink: 0;
+	}
+	.drawer-sheet-handle::before {
+		content: "";
+		position: absolute;
+		inset: -6px 0;
+	}
+	.drawer-sheet-handle:active {
+		cursor: grabbing;
+	}
+	.drawer-sheet-handle span {
+		width: 40px;
+		height: 4px;
+		border-radius: 999px;
+		background: #cbd5e1;
+	}
+	.drawer-head {
+		padding: 4px 16px 12px;
+		touch-action: none;
+	}
+	.drawer-close-btn {
+		width: 44px;
+		height: 44px;
+		border-radius: 12px;
+	}
+	.drawer-body {
+		padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+	}
+	.drawer-footer {
+		padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.slide-drawer-panel {
+		animation: none !important;
+	}
 }
 </style>

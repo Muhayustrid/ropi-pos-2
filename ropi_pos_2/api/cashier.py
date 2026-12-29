@@ -23,6 +23,11 @@ from ropi_pos_2.api.common import (
 )
 from ropi_pos_2.api.shifts import get_active_shift
 from ropi_pos_2.inventory_policy import is_production_bom_enabled
+from ropi_pos_2.naming_policy import (
+	build_series_prefix,
+	format_document_number,
+	get_naming_rule,
+)
 from ropi_pos_2.pricing_policy import (
 	load_active_price_list_overrides,
 	resolve_package_selling_price,
@@ -294,7 +299,7 @@ def submit_order(outlet: str, payload: dict | str) -> dict:
 			now_dt=order_dt,
 		)
 		seq = _next_daily_sequence(clean_outlet, today_str, now_dt=order_dt)
-		order_no = f"{clean_outlet}-{today_str.replace('-', '')}-{seq:04d}"
+		order_no = _next_paid_order_number(outlet_doc, today_date, seq)
 		queue_number = seq if cint(outlet_doc.enable_queue_number) else 0
 
 		order_doc = _insert_order_doc(
@@ -573,7 +578,7 @@ def pay_draft_order(outlet: str, order: str, payload: dict | str) -> dict:
 			now_dt=order_dt,
 		)
 		seq = _next_daily_sequence(clean_outlet, today_str, now_dt=order_dt)
-		order_no = f"{clean_outlet}-{today_str.replace('-', '')}-{seq:04d}"
+		order_no = _next_paid_order_number(outlet_doc, today_date, seq)
 		queue_number = seq if cint(outlet_doc.enable_queue_number) else 0
 
 		draft_doc.order_no = order_no
@@ -1633,6 +1638,50 @@ def _insert_stock_ledger_rows(
 				"created_by": frappe.session.user,
 			}
 		).insert(ignore_permissions=True)
+
+
+def _next_paid_order_number(outlet_doc, today_date, daily_seq: int) -> str:
+	rule = get_naming_rule("order")
+	if (
+		rule["include_outlet"]
+		and rule["outlet_format"] == "Full"
+		and rule["date_format"] in ("YYYYMMDD", "YYMMDD")
+	):
+		return format_document_number(
+			rule,
+			outlet_doc.name,
+			daily_seq,
+			posting_date=today_date,
+			outlet_name=outlet_doc.get("outlet_name"),
+		)
+
+	pattern_prefix, digits = build_series_prefix(
+		rule,
+		outlet_doc.name,
+		posting_date=today_date,
+		outlet_name=outlet_doc.get("outlet_name"),
+	)
+	escaped_prefix = pattern_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+	if rule["include_outlet"] and rule["outlet_format"] == "Full":
+		rows = frappe.db.sql(
+			"SELECT `order_no` FROM `tabPOS 2 Order` "
+			"WHERE outlet = %s AND `order_no` LIKE %s ESCAPE '\\\\' FOR UPDATE",
+			(outlet_doc.name, f"{escaped_prefix}%"),
+		)
+	else:
+		rows = frappe.db.sql(
+			"SELECT `order_no` FROM `tabPOS 2 Order` "
+			"WHERE `order_no` LIKE %s ESCAPE '\\\\' FOR UPDATE",
+			(f"{escaped_prefix}%",),
+		)
+	max_seq = 0
+	for (existing_no,) in rows:
+		if not existing_no or not existing_no.startswith(pattern_prefix):
+			continue
+		suffix = existing_no[len(pattern_prefix):]
+		if suffix.isascii() and suffix.isdigit():
+			max_seq = max(max_seq, int(suffix))
+	return f"{pattern_prefix}{max_seq + 1:0{digits}d}"
 
 
 def _next_daily_sequence(outlet: str, queue_date: str, *, now_dt=None) -> int:

@@ -38,7 +38,7 @@ export function formatDateRangeBadge(from, to) {
 export function formatIsoRangeBadge(from, to) {
 	const a = String(from || "").trim()
 	const b = String(to || "").trim()
-	if (a && b) return `${a} s.d. ${b}`
+	if (a && b) return a === b ? a : `${a} s.d. ${b}`
 	return a || b || ""
 }
 

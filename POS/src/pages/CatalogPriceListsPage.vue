@@ -3,6 +3,17 @@
 		<PageHeader title="priceLists.title">
 			<template #actions>
 				<button
+					v-if="activeTab === 'global' && canManageGlobalPriceLists"
+					type="button"
+					class="btn btn-primary action-btn"
+					data-add-global-price-list
+					@click="openGlobalCreateDialog"
+				>
+					<span class="ms" aria-hidden="true">add</span>
+					<span>{{ t("priceLists.globalAdd") }}</span>
+				</button>
+				<button
+					v-else
 					type="button"
 					class="btn btn-primary action-btn"
 					data-add-price-list
@@ -23,7 +34,46 @@
 			@close="clearNotice"
 		/>
 
-		<div v-if="!activeOutlet" class="panel-card">
+		<div
+			v-if="canManageGlobalPriceLists"
+			class="pl-tabs"
+			role="tablist"
+			:aria-label="t('priceLists.tabsLabel')"
+		>
+			<button
+				type="button"
+				role="tab"
+				class="pl-tab-btn"
+				:class="{ active: activeTab === 'outlet' }"
+				:aria-selected="String(activeTab === 'outlet')"
+				data-price-list-tab="outlet"
+				@click="selectTab('outlet')"
+			>
+				<span class="ms" aria-hidden="true">sell</span>
+				<span>{{ t("priceLists.tabOutlet") }}</span>
+			</button>
+			<button
+				type="button"
+				role="tab"
+				class="pl-tab-btn"
+				:class="{ active: activeTab === 'global' }"
+				:aria-selected="String(activeTab === 'global')"
+				data-price-list-tab="global"
+				@click="selectTab('global')"
+			>
+				<span class="ms" aria-hidden="true">local_offer</span>
+				<span>{{ t("priceLists.tabGlobal") }}</span>
+			</button>
+		</div>
+
+		<GlobalPriceListsPanel
+			v-if="activeTab === 'global' && canManageGlobalPriceLists"
+			ref="globalPanelRef"
+			@notice="setNotice($event.type, $event.message)"
+			@changed="loadPriceLists"
+		/>
+
+		<div v-else-if="!activeOutlet" class="panel-card">
 			<EmptyState icon="storefront" :message="t('common.noOutlet')" />
 		</div>
 
@@ -68,6 +118,60 @@
 					</button>
 				</div>
 			</div>
+
+			<section
+				v-if="applicableGlobalPriceLists.length"
+				class="panel-card global-applied-section"
+				data-applicable-global-price-lists
+			>
+				<div class="global-applied-head">
+					<span class="ms global-applied-icon" aria-hidden="true">local_offer</span>
+					<div class="global-applied-copy">
+						<strong class="global-applied-title">
+							{{ t("priceLists.globalAppliedTitle") }}
+						</strong>
+						<p class="global-applied-desc">
+							{{ t("priceLists.globalAppliedDesc") }}
+						</p>
+					</div>
+				</div>
+				<div class="global-applied-list">
+					<div
+						v-for="gpl in applicableGlobalPriceLists"
+						:key="gpl.name"
+						class="global-applied-row"
+						:data-applicable-global-row="gpl.name"
+					>
+						<div class="global-applied-row-head">
+							<strong class="global-applied-name">{{ gpl.price_list_name }}</strong>
+							<StatusBadge
+								:tone="gpl.apply_to_all_outlets ? 'primary' : 'info'"
+								:label="
+									gpl.apply_to_all_outlets
+										? t('priceLists.globalScopeAll')
+										: t('priceLists.globalScopeSelectedOption')
+								"
+							/>
+						</div>
+						<div class="global-applied-row-meta">
+							<span class="muted-text tabular-nums">
+								{{ t("priceLists.globalPriorityShort", { priority: Number(gpl.priority ?? 0) }) }}
+							</span>
+							<span class="muted-text tabular-nums">
+								{{
+									t("priceLists.globalMatchedCount", {
+										matched: Number(gpl.matched_item_count || 0),
+										total: Number(gpl.item_count || 0),
+									})
+								}}
+							</span>
+							<span v-if="gpl.source_price_group" class="muted-text">
+								{{ t("priceLists.globalSourceTag", { name: gpl.source_price_group }) }}
+							</span>
+						</div>
+					</div>
+				</div>
+			</section>
 
 			<div class="search-toolbar">
 				<div class="search-input-wrap">
@@ -416,6 +520,7 @@
 <script setup>
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod } from "@/api/client"
+import GlobalPriceListsPanel from "@/components/catalog/GlobalPriceListsPanel.vue"
 import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
 import ActionMenu from "@/components/ui/ActionMenu.vue"
@@ -428,6 +533,12 @@ import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
 
 const auth = useAuthStore()
+const canManageGlobalPriceLists = computed(() =>
+	auth.hasCapability("can_manage_global_price_lists"),
+)
+const activeTab = ref("outlet")
+const globalPanelRef = ref(null)
+
 const notice = reactive({ type: "info", message: "" })
 function setNotice(type, message) {
 	notice.type = type
@@ -436,9 +547,19 @@ function setNotice(type, message) {
 function clearNotice() {
 	notice.message = ""
 }
+function selectTab(tab) {
+	if (tab === "global" && !canManageGlobalPriceLists.value) return
+	if (activeTab.value === tab) return
+	clearNotice()
+	activeTab.value = tab
+}
+function openGlobalCreateDialog() {
+	globalPanelRef.value?.openCreateDialog()
+}
 
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 const priceLists = ref([])
+const applicableGlobalPriceLists = ref([])
 const activePriceList = ref(null)
 const referencePriceList = ref(null)
 const loading = ref(false)
@@ -563,6 +684,7 @@ async function loadPriceLists() {
 	const seq = ++listSeq
 	if (!outlet) {
 		priceLists.value = []
+		applicableGlobalPriceLists.value = []
 		activePriceList.value = null
 		referencePriceList.value = null
 		return
@@ -576,6 +698,9 @@ async function loadPriceLists() {
 		if (!isMounted || seq !== listSeq) return
 		activePriceList.value = res?.active_price_list || null
 		referencePriceList.value = res?.reference_price_list || res?.active_price_list || null
+		applicableGlobalPriceLists.value = Array.isArray(res?.applicable_global_price_lists)
+			? res.applicable_global_price_lists
+			: []
 		priceLists.value = Array.isArray(res?.items) ? res.items : []
 	} catch (error) {
 		if (!isMounted || seq !== listSeq) return
@@ -869,6 +994,12 @@ async function confirmDelete() {
 	}
 }
 
+watch(canManageGlobalPriceLists, (allowed) => {
+	if (!allowed && activeTab.value === "global") {
+		activeTab.value = "outlet"
+	}
+})
+
 watch(
 	activeOutlet,
 	() => {
@@ -892,6 +1023,124 @@ watch(
 }
 .page-notice {
 	margin: 0;
+}
+.pl-tabs {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 3px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
+	align-self: flex-start;
+	max-width: 100%;
+}
+.pl-tab-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 36px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: #475569;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
+}
+.pl-tab-btn .ms {
+	font-size: 17px;
+}
+.pl-tab-btn.active {
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.pl-tab-btn:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: -2px;
+}
+.global-applied-section {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px 16px;
+	background: #f8fafc;
+}
+.global-applied-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+.global-applied-icon {
+	font-size: 20px;
+	color: var(--primary, #0070cc);
+	flex-shrink: 0;
+	margin-top: 1px;
+}
+.global-applied-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.global-applied-title {
+	font-size: 13.5px;
+	font-weight: 700;
+	color: #0f172a;
+}
+.global-applied-desc {
+	margin: 0;
+	font-size: 12.5px;
+	color: #475569;
+}
+.global-applied-list {
+	display: flex;
+	flex-direction: column;
+	border-top: 1px solid #e2e8f0;
+}
+.global-applied-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px 12px;
+	flex-wrap: wrap;
+	padding: 9px 0;
+	border-bottom: 1px solid #e2e8f0;
+}
+.global-applied-row:last-child {
+	border-bottom: 0;
+	padding-bottom: 0;
+}
+.global-applied-row-head {
+	display: flex;
+	align-items: center;
+	gap: 6px 8px;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+.global-applied-name {
+	font-size: 13.5px;
+	font-weight: 600;
+	color: #0f172a;
+	overflow-wrap: anywhere;
+}
+.global-applied-row-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px 12px;
+	flex-wrap: wrap;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
@@ -1351,6 +1600,16 @@ watch(
 	}
 }
 @media (max-width: 640px) {
+	.pl-tabs {
+		width: 100%;
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.pl-tab-btn {
+		min-height: 44px;
+		padding: 0 8px;
+		font-size: 12.5px;
+	}
 	.search-input,
 	.control-btn,
 	.action-btn,

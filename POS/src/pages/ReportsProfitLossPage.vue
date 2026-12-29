@@ -4,7 +4,7 @@
 			<template v-if="activeOutlet" #actions>
 				<ReportActionMenu
 					:items="actionMenuItems"
-					:disabled="loading || exporting"
+					:disabled="loading || exporting || printing"
 				/>
 			</template>
 		</PageHeader>
@@ -205,7 +205,7 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from "vue"
+import { computed, onBeforeUnmount, reactive, ref, watch } from "vue"
 import { callMethod, downloadMethodFile } from "@/api/client"
 import ReportActionMenu from "@/components/reports/ReportActionMenu.vue"
 import ReportGroupedBarChart from "@/components/reports/ReportGroupedBarChart.vue"
@@ -218,6 +218,7 @@ import PeriodBar from "@/components/ui/PeriodBar.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
 import { resolvePresetRange } from "@/utils/periodPresets"
+import { printProfitLossReport } from "@/utils/print/printService"
 import { formatIsoRangeBadge, formatPct } from "@/utils/reportFormat"
 
 const MONTHS_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
@@ -235,10 +236,12 @@ const filterConditions = ref([])
 
 const loading = ref(false)
 const exporting = ref(false)
+const printing = ref(false)
 const report = ref({})
 const notice = reactive({ type: "info", message: "" })
 
 let loadSeq = 0
+let unmounted = false
 
 const pnl = computed(() => report.value.pnl || {})
 const expenseBreakdown = computed(() => pnl.value.expense_breakdown || [])
@@ -485,9 +488,9 @@ function handleFilterReset() {
 const actionMenuItems = computed(() => [
 	{
 		key: "print",
-		label: t("reports.printReport"),
+		label: printing.value ? t("reports.printing") : t("reports.printReport"),
 		icon: "print",
-		disabled: loading.value,
+		disabled: loading.value || printing.value,
 		attrs: { "data-print-report": "" },
 		onClick: handlePrint,
 	},
@@ -579,11 +582,33 @@ async function handleExportCsv() {
 	}
 }
 
-function handlePrint() {
-	if (typeof window !== "undefined" && typeof window.print === "function") {
-		window.print()
+async function handlePrint() {
+	if (!activeOutlet.value || printing.value) return
+	printing.value = true
+	try {
+		const result = await printProfitLossReport(report.value, auth.activeOutlet, {
+			dateFrom: effectiveFrom.value,
+			dateTo: effectiveTo.value,
+			includeExpenses: includeExpenses.value,
+		})
+		if (unmounted) return
+		if (result?.ok) {
+			setNotice("success", t("reports.printSuccess"))
+		} else {
+			setNotice("error", t("reports.printFailed", { reason: result?.error || "-" }))
+		}
+	} catch (error) {
+		if (!unmounted) {
+			setNotice("error", t("reports.printFailed", { reason: error?.message || "-" }))
+		}
+	} finally {
+		printing.value = false
 	}
 }
+
+onBeforeUnmount(() => {
+	unmounted = true
+})
 
 watch(
 	activeOutlet,

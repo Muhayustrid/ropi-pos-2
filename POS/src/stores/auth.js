@@ -1,6 +1,7 @@
 import { computed, ref } from "vue"
 import { defineStore } from "pinia"
 import { callGetMethod, callMethod } from "@/api/client"
+import { clearNativeSession, isNativeAndroid } from "@/utils/native/nativeApp"
 
 const DEFAULT_BRANDING = Object.freeze({
 	app_name: "ROPI POS 2",
@@ -250,6 +251,9 @@ export const useAuthStore = defineStore("auth", () => {
 		try {
 			await callMethod("ropi_pos_2.api.auth.logout")
 		} finally {
+			if (isNativeAndroid()) {
+				await clearNativeSession().catch(() => {})
+			}
 			clearSession()
 		}
 		return { ok: true }

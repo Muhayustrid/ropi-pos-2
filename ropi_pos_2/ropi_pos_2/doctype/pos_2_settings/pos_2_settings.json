@@ -4,16 +4,33 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "general_tab",
+  "branding_section",
   "app_name",
   "app_logo",
+  "column_break_general",
   "default_receipt_footer",
+  "android_section",
   "min_supported_apk_version_code",
-  "sku_section",
+  "naming_series_tab",
+  "naming_series_html",
+  "naming_series",
+  "sku_tab",
   "sku_prefixes",
-  "shift_section",
+  "shift_tab",
   "shift_slots"
  ],
  "fields": [
+  {
+   "fieldname": "general_tab",
+   "fieldtype": "Tab Break",
+   "label": "Umum"
+  },
+  {
+   "fieldname": "branding_section",
+   "fieldtype": "Section Break",
+   "label": "Branding & Struk"
+  },
   {
    "default": "ROPI POS 2",
    "fieldname": "app_name",
@@ -27,9 +44,18 @@
    "label": "App Logo"
   },
   {
+   "fieldname": "column_break_general",
+   "fieldtype": "Column Break"
+  },
+  {
    "fieldname": "default_receipt_footer",
    "fieldtype": "Small Text",
    "label": "Default Receipt Footer"
+  },
+  {
+   "fieldname": "android_section",
+   "fieldtype": "Section Break",
+   "label": "Aplikasi Android"
   },
   {
    "default": "1",
@@ -38,8 +64,25 @@
    "label": "Min Supported APK Version Code"
   },
   {
-   "fieldname": "sku_section",
-   "fieldtype": "Section Break",
+   "fieldname": "naming_series_tab",
+   "fieldtype": "Tab Break",
+   "label": "Penomoran Dokumen"
+  },
+  {
+   "fieldname": "naming_series_html",
+   "fieldtype": "HTML",
+   "label": "Daftar Penomoran Dokumen"
+  },
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Table",
+   "hidden": 1,
+   "label": "Daftar Penomoran Dokumen",
+   "options": "POS 2 Naming Series"
+  },
+  {
+   "fieldname": "sku_tab",
+   "fieldtype": "Tab Break",
    "label": "Auto-SKU Produk"
   },
   {
@@ -49,9 +92,9 @@
    "options": "POS 2 SKU Prefix"
   },
   {
-   "fieldname": "shift_section",
-   "fieldtype": "Section Break",
-   "label": "Jadwal Shift Default (Global)"
+   "fieldname": "shift_tab",
+   "fieldtype": "Tab Break",
+   "label": "Jadwal Shift Default"
   },
   {
    "fieldname": "shift_slots",
@@ -62,7 +105,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-21 00:00:00.000000",
+ "modified": "2026-12-29 11:05:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 Settings",

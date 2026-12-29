@@ -39,7 +39,11 @@
 				@close="printError = ''"
 			/>
 
-			<ShiftSummaryMetrics :shift="closedShift" :show-closing-result="true" />
+			<ShiftSummaryMetrics
+				:shift="closedShift"
+				:show-closing-result="true"
+				:compact="true"
+			/>
 		</div>
 
 		<div v-else-if="mode === 'open'" class="dialog-form">
@@ -92,27 +96,6 @@
 				class="dialog-form"
 				@submit.prevent="submitOpen"
 			>
-				<div v-if="showHandoverCard" class="handover-card" data-handover-card>
-					<div class="handover-copy">
-						<span class="handover-caption">{{ t("shifts.handoverTitle") }}</span>
-						<div class="handover-main">
-							<strong class="handover-amount tabular-nums">
-								{{ formatRupiah(handoverInfo.closing_cash) }}
-							</strong>
-							<span v-if="handoverMeta" class="handover-meta">{{ handoverMeta }}</span>
-						</div>
-					</div>
-					<button
-						v-if="handoverDiff !== 0"
-						type="button"
-						class="btn btn-secondary btn-sm handover-use-btn"
-						data-use-handover-cash
-						@click="applyHandoverCash"
-					>
-						{{ t("shifts.handoverUseBtn") }}
-					</button>
-				</div>
-
 				<NoticeBanner
 					v-if="transferredDraftsCount > 0"
 					type="info"
@@ -157,16 +140,6 @@
 						class="field-control"
 						data-opening-cash
 					/>
-					<div
-						v-if="showHandoverCard && handoverDiff !== null && handoverDiff !== 0"
-						class="live-diff-row"
-						data-handover-diff
-					>
-						<span>{{ t("shifts.handoverDiffLabel") }}</span>
-						<strong class="tabular-nums" :class="toneClassForValue(handoverDiff)">
-							{{ formatSignedRupiah(handoverDiff) }}
-						</strong>
-					</div>
 				</div>
 			</form>
 		</div>
@@ -197,42 +170,147 @@
 					"
 				/>
 
-				<ShiftSummaryMetrics :shift="summary" />
+				<p v-if="closingSubtitle" class="closing-subtitle tabular-nums" data-closing-subtitle>
+					{{ closingSubtitle }}
+				</p>
 
-				<div
-					v-if="summaryCashExpenses.length || canRecordShiftExpense"
-					class="collapsible-card"
-					data-closing-expenses-list
-				>
-					<div class="collapsible-head-static">
-						<span>{{ t("shifts.cashExpensesHeading", { count: summaryCashExpenses.length }) }}</span>
-						<div class="expense-head-right">
-							<strong v-if="summaryCashExpenses.length" class="tabular-nums">
-								-{{ formatRupiah(summary.total_cash_expenses) }}
-							</strong>
-							<button
-								v-if="canRecordShiftExpense"
-								type="button"
-								class="btn btn-secondary btn-sm expense-toggle-btn"
-								data-toggle-shift-expense
-								:aria-expanded="String(expenseFormOpen)"
-								:disabled="expenseSaving"
-								@click="toggleShiftExpenseForm"
-							>
-								<span class="ms" aria-hidden="true">{{ expenseFormOpen ? "close" : "add" }}</span>
-								<span>{{ expenseFormOpen ? t("common.cancel") : t("shifts.recordExpenseBtn") }}</span>
-							</button>
+				<ShiftSummaryMetrics :shift="summary" :compact="true" />
+
+				<div v-if="pendingDrafts.length" class="pending-drafts-card" data-pending-drafts-panel>
+					<div class="pending-drafts-head">
+						<span class="ms" aria-hidden="true">receipt_long</span>
+						<div>
+							<strong>{{ t("shifts.pendingDraftsTitle", { count: pendingDrafts.length }) }}</strong>
+							<p>{{ t("shifts.pendingDraftsBody") }}</p>
 						</div>
 					</div>
-					<NoticeBanner
-						v-if="expenseNotice"
-						type="success"
-						:inline="true"
-						class="expense-inline-banner"
-						data-shift-expense-notice
-						:message="expenseNotice"
-						@close="expenseNotice = ''"
-					/>
+					<ul class="mini-list">
+						<li v-for="draft in pendingDrafts" :key="draft.name" class="mini-list-row">
+							<span>{{ draft.table_label || draft.buyer_name || draft.order_no }}</span>
+							<strong class="tabular-nums">{{ formatRupiah(draft.grand_total) }}</strong>
+						</li>
+					</ul>
+					<div class="draft-action-group" role="radiogroup" :aria-label="t('shifts.pendingDraftsBody')">
+						<button
+							type="button"
+							class="btn btn-sm draft-action-btn"
+							:class="draftAction === 'transfer_next_shift' ? 'btn-primary' : 'btn-secondary'"
+							data-draft-action="transfer_next_shift"
+							:aria-pressed="String(draftAction === 'transfer_next_shift')"
+							@click="draftAction = 'transfer_next_shift'"
+						>
+							{{ t("shifts.draftActionTransfer") }}
+						</button>
+						<button
+							type="button"
+							class="btn btn-sm draft-action-btn"
+							:class="draftAction === 'cancel_all' ? 'btn-danger' : 'btn-secondary'"
+							data-draft-action="cancel_all"
+							:aria-pressed="String(draftAction === 'cancel_all')"
+							@click="draftAction = 'cancel_all'"
+						>
+							{{ t("shifts.draftActionCancelAll") }}
+						</button>
+					</div>
+				</div>
+
+				<form
+					:id="formId"
+					data-shift-form
+					class="dialog-form closing-primary-form"
+					@submit.prevent="submitClose"
+				>
+					<div class="form-field closing-cash-field">
+						<label :for="closingCashId" class="form-label">
+							{{ t("shifts.closingCashSimpleLabel") }} <span class="required">*</span>
+						</label>
+						<IndonesianNumberInput
+							:id="closingCashId"
+							v-model="closingCash"
+							class="field-control closing-cash-input"
+							data-closing-cash
+						/>
+						<div v-if="!isBlindClosing" class="closing-diff-inline" data-cash-diff>
+							<span>{{ t("shifts.cashDiffLabel") }}</span>
+							<strong class="tabular-nums" :class="diffToneClass">
+								{{ formattedLiveDiff }}
+							</strong>
+						</div>
+					</div>
+
+					<div class="form-field">
+						<label :for="closingNotesId" class="form-label" :class="{ 'form-label-quiet': mode !== 'force-close' }">
+							{{ t("shifts.closingNotesLabel") }}
+							<span v-if="mode === 'force-close'" class="required">*</span>
+						</label>
+						<textarea
+							v-if="mode === 'force-close'"
+							:id="closingNotesId"
+							v-model="closingNotes"
+							rows="2"
+							class="form-input form-textarea"
+							data-closing-notes
+							aria-required="true"
+							:aria-invalid="isForceCloseNotesMissing ? 'true' : undefined"
+							:aria-describedby="
+								isForceCloseNotesMissing ? closingNotesErrorId : undefined
+							"
+							:placeholder="t('shifts.closingNotesRequiredPlaceholder')"
+						/>
+						<input
+							v-else
+							:id="closingNotesId"
+							v-model="closingNotes"
+							type="text"
+							maxlength="240"
+							class="form-input field-control"
+							data-closing-notes
+							:placeholder="t('shifts.closingNotesPlaceholder')"
+						/>
+						<p
+							v-if="isForceCloseNotesMissing"
+							:id="closingNotesErrorId"
+							class="field-hint-error"
+						>
+							{{ t("shifts.forceCloseNotesRequired") }}
+						</p>
+					</div>
+				</form>
+
+				<NoticeBanner
+					v-if="expenseNotice"
+					type="success"
+					:inline="true"
+					data-shift-expense-notice
+					:message="expenseNotice"
+					@close="expenseNotice = ''"
+				/>
+
+				<div
+					v-if="summaryCashExpenses.length || expenseFormOpen"
+					class="flat-subsection"
+					data-closing-expenses-list
+				>
+					<div class="flat-subsection-head">
+						<span class="flat-subsection-title">
+							{{ t("shifts.cashExpensesLabel") }}
+							<strong v-if="summaryCashExpenses.length" class="tabular-nums">
+								(-{{ formatRupiah(summary.total_cash_expenses) }})
+							</strong>
+						</span>
+						<button
+							v-if="canRecordShiftExpense"
+							type="button"
+							class="inline-text-action"
+							data-toggle-shift-expense
+							:aria-expanded="String(expenseFormOpen)"
+							:disabled="expenseSaving"
+							@click="toggleShiftExpenseForm"
+						>
+							{{ expenseFormOpen ? t("common.cancel") : t("shifts.addExpenseInline") }}
+						</button>
+					</div>
+
 					<div v-if="expenseFormOpen && canRecordShiftExpense" class="shift-expense-form" data-shift-expense-form>
 						<NoticeBanner
 							v-if="expenseError"
@@ -309,7 +387,8 @@
 							</div>
 						</template>
 					</div>
-					<ul v-if="summaryCashExpenses.length" class="mini-list">
+
+					<ul v-if="summaryCashExpenses.length" class="flat-detail-list">
 						<li v-for="exp in summaryCashExpenses" :key="exp.name" class="mini-list-row">
 							<span>{{ exp.description }} <small>({{ exp.category_name }})</small></span>
 							<strong class="tabular-nums">{{ formatRupiah(exp.amount) }}</strong>
@@ -317,123 +396,45 @@
 					</ul>
 				</div>
 
-				<div v-if="summaryOrders.length" class="collapsible-card">
+				<div
+					v-if="(canRecordShiftExpense && !summaryCashExpenses.length && !expenseFormOpen) || summaryOrders.length"
+					class="closing-secondary-links"
+				>
 					<button
+						v-if="canRecordShiftExpense && !summaryCashExpenses.length && !expenseFormOpen"
 						type="button"
-						class="collapsible-toggle"
+						class="inline-text-action"
+						data-toggle-shift-expense
+						aria-expanded="false"
+						:disabled="expenseSaving"
+						@click="toggleShiftExpenseForm"
+					>
+						{{ t("shifts.addExpenseInline") }}
+					</button>
+					<button
+						v-if="summaryOrders.length"
+						type="button"
+						class="inline-text-action is-muted"
 						data-closing-orders-toggle
 						:aria-expanded="String(ordersExpanded)"
 						@click="ordersExpanded = !ordersExpanded"
 					>
-						<span>{{ t("shifts.ordersCollapsible", { count: summaryOrders.length }) }}</span>
+						<span>{{ t("shifts.ordersToggleLabel", { count: summaryOrders.length }) }}</span>
 						<span class="ms" aria-hidden="true">
 							{{ ordersExpanded ? "expand_less" : "expand_more" }}
 						</span>
 					</button>
-					<ul v-if="ordersExpanded" class="mini-list" data-closing-orders-list>
-						<li v-for="ord in summaryOrders" :key="ord.name" class="mini-list-row">
-							<span class="tabular-nums">
-								{{ ord.order_no || ord.name }}
-								<small>{{ ord.payment_method_name || ord.status }}</small>
-							</span>
-							<strong class="tabular-nums">{{ formatRupiah(ord.grand_total) }}</strong>
-						</li>
-					</ul>
 				</div>
 
-				<div v-if="pendingDrafts.length" class="pending-drafts-card" data-pending-drafts-panel>
-					<div class="pending-drafts-head">
-						<span class="ms" aria-hidden="true">receipt_long</span>
-						<div>
-							<strong>{{ t("shifts.pendingDraftsTitle", { count: pendingDrafts.length }) }}</strong>
-							<p>{{ t("shifts.pendingDraftsBody") }}</p>
-						</div>
-					</div>
-					<ul class="mini-list">
-						<li v-for="draft in pendingDrafts" :key="draft.name" class="mini-list-row">
-							<span>{{ draft.table_label || draft.buyer_name || draft.order_no }}</span>
-							<strong class="tabular-nums">{{ formatRupiah(draft.grand_total) }}</strong>
-						</li>
-					</ul>
-					<div class="draft-action-group" role="radiogroup" :aria-label="t('shifts.pendingDraftsBody')">
-						<button
-							type="button"
-							class="btn btn-sm draft-action-btn"
-							:class="draftAction === 'transfer_next_shift' ? 'btn-primary' : 'btn-secondary'"
-							data-draft-action="transfer_next_shift"
-							:aria-pressed="String(draftAction === 'transfer_next_shift')"
-							@click="draftAction = 'transfer_next_shift'"
-						>
-							{{ t("shifts.draftActionTransfer") }}
-						</button>
-						<button
-							type="button"
-							class="btn btn-sm draft-action-btn"
-							:class="draftAction === 'cancel_all' ? 'btn-danger' : 'btn-secondary'"
-							data-draft-action="cancel_all"
-							:aria-pressed="String(draftAction === 'cancel_all')"
-							@click="draftAction = 'cancel_all'"
-						>
-							{{ t("shifts.draftActionCancelAll") }}
-						</button>
-					</div>
-				</div>
-
-				<form
-					:id="formId"
-					data-shift-form
-					class="dialog-form"
-					@submit.prevent="submitClose"
-				>
-					<div class="form-field">
-						<label :for="closingCashId" class="form-label">
-							{{ t("shifts.closingCashLabel") }} <span class="required">*</span>
-						</label>
-						<IndonesianNumberInput
-							:id="closingCashId"
-							v-model="closingCash"
-							class="field-control"
-							data-closing-cash
-						/>
-						<div v-if="!isBlindClosing" class="live-diff-row" data-cash-diff>
-							<span>{{ t("shifts.cashDiffLabel") }}</span>
-							<strong class="tabular-nums" :class="diffToneClass">
-								{{ formattedLiveDiff }}
-							</strong>
-						</div>
-					</div>
-
-					<div class="form-field">
-						<label :for="closingNotesId" class="form-label">
-							{{ t("shifts.closingNotesLabel") }}
-							<span v-if="mode === 'force-close'" class="required">*</span>
-						</label>
-						<textarea
-							:id="closingNotesId"
-							v-model="closingNotes"
-							rows="3"
-							class="form-input form-textarea"
-							data-closing-notes
-							:aria-required="mode === 'force-close' ? 'true' : undefined"
-							:aria-invalid="isForceCloseNotesMissing ? 'true' : undefined"
-							:aria-describedby="
-								isForceCloseNotesMissing ? closingNotesErrorId : undefined
-							"
-							:placeholder="
-								mode === 'force-close'
-									? t('shifts.closingNotesRequiredPlaceholder')
-									: t('shifts.closingNotesPlaceholder')
-							"
-						/>
-						<p
-							v-if="isForceCloseNotesMissing"
-							:id="closingNotesErrorId"
-							class="field-hint-error"
-						>
-							{{ t("shifts.forceCloseNotesRequired") }}
-						</p>
-					</div>
-				</form>
+				<ul v-if="summaryOrders.length && ordersExpanded" class="flat-detail-list" data-closing-orders-list>
+					<li v-for="ord in summaryOrders" :key="ord.name" class="mini-list-row">
+						<span class="tabular-nums">
+							{{ ord.order_no || ord.name }}
+							<small>{{ ord.payment_method_name || ord.status }}</small>
+						</span>
+						<strong class="tabular-nums">{{ formatRupiah(ord.grand_total) }}</strong>
+					</li>
+				</ul>
 			</template>
 		</div>
 
@@ -514,6 +515,7 @@ import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatRupiah, t } from "@/utils/i18n"
+import { resolveRolePrinter } from "@/utils/print/printerConfig"
 import { getDevicePrintSettings, printShiftClosing } from "@/utils/print/printService"
 
 const props = defineProps({
@@ -580,25 +582,6 @@ const occupiedShift = computed(() => {
 	return active
 })
 const canJoinOccupied = computed(() => Boolean(effectiveOpeningCtx.value?.can_join))
-const handoverInfo = computed(() => effectiveOpeningCtx.value?.handover || null)
-const showHandoverCard = computed(
-	() => Boolean(handoverInfo.value && Number(handoverInfo.value.closing_cash || 0) > 0),
-)
-const handoverMeta = computed(() => {
-	if (!handoverInfo.value) {
-		return ""
-	}
-	const parts = []
-	const label = String(handoverInfo.value.shift_label || "").trim()
-	if (label) {
-		parts.push(/^shift\b/i.test(label) ? label : `Shift ${label}`)
-	}
-	const cashier = String(handoverInfo.value.cashier_name || handoverInfo.value.cashier || "").trim()
-	if (cashier) {
-		parts.push(cashier)
-	}
-	return parts.join(" · ")
-})
 const shiftSlots = computed(() =>
 	Array.isArray(effectiveOpeningCtx.value?.slots) ? effectiveOpeningCtx.value.slots : [],
 )
@@ -656,15 +639,20 @@ const closedShiftDisplayName = computed(() => {
 	return /^shift\b/i.test(label) ? label : `Shift ${label}`
 })
 
-const handoverDiff = computed(() => {
-	if (!handoverInfo.value) {
-		return null
+const closingSubtitle = computed(() => {
+	if (!summary.value) {
+		return ""
 	}
-	const current = parseNonNegativeCash(openingCash.value, !isOpeningCashRequired.value)
-	if (current === null) {
-		return null
+	const parts = []
+	const label = String(summary.value.shift_label || summary.value.shift_slot || "").trim()
+	if (label) {
+		parts.push(/^shift\b/i.test(label) ? label : `Shift ${label}`)
 	}
-	return Math.round(current - Number(handoverInfo.value.closing_cash || 0))
+	const timeMatch = String(summary.value.opened_at || "").match(/\b(\d{2}:\d{2})/)
+	if (timeMatch) {
+		parts.push(t("dashboard.shiftOpenedAt", { time: timeMatch[1] }))
+	}
+	return parts.join(" · ")
 })
 
 const liveDiff = computed(() => {
@@ -746,16 +734,9 @@ function selectShiftSlot(slot) {
 	selectedSlot.value = slot.slot_name
 	shiftLabel.value = slot.slot_name
 	errorMessage.value = ""
-	if (Number(slot.require_opening_cash ?? 1) === 1 && !handoverInfo.value && openingCash.value === 0) {
+	if (Number(slot.require_opening_cash ?? 1) === 1 && openingCash.value === 0) {
 		openingCash.value = ""
 	}
-}
-
-function applyHandoverCash() {
-	if (!handoverInfo.value) {
-		return
-	}
-	openingCash.value = Number(handoverInfo.value.closing_cash || 0)
 }
 
 function applyOpeningDefaults(ctx) {
@@ -770,12 +751,9 @@ function applyOpeningDefaults(ctx) {
 		const suggested = slots.find((s) => s.is_suggested) || slots[0]
 		selectedSlot.value = suggested.slot_name
 		shiftLabel.value = suggested.slot_name
-		if (Number(suggested.require_opening_cash ?? 1) === 1 && !ctx.handover) {
+		if (Number(suggested.require_opening_cash ?? 1) === 1) {
 			openingCash.value = ""
 		}
-	}
-	if (ctx.handover && (openingCash.value === "" || Number(openingCash.value || 0) === 0)) {
-		openingCash.value = Number(ctx.handover.closing_cash || 0)
 	}
 }
 
@@ -1069,7 +1047,7 @@ async function submitClose() {
 		emit("completed", result)
 		const devicePrint = getDevicePrintSettings(result?.outlet_info || auth.activeOutlet)
 		if (devicePrint.auto_print_receipt) {
-			await handlePrintClosing()
+			await handlePrintClosing(true)
 		}
 	} catch (error) {
 		if (seq !== loadSeq) {
@@ -1083,7 +1061,7 @@ async function submitClose() {
 	}
 }
 
-async function handlePrintClosing() {
+async function handlePrintClosing(automatic = false) {
 	if (!closedShift.value || printing.value) {
 		return
 	}
@@ -1091,10 +1069,13 @@ async function handlePrintClosing() {
 	printing.value = true
 	printError.value = ""
 	try {
-		await printShiftClosing(
-			closedShift.value,
-			closedShift.value.outlet_info || auth.activeOutlet,
-		)
+		const targetOutlet = closedShift.value.outlet_info || auth.activeOutlet
+		const settings = getDevicePrintSettings(targetOutlet)
+		if (automatic && resolveRolePrinter(settings, "receipt").adapter === "imin") {
+			await printShiftClosing(closedShift.value, targetOutlet, { automatic: true })
+		} else {
+			await printShiftClosing(closedShift.value, targetOutlet)
+		}
 	} catch (error) {
 		if (seq !== loadSeq) {
 			return
@@ -1215,7 +1196,6 @@ watch(
 	font-size: 11px;
 	font-weight: 600;
 }
-.handover-card,
 .occupied-card,
 .pending-drafts-card {
 	display: flex;
@@ -1226,58 +1206,16 @@ watch(
 	border: 1px solid var(--v2-border, #e2e8f0);
 	background: var(--v2-bg, #f8fafc);
 }
-.handover-card {
-	flex-direction: row;
-	align-items: center;
-	justify-content: space-between;
-	gap: 12px;
-	padding: 10px 14px;
-	border-color: #bfdaf5;
-	background: var(--primary-light, #eaf2fb);
-}
-.handover-copy {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-	min-width: 0;
-}
-.handover-caption {
-	font-size: 12px;
-	font-weight: 500;
-	color: #475569;
-}
-.handover-main {
-	display: flex;
-	align-items: baseline;
-	flex-wrap: wrap;
-	gap: 4px 8px;
-}
-.handover-amount {
-	font-size: 15px;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
-}
-.handover-meta {
-	font-size: 12.5px;
-	color: #475569;
-}
-.handover-use-btn {
-	flex-shrink: 0;
-	min-height: 34px;
-	padding: 0 12px;
-}
 .pending-drafts-card {
 	border-color: #fde68a;
 	background: #fffbeb;
 }
-.handover-copy strong,
 .occupied-head strong,
 .pending-drafts-head strong {
 	display: block;
 	font-size: 13.5px;
 	color: var(--v2-ink, #0f172a);
 }
-.handover-copy p,
 .occupied-head p,
 .occupied-hint,
 .pending-drafts-head p {
@@ -1298,56 +1236,102 @@ watch(
 	gap: 8px;
 }
 .draft-action-btn {
-	flex: 1 1 0;
-	min-height: 38px;
+	flex: 1 1 160px;
+	min-width: 0;
+	min-height: 44px;
+	white-space: normal;
+	text-align: center;
+	justify-content: center;
+	line-height: 1.3;
+	padding: 8px 12px;
 }
-.collapsible-card {
-	border: 1px solid var(--v2-border, #e8eef6);
-	border-radius: 12px;
-	overflow: hidden;
+.closing-subtitle {
+	margin: -6px 0 0;
+	font-size: 12.5px;
+	color: var(--v2-muted, #64748b);
 }
-.collapsible-toggle,
-.collapsible-head-static {
-	width: 100%;
+.closing-primary-form {
+	padding-top: 12px;
+	border-top: 1px solid var(--v2-border, #e2e8f0);
+}
+.closing-cash-input {
+	font-size: 16px;
+	font-weight: 600;
+	min-height: 46px;
+}
+.closing-diff-inline {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 2px;
+	font-size: 13.5px;
+	color: #475569;
+}
+.form-label-quiet {
+	font-weight: 500;
+	color: #475569;
+}
+.flat-subsection {
+	padding-top: 12px;
+	border-top: 1px solid var(--v2-border, #e2e8f0);
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.flat-subsection-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
-	padding: 10px 14px;
-	background: var(--v2-bg, #f7f9fc);
-	border: 0;
+	flex-wrap: wrap;
+}
+.flat-subsection-title {
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--v2-ink, #0f172a);
 }
-.collapsible-toggle {
-	cursor: pointer;
+.flat-subsection-title strong {
+	font-weight: 700;
+	color: #475569;
+	margin-left: 4px;
 }
-.expense-head-right {
-	display: inline-flex;
+.closing-secondary-links {
+	display: flex;
 	align-items: center;
-	gap: 8px;
+	justify-content: space-between;
+	gap: 12px;
 	flex-wrap: wrap;
-	justify-content: flex-end;
+	padding-top: 6px;
+	border-top: 1px solid #f1f5f9;
 }
-.expense-toggle-btn {
-	min-height: 32px;
-	padding: 0 10px;
-	font-size: 12px;
+.inline-text-action {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
+	min-height: 36px;
+	padding: 4px 2px;
+	border: 0;
+	background: transparent;
+	color: var(--primary-dark, #005ba6);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
 }
-.expense-toggle-btn .ms {
-	font-size: 16px;
+.inline-text-action.is-muted {
+	color: #475569;
+	font-weight: 500;
 }
-.expense-inline-banner {
-	margin: 8px 12px 0;
+.inline-text-action:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.inline-text-action .ms {
+	font-size: 18px;
 }
 .shift-expense-form {
-	padding: 12px 14px;
-	border-top: 1px solid var(--v2-border, #e8eef6);
-	background: #ffffff;
+	padding-top: 8px;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
@@ -1366,10 +1350,18 @@ watch(
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+.flat-detail-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
 .mini-list {
 	list-style: none;
 	margin: 0;
-	padding: 8px 14px;
+	padding: 0;
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
@@ -1505,7 +1497,8 @@ watch(
 @media (max-width: 767px) {
 	.slot-card,
 	.field-control,
-	.action-btn {
+	.action-btn,
+	.inline-text-action {
 		min-height: 44px;
 	}
 }

@@ -149,7 +149,27 @@
 				/>
 			</div>
 
-			<main class="shell-content">
+			<div
+				ref="ptrIndicatorRef"
+				class="shell-ptr-indicator"
+				:class="{
+					'is-pulling': ptr.isPulling.value,
+					'is-armed': ptr.isArmed.value,
+					'is-refreshing': ptr.isRefreshing.value,
+				}"
+				data-ptr-indicator
+				role="status"
+				aria-live="polite"
+			>
+				<span
+					ref="ptrIconRef"
+					class="ms shell-ptr-icon"
+					aria-hidden="true"
+				>refresh</span>
+				<span class="sr-only">{{ ptrStatusText }}</span>
+			</div>
+
+			<main ref="shellContentRef" class="shell-content">
 				<slot />
 			</main>
 		</div>
@@ -207,9 +227,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import ShiftActionDialogs from "@/components/shifts/ShiftActionDialogs.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import { usePullToRefresh } from "@/composables/usePullToRefresh"
 import { useSlidingIndicator } from "@/composables/useSlidingIndicator"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, t } from "@/utils/i18n"
+
+const props = defineProps({
+	onRefresh: { type: Function, default: null },
+})
 
 const NAME_SUFFIXES = new Set(["JR", "JR.", "SR", "SR.", "II", "III", "IV"])
 
@@ -224,9 +249,42 @@ const loggingOut = ref(false)
 const shellError = ref("")
 const userMenuWrap = ref(null)
 const bottomNavInnerRef = ref(null)
+const shellContentRef = ref(null)
+const ptrIndicatorRef = ref(null)
+const ptrIconRef = ref(null)
 const avatarFailed = ref(false)
 const nowMs = ref(auth.serverNowMs())
 let shiftClockTimer = null
+
+const ptr = usePullToRefresh({
+	containerRef: shellContentRef,
+	indicatorRef: ptrIndicatorRef,
+	iconRef: ptrIconRef,
+	enabled: () =>
+		typeof props.onRefresh === "function" &&
+		!auth.shiftDialog.open &&
+		!userMenuOpen.value &&
+		!switchingOutlet.value &&
+		!loggingOut.value,
+	onRefresh: async () => {
+		if (typeof props.onRefresh === "function") {
+			await props.onRefresh()
+		}
+	},
+})
+
+const ptrStatusText = computed(() => {
+	if (ptr.isRefreshing.value) {
+		return t("common.refreshing")
+	}
+	if (ptr.isArmed.value) {
+		return t("common.releaseToRefresh")
+	}
+	if (ptr.isPulling.value) {
+		return t("common.pullToRefresh")
+	}
+	return ""
+})
 
 const appName = computed(() => auth.settings.app_name || t("app.defaultName"))
 const selectedOutlet = computed(() => auth.activeOutlet?.name || "")
@@ -689,6 +747,10 @@ onBeforeUnmount(() => {
 	font-weight: 600;
 	border-color: var(--v2-border, #e8eef6);
 	background-color: #f8fafc;
+	background-position: right 10px center;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .shell-training-badge {
 	display: inline-flex;
@@ -992,15 +1054,19 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 520px) {
-	.shell-brand.has-switcher .shell-brand-name {
-		font-size: 13.5px;
-		max-width: 96px;
+	#app-header .shell-brand.has-switcher {
+		display: none;
 	}
 	.shell-shift-clock {
 		display: none;
 	}
+	#app-header .shell-outlet-select {
+		flex: 1 1 auto;
+		min-width: 0;
+		max-width: none;
+	}
 	#app-header .shell-shift-pill {
-		max-width: 132px;
+		max-width: 142px;
 		padding: 0 10px;
 		font-size: 12px;
 	}
@@ -1012,10 +1078,6 @@ onBeforeUnmount(() => {
 	}
 	.shell-training-text-short {
 		display: inline;
-	}
-	#app-header .shell-outlet-select {
-		min-width: 0;
-		max-width: 150px;
 	}
 }
 
@@ -1035,5 +1097,62 @@ onBeforeUnmount(() => {
 		padding: 0 8px;
 		font-size: 11.5px;
 	}
+}
+
+.shell-ptr-indicator {
+	position: fixed;
+	top: calc(var(--header-height, 56px) + env(safe-area-inset-top, 0px));
+	left: 50%;
+	z-index: 60;
+	width: 40px;
+	height: 40px;
+	border-radius: 999px;
+	background: var(--v2-surface, #ffffff);
+	border: 1px solid var(--v2-border, #e2e8f0);
+	box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--v2-muted, #64748b);
+	pointer-events: none;
+	opacity: 0;
+	transform: translate3d(-50%, -56px, 0);
+	will-change: transform, opacity;
+}
+.shell-ptr-indicator.is-armed,
+.shell-ptr-indicator.is-refreshing {
+	color: var(--primary, #0070cc);
+	border-color: rgba(0, 112, 204, 0.28);
+}
+.shell-ptr-icon {
+	font-size: 20px;
+	line-height: 1;
+}
+.shell-ptr-indicator.is-refreshing .shell-ptr-icon {
+	animation: shell-ptr-spin 700ms linear infinite;
+}
+@keyframes shell-ptr-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.shell-ptr-indicator.is-refreshing .shell-ptr-icon {
+		animation: none;
+	}
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
 }
 </style>

@@ -54,16 +54,6 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "POS 2 Refund Code",
-   "link_count": 0,
-   "link_to": "POS 2 Refund Code",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
    "label": "POS 2 Customer",
    "link_count": 0,
    "link_to": "POS 2 Customer",
@@ -126,6 +116,16 @@
    "label": "POS 2 Price List",
    "link_count": 0,
    "link_to": "POS 2 Price List",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "POS 2 Global Price List",
+   "link_count": 0,
+   "link_to": "POS 2 Global Price List",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -328,7 +328,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-28 21:55:00.000000",
+ "modified": "2026-12-29 11:20:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "ROPI POS 2",

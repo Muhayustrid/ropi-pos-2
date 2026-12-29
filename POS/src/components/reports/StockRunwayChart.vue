@@ -8,7 +8,7 @@
 		<div class="rw-filters">
 			<label class="rw-filter-field">
 				<span class="rw-filter-label">Kategori grafik</span>
-				<select v-model="selectedCategory" class="rw-select" data-runway-category>
+				<select v-model="selectedCategory" class="form-select rw-select" data-runway-category>
 					<option value="">Semua</option>
 					<option v-for="cat in categoryOptions" :key="cat" :value="cat">{{ cat }}</option>
 				</select>
@@ -250,10 +250,10 @@ function rowTooltip(row) {
 .rw-select,
 :deep(.rw-select) {
 	height: 38px;
-	padding: 0 12px;
+	padding: 0 34px 0 12px;
 	border-radius: 10px;
 	border: 1px solid #e2e8f0;
-	background: #f1f5f9;
+	background-color: #f1f5f9;
 	color: var(--v2-ink, #0f172a);
 	font-size: 13.5px;
 	font-weight: 600;

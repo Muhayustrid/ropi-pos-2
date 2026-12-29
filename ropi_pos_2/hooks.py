@@ -34,13 +34,13 @@ _POS2_SCOPED_DOCTYPES = (
 	"POS 2 Product",
 	"POS 2 Package",
 	"POS 2 Price List",
+	"POS 2 Global Price List",
 	"POS 2 Payment Method",
 	"POS 2 Customer",
 	"POS 2 Supplier",
 	"POS 2 Expense Category",
 	"POS 2 Promo",
 	"POS 2 Coupon",
-	"POS 2 Refund Code",
 	"POS 2 Shift",
 	"POS 2 Order",
 	"POS 2 Queue Counter",
@@ -90,12 +90,17 @@ doc_events = {
 	},
 }
 scheduler_events = {
-	"daily": [
-		"ropi_pos_2.api.refund_codes.rotate_daily_refund_codes",
-	],
 	"cron": {
 		"*/5 * * * *": [
 			"ropi_pos_2.hq_sync_jobs.sync_open_hq_purchase_orders",
 		],
 	},
+}
+
+jenv = {
+	"methods": [
+		"ropi_pos_2.print_recap.pos2_format_rupiah",
+		"ropi_pos_2.print_recap.pos2_get_shift_eod_recap",
+		"ropi_pos_2.print_recap.pos2_get_order_receipt_context",
+	],
 }

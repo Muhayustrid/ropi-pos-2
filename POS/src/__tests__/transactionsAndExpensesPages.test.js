@@ -66,7 +66,7 @@ function deferred() {
 
 function seedUser(
 	roleLevel = "POS 2 Manager",
-	{ allowCashierVoid = 0, requireCashierRefundCode = 0, activeShift = null } = {},
+	{ allowCashierVoid = 0, activeShift = null } = {},
 ) {
 	window.boot = { csrf_token: "test-csrf" }
 	const auth = useAuthStore()
@@ -81,20 +81,17 @@ function seedUser(
 				name: "OUT-1",
 				outlet_name: "Outlet Satu",
 				allow_cashier_void: allowCashierVoid,
-				require_cashier_refund_code: requireCashierRefundCode,
 			},
 			{
 				name: "OUT-2",
 				outlet_name: "Outlet Dua",
 				allow_cashier_void: allowCashierVoid,
-				require_cashier_refund_code: requireCashierRefundCode,
 			},
 		],
 		active_outlet: {
 			name: "OUT-1",
 			outlet_name: "Outlet Satu",
 			allow_cashier_void: allowCashierVoid,
-			require_cashier_refund_code: requireCashierRefundCode,
 		},
 		active_shift: activeShift,
 	})
@@ -768,9 +765,9 @@ describe("TransactionsPage", () => {
 		expect(wrapper.text()).toContain("tanggal")
 	})
 
-	test("requires refund code from Cashier on Void and Return when outlet policy is enabled and shows code in detail", async () => {
+	test("allows Cashier Void and Return directly without refund code inputs", async () => {
 		const calls = []
-		seedUser("POS 2 Cashier", { allowCashierVoid: 1, requireCashierRefundCode: 1 })
+		seedUser("POS 2 Cashier", { allowCashierVoid: 1 })
 		fetch.mockImplementation(async (url, options) => {
 			const method = parseMethodFromUrl(url)
 			const body = parseJsonBody(options)
@@ -784,15 +781,15 @@ describe("TransactionsPage", () => {
 			}
 			if (method === "ropi_pos_2.api.orders.get_order_detail") {
 				return jsonResponse({
-					message: makeOrderDetail({ can_void: true, can_return: true, refund_code_used: "RF9988" }),
+					message: makeOrderDetail({ can_void: true, can_return: true }),
 				})
 			}
 			if (method === "ropi_pos_2.api.orders.void_order") {
-				return jsonResponse({ message: makeOrderDetail({ status: "Voided", refund_code_used: "RF1122" }) })
+				return jsonResponse({ message: makeOrderDetail({ status: "Voided" }) })
 			}
 			if (method === "ropi_pos_2.api.orders.create_return") {
 				return jsonResponse({
-					message: makeOrderDetail({ name: "RET-9", order_no: "RET-0009", refund_code_used: "RF3344" }),
+					message: makeOrderDetail({ name: "RET-9", order_no: "RET-0009" }),
 				})
 			}
 			throw new Error(`Unexpected call: ${method}`)
@@ -803,21 +800,15 @@ describe("TransactionsPage", () => {
 		})
 		await flushPromises()
 
-		// Detail drawer shows refund_code_used when present.
 		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
 		await flushPromises()
-		expect(wrapper.find("[data-detail-refund-code]").text()).toContain("RF9988")
+		expect(wrapper.find("[data-detail-refund-code]").exists()).toBe(false)
 
-		// Void requires refund code for Cashier.
+		// Void submits directly without refund code input.
 		await wrapper.find("[data-detail-void]").trigger("click")
 		await flushPromises()
+		expect(wrapper.find("[data-void-refund-code]").exists()).toBe(false)
 		await wrapper.find("[data-void-reason]").setValue("Salah input")
-		await wrapper.find("[data-void-form]").trigger("submit")
-		await flushPromises()
-		expect(calls.some((c) => c.method === "ropi_pos_2.api.orders.void_order")).toBe(false)
-		expect(wrapper.find("[data-order-void-dialog]").text()).toContain("Kode refund")
-
-		await wrapper.find("[data-void-refund-code]").setValue("rf1122")
 		await wrapper.find("[data-void-form]").trigger("submit")
 		await flushPromises()
 		const voidCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.void_order")
@@ -825,24 +816,20 @@ describe("TransactionsPage", () => {
 			outlet: "OUT-1",
 			order: "ORD-1",
 			void_reason: "Salah input",
-			refund_code: "RF1122",
 		})
 
-		// Return requires refund code for Cashier via detail drawer.
+		// Return submits directly without refund code input.
 		await wrapper.find('[data-order-row="ORD-1"]').trigger("click")
 		await flushPromises()
 		await wrapper.find("[data-detail-return]").trigger("click")
 		await flushPromises()
+		expect(wrapper.find("[data-return-refund-code]").exists()).toBe(false)
 		await wrapper.find('[data-return-qty="OI-1"]').setValue("1")
 		await wrapper.find("[data-return-reason]").setValue("Salah item")
 		await wrapper.find("[data-return-form]").trigger("submit")
 		await flushPromises()
-		expect(calls.some((c) => c.method === "ropi_pos_2.api.orders.create_return")).toBe(false)
-		await wrapper.find("[data-return-refund-code]").setValue("rf3344")
-		await wrapper.find("[data-return-form]").trigger("submit")
-		await flushPromises()
 		const retCall = calls.find((c) => c.method === "ropi_pos_2.api.orders.create_return")
-		expect(retCall.body.refund_code).toBe("RF3344")
+		expect(retCall.body).not.toHaveProperty("refund_code")
 	})
 
 	test("never shows raw shift hash in order detail and avoids duplicate Diskon (Diskon) label", async () => {

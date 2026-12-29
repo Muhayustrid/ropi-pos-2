@@ -427,6 +427,7 @@ import { useSlidingIndicator } from "@/composables/useSlidingIndicator"
 import { PAYMENT_CATEGORY_ICONS } from "@/constants/icons"
 import { PENDING_ATTEMPT_KEY, useCartStore } from "@/stores/cart"
 import { formatRupiah, t } from "@/utils/i18n"
+import { resolveRolePrinter } from "@/utils/print/printerConfig"
 import {
 	getDevicePrintSettings,
 	printCustomerReceipt,
@@ -716,37 +717,81 @@ async function handleSubmit() {
 
 async function runAutoPrints(order, outletInfo, seq) {
 	const settings = getDevicePrintSettings(outletInfo)
-	const tasks = []
-	if (settings.auto_print_receipt) {
-		tasks.push({
-			fn: () => printCustomerReceipt(order, outletInfo),
-			errorKey: "checkout.printReceiptFailed",
-		})
-	}
-	if (settings.auto_print_kitchen_slip) {
-		tasks.push({
-			fn: () => printKitchenSlip(order, outletInfo),
-			errorKey: "checkout.printKitchenFailed",
-		})
-	}
-	if (!tasks.length) {
+	const receiptRole = resolveRolePrinter(settings, "receipt")
+	const kitchenRole = resolveRolePrinter(settings, "kitchen")
+	const willPrintReceipt = Boolean(settings.auto_print_receipt)
+	const willPrintKitchen = Boolean(settings.auto_print_kitchen_slip)
+
+	if (!willPrintReceipt && !willPrintKitchen) {
 		return
 	}
+
 	printingTarget.value = "auto"
 	const warnings = []
 	try {
-		for (const task of tasks) {
+		let receiptProceedsToKitchen = true
+		if (willPrintReceipt) {
 			try {
-				await task.fn()
+				if (receiptRole.adapter === "imin") {
+					await printCustomerReceipt(order, outletInfo, {
+						automatic: true,
+						waitForPaper: willPrintKitchen,
+					})
+				} else {
+					await printCustomerReceipt(order, outletInfo)
+				}
 			} catch (error) {
 				warnings.push(
-					t(task.errorKey, { reason: error?.message || t("common.loadFailed") }),
+					t("checkout.printReceiptFailed", {
+						reason: error?.message || t("common.loadFailed"),
+					}),
+				)
+				// iMin V1 may have printed without confirmation; still print kitchen slip on postPrint.
+				if (willPrintKitchen && !error?.postPrint && receiptRole.adapter === "imin") {
+					receiptProceedsToKitchen = false
+				}
+			}
+			if (seq !== actionSeq) {
+				return
+			}
+		}
+
+		if (willPrintKitchen && receiptProceedsToKitchen) {
+			if (willPrintReceipt) {
+				const delaySec = Number(settings.print_delay_seconds)
+				const effectiveDelay = Number.isFinite(delaySec)
+					? Math.min(30, Math.max(0, Math.round(delaySec)))
+					: 0
+				const needsPause =
+					effectiveDelay > 0 &&
+					(settings.kitchen_same_as_receipt !== false ||
+						receiptRole.adapter === "imin" ||
+						kitchenRole.adapter === "imin")
+				if (needsPause) {
+					await new Promise((resolve) => setTimeout(resolve, effectiveDelay * 1000))
+					if (seq !== actionSeq) {
+						return
+					}
+				}
+			}
+			try {
+				if (kitchenRole.adapter === "imin") {
+					await printKitchenSlip(order, outletInfo, { automatic: true })
+				} else {
+					await printKitchenSlip(order, outletInfo)
+				}
+			} catch (error) {
+				warnings.push(
+					t("checkout.printKitchenFailed", {
+						reason: error?.message || t("common.loadFailed"),
+					}),
 				)
 			}
 			if (seq !== actionSeq) {
 				return
 			}
 		}
+
 		if (warnings.length) {
 			printWarning.value = warnings.join(" ")
 		}

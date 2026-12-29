@@ -68,10 +68,6 @@
 								<span class="info-label">Mode</span>
 								<span class="info-val tone-warning">{{ t("transactions.trainingBadge") }}</span>
 							</div>
-							<div v-if="detail.refund_code_used" class="info-row" data-detail-refund-code>
-								<span class="info-label">{{ t("transactions.metaRefundCode") }}</span>
-								<span class="info-val tabular-nums code-inline">{{ detail.refund_code_used }}</span>
-							</div>
 							<div v-if="detail.status === 'Voided' && detail.void_reason" class="info-row">
 								<span class="info-label">{{ t("transactions.metaVoidReason") }}</span>
 								<span class="info-val">{{ detail.void_reason }}</span>

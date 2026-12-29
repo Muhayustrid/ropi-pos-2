@@ -536,4 +536,16 @@ function cleanupListeners() {
 	color: var(--muted, #64748b);
 	text-align: center;
 }
+@media (pointer: coarse) {
+	.ss-input {
+		padding-right: 44px;
+	}
+	.ss-input.has-clear {
+		padding-right: 80px;
+	}
+	.ss-icon-btn {
+		width: 36px;
+		height: 36px;
+	}
+}
 </style>

@@ -212,7 +212,6 @@
 		<OrderVoidDialog
 			v-if="voidTarget"
 			:order="voidTarget"
-			:require-refund-code="requireRefundCode"
 			:submitting="actionSubmitting"
 			:form-error="actionError"
 			@submit="handleVoidSubmit"
@@ -225,7 +224,6 @@
 			:order="returnTarget"
 			:payment-methods="paymentMethods"
 			:can-override-payment-method="canViewHpp"
-			:require-refund-code="requireRefundCode"
 			:submitting="actionSubmitting"
 			:form-error="actionError"
 			@submit="handleReturnSubmit"
@@ -264,11 +262,6 @@ const router = inject(routerKey, null)
 const auth = useAuthStore()
 const activeOutlet = computed(() => auth.activeOutlet?.name || "")
 const canViewHpp = computed(() => auth.hasCapability("can_view_hpp"))
-const requireRefundCode = computed(
-	() =>
-		!auth.hasCapability("can_join_shift") &&
-		Number(auth.activeOutlet?.require_cashier_refund_code) === 1,
-)
 
 const initialRange = resolvePresetRange("30d")
 const periodPreset = ref("30d")
@@ -705,7 +698,6 @@ async function handleVoidSubmit(payload) {
 		return
 	}
 	const reason = typeof payload === "string" ? payload : payload?.reason || ""
-	const refundCode = typeof payload === "string" ? "" : payload?.refundCode || ""
 	const seq = ++actionSeq
 	actionSubmitting.value = true
 	actionError.value = ""
@@ -714,9 +706,6 @@ async function handleVoidSubmit(payload) {
 			outlet,
 			order: target.name,
 			void_reason: reason,
-		}
-		if (refundCode) {
-			args.refund_code = refundCode
 		}
 		const updated = await callMethod("ropi_pos_2.api.orders.void_order", args)
 		if (seq !== actionSeq || activeOutlet.value !== outlet) {
@@ -762,9 +751,6 @@ async function handleReturnSubmit(payload) {
 		}
 		if (payload.payment_method) {
 			args.payment_method = payload.payment_method
-		}
-		if (payload.refund_code) {
-			args.refund_code = payload.refund_code
 		}
 		const created = await callMethod("ropi_pos_2.api.orders.create_return", args)
 		if (seq !== actionSeq || activeOutlet.value !== outlet) {

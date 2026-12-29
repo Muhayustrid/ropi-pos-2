@@ -28,6 +28,8 @@ _DEFAULT_PROFILE_SPECS = (
 		"can_join_shift": 1,
 		"can_view_hpp": 1,
 		"can_manage_catalog": 1,
+		"can_copy_erpnext_items": 1,
+		"can_manage_global_price_lists": 1,
 		"can_manage_inventory": 1,
 		"can_manage_purchasing": 1,
 		"can_manage_expenses": 1,
@@ -47,6 +49,8 @@ _DEFAULT_PROFILE_SPECS = (
 		"can_join_shift": 1,
 		"can_view_hpp": 1,
 		"can_manage_catalog": 1,
+		"can_copy_erpnext_items": 0,
+		"can_manage_global_price_lists": 0,
 		"can_manage_inventory": 1,
 		"can_manage_purchasing": 1,
 		"can_manage_expenses": 1,
@@ -66,6 +70,8 @@ _DEFAULT_PROFILE_SPECS = (
 		"can_join_shift": 0,
 		"can_view_hpp": 0,
 		"can_manage_catalog": 0,
+		"can_copy_erpnext_items": 0,
+		"can_manage_global_price_lists": 0,
 		"can_manage_inventory": 0,
 		"can_manage_purchasing": 0,
 		"can_manage_expenses": 0,
@@ -117,11 +123,21 @@ def ensure_roles() -> None:
 
 def ensure_default_role_profiles() -> None:
 	import frappe
+	from frappe.utils import cint
 
 	if not frappe.db.exists("DocType", "POS 2 Role Profile"):
 		return
 	for spec in _DEFAULT_PROFILE_SPECS:
 		if frappe.db.exists("POS 2 Role Profile", spec["role_name"]):
+			if spec["role_name"] == PROFILE_ADMIN:
+				updates = {}
+				for cap in ("can_copy_erpnext_items", "can_manage_global_price_lists"):
+					if frappe.db.has_column("POS 2 Role Profile", cap) and not cint(
+						frappe.db.get_value("POS 2 Role Profile", PROFILE_ADMIN, cap)
+					):
+						updates[cap] = 1
+				if updates:
+					frappe.db.set_value("POS 2 Role Profile", PROFILE_ADMIN, updates, update_modified=False)
 			continue
 		frappe.get_doc({"doctype": "POS 2 Role Profile", **spec}).insert(ignore_permissions=True)
 

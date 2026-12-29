@@ -49,6 +49,11 @@ from ropi_pos_2.hq_bridge import (
 )
 from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.inventory_policy import require_supplier_payables_enabled
+from ropi_pos_2.naming_policy import (
+	build_series_prefix,
+	derive_outlet_short_tag as derive_outlet_short_tag,
+	get_naming_rule,
+)
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_purchase_order.pos_2_purchase_order import (
 	VALID_PAYMENT_STATUSES,
 	VALID_PO_STATUSES,
@@ -1228,46 +1233,8 @@ def receive_hq_so_webhook(outlet: str, sales_order: str) -> dict:
 	return {"synced": True, "updated": updated, "sales_order": clean_so}
 
 
-_PO_TAG_GENERIC_WORDS = frozenset(
-	{"CUST", "OUT", "OUTLET", "FRC", "POS", "ROPI", "ROTI", "STORE", "CABANG", "TOKO", "PT", "CV", "KOTA"}
-)
-_PO_TAG_VOWELS = frozenset("AEIOU")
-
-
-def derive_outlet_short_tag(outlet_code: str, outlet_name: str | None = None) -> str:
-	"""Derive a clean 3-letter uppercase outlet tag (e.g. Aceh (FRC) -> ACH, OUT-DLG -> DLG)."""
-	code_parts = [p for p in re.split(r"[^A-Za-z0-9]+", (outlet_code or "").upper()) if p]
-	for part in code_parts:
-		if len(part) == 3 and part.isalpha() and part not in _PO_TAG_GENERIC_WORDS:
-			return part
-
-	words = [
-		w
-		for w in re.findall(r"[A-Za-z]+", (outlet_name or "").upper())
-		if w not in _PO_TAG_GENERIC_WORDS
-	]
-	if len(words) >= 3:
-		return "".join(w[0] for w in words[:3])
-	if len(words) == 2:
-		w1, w2 = words
-		if len(w2) == 1:
-			c1 = next((ch for ch in w1[1:] if ch not in _PO_TAG_VOWELS), w1[1:2] or "X")
-			return f"{w1[0]}{c1}{w2[0]}"[:3]
-		c2 = next((ch for ch in w2[1:] if ch not in _PO_TAG_VOWELS), w2[1:2] or "X")
-		return f"{w1[0]}{w2[0]}{c2}"[:3]
-	if len(words) == 1:
-		word = words[0]
-		consonants = [ch for ch in word[1:] if ch not in _PO_TAG_VOWELS]
-		vowels = [ch for ch in word[1:] if ch in _PO_TAG_VOWELS]
-		tag = "".join([word[0], *consonants, *vowels])[:3]
-		return tag.ljust(3, "X")
-
-	fallback = re.sub(r"[^A-Za-z0-9]", "", (outlet_code or "").upper())[:3]
-	return (fallback or "OUT").ljust(3, "X")
-
-
 def next_po_number(outlet: str, order_date) -> str:
-	"""Generate compact globally-unique PO number: PO-<TAG>-<YYMMDD>-<NN>."""
+	"""Generate globally-unique PO number using configured POS 2 Naming Series."""
 	clean_outlet = require_str(outlet, "Outlet")
 	locked = frappe.db.sql(
 		"SELECT name, outlet_name FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE",
@@ -1277,11 +1244,15 @@ def next_po_number(outlet: str, order_date) -> str:
 	if not locked:
 		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
 	row = locked[0]
-	tag = derive_outlet_short_tag(row.name, row.outlet_name)
-	date_token = getdate(order_date).strftime("%y%m%d")
-	pattern_prefix = f"PO-{tag}-{date_token}-"
+	rule = get_naming_rule("purchase_order")
+	pattern_prefix, digits = build_series_prefix(
+		rule,
+		row.name,
+		posting_date=order_date,
+		outlet_name=row.outlet_name,
+	)
 	escaped_prefix = pattern_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-	# Scan globally across all outlets so two outlets sharing a 3-letter tag never collide on unique po_no.
+	# Scan globally across all outlets so shared prefixes or 3-letter tags never collide on unique po_no.
 	rows = frappe.db.sql(
 		"SELECT `po_no` FROM `tabPOS 2 Purchase Order` "
 		"WHERE `po_no` LIKE %s ESCAPE '\\\\' FOR UPDATE",
@@ -1294,7 +1265,7 @@ def next_po_number(outlet: str, order_date) -> str:
 		suffix = po_no[len(pattern_prefix):]
 		if suffix.isascii() and suffix.isdigit():
 			max_seq = max(max_seq, int(suffix))
-	return f"{pattern_prefix}{max_seq + 1:02d}"
+	return f"{pattern_prefix}{max_seq + 1:0{digits}d}"
 
 
 def _parse_po_payload(payload: dict) -> dict:

@@ -3,6 +3,17 @@
 		<PageHeader title="users.title">
 			<template #actions>
 				<button
+					v-if="isGlobalAdmin && activeTab === 'roles'"
+					type="button"
+					class="btn btn-primary action-btn"
+					data-add-role
+					@click="openCreateRoleSheet"
+				>
+					<span class="ms" aria-hidden="true">add</span>
+					<span>{{ t("roles.add") }}</span>
+				</button>
+				<button
+					v-else
 					type="button"
 					class="btn btn-primary action-btn"
 					data-add-user
@@ -22,6 +33,39 @@
 			@close="clearNotice"
 		/>
 
+		<div
+			v-if="isGlobalAdmin"
+			class="users-tabs"
+			role="tablist"
+			:aria-label="t('users.tabsLabel')"
+		>
+			<button
+				type="button"
+				role="tab"
+				class="users-tab-btn"
+				:class="{ active: activeTab === 'users' }"
+				:aria-selected="String(activeTab === 'users')"
+				data-users-tab="users"
+				@click="selectTab('users')"
+			>
+				<span class="ms" aria-hidden="true">people</span>
+				<span>{{ t("users.tabUsers") }}</span>
+			</button>
+			<button
+				type="button"
+				role="tab"
+				class="users-tab-btn"
+				:class="{ active: activeTab === 'roles' }"
+				:aria-selected="String(activeTab === 'roles')"
+				data-users-tab="roles"
+				@click="selectTab('roles')"
+			>
+				<span class="ms" aria-hidden="true">admin_panel_settings</span>
+				<span>{{ t("users.tabRoles") }}</span>
+			</button>
+		</div>
+
+		<template v-if="activeTab === 'users' || !isGlobalAdmin">
 		<FilterBar
 			v-model:search="searchQuery"
 			v-model:open="filterOpen"
@@ -262,19 +306,108 @@
 					/>
 				</div>
 
-				<div v-if="!isEditing" class="form-field">
-					<label for="user-password" class="form-label">
-						{{ t("users.passwordLabel") }} <span class="required">*</span>
+				<template v-if="!isEditing">
+					<div class="form-field">
+						<label for="user-password" class="form-label">
+							{{ t("users.passwordLabel") }} <span class="required">*</span>
+						</label>
+						<div class="password-field-wrap">
+							<input
+								id="user-password"
+								v-model="form.password"
+								:type="showCreatePassword ? 'text' : 'password'"
+								autocomplete="new-password"
+								class="form-input field-control password-input"
+								data-user-password
+								:placeholder="t('users.passwordPlaceholder')"
+							/>
+							<button
+								type="button"
+								class="btn btn-ghost btn-icon password-toggle-btn"
+								data-toggle-create-password
+								:aria-label="
+									showCreatePassword
+										? t('users.hidePassword')
+										: t('users.showPassword')
+								"
+								:aria-pressed="showCreatePassword"
+								:disabled="saving"
+								@click="showCreatePassword = !showCreatePassword"
+							>
+								<span class="ms" aria-hidden="true">{{
+									showCreatePassword ? "visibility_off" : "visibility"
+								}}</span>
+							</button>
+						</div>
+					</div>
+
+					<div class="form-field">
+						<label for="user-confirm-password" class="form-label">
+							{{ t("users.confirmCreatePasswordLabel") }} <span class="required">*</span>
+						</label>
+						<div class="password-field-wrap">
+							<input
+								id="user-confirm-password"
+								v-model="form.confirm_password"
+								:type="showCreateConfirmPassword ? 'text' : 'password'"
+								autocomplete="new-password"
+								class="form-input field-control password-input"
+								data-user-confirm-password
+								:placeholder="t('users.confirmCreatePasswordPlaceholder')"
+							/>
+							<button
+								type="button"
+								class="btn btn-ghost btn-icon password-toggle-btn"
+								data-toggle-create-confirm-password
+								:aria-label="
+									showCreateConfirmPassword
+										? t('users.hidePassword')
+										: t('users.showPassword')
+								"
+								:aria-pressed="showCreateConfirmPassword"
+								:disabled="saving"
+								@click="showCreateConfirmPassword = !showCreateConfirmPassword"
+							>
+								<span class="ms" aria-hidden="true">{{
+									showCreateConfirmPassword ? "visibility_off" : "visibility"
+								}}</span>
+							</button>
+						</div>
+					</div>
+				</template>
+
+				<div v-else class="form-field">
+					<label for="user-edit-password" class="form-label">
+						{{ t("users.editPasswordOptionalLabel") }}
 					</label>
-					<input
-						id="user-password"
-						v-model="form.password"
-						type="password"
-						autocomplete="new-password"
-						class="form-input field-control"
-						data-user-password
-						:placeholder="t('users.passwordPlaceholder')"
-					/>
+					<div class="password-field-wrap">
+						<input
+							id="user-edit-password"
+							v-model="form.password"
+							:type="showEditPassword ? 'text' : 'password'"
+							autocomplete="new-password"
+							class="form-input field-control password-input"
+							data-user-edit-password
+							:placeholder="t('users.editPasswordOptionalPlaceholder')"
+						/>
+						<button
+							type="button"
+							class="btn btn-ghost btn-icon password-toggle-btn"
+							data-toggle-edit-password
+							:aria-label="
+								showEditPassword
+									? t('users.hidePassword')
+									: t('users.showPassword')
+							"
+							:aria-pressed="showEditPassword"
+							:disabled="saving"
+							@click="showEditPassword = !showEditPassword"
+						>
+							<span class="ms" aria-hidden="true">{{
+								showEditPassword ? "visibility_off" : "visibility"
+							}}</span>
+						</button>
+					</div>
 				</div>
 
 				<div class="form-field">
@@ -399,7 +532,11 @@
 					type="info"
 					:inline="true"
 					:dismissible="false"
-					:message="t('users.resetPasswordHint')"
+					:message="
+						isResettingSelf
+							? t('users.resetPasswordSelfHint')
+							: t('users.resetPasswordHint')
+					"
 				/>
 				<NoticeBanner
 					v-if="resetError"
@@ -413,30 +550,68 @@
 					<label for="reset-new-password" class="form-label">
 						{{ t("users.newPasswordLabel") }} <span class="required">*</span>
 					</label>
-					<input
-						id="reset-new-password"
-						v-model="resetForm.new_password"
-						type="password"
-						autocomplete="new-password"
-						class="form-input field-control"
-						data-reset-password-new
-						:placeholder="t('users.passwordPlaceholder')"
-					/>
+					<div class="password-field-wrap">
+						<input
+							id="reset-new-password"
+							v-model="resetForm.new_password"
+							:type="showResetPassword ? 'text' : 'password'"
+							autocomplete="new-password"
+							class="form-input field-control password-input"
+							data-reset-password-new
+							:placeholder="t('users.passwordPlaceholder')"
+						/>
+						<button
+							type="button"
+							class="btn btn-ghost btn-icon password-toggle-btn"
+							data-toggle-reset-password
+							:aria-label="
+								showResetPassword
+									? t('users.hidePassword')
+									: t('users.showPassword')
+							"
+							:aria-pressed="showResetPassword"
+							:disabled="resetting"
+							@click="showResetPassword = !showResetPassword"
+						>
+							<span class="ms" aria-hidden="true">{{
+								showResetPassword ? "visibility_off" : "visibility"
+							}}</span>
+						</button>
+					</div>
 				</div>
 
 				<div class="form-field">
 					<label for="reset-confirm-password" class="form-label">
 						{{ t("users.confirmPasswordLabel") }} <span class="required">*</span>
 					</label>
-					<input
-						id="reset-confirm-password"
-						v-model="resetForm.confirm_password"
-						type="password"
-						autocomplete="new-password"
-						class="form-input field-control"
-						data-reset-password-confirm
-						:placeholder="t('users.passwordPlaceholder')"
-					/>
+					<div class="password-field-wrap">
+						<input
+							id="reset-confirm-password"
+							v-model="resetForm.confirm_password"
+							:type="showResetConfirmPassword ? 'text' : 'password'"
+							autocomplete="new-password"
+							class="form-input field-control password-input"
+							data-reset-password-confirm
+							:placeholder="t('users.passwordPlaceholder')"
+						/>
+						<button
+							type="button"
+							class="btn btn-ghost btn-icon password-toggle-btn"
+							data-toggle-reset-confirm-password
+							:aria-label="
+								showResetConfirmPassword
+									? t('users.hidePassword')
+									: t('users.showPassword')
+							"
+							:aria-pressed="showResetConfirmPassword"
+							:disabled="resetting"
+							@click="showResetConfirmPassword = !showResetConfirmPassword"
+						>
+							<span class="ms" aria-hidden="true">{{
+								showResetConfirmPassword ? "visibility_off" : "visibility"
+							}}</span>
+						</button>
+					</div>
 				</div>
 			</form>
 
@@ -463,11 +638,19 @@
 				</div>
 			</template>
 		</SlideOverDrawer>
+		</template>
+
+		<RoleProfilesPanel
+			v-else
+			ref="roleProfilesPanelRef"
+			@changed="handleRoleProfilesChanged"
+			@notice="handleRolePanelNotice"
+		/>
 	</section>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { callGetMethod, callMethod } from "@/api/client"
 import DataTable from "@/components/ui/DataTable.vue"
 import EmptyState from "@/components/ui/EmptyState.vue"
@@ -476,6 +659,7 @@ import NoticeBanner from "@/components/ui/NoticeBanner.vue"
 import PageHeader from "@/components/ui/PageHeader.vue"
 import SlideOverDrawer from "@/components/ui/SlideOverDrawer.vue"
 import StatusBadge from "@/components/ui/StatusBadge.vue"
+import RoleProfilesPanel from "@/components/users/RoleProfilesPanel.vue"
 import { ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER, ROLE_OUTLET_ADMIN } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
@@ -515,7 +699,15 @@ const auth = useAuthStore()
 const isGlobalAdmin = computed(() => Boolean(auth.isGlobalAdmin))
 const canManageOutletUsers = computed(() => auth.hasCapability("can_manage_outlet_users"))
 
+const activeTab = ref("users")
+const roleProfilesPanelRef = ref(null)
 const roleProfiles = ref([])
+
+watch(isGlobalAdmin, (allowed) => {
+	if (!allowed && activeTab.value !== "users") {
+		activeTab.value = "users"
+	}
+})
 
 const allowedRoleProfiles = computed(() => {
 	if (roleProfiles.value.length > 0) {
@@ -546,6 +738,11 @@ const formError = ref("")
 const detailUser = ref(null)
 const resetTarget = ref(null)
 const resetError = ref("")
+const showCreatePassword = ref(false)
+const showCreateConfirmPassword = ref(false)
+const showEditPassword = ref(false)
+const showResetPassword = ref(false)
+const showResetConfirmPassword = ref(false)
 const notice = reactive({ type: "info", message: "" })
 const form = reactive(emptyForm())
 const resetForm = reactive({
@@ -561,6 +758,17 @@ let dialogSeq = 0
 let resetSeq = 0
 
 const isEditing = computed(() => Boolean(form.editingUser))
+const isResettingSelf = computed(() => {
+	if (!resetTarget.value) {
+		return false
+	}
+	if (resetTarget.value.is_self) {
+		return true
+	}
+	const currentUser = String(auth.user?.name || "").trim().toLowerCase()
+	const targetUser = String(resetTarget.value.user || "").trim().toLowerCase()
+	return Boolean(currentUser && targetUser && currentUser === targetUser)
+})
 const cannotDeactivateSelf = computed(
 	() => Boolean(isEditing.value && form.editingIsSelf && !auth.user?.is_system_manager),
 )
@@ -622,6 +830,7 @@ function emptyForm() {
 		email: "",
 		full_name: "",
 		password: "",
+		confirm_password: "",
 		role_profile: "Cashier",
 		role_level: ROLE_CASHIER,
 		all_outlets: false,
@@ -698,8 +907,44 @@ function clearNotice() {
 	notice.message = ""
 }
 
+function selectTab(tab) {
+	if (tab === "roles" && !isGlobalAdmin.value) {
+		return
+	}
+	if (activeTab.value === tab) {
+		return
+	}
+	activeTab.value = tab
+	if (tab === "roles") {
+		detailUser.value = null
+	}
+}
+
+function openCreateRoleSheet() {
+	roleProfilesPanelRef.value?.openCreateSheet()
+}
+
+function handleRolePanelNotice(payload) {
+	if (payload?.message) {
+		setNotice(payload.type || "info", payload.message)
+	}
+}
+
+async function handleRoleProfilesChanged() {
+	await loadRoleProfiles()
+}
+
+function resetPasswordVisibility() {
+	showCreatePassword.value = false
+	showCreateConfirmPassword.value = false
+	showEditPassword.value = false
+	showResetPassword.value = false
+	showResetConfirmPassword.value = false
+}
+
 function clearFormPassword() {
 	form.password = ""
+	form.confirm_password = ""
 }
 
 function clearResetPasswords() {
@@ -801,6 +1046,7 @@ function openCreateDialog() {
 	detailUser.value = null
 	resetTarget.value = null
 	formError.value = ""
+	resetPasswordVisibility()
 	Object.assign(form, emptyForm())
 	const defaultProfile =
 		allowedRoleProfiles.value.find((p) => p.name === "Cashier") || allowedRoleProfiles.value[0]
@@ -821,6 +1067,7 @@ function openEditDialog(row) {
 	detailUser.value = null
 	resetTarget.value = null
 	formError.value = ""
+	resetPasswordVisibility()
 	const profileName = inferProfileNameFromRow(row)
 	const matched = allowedRoleProfiles.value.find((p) => p.name === profileName)
 	Object.assign(form, {
@@ -829,6 +1076,7 @@ function openEditDialog(row) {
 		email: row.email || row.user,
 		full_name: row.full_name || "",
 		password: "",
+		confirm_password: "",
 		role_profile: profileName,
 		role_level: matched?.role_level || row.role_level || ROLE_CASHIER,
 		all_outlets: Boolean(isGlobalAdmin.value && row.all_outlets && matched?.all_outlets),
@@ -842,6 +1090,7 @@ function closeDialog() {
 	if (!saving.value) {
 		dialogSeq += 1
 		clearFormPassword()
+		resetPasswordVisibility()
 		dialogOpen.value = false
 		formError.value = ""
 	}
@@ -856,6 +1105,7 @@ async function submitUserForm() {
 	const cleanEmail = String(form.email || "").trim().toLowerCase()
 	const cleanFullName = String(form.full_name || "").trim()
 	const rawPassword = form.password
+	const rawConfirmPassword = form.confirm_password
 
 	if (creating && !cleanEmail) {
 		formError.value = t("users.emailRequired")
@@ -870,6 +1120,14 @@ async function submitUserForm() {
 		return
 	}
 	if (creating && (!rawPassword.trim() || rawPassword.length < MIN_PASSWORD_LEN)) {
+		formError.value = t("users.passwordMinLength")
+		return
+	}
+	if (creating && rawPassword !== rawConfirmPassword) {
+		formError.value = t("users.passwordMismatch")
+		return
+	}
+	if (!creating && rawPassword !== "" && (!rawPassword.trim() || rawPassword.length < MIN_PASSWORD_LEN)) {
 		formError.value = t("users.passwordMinLength")
 		return
 	}
@@ -916,9 +1174,13 @@ async function submitUserForm() {
 			if (isGlobalAdmin.value) {
 				payload.all_outlets = useAllOutlets ? 1 : 0
 			}
+			if (rawPassword !== "") {
+				payload.new_password = rawPassword
+			}
 			await callMethod("ropi_pos_2.api.admin.update_user", payload)
 		}
 		clearFormPassword()
+		resetPasswordVisibility()
 		if (!isCurrent()) {
 			return
 		}
@@ -933,13 +1195,11 @@ async function submitUserForm() {
 		)
 		await loadUsers()
 	} catch (error) {
-		clearFormPassword()
 		if (!isCurrent()) {
 			return
 		}
 		formError.value = error?.message || t("common.saveFailed")
 	} finally {
-		clearFormPassword()
 		if (isCurrent()) {
 			saving.value = false
 		}
@@ -954,6 +1214,7 @@ function openResetPasswordDialog(row) {
 	detailUser.value = null
 	dialogOpen.value = false
 	clearResetPasswords()
+	resetPasswordVisibility()
 	resetError.value = ""
 	resetTarget.value = row
 }
@@ -962,6 +1223,7 @@ function closeResetPasswordDialog() {
 	if (!resetting.value) {
 		resetSeq += 1
 		clearResetPasswords()
+		resetPasswordVisibility()
 		resetError.value = ""
 		resetTarget.value = null
 	}
@@ -989,12 +1251,13 @@ async function submitResetPassword() {
 	const isCurrent = () => isMounted && resetSeq === reqSeq
 
 	resetting.value = true
-	clearResetPasswords()
 	try {
 		await callMethod("ropi_pos_2.api.admin.reset_user_password", {
 			user: target.user,
 			new_password: newPassword,
 		})
+		clearResetPasswords()
+		resetPasswordVisibility()
 		if (!isCurrent()) {
 			return
 		}
@@ -1011,7 +1274,6 @@ async function submitResetPassword() {
 		}
 		resetError.value = error?.message || t("users.resetPasswordFailed")
 	} finally {
-		clearResetPasswords()
 		if (isCurrent()) {
 			resetting.value = false
 		}
@@ -1033,6 +1295,7 @@ onBeforeUnmount(() => {
 	resetSeq += 1
 	clearFormPassword()
 	clearResetPasswords()
+	resetPasswordVisibility()
 })
 </script>
 
@@ -1047,6 +1310,55 @@ onBeforeUnmount(() => {
 }
 .page-notice {
 	margin: 0;
+}
+.users-tabs {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 3px;
+	background: #eef2f6;
+	border: 1px solid #e2e8f0;
+	border-radius: 10px;
+	align-self: flex-start;
+	max-width: 100%;
+}
+.users-tab-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 38px;
+	padding: 0 12px;
+	border: 0;
+	border-radius: 7px;
+	background: transparent;
+	color: #475569;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+	white-space: nowrap;
+	touch-action: manipulation;
+	user-select: none;
+	-webkit-user-select: none;
+	transition:
+		background-color 120ms ease-out,
+		color 120ms ease-out,
+		box-shadow 120ms ease-out;
+}
+.users-tab-btn .ms {
+	font-size: 18px;
+	flex-shrink: 0;
+}
+.users-tab-btn.active {
+	background: #ffffff;
+	color: #0f172a;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.users-tab-btn:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: -2px;
 }
 .panel-card {
 	background: var(--v2-surface, #ffffff);
@@ -1251,6 +1563,46 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	gap: 6px;
 }
+.password-field-wrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.password-input {
+	width: 100%;
+	padding-right: 48px;
+}
+.password-toggle-btn {
+	position: absolute;
+	right: 4px;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 36px;
+	height: 36px;
+	min-width: 36px;
+	min-height: 36px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--v2-muted, #64748b);
+	touch-action: manipulation;
+	border-radius: 6px;
+}
+.password-toggle-btn::before {
+	content: "";
+	position: absolute;
+	inset: -4px;
+}
+.password-toggle-btn .ms {
+	font-size: 20px;
+}
+.password-toggle-btn:focus-visible {
+	outline: 2px solid var(--primary, #0070cc);
+	outline-offset: -2px;
+}
 .checkbox-control {
 	display: inline-flex;
 	align-items: center;
@@ -1296,13 +1648,28 @@ onBeforeUnmount(() => {
 		border-color: #cbd5e1;
 		background: #fafcff;
 	}
+	.password-toggle-btn:hover:not(:disabled) {
+		color: var(--v2-ink, #0f172a);
+	}
 }
 @media (max-width: 767px) {
+	.users-tabs {
+		width: 100%;
+	}
+	.users-tab-btn {
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 44px;
+		padding: 0 10px;
+	}
 	.action-btn,
 	.control-btn,
 	.checkbox-control,
 	.field-control {
 		min-height: 44px;
+	}
+	.field-control {
+		font-size: 16px;
 	}
 	.control-btn {
 		min-width: 44px;

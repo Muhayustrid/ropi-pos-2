@@ -11,6 +11,7 @@ import frappe
 from frappe.utils import cint, now_datetime
 
 from ropi_pos_2.api.common import optional_str, parse_flag, parse_optional_int, require_str
+from ropi_pos_2.apk_metadata import inspect_apk_bytes
 from ropi_pos_2.security import get_user_access, require_global_admin
 
 APK_RELEASE_DOCTYPE = "POS 2 APK Release"
@@ -172,19 +173,75 @@ def list_apk_releases() -> list:
 
 
 @frappe.whitelist(methods=["POST"])
+def inspect_apk_file(file_url: str | None = None) -> dict:
+	"""Inspect an uploaded or attached private APK and return auto-detected release metadata."""
+	_no_store()
+	_require_global_admin()
+
+	clean_url = (file_url or "").strip() if isinstance(file_url, str) else ""
+	if clean_url:
+		disk_path = _resolve_private_apk_for_inspection(clean_url)
+		data = _read_private_apk(disk_path)
+	else:
+		data = _read_uploaded_apk()
+
+	try:
+		meta = inspect_apk_bytes(data)
+	except ValueError as exc:
+		frappe.throw(str(exc), frappe.ValidationError)
+
+	already_exists = False
+	if meta["version_code"] > 0:
+		already_exists = bool(
+			frappe.db.exists(APK_RELEASE_DOCTYPE, {"version_code": meta["version_code"]})
+		)
+	return {**meta, "already_exists": already_exists}
+
+
+@frappe.whitelist(methods=["POST"])
 def upload_apk_release(
-	version_name: str,
-	version_code: bool | int | str,
+	version_name: str | None = None,
+	version_code: bool | int | str | None = None,
 	min_ota_compatible: bool | int | str = 0,
 	release_notes: str | None = "",
 	publish: bool | int | str = 0,
 ) -> dict:
-	"""Upload a private APK release and optionally publish it immediately."""
+	"""Upload a private APK release (auto-reading version metadata from APK) and optionally publish."""
 	_no_store()
 	_require_global_admin()
 
-	clean_version_name = _validate_version_name(version_name)
-	clean_version_code = _parse_positive_int(version_code, "Version code")
+	data = _read_uploaded_apk()
+	try:
+		meta = inspect_apk_bytes(data)
+	except ValueError as exc:
+		frappe.throw(str(exc), frappe.ValidationError)
+
+	has_explicit_name = version_name is not None and not (
+		isinstance(version_name, str) and not version_name.strip()
+	)
+	has_explicit_code = version_code is not None and not (
+		isinstance(version_code, str) and not version_code.strip()
+	)
+
+	if has_explicit_name:
+		clean_version_name = _validate_version_name(version_name)
+	elif meta["manifest_detected"]:
+		clean_version_name = _validate_version_name(meta["version_name"])
+	else:
+		clean_version_name = _validate_version_name(version_name)
+
+	if has_explicit_code:
+		clean_version_code = _parse_positive_int(version_code, "Version code")
+		if meta["manifest_detected"] and clean_version_code != meta["version_code"]:
+			frappe.throw(
+				f"Version code ({clean_version_code}) tidak cocok dengan APK ({meta['version_code']}).",
+				frappe.ValidationError,
+			)
+	elif meta["manifest_detected"]:
+		clean_version_code = _parse_positive_int(meta["version_code"], "Version code")
+	else:
+		clean_version_code = _parse_positive_int(version_code, "Version code")
+
 	clean_min_ota = parse_optional_int(min_ota_compatible, "Min OTA compatible", default=0)
 	if clean_min_ota < 0 or clean_min_ota > _MAX_VERSION_CODE:
 		frappe.throw(
@@ -205,9 +262,8 @@ def upload_apk_release(
 			frappe.ValidationError,
 		)
 
-	data = _read_uploaded_apk()
-	sha256 = hashlib.sha256(data).hexdigest()
-	size_bytes = len(data)
+	sha256 = meta["sha256"]
+	size_bytes = meta["size_bytes"]
 	safe_name = f"ropi-pos-2-v{clean_version_code}-{uuid4().hex[:12]}.apk"
 	saved_path: Path | None = None
 
@@ -680,6 +736,23 @@ def _read_private_apk(path: str) -> bytes:
 	if not content.startswith(_ZIP_MAGIC):
 		frappe.throw("Lampiran bukan arsip APK/ZIP yang valid.", frappe.ValidationError)
 	return content
+
+
+def _resolve_private_apk_for_inspection(file_url: str) -> str:
+	"""Resolve a private .apk File URL for metadata inspection (supports unsaved Desk drafts)."""
+	clean = (file_url or "").strip()
+	if not clean.startswith("/private/files/"):
+		frappe.throw(
+			"File APK harus diunggah sebagai file Privat (centang Private saat Attach).",
+			frappe.ValidationError,
+		)
+	if not clean.lower().endswith(".apk"):
+		frappe.throw("File yang dilampirkan wajib berekstensi .apk.", frappe.ValidationError)
+
+	disk_path = _private_disk_path(clean)
+	if disk_path is None or not disk_path.is_file():
+		frappe.throw("Lampiran file APK tidak ditemukan di folder file privat.", frappe.ValidationError)
+	return str(disk_path)
 
 
 def _private_disk_path(file_url: str | None) -> Path | None:

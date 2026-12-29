@@ -31,11 +31,17 @@ vi.mock("@/utils/print/printService", async () => {
 	return {
 		...actual,
 		printDailyThermalSummary: vi.fn(async () => ({ ok: true, adapter: "browser" })),
+		printProfitLossReport: vi.fn(async () => ({ ok: true, adapter: "browser" })),
+		printStockReport: vi.fn(async () => ({ ok: true, adapter: "browser" })),
 	}
 })
 
 import { callMethod, downloadMethodFile } from "@/api/client"
-import { printDailyThermalSummary } from "@/utils/print/printService"
+import {
+	printDailyThermalSummary,
+	printProfitLossReport,
+	printStockReport,
+} from "@/utils/print/printService"
 
 function deferred() {
 	let resolve
@@ -533,20 +539,18 @@ describe("ReportsSalesPage", () => {
 		)
 
 		await wrapper.find("[data-export-menu-toggle]").trigger("click")
-		await wrapper.find("[data-print-thermal]").trigger("click")
+		expect(wrapper.find("[data-print-thermal]").exists()).toBe(false)
+		expect(wrapper.find("[data-print-a4]").exists()).toBe(false)
+		await wrapper.find("[data-print-report]").trigger("click")
 		await flushPromises()
 		expect(callMethod).toHaveBeenCalledWith(
 			"ropi_pos_2.api.reports.get_daily_thermal_summary",
-			expect.objectContaining({ outlet: "OUT-1" }),
+			expect.objectContaining({ outlet: "OUT-1", date_from: expect.any(String), date_to: expect.any(String) }),
 		)
 		expect(printDailyThermalSummary).toHaveBeenCalledWith(
 			thermalPayload,
 			expect.objectContaining({ name: "OUT-1" }),
 		)
-
-		await wrapper.find("[data-export-menu-toggle]").trigger("click")
-		await wrapper.find("[data-print-a4]").trigger("click")
-		expect(window.print).toHaveBeenCalledTimes(1)
 	})
 
 	test("switches PeriodBar preset and toggles Tren Penjualan granularity", async () => {
@@ -634,7 +638,7 @@ describe("ReportsSalesPage", () => {
 		await flushPromises()
 
 		await wrapper.find("[data-export-menu-toggle]").trigger("click")
-		await wrapper.find("[data-print-thermal]").trigger("click")
+		await wrapper.find("[data-print-report]").trigger("click")
 		wrapper.unmount()
 		thermalReq.resolve({ outlet: "OUT-1", date: "2026-12-21" })
 		await flushPromises()
@@ -686,12 +690,16 @@ describe("ReportsProfitLossPage", () => {
 		expect(wrapper.find("[data-pnl-kpi-net]").text()).toContain("Rp 230.000")
 		expect(wrapper.find("[data-erp-filter-badge]").text()).toBe("1")
 
-		// Export & Cetak are unified into a single dropdown menu.
+		// Export & Cetak are unified into a single dropdown menu, printing through printService.
+		printProfitLossReport.mockClear()
 		expect(wrapper.find("[data-export-xlsx]").exists()).toBe(false)
 		await wrapper.find("[data-export-menu-toggle]").trigger("click")
 		expect(wrapper.find("[data-print-report]").exists()).toBe(true)
 		expect(wrapper.find("[data-export-xlsx]").exists()).toBe(true)
 		expect(wrapper.find("[data-export-csv]").exists()).toBe(true)
+		await wrapper.find("[data-print-report]").trigger("click")
+		await flushPromises()
+		expect(printProfitLossReport).toHaveBeenCalledTimes(1)
 	})
 })
 
@@ -808,6 +816,12 @@ describe("ReportsStockPage (Prediksi Stok)", () => {
 			target_days: 30,
 			lead_time_days: 5,
 		})
+
+		printStockReport.mockClear()
+		await wrapper.find("[data-export-menu-toggle]").trigger("click")
+		await wrapper.find("[data-print-report]").trigger("click")
+		await flushPromises()
+		expect(printStockReport).toHaveBeenCalledTimes(1)
 	})
 })
 

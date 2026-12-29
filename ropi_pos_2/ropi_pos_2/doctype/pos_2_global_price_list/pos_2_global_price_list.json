@@ -1,0 +1,136 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-29 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "price_list_name",
+  "apply_to_all_outlets",
+  "priority",
+  "col_break_1",
+  "is_active",
+  "source_price_group",
+  "notes",
+  "outlets_section",
+  "outlets",
+  "items_section",
+  "items"
+ ],
+ "fields": [
+  {
+   "fieldname": "price_list_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Nama Price List Global",
+   "reqd": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "apply_to_all_outlets",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Berlaku untuk Semua Outlet"
+  },
+  {
+   "default": "10",
+   "fieldname": "priority",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Prioritas"
+  },
+  {
+   "fieldname": "col_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "is_active",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Aktif"
+  },
+  {
+   "fieldname": "source_price_group",
+   "fieldtype": "Data",
+   "label": "Sumber Price Group"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Catatan"
+  },
+  {
+   "depends_on": "eval:!doc.apply_to_all_outlets",
+   "fieldname": "outlets_section",
+   "fieldtype": "Section Break",
+   "label": "Outlet Terpilih"
+  },
+  {
+   "depends_on": "eval:!doc.apply_to_all_outlets",
+   "fieldname": "outlets",
+   "fieldtype": "Table",
+   "label": "Outlet Terpilih",
+   "options": "POS 2 Global Price List Outlet"
+  },
+  {
+   "fieldname": "items_section",
+   "fieldtype": "Section Break",
+   "label": "Daftar Harga Item"
+  },
+  {
+   "fieldname": "items",
+   "fieldtype": "Table",
+   "label": "Daftar Harga Item",
+   "options": "POS 2 Global Price List Item"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-29 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Global Price List",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "POS 2 Outlet Admin",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Manager"
+  },
+  {
+   "read": 1,
+   "role": "POS 2 Cashier"
+  }
+ ],
+ "search_fields": "price_list_name,source_price_group",
+ "show_title_field_in_link": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "price_list_name"
+}

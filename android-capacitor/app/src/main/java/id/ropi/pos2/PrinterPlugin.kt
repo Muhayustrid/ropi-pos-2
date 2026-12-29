@@ -149,13 +149,6 @@ class PrinterPlugin : Plugin() {
 
     @PluginMethod fun disconnect(call: PluginCall) { printer.disconnect(); reply(call, result()) }
 
-    @PluginMethod fun openCashDrawer(call: PluginCall) = job(call) {
-        val pin = call.getInt("pin", 2) ?: 2
-        require(pin == 2 || pin == 5) { "Pin laci harus 2 atau 5." }
-        printer.send(address(call), drawerBytes(pin))
-        result()
-    }
-
     override fun handleOnDestroy() {
         printer.close()
         executor.shutdownNow()

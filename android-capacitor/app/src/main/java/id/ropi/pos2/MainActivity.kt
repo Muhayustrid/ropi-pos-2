@@ -66,12 +66,6 @@ class MainActivity : BridgeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         diagnosticOrigin = savedOrigin(this)
-        if (diagnosticOrigin == null) {
-            startBridge = false
-            super.onCreate(savedInstanceState)
-            openSetup()
-            return
-        }
         startBridge = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
             WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         if (startBridge) {

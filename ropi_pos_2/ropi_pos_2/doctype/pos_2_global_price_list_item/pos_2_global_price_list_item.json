@@ -1,0 +1,63 @@
+{
+ "actions": [],
+ "creation": "2026-12-29 10:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "item_type",
+  "match_code",
+  "item_name",
+  "uom",
+  "price"
+ ],
+ "fields": [
+  {
+   "default": "Product",
+   "fieldname": "item_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Tipe Item",
+   "options": "Product\nPackage",
+   "reqd": 1
+  },
+  {
+   "depends_on": "eval:doc.item_type=='Product'",
+   "fieldname": "match_code",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Kode Item / SKU"
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Nama Produk / Paket",
+   "reqd": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Data",
+   "label": "Satuan"
+  },
+  {
+   "default": "0",
+   "fieldname": "price",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "label": "Harga Jual",
+   "reqd": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-29 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Global Price List Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

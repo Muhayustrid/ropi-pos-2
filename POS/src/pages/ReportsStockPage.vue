@@ -76,7 +76,7 @@
 				<div class="horizon-row">
 					<select
 						v-model.number="lookbackDays"
-						class="form-input compact-select"
+						class="form-input form-select compact-select"
 						aria-label="Basis penjualan"
 						data-lookback-select
 						@change="loadPrediction"
@@ -87,7 +87,7 @@
 					</select>
 					<select
 						v-model.number="targetDays"
-						class="form-input compact-select"
+						class="form-input form-select compact-select"
 						aria-label="Target stok"
 						data-target-days
 						@change="loadPrediction"
@@ -155,7 +155,7 @@
 							size="sm"
 							variant="secondary"
 							:items="actionMenuItems"
-							:disabled="loading"
+							:disabled="loading || printing"
 						/>
 						<span class="count-pill tabular-nums" data-pred-count-pill>
 							{{ sortedItems.length }} barang
@@ -322,6 +322,7 @@ import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
 import { formatQuantity, formatQuantityWithUnit } from "@/utils/inventoryHelpers"
+import { printStockReport } from "@/utils/print/printService"
 import { formatDateRangeBadge, formatWeekdayShortDate } from "@/utils/reportFormat"
 
 const STATUS_RANK = { out: 0, critical: 1, reorder: 2, safe: 3, no_sales: 4 }
@@ -341,6 +342,7 @@ const categories = ref([])
 const sortKey = ref("")
 const sortDir = ref("asc")
 const loading = ref(false)
+const printing = ref(false)
 const report = ref(emptyPrediction())
 const notice = reactive({ type: "info", message: "" })
 
@@ -610,18 +612,33 @@ async function loadPrediction() {
 	}
 }
 
-function handlePrint() {
-	if (typeof window !== "undefined" && typeof window.print === "function") {
-		window.print()
+async function handlePrint() {
+	if (!activeOutlet.value || printing.value) return
+	printing.value = true
+	try {
+		const result = await printStockReport(
+			{ ...report.value, items: sortedItems.value },
+			auth.activeOutlet,
+			{ lookbackDays: lookbackDays.value },
+		)
+		if (result?.ok) {
+			setNotice("success", t("reports.printSuccess"))
+		} else {
+			setNotice("error", t("reports.printFailed", { reason: result?.error || "-" }))
+		}
+	} catch (error) {
+		setNotice("error", t("reports.printFailed", { reason: error?.message || "-" }))
+	} finally {
+		printing.value = false
 	}
 }
 
 const actionMenuItems = computed(() => [
 	{
 		key: "print",
-		label: t("reports.printReport"),
+		label: printing.value ? t("reports.printing") : t("reports.printReport"),
 		icon: "print",
-		disabled: loading.value,
+		disabled: loading.value || printing.value,
 		attrs: { "data-print-report": "" },
 		onClick: handlePrint,
 	},
@@ -792,11 +809,11 @@ watch(
 }
 .compact-select {
 	min-height: 40px;
-	padding: 0 12px;
+	padding: 0 34px 0 12px;
 	border-radius: 10px;
 	font-size: 13px;
 	font-weight: 600;
-	background: #ffffff;
+	background-color: #ffffff;
 }
 .kpi-grid-3 {
 	display: grid;
@@ -860,7 +877,7 @@ watch(
 	color: #475569;
 	font-size: 12px;
 	font-weight: 600;
-	padding: 10px 12px;
+	padding: 4px 12px;
 	text-align: left;
 	border-bottom: 1px solid #edf2f7;
 	white-space: nowrap;
@@ -877,12 +894,13 @@ watch(
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
+	min-height: 36px;
 	border: none;
 	background: transparent;
 	color: inherit;
 	font: inherit;
 	cursor: pointer;
-	padding: 0;
+	padding: 4px 0;
 }
 .sort-btn.is-right {
 	margin-left: auto;
@@ -1036,6 +1054,9 @@ watch(
 @media (pointer: coarse) {
 	.compact-select {
 		font-size: 16px;
+	}
+	.sort-btn {
+		min-height: 44px;
 	}
 }
 @media print {

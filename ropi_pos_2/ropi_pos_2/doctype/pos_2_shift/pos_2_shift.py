@@ -8,7 +8,6 @@ from ropi_pos_2.ropi_pos_2.doctype.pos_2_payment_method.pos_2_payment_method imp
 )
 from ropi_pos_2.validation import (
 	validate_non_negative,
-	validate_same_outlet,
 	validate_same_outlet_batch,
 )
 
@@ -44,8 +43,6 @@ class POS2Shift(Document):
 		validate_non_negative(self.opening_cash, "Modal awal")
 		if self.get("total_cash_expenses") is not None:
 			validate_non_negative(self.total_cash_expenses, "Total pengeluaran kas shift")
-		if self.get("handover_from"):
-			validate_same_outlet(self.outlet, "POS 2 Shift", self.handover_from, "Shift serah terima")
 		self._validate_single_open_shift()
 		self._validate_force_close_notes()
 		self._validate_payments()

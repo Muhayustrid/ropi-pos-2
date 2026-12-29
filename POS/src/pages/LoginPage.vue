@@ -13,6 +13,47 @@
 				</div>
 
 				<form novalidate class="login-form" @submit.prevent="handleSubmit">
+					<div v-if="nativeApp">
+						<label class="form-label" for="login-server">
+							{{ t("login.serverLabel") }}
+						</label>
+						<div
+							class="login-server-group"
+							:class="{ error: errors.server }"
+						>
+							<span class="login-server-scheme" aria-hidden="true">{{
+								serverSchemePrefix
+							}}</span>
+							<input
+								id="login-server"
+								ref="serverInput"
+								v-model="serverHost"
+								class="login-server-input"
+								type="text"
+								name="server"
+								inputmode="url"
+								autocomplete="url"
+								autocapitalize="none"
+								spellcheck="false"
+								data-login-server
+								:placeholder="t('login.serverPlaceholder')"
+								:disabled="submitting"
+								:aria-invalid="Boolean(errors.server)"
+								:aria-describedby="
+									errors.server ? 'login-server-error' : undefined
+								"
+								@input="errors.server = ''"
+							/>
+						</div>
+						<p
+							v-if="errors.server"
+							id="login-server-error"
+							class="login-error"
+						>
+							{{ errors.server }}
+						</p>
+					</div>
+
 					<div>
 						<label class="form-label" for="login-username">
 							{{ t("login.usernameLabel") }}
@@ -148,6 +189,11 @@ import { useRoute, useRouter } from "vue-router"
 import { sanitizeRedirect } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
+import {
+	getNativeOrigin,
+	isNativeAndroid,
+	setNativeOrigin,
+} from "@/utils/native/nativeApp"
 
 const REMEMBER_KEY = "ropi-pos-2-remember-username"
 
@@ -155,25 +201,66 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
+const nativeApp = isNativeAndroid()
+const serverHost = ref("")
 const username = ref("")
 const password = ref("")
 const remember = ref(true)
 const showPassword = ref(false)
 const submitting = ref(false)
 const notice = ref("")
-const errors = reactive({ username: "", password: "" })
+const errors = reactive({ server: "", username: "", password: "" })
+const serverInput = ref(null)
 const usernameInput = ref(null)
 
 const appName = computed(() => auth.settings.app_name || t("app.defaultName"))
+const serverSchemePrefix = computed(() =>
+	/^http:\/\//i.test(serverHost.value.trim()) ? "http://" : "https://",
+)
 
-watch([username, password], () => {
+watch([serverHost, username, password], () => {
 	notice.value = ""
 })
 
+function normalizeServerOrigin(rawInput) {
+	const raw = String(rawInput || "").trim()
+	if (!raw) {
+		return null
+	}
+	const explicitHttp = /^http:\/\//i.test(raw)
+	const scheme = explicitHttp ? "http" : "https"
+	const withoutScheme = raw.replace(/^https?:\/\//i, "").replace(/\/+$/, "")
+	if (!withoutScheme || /[/?#]/.test(withoutScheme)) {
+		return null
+	}
+	try {
+		const parsed = new URL(`${scheme}://${withoutScheme}`)
+		if (!parsed.hostname || (parsed.port && !/^\d+$/.test(parsed.port))) {
+			return null
+		}
+		return `${scheme}://${parsed.host}`
+	} catch {
+		return null
+	}
+}
+
 function validate() {
+	errors.server = ""
+	if (nativeApp) {
+		if (!serverHost.value.trim()) {
+			errors.server = t("login.serverRequired")
+		} else if (!normalizeServerOrigin(serverHost.value)) {
+			errors.server = t("login.serverInvalid")
+		}
+	}
 	errors.username = username.value.trim() ? "" : t("login.usernameRequired")
 	errors.password = password.value ? "" : t("login.passwordRequired")
-	return !errors.username && !errors.password
+	if (errors.server) {
+		serverInput.value?.focus()
+	} else if (errors.username) {
+		usernameInput.value?.focus()
+	}
+	return !errors.server && !errors.username && !errors.password
 }
 
 function persistRememberedUsername(cleanUsername) {
@@ -198,6 +285,10 @@ async function handleSubmit() {
 	const requestedRedirect = sanitizeRedirect(route.query["redirect-to"])
 
 	try {
+		if (nativeApp) {
+			const normalized = normalizeServerOrigin(serverHost.value)
+			await setNativeOrigin(normalized)
+		}
 		const response = await auth.login(
 			cleanUsername,
 			password.value,
@@ -225,6 +316,16 @@ async function handleSubmit() {
 }
 
 onMounted(async () => {
+	let initialOrigin = ""
+	if (nativeApp) {
+		initialOrigin = await getNativeOrigin()
+		if (initialOrigin) {
+			serverHost.value = initialOrigin.startsWith("http://")
+				? initialOrigin.replace(/\/+$/, "")
+				: initialOrigin.replace(/^https:\/\//i, "").replace(/\/+$/, "")
+		}
+	}
+
 	try {
 		const saved = globalThis.localStorage?.getItem(REMEMBER_KEY)
 		if (saved) {
@@ -234,14 +335,18 @@ onMounted(async () => {
 		// Ignore storage read errors.
 	}
 
-	try {
-		await auth.loadBranding()
-	} catch {
-		// Keep default branding if server metadata cannot be loaded.
+	if (!nativeApp || initialOrigin) {
+		try {
+			await auth.loadBranding()
+		} catch {
+			// Keep default branding if server metadata cannot be loaded.
+		}
 	}
 
 	await nextTick()
-	usernameInput.value?.focus()
+	const target =
+		nativeApp && !serverHost.value ? serverInput.value : usernameInput.value
+	target?.focus()
 })
 </script>
 
@@ -280,6 +385,46 @@ onMounted(async () => {
 }
 .login-input {
 	min-height: 44px;
+}
+.login-server-group {
+	display: flex;
+	align-items: stretch;
+	min-height: 44px;
+	border: 1px solid var(--v2-border, #cbd5e1);
+	border-radius: 10px;
+	background: var(--v2-surface, #ffffff);
+	overflow: hidden;
+}
+.login-server-group.error {
+	border-color: var(--danger, #ef4444);
+}
+.login-server-group:focus-within {
+	border-color: var(--primary, #0070cc);
+	box-shadow: 0 0 0 3px rgba(0, 112, 204, 0.14);
+}
+.login-server-scheme {
+	display: flex;
+	align-items: center;
+	padding: 0 12px;
+	border-right: 1px solid var(--v2-border, #e2e8f0);
+	background: var(--v2-bg, #f8fafc);
+	color: #475569;
+	font-size: 13.5px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+.login-server-input {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	background: transparent;
+	padding: 10px 12px;
+	font: inherit;
+	font-size: 14px;
+	color: var(--v2-ink, #0f172a);
+}
+.login-server-input:focus {
+	outline: none;
 }
 .login-password-wrap {
 	position: relative;
@@ -359,7 +504,8 @@ onMounted(async () => {
 	}
 }
 @media (pointer: coarse) {
-	.login-input {
+	.login-input,
+	.login-server-input {
 		font-size: 16px;
 	}
 }

@@ -10,6 +10,8 @@ from uuid import uuid4
 import frappe
 from frappe.utils import cint, getdate
 
+from ropi_pos_2.naming_policy import build_series_prefix, get_naming_rule, resolve_doc_key
+
 
 def is_inventory_enabled(outlet: str) -> bool:
 	return bool(cint(frappe.db.get_value("POS 2 Outlet", outlet, "enable_inventory")))
@@ -282,6 +284,8 @@ def next_document_number(
 	outlet: str,
 	prefix: str,
 	doc_date,
+	*,
+	doc_key: str | None = None,
 ) -> str:
 	if (
 		not isinstance(doctype, str)
@@ -293,25 +297,46 @@ def next_document_number(
 	clean_prefix = require_str(prefix, "Prefix dokumen")
 	if not _DOC_PREFIX_RE.fullmatch(clean_prefix):
 		frappe.throw("Prefix dokumen hanya boleh berisi huruf, angka, atau tanda hubung.", frappe.ValidationError)
-	date_token = getdate(doc_date).strftime("%Y%m%d")
 
 	# Global lock order: callers must lock POS 2 Outlet before rows in tab{doctype}.
 	locked = frappe.db.sql(
-		"SELECT name FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE",
+		"SELECT name, outlet_name FROM `tabPOS 2 Outlet` WHERE name = %s FOR UPDATE",
 		(clean_outlet,),
 	)
 	if not locked:
 		frappe.throw(f"Outlet '{clean_outlet}' tidak ditemukan.", frappe.DoesNotExistError)
-	clean_outlet = locked[0][0]
+	clean_outlet, outlet_name = locked[0][0], locked[0][1]
 
-	pattern_prefix = f"{clean_outlet}-{clean_prefix}-{date_token}-"
+	resolved_key = doc_key or resolve_doc_key(doctype, clean_prefix)
+	if resolved_key:
+		rule = get_naming_rule(resolved_key)
+		pattern_prefix, digits = build_series_prefix(
+			rule,
+			clean_outlet,
+			posting_date=doc_date,
+			outlet_name=outlet_name,
+		)
+		scope_globally = (not rule["include_outlet"]) or rule["outlet_format"] == "Short3"
+	else:
+		date_token = getdate(doc_date).strftime("%Y%m%d")
+		pattern_prefix = f"{clean_outlet}-{clean_prefix}-{date_token}-"
+		digits = 4
+		scope_globally = False
+
 	escaped_prefix = pattern_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 	# FOR UPDATE bypasses stale MariaDB REPEATABLE READ snapshots during concurrent numbering.
-	rows = frappe.db.sql(
-		f"SELECT `{fieldname}` FROM `tab{doctype}` "
-		f"WHERE outlet = %s AND `{fieldname}` LIKE %s ESCAPE '\\\\' FOR UPDATE",
-		(clean_outlet, f"{escaped_prefix}%"),
-	)
+	if scope_globally:
+		rows = frappe.db.sql(
+			f"SELECT `{fieldname}` FROM `tab{doctype}` "
+			f"WHERE `{fieldname}` LIKE %s ESCAPE '\\\\' FOR UPDATE",
+			(f"{escaped_prefix}%",),
+		)
+	else:
+		rows = frappe.db.sql(
+			f"SELECT `{fieldname}` FROM `tab{doctype}` "
+			f"WHERE outlet = %s AND `{fieldname}` LIKE %s ESCAPE '\\\\' FOR UPDATE",
+			(clean_outlet, f"{escaped_prefix}%"),
+		)
 	max_seq = 0
 	for (doc_no,) in rows:
 		if not doc_no or not doc_no.startswith(pattern_prefix):
@@ -319,7 +344,7 @@ def next_document_number(
 		suffix = doc_no[len(pattern_prefix):]
 		if suffix.isascii() and suffix.isdigit():
 			max_seq = max(max_seq, int(suffix))
-	return f"{pattern_prefix}{max_seq + 1:04d}"
+	return f"{pattern_prefix}{max_seq + 1:0{digits}d}"
 
 
 def clone_private_file_for_outlet(
@@ -381,6 +406,45 @@ def clone_private_file_for_outlet(
 		attached_to_name=attached_to_name,
 	)
 	return saved["file_url"]
+
+
+def clone_local_image_for_outlet(
+	source_file_url: str | None,
+	target_outlet: str,
+	attached_to_doctype: str,
+	attached_to_name: str,
+) -> str | None:
+	"""Best-effort clone of a local ERPNext public/private image into an isolated outlet private file."""
+	cleaned = optional_str(source_file_url, "File sumber")
+	if not cleaned or attached_to_doctype not in CATALOG_IMAGE_DOCTYPES:
+		return None
+	if cleaned.startswith("/private/files/"):
+		root = Path(frappe.get_site_path("private", "files"))
+		rel_name = cleaned.removeprefix("/private/files/")
+	elif cleaned.startswith("/files/"):
+		root = Path(frappe.get_site_path("public", "files"))
+		rel_name = cleaned.removeprefix("/files/")
+	else:
+		return None
+
+	try:
+		full_path = _safe_confined_file_path(root, rel_name)
+		if not full_path.is_file():
+			return None
+		if full_path.stat().st_size > MAX_UPLOAD_BYTES:
+			return None
+		content = full_path.read_bytes()
+		saved = save_private_outlet_file(
+			target_outlet,
+			full_path.name,
+			content,
+			purpose="image",
+			attached_to_doctype=attached_to_doctype,
+			attached_to_name=attached_to_name,
+		)
+		return saved["file_url"]
+	except Exception:
+		return None
 
 
 def save_public_site_logo(filename: str, content: bytes) -> dict:

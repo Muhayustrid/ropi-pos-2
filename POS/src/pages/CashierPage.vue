@@ -304,6 +304,7 @@
 			<Transition name="pn-fade">
 				<div
 					v-if="mobileCartOpen"
+					ref="mobileBackdropRef"
 					class="mobile-cart-backdrop"
 					data-mobile-cart-backdrop
 					aria-hidden="true"
@@ -323,6 +324,7 @@
 				:draft-count="draftCount"
 				:saving-draft="savingDraft"
 				:mobile-open="mobileCartOpen"
+				:backdrop-el="mobileBackdropRef"
 				@close-mobile="mobileCartOpen = false"
 				@open-checkout="openCheckout"
 				@open-drafts="draftsOpen = true"
@@ -348,11 +350,13 @@
 				@click="mobileCartOpen = true"
 			>
 				<span class="mobile-bar-left">
-					<span class="ms" aria-hidden="true">shopping_cart</span>
-					<span class="tabular-nums">
-						{{ t("cashier.mobileBarItems", { count: formatQty(cart.itemCount) }) }}
+					<span class="ms mobile-bar-icon" aria-hidden="true">shopping_cart</span>
+					<span class="mobile-bar-summary">
+						<span class="mobile-bar-count tabular-nums">
+							{{ t("cashier.mobileBarItems", { count: formatQty(cart.itemCount) }) }}
+						</span>
+						<b class="mobile-bar-total tabular-nums">{{ formatRupiah(cartGrandTotal) }}</b>
 					</span>
-					<b class="tabular-nums">{{ formatRupiah(cartGrandTotal) }}</b>
 				</span>
 				<span class="mobile-bar-action">{{ t("cashier.mobileBarAction") }}</span>
 			</button>
@@ -506,6 +510,7 @@ const categoryIndicator = useSlidingIndicator(
 	{ trackHeight: true },
 )
 const mobileCartOpen = ref(false)
+const mobileBackdropRef = ref(null)
 const stockNotice = ref("")
 const notice = ref({ type: "info", message: "" })
 
@@ -1814,14 +1819,12 @@ onBeforeUnmount(() => {
 		bottom: calc(10px + var(--bottom-nav-space, 76px));
 		z-index: 80;
 		min-height: 52px;
-		padding: 8px 16px;
+		padding: 8px 10px 8px 14px;
 		border: 0;
 		border-radius: 14px;
 		background: var(--primary, #0070cc);
 		color: #ffffff;
 		font: inherit;
-		font-size: 13.5px;
-		font-weight: 600;
 		box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
 		cursor: pointer;
 		transition: transform 100ms ease-out;
@@ -1832,16 +1835,47 @@ onBeforeUnmount(() => {
 	.mobile-bar-left {
 		display: inline-flex;
 		align-items: center;
-		gap: 8px;
+		gap: 10px;
 		min-width: 0;
 		overflow: hidden;
 	}
-	.mobile-bar-left b {
+	.mobile-bar-icon {
+		font-size: 20px;
+		flex-shrink: 0;
+	}
+	.mobile-bar-summary {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		min-width: 0;
+		line-height: 1.2;
+	}
+	.mobile-bar-count {
+		font-size: 11.5px;
+		font-weight: 500;
+		color: #ffffff;
 		white-space: nowrap;
 	}
+	.mobile-bar-total {
+		font-size: 14.5px;
+		font-weight: 700;
+		color: #ffffff;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		max-width: 100%;
+	}
 	.mobile-bar-action {
-		font-size: 12.5px;
-		font-weight: 600;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 36px;
+		padding: 6px 12px;
+		border-radius: 10px;
+		background: #ffffff;
+		color: var(--primary-dark, #005ba6);
+		font-size: 13px;
+		font-weight: 700;
 		flex-shrink: 0;
 		white-space: nowrap;
 	}

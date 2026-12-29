@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import {
 	EscPosBuilder,
 	columnsForPaper,
+	escRaster,
 	sanitizeAscii,
 	toBase64,
 } from "@/utils/print/escpos"
@@ -13,13 +14,21 @@ import {
 	formatShiftClosingReceipt,
 } from "@/utils/print/receiptFormatter"
 import {
+	formatProfitLossReport,
+	formatShiftHistoryReport,
+	formatStockReport,
+} from "@/utils/print/reportFormatter"
+import {
 	DEVICE_SETTINGS_KEY,
 	getDevicePrintSettings,
 	printCustomerReceipt,
 	printDailyThermalSummary,
 	printDocument,
 	printKitchenSlip,
+	printProfitLossReport,
 	printShiftClosing,
+	printShiftHistoryReport,
+	printStockReport,
 } from "@/utils/print/printService"
 
 function decodeBytes(bytes) {
@@ -231,46 +240,68 @@ describe("receiptFormatter.js", () => {
 		expect(escapeHtml(null)).toBe("")
 	})
 
-	test("formatCustomerReceipt renders full Tunai receipt with packages, totals, notes, and 80mm page size", () => {
+	test("formatCustomerReceipt renders full Tunai receipt mirroring pos_next (logo, queue, items, totals, footer, 80mm)", () => {
 		const order = makeOrder()
 		const outlet = makeOutlet({ receipt_paper_width: "80mm" })
 		const result = formatCustomerReceipt(order, outlet)
 
 		expect(result.escposBytes).toBeInstanceOf(Uint8Array)
-		expect(result.html).toContain("@page { size: 80mm auto; margin: 2mm; }")
+		expect(result.html).toContain("@page { size: 80mm auto; margin: 0mm; }")
+		expect(result.html).toContain('class="receipt-logo"')
 		expect(result.text).toContain("-".repeat(48))
+		expect(result.text).toContain("NO. ANTRIAN")
+		expect(result.text).toContain("007")
 		expect(result.text).toContain("Roti Ropi Tebet")
 		expect(result.text).toContain("Fresh Baked Every Day")
 		expect(result.text).toContain("OUT-JKT-20261221-0007")
 		expect(result.text).toContain("Siti Rahma")
-		expect(result.text).toContain("#7")
 		expect(result.text).toContain("Budi Santoso")
 		expect(result.text).toContain("Meja 3")
-		expect(result.text).toContain("Roti Coklat Klasik")
-		expect(result.text).toContain("+ Roti Keju")
-		expect(result.text).toContain("Rp 2.000")
-		expect(result.text).toContain("+ Kopi Susu")
+		expect(result.text).toContain("2x Roti Coklat Klasik")
+		expect(result.text).toContain("Rp24.000")
+		expect(result.text).toContain("- 1x Roti Keju")
+		expect(result.text).toContain("+Rp2.000")
+		expect(result.text).toContain("- 1x Kopi Susu")
 		expect(result.text).toContain("Hangatkan")
 		expect(result.text).toContain("Pisahkan kantong plastik")
+		expect(result.text).toContain("Total Qty:")
 		expect(result.text).toContain("Promo Pagi")
-		expect(result.text).toContain("-Rp 5.000")
+		expect(result.text).toContain("-Rp5.000")
 		expect(result.text).toContain("Service")
-		expect(result.text).toContain("Rp 2.700")
+		expect(result.text).toContain("Rp2.700")
 		expect(result.text).toContain("PB1")
-		expect(result.text).toContain("Rp 5.670")
+		expect(result.text).toContain("Rp5.670")
 		expect(result.text).toContain("Pembulatan")
-		expect(result.text).toContain("-Rp 370")
-		expect(result.text).toContain("Rp 62.000")
+		expect(result.text).toContain("-Rp370")
+		expect(result.text).toContain("TOTAL")
+		expect(result.text).toContain("Rp62.000")
 		expect(result.text).toContain("Tunai Kasir")
-		expect(result.text).toContain("Diterima")
-		expect(result.text).toContain("Rp 100.000")
-		expect(result.text).toContain("Kembalian")
-		expect(result.text).toContain("Rp 38.000")
+		expect(result.text).toContain("Paid")
+		expect(result.text).toContain("Rp100.000")
+		expect(result.text).toContain("Change")
+		expect(result.text).toContain("Rp38.000")
 		expect(result.text).toContain("Terima kasih telah berkunjung!")
+		expect(result.text).toContain("Powered by ROPI POS")
 		expect(result.text).not.toContain("STRUK TRAINING")
+
+		// Verify GS v 0 raster logo bytes are embedded when logoRaster is provided.
+		const sampleRaster = {
+			width: 8,
+			height: 2,
+			data: new Uint8ClampedArray([
+				0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+				255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+				255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+				255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+			]),
+		}
+		const rasterBytes = escRaster(sampleRaster)
+		expect(rasterBytes.slice(0, 8)).toEqual([0x1d, 0x76, 0x30, 0x00, 1, 0, 2, 0])
+		const withLogo = formatCustomerReceipt(order, outlet, { logoRaster: sampleRaster })
+		expect(withLogo.escposBytes.length).toBeGreaterThan(result.escposBytes.length)
 	})
 
-	test("formatCustomerReceipt omits Diterima/Kembalian for non-cash and honors training snapshot precedence", () => {
+	test("formatCustomerReceipt omits Change for non-cash and honors training snapshot precedence", () => {
 		const nonCash = formatCustomerReceipt(
 			makeOrder({
 				payment_method_name: "QRIS BCA",
@@ -282,8 +313,8 @@ describe("receiptFormatter.js", () => {
 			makeOutlet({ is_training: 0 }),
 		)
 		expect(nonCash.text).toContain("QRIS BCA")
-		expect(nonCash.text).not.toContain("Diterima")
-		expect(nonCash.text).not.toContain("Kembalian")
+		expect(nonCash.text).toContain("Paid")
+		expect(nonCash.text).not.toContain("Change")
 		expect(nonCash.text.split("*** STRUK TRAINING ***").length - 1).toBe(2)
 		expect(nonCash.html.split("*** STRUK TRAINING ***").length - 1).toBe(2)
 
@@ -302,16 +333,17 @@ describe("receiptFormatter.js", () => {
 		const hiddenQueueCustomer = formatCustomerReceipt(makeOrder(), makeOutlet(), {
 			showQueueOnSlip: false,
 		})
-		expect(hiddenQueueCustomer.text).not.toContain("#7")
+		expect(hiddenQueueCustomer.text).not.toContain("NO. ANTRIAN")
 	})
 
-	test("formatCustomerReceipt renders STRUK RETUR with signed negative totals and omits Tunai Diterima/Kembalian", () => {
+	test("formatCustomerReceipt renders RETURN receipt mirroring pos_next with signed totals and Refund line", () => {
 		const returnedOrder = makeOrder({
 			order_no: "OUT-JKT-RET-20261221-0001",
 			status: "Returned",
 			is_return: 1,
 			return_against: "ORD-ORIG-001",
 			return_against_order_no: "OUT-JKT-20261221-0007",
+			return_reason: "Salah varian",
 			items: [
 				{
 					item_name_snapshot: "Roti Coklat Klasik",
@@ -335,19 +367,22 @@ describe("receiptFormatter.js", () => {
 		})
 		const result = formatCustomerReceipt(returnedOrder, makeOutlet())
 
-		expect(result.text).toContain("STRUK RETUR")
-		expect(result.html).toContain("STRUK RETUR")
-		expect(result.text).toContain("Order Asal")
+		expect(result.text).toContain("RETURN")
+		expect(result.html).toContain("RETURN")
+		expect(result.text).toContain("Origin:")
 		expect(result.text).toContain("OUT-JKT-20261221-0007")
-		expect(result.text).toContain("-Rp 50.000")
-		expect(result.text).toContain("+Rp 5.000")
-		expect(result.text).toContain("-Rp 2.250")
-		expect(result.text).toContain("-Rp 4.725")
-		expect(result.text).toContain("+Rp 975")
-		expect(result.text).toContain("-Rp 51.000")
+		expect(result.text).toContain("Salah varian")
+		expect(result.text).toContain("-Rp50.000")
+		expect(result.text).toContain("+Rp5.000")
+		expect(result.text).toContain("-Rp2.250")
+		expect(result.text).toContain("-Rp4.725")
+		expect(result.text).toContain("+Rp975")
+		expect(result.text).toContain("-Rp51.000")
 		expect(result.text).toContain("Tunai Kasir")
-		expect(result.text).not.toContain("Diterima")
-		expect(result.text).not.toContain("Kembalian")
+		expect(result.text).toContain("Refund")
+		expect(result.text).toContain("Rp51.000")
+		expect(result.text).not.toContain("Paid")
+		expect(result.text).not.toContain("Change")
 
 		const fallbackOrigin = formatCustomerReceipt(
 			makeOrder({
@@ -357,28 +392,29 @@ describe("receiptFormatter.js", () => {
 			}),
 			makeOutlet(),
 		)
-		expect(fallbackOrigin.text).toContain("Order Asal")
+		expect(fallbackOrigin.text).toContain("Origin:")
 		expect(fallbackOrigin.text).toContain("ORD-FALLBACK-009")
 	})
 
-	test("formatKitchenSlip renders queue, items, package breakdown, and notes with ZERO prices or Rp", () => {
+	test("formatKitchenSlip renders pos_next ORDER crew slip with queue, items, package breakdown, and ZERO prices or Rp", () => {
 		const order = makeOrder({ is_training_order: 1 })
 		const result = formatKitchenSlip(order, makeOutlet())
 		const decodedEscpos = decodeBytes(result.escposBytes)
 
-		expect(result.text).toContain("SLIP DAPUR")
-		expect(result.text).toContain("#7")
+		expect(result.text).toContain("NO. ANTRIAN")
+		expect(result.text).toContain("007")
+		expect(result.text).toContain("ORDER")
 		expect(result.text).toContain("2x Roti Coklat Klasik")
 		expect(result.text).toContain("1x Paket Sarapan Hemat")
-		expect(result.text).toContain("+ Roti Keju")
-		expect(result.text).toContain("+ Kopi Susu")
+		expect(result.text).toContain("- 1x Roti Keju")
+		expect(result.text).toContain("- 1x Kopi Susu")
 		expect(result.text).toContain("Hangatkan")
 		expect(result.text).toContain("Kurangi gula")
 		expect(result.text.replace(/\s+/g, " ")).toContain("Pisahkan kantong plastik")
 		expect(result.text).toContain("*** STRUK TRAINING ***")
 
 		for (const output of [result.text, result.html, decodedEscpos]) {
-			expect(output).not.toMatch(/\bRp\b/)
+			expect(output).not.toMatch(/\bRp\d|\bRp\b/)
 			expect(output).not.toContain("12.000")
 			expect(output).not.toContain("24.000")
 			expect(output).not.toContain("35.000")
@@ -391,43 +427,97 @@ describe("receiptFormatter.js", () => {
 		const hiddenQueueKitchen = formatKitchenSlip(order, makeOutlet(), {
 			showQueueOnSlip: false,
 		})
-		expect(hiddenQueueKitchen.text).not.toContain("#7")
+		expect(hiddenQueueKitchen.text).not.toContain("NO. ANTRIAN")
 	})
 
-	test("formatShiftClosingReceipt renders shift breakdown, cash reconciliation, force-close actor, and training watermark", () => {
+	test("formatShiftClosingReceipt mirrors pos_next SALES RECAP EOD with categories, items, expenses, payments, and cash reconciliation", () => {
 		const forceClosed = formatShiftClosingReceipt(
 			makeShift({
 				closed_by: "manager@outlet.id",
 				closed_by_name: "Manajer Utama",
+				eod_recap: {
+					total_sales: 565000,
+					total_order: 18,
+					average_per_order: 31389,
+					cash: {
+						opening_balance: 200000,
+						cash_payment: 360000,
+						total_expense: 10000,
+						cash_in_hand: 545000,
+						expected_cash: 550000,
+						cash_difference: -5000,
+					},
+					expenses: [{ label: "Es Batu", voucher_no: "EXP-01", amount: 10000 }],
+					payment_methods: [
+						{ mode_of_payment: "Tunai Kasir", amount: 360000, is_cash: true },
+						{ mode_of_payment: "QRIS BCA", amount: 215000, is_cash: false },
+					],
+					total_cash: 360000,
+					total_non_cash: 215000,
+					methods_grand_total: 575000,
+					service_charge: 5000,
+					tax_total: 10000,
+					rounding_total: 0,
+					product_discount: 5000,
+					package_discount: 0,
+					invoice_discount: 20000,
+					payment_discount: 0,
+					refund_count: 1,
+					refund_total: 10000,
+					void_count: 1,
+					void_total: 15000,
+					categories: [
+						{
+							category: "Roti Manis",
+							items: [
+								{ item_name: "Roti Coklat", qty_net: 12, amount_net: 144000, is_package: false, components: [] },
+							],
+						},
+					],
+					items_net: [{ item_name: "Roti Coklat", qty_net: 12, amount_net: 144000 }],
+				},
 			}),
 			makeOutlet({ is_training: 1 }),
 		)
 
 		expect(forceClosed.text).toContain("*** STRUK TRAINING ***")
-		expect(forceClosed.text).toContain("STRUK CLOSING SHIFT")
+		expect(forceClosed.text).toContain("SALES RECAP")
 		expect(forceClosed.text).toContain("SHIFT-2026-0001")
 		expect(forceClosed.text).toContain("Shift Pagi")
 		expect(forceClosed.text).toContain("Siti Rahma")
 		expect(forceClosed.text).toContain("Manajer Utama")
-		expect(forceClosed.text).toContain("Ditutup Oleh")
-		expect(forceClosed.text).toContain("Rp 200.000")
+		expect(forceClosed.text).toContain("Closed By")
+		expect(forceClosed.text).toContain("SALES SUMMARY")
+		expect(forceClosed.text).toContain("Rp565.000")
+		expect(forceClosed.text).toContain("CASH SUMMARY")
+		expect(forceClosed.text).toContain("Modal Awal")
+		expect(forceClosed.text).toContain("Rp200.000")
+		expect(forceClosed.text).toContain("EXPENSES")
+		expect(forceClosed.text).toContain("Es Batu")
+		expect(forceClosed.text).toContain("PAYMENT METHOD")
 		expect(forceClosed.text).toContain("Tunai Kasir")
 		expect(forceClosed.text).toContain("QRIS BCA")
-		expect(forceClosed.text).toContain("10")
-		expect(forceClosed.text).toContain("18")
-		expect(forceClosed.text).toContain("Rp 600.000")
-		expect(forceClosed.text).toContain("Rp 25.000")
-		expect(forceClosed.text).toContain("Rp 15.000")
-		expect(forceClosed.text).toContain("Rp 10.000")
-		expect(forceClosed.text).toContain("Rp 565.000")
-		expect(forceClosed.text).toContain("Rp 550.000")
-		expect(forceClosed.text).toContain("Rp 545.000")
-		expect(forceClosed.text).toContain("-Rp 5.000")
+		expect(forceClosed.text).toContain("Total Cash")
+		expect(forceClosed.text).toContain("Total Non Cash")
+		expect(forceClosed.text).toContain("GRAND TOTAL")
+		expect(forceClosed.text).toContain("CHARGE")
+		expect(forceClosed.text).toContain("DISCOUNT")
+		expect(forceClosed.text).toContain("REFUND")
+		expect(forceClosed.text).toContain("1x Refund")
+		expect(forceClosed.text).toContain("SALES BY CATEGORY")
+		expect(forceClosed.text).toContain("Roti Manis")
+		expect(forceClosed.text).toContain("SALES BY ITEM")
+		expect(forceClosed.text).toContain("12x Roti Coklat")
+		expect(forceClosed.text).toContain("Rp550.000")
+		expect(forceClosed.text).toContain("Rp545.000")
+		expect(forceClosed.text).toContain("-Rp5.000")
+		expect(forceClosed.text).toContain("Terima Kasih")
 		expect(forceClosed.text.replace(/\s+/g, " ")).toContain("Selisih uang koin Rp 5.000")
 
 		const selfClosed = formatShiftClosingReceipt(makeShift(), null)
-		expect(selfClosed.text).not.toContain("Ditutup Oleh")
+		expect(selfClosed.text).not.toContain("Closed By")
 		expect(selfClosed.text).toContain("Roti Ropi Tebet")
+		expect(selfClosed.text).toContain("SALES RECAP")
 
 		const sameActorDifferentNames = formatShiftClosingReceipt(
 			makeShift({
@@ -438,7 +528,7 @@ describe("receiptFormatter.js", () => {
 			}),
 			null,
 		)
-		expect(sameActorDifferentNames.text).not.toContain("Ditutup Oleh")
+		expect(sameActorDifferentNames.text).not.toContain("Closed By")
 
 		const emptyOutletOverlay = formatShiftClosingReceipt(
 			makeShift({
@@ -459,7 +549,7 @@ describe("receiptFormatter.js", () => {
 		expect(emptyOutletOverlay.text).toContain("Roti Ropi Asli")
 		expect(emptyOutletOverlay.text).toContain("Jl. Asli No. 1")
 		expect(emptyOutletOverlay.text).toContain("081111111111")
-		expect(emptyOutletOverlay.html).toContain("@page { size: 80mm auto; margin: 2mm; }")
+		expect(emptyOutletOverlay.html).toContain("@page { size: 80mm auto; margin: 0mm; }")
 	})
 
 	test("all 3 formatters strictly escape XSS payloads in HTML outputs", () => {
@@ -468,6 +558,7 @@ describe("receiptFormatter.js", () => {
 		const outlet = makeOutlet({
 			outlet_name: xss,
 			address: xss,
+			logo: "javascript:alert(3)",
 			receipt_header: xss,
 			receipt_footer: xss,
 		})
@@ -513,12 +604,14 @@ describe("receiptFormatter.js", () => {
 		]
 		for (const html of outputs) {
 			expect(html).not.toContain("<script>")
-			expect(html).not.toContain("<img ")
+			expect(html).not.toContain("<img src=x")
+			expect(html).not.toMatch(/<[^>]*\bonerror\s*=/i)
+			expect(html).not.toContain("javascript:")
 			expect(html).toContain(escaped)
 		}
 	})
 
-	test("formatDailyThermalSummary renders 58mm/80mm, training watermark, top 10 slice, and escapes HTML", () => {
+	test("formatDailyThermalSummary renders pos_next SALES RECAP 58mm/80mm, training watermark, top 10 slice, and escapes HTML", () => {
 		const xss = `<script>alert("x")</script> & 'y'`
 		const summary = {
 			outlet: "OUT-JKT",
@@ -570,17 +663,19 @@ describe("receiptFormatter.js", () => {
 
 		const wide = formatDailyThermalSummary(summary, makeOutlet({ receipt_paper_width: "80mm" }))
 		expect(wide.escposBytes).toBeInstanceOf(Uint8Array)
-		expect(wide.html).toContain("@page { size: 80mm auto; margin: 2mm; }")
+		expect(wide.html).toContain("@page { size: 80mm auto; margin: 0mm; }")
 		expect(wide.text).toContain("-".repeat(48))
 		expect(wide.text.split("*** STRUK TRAINING ***").length - 1).toBe(2)
-		expect(wide.text).toContain("REKAP HARIAN THERMAL")
+		expect(wide.text).toContain("SALES RECAP")
 		expect(wide.text).toContain("2026-12-21")
-		expect(wide.text).toContain("Rp 1.000.000")
-		expect(wide.text).toContain("Rp 400.000")
-		expect(wide.text).toContain("+Rp 5.000")
+		expect(wide.text).toContain("Rp1.032.700")
+		expect(wide.text).toContain("PROFIT SUMMARY")
+		expect(wide.text).toContain("Rp400.000")
+		expect(wide.text).toContain("+Rp5.000")
 		expect(wide.text).toContain("Item #10")
 		expect(wide.text).not.toContain("Item #11")
 		expect(wide.text).not.toContain("Item #12")
+		expect(wide.text).toContain("Terima Kasih")
 		expect(wide.html).not.toContain("<script>")
 		expect(wide.html).toContain(escapeHtml(xss))
 
@@ -589,7 +684,7 @@ describe("receiptFormatter.js", () => {
 			makeOutlet({ receipt_paper_width: "58mm", is_training: 1 }),
 			{ paperWidth: "58mm" },
 		)
-		expect(narrow.html).toContain("@page { size: 58mm auto; margin: 2mm; }")
+		expect(narrow.html).toContain("@page { size: 58mm auto; margin: 0mm; }")
 		expect(narrow.text).toContain("-".repeat(32))
 		expect(narrow.text).not.toContain("STRUK TRAINING")
 
@@ -597,9 +692,8 @@ describe("receiptFormatter.js", () => {
 			{ date: "2026-12-22", payment_methods: [], top_items: [], shifts: {} },
 			makeOutlet(),
 		)
-		expect(emptyDay.text).toContain("Belum ada transaksi pembayaran.")
-		expect(emptyDay.text).toContain("Belum ada item terjual.")
-		expect(emptyDay.text).toContain("Rp 0")
+		expect(emptyDay.text).toContain("SALES RECAP")
+		expect(emptyDay.text).toContain("Rp0")
 		expect(emptyDay.text).not.toContain("STRUK TRAINING")
 
 		const invalidCounts = formatDailyThermalSummary(
@@ -615,7 +709,7 @@ describe("receiptFormatter.js", () => {
 			makeOutlet(),
 		)
 		expect(invalidCounts.text).not.toContain("NaN")
-		expect(invalidCounts.text).toContain("0 trx")
+		expect(invalidCounts.text).toContain("Total Order")
 	})
 })
 
@@ -985,7 +1079,7 @@ describe("printService.js", () => {
 		const kitchenHiddenQueue = decodeBytes(
 			decodeBase64ToBytes(urls[1].slice("rawbt:base64,".length)),
 		)
-		expect(kitchenHiddenQueue).not.toContain("#7")
+		expect(kitchenHiddenQueue).not.toContain("NO. ANTRIAN")
 
 		localStorage.clear()
 		await printKitchenSlip(makeOrder(), makeOutlet(), {
@@ -995,7 +1089,8 @@ describe("printService.js", () => {
 		const kitchenDefaultQueue = decodeBytes(
 			decodeBase64ToBytes(urls[2].slice("rawbt:base64,".length)),
 		)
-		expect(kitchenDefaultQueue).toContain("#7")
+		expect(kitchenDefaultQueue).toContain("NO. ANTRIAN")
+		expect(kitchenDefaultQueue).toContain("007")
 
 		await printKitchenSlip(makeOrder(), makeOutlet(), {
 			adapter: "rawbt",
@@ -1005,7 +1100,7 @@ describe("printService.js", () => {
 		const kitchenOverrideHidden = decodeBytes(
 			decodeBase64ToBytes(urls[3].slice("rawbt:base64,".length)),
 		)
-		expect(kitchenOverrideHidden).not.toContain("#7")
+		expect(kitchenOverrideHidden).not.toContain("NO. ANTRIAN")
 
 		const nativePrint = vi.fn(async () => ({ printed: true }))
 		window.Capacitor = {
@@ -1027,5 +1122,67 @@ describe("printService.js", () => {
 			jobType: "daily_thermal_summary",
 			paperWidth: "80mm",
 		})
+
+		const pnlFormatted = formatProfitLossReport(
+			{
+				outlet_name: "Aceh (FRC)",
+				date_from: "2026-12-01",
+				date_to: "2026-12-29",
+				pnl: {
+					order_count: 15,
+					gross_sales: 500000,
+					total_discounts: 20000,
+					total_returns: 10000,
+					net_sales_excl_tax: 470000,
+					total_hpp: 200000,
+					gross_profit: 270000,
+					gross_margin_pct: 57.4,
+					total_expenses: 50000,
+					net_profit: 220000,
+					net_margin_pct: 46.8,
+					expense_breakdown: [{ category_name: "Listrik", total_amount: 50000 }],
+				},
+			},
+			makeOutlet(),
+		)
+		expect(pnlFormatted.text).toContain("LAPORAN LABA RUGI")
+		expect(pnlFormatted.text).toContain("2026-12-01 s/d 2026-12-29")
+		expect(pnlFormatted.text).toContain("LABA BERSIH")
+		expect(pnlFormatted.escposBytes.length).toBeGreaterThan(20)
+
+		const shiftFormatted = formatShiftHistoryReport(
+			{
+				outlet_name: "Aceh (FRC)",
+				date_from: "2026-12-20",
+				date_to: "2026-12-29",
+				summary: { shift_count: 2, closed_count: 1, open_count: 1, total_orders: 10, total_net_sales: 300000, total_opening_cash: 200000, total_cash_difference: -5000, diff_shift_count: 1 },
+				payment_breakdown: [{ payment_method_name: "Tunai", net_amount: 300000 }],
+				shifts: [{ shift_label: "Shift 1", status: "Closed", cashier_name: "Siti", opened_at: "2026-12-29 08:00:00", total_net_sales: 300000, opening_cash: 100000, cash_difference: -5000 }],
+			},
+			makeOutlet(),
+		)
+		expect(shiftFormatted.text).toContain("RIWAYAT SHIFT")
+		expect(shiftFormatted.text).toContain("Shift 1")
+		expect(shiftFormatted.escposBytes.length).toBeGreaterThan(20)
+
+		const stockFormatted = formatStockReport(
+			{
+				outlet_name: "Aceh (FRC)",
+				summary: { total_tracked_products: 2, order_today_count: 1, order_within_3d_count: 1, stockout_within_7d_count: 2, out_count: 1 },
+				items: [{ product_name: "Ropi Coklat", current_stock: 0, unit_name: "Pcs", status: "out", days_of_stock: 0 }],
+			},
+			makeOutlet(),
+			{ lookbackDays: 7 },
+		)
+		expect(stockFormatted.text).toContain("LAPORAN STOK")
+		expect(stockFormatted.text).toContain("Ropi Coklat")
+		expect(stockFormatted.escposBytes.length).toBeGreaterThan(20)
+
+		const pnlRes = await printProfitLossReport({ pnl: {} }, makeOutlet(), { adapter: "imin" })
+		const shiftRes = await printShiftHistoryReport({ summary: {}, shifts: [] }, makeOutlet(), { adapter: "imin" })
+		const stockRes = await printStockReport({ summary: {}, items: [] }, makeOutlet(), { adapter: "imin" })
+		expect(pnlRes.ok).toBe(true)
+		expect(shiftRes.ok).toBe(true)
+		expect(stockRes.ok).toBe(true)
 	})
 })

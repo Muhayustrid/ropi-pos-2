@@ -1,6 +1,5 @@
 package id.ropi.pos2
 
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,8 +69,6 @@ class PrinterContractTest {
         writePaced(ByteArray(200) { 10 }, { _, _ -> }, delays::add)
         assertEquals(listOf(12000L), delays)
         assertEquals("00001101-0000-1000-8000-00805f9b34fb", SPP_UUID.toString())
-        assertArrayEquals(byteArrayOf(27, 112, 0, 25, -6), drawerBytes(2))
-        assertArrayEquals(byteArrayOf(27, 112, 1, 25, -6), drawerBytes(5))
     }
 
     @Test fun identifiesUtf8TextContentTypes() {

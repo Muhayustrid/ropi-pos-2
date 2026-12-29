@@ -8,6 +8,7 @@ from ropi_pos_2.access_policy import (
 	CASHIER_API_ONLY_WRITE_DOCTYPES,
 	DOCTYPE_CAPABILITY_MAP,
 	MANAGER_MIN_DOCTYPES,
+	OPT_IN_ELEVATED_CAPABILITIES,
 	OUTLET_SCOPED_DOCTYPES,
 	PROTECTED_DOCTYPES,
 	READ_AND_WRITE_PTYPES,
@@ -150,12 +151,16 @@ def get_permission_query_conditions(
 		return "1=0"
 	if doctype == "POS 2 Role Profile":
 		if has_capability(access, "can_manage_outlet_users"):
-			return (
-				"`tabPOS 2 Role Profile`.all_outlets = 0"
-				" AND `tabPOS 2 Role Profile`.can_manage_global_admin = 0"
-				" AND `tabPOS 2 Role Profile`.can_manage_outlet_users = 0"
-				" AND `tabPOS 2 Role Profile`.can_manage_outlet_settings = 0"
-			)
+			conds = [
+				"`tabPOS 2 Role Profile`.all_outlets = 0",
+				"`tabPOS 2 Role Profile`.can_manage_global_admin = 0",
+				"`tabPOS 2 Role Profile`.can_manage_outlet_users = 0",
+				"`tabPOS 2 Role Profile`.can_manage_outlet_settings = 0",
+			]
+			for cap in OPT_IN_ELEVATED_CAPABILITIES:
+				if not has_capability(access, cap):
+					conds.append(f"`tabPOS 2 Role Profile`.{cap} = 0")
+			return " AND ".join(conds)
 		return "1=0"
 	if doctype == "POS 2 User Access":
 		return _user_access_query_condition(access)
@@ -163,6 +168,10 @@ def get_permission_query_conditions(
 		if not access["outlets"]:
 			return "1=0"
 		return f"`tabPOS 2 Outlet`.name IN ({_sql_in_list(access['outlets'])})"
+	if doctype == "POS 2 Global Price List":
+		if not access["outlets"]:
+			return "1=0"
+		return _global_price_list_query_condition(access["outlets"])
 	if not can_read_doctype(access, doctype):
 		return "1=0"
 	if not access["outlets"]:
@@ -205,6 +214,8 @@ def has_permission(doc, ptype: str = "read", user: str | None = None) -> bool:
 		return bool(_can_access_user_access(access, doc, ptype))
 	if doctype == "POS 2 Outlet":
 		return bool(_can_access_outlet(access, doc, ptype))
+	if doctype == "POS 2 Global Price List":
+		return bool(_can_access_global_price_list(access, doc, ptype))
 
 	if ptype not in READ_AND_WRITE_PTYPES:
 		return False
@@ -275,6 +286,59 @@ def _supplier_query_condition(outlets: list[str]) -> str:
 	)
 
 
+def _global_price_list_query_condition(outlets: list[str]) -> str:
+	outlets_sql = _sql_in_list(outlets)
+	return (
+		f"(`tabPOS 2 Global Price List`.apply_to_all_outlets = 1 "
+		f"OR EXISTS (SELECT 1 FROM `tabPOS 2 Global Price List Outlet` gplo "
+		f"WHERE gplo.parent = `tabPOS 2 Global Price List`.name "
+		f"AND gplo.parenttype = 'POS 2 Global Price List' "
+		f"AND gplo.outlet IN ({outlets_sql})))"
+	)
+
+
+def _can_access_global_price_list(access: dict, doc, ptype: str) -> bool:
+	allowed = set(access["outlets"])
+	if not allowed:
+		return False
+	doc_name = doc.get("name")
+	existing_all = False
+	existing_outlets: set[str] = set()
+	if doc_name and frappe.db.exists("POS 2 Global Price List", doc_name):
+		existing_all = bool(cint(frappe.db.get_value("POS 2 Global Price List", doc_name, "apply_to_all_outlets")))
+		existing_outlets = set(
+			frappe.get_all(
+				"POS 2 Global Price List Outlet",
+				filters={"parent": doc_name, "parenttype": "POS 2 Global Price List"},
+				pluck="outlet",
+				limit=0,
+			)
+		)
+	incoming_all = bool(cint(doc.get("apply_to_all_outlets")))
+	incoming_outlets = {
+		(row.get("outlet") if isinstance(row, dict) else getattr(row, "outlet", None))
+		for row in (doc.get("outlets") or [])
+	}
+	incoming_outlets.discard(None)
+	incoming_outlets.discard("")
+
+	if ptype == "read":
+		if existing_all or incoming_all:
+			return True
+		check_outlets = existing_outlets if doc_name else incoming_outlets
+		return bool(check_outlets & allowed)
+	if ptype not in WRITE_PTYPES:
+		return False
+	if not has_capability(access, "can_manage_global_price_lists"):
+		return False
+	if existing_all or incoming_all:
+		return False
+	if existing_outlets and not existing_outlets.issubset(allowed):
+		return False
+	target = incoming_outlets or existing_outlets
+	return bool(target) and target.issubset(allowed)
+
+
 def _can_read_global_supplier(doc, allowed_outlets: set[str]) -> bool:
 	if not allowed_outlets:
 		return False
@@ -314,17 +378,26 @@ def _has_outlet_scope(doc, doctype: str, allowed: set[str]) -> bool:
 	return True
 
 
+def _profile_exceeds_actor_privileges(access: dict, profile_row) -> bool:
+	if (
+		cint(profile_row.get("all_outlets"))
+		or cint(profile_row.get("can_manage_global_admin"))
+		or cint(profile_row.get("can_manage_outlet_users"))
+		or cint(profile_row.get("can_manage_outlet_settings"))
+	):
+		return True
+	for cap in OPT_IN_ELEVATED_CAPABILITIES:
+		if cint(profile_row.get(cap)) and not has_capability(access, cap):
+			return True
+	return False
+
+
 def _can_access_role_profile(access: dict, doc, ptype: str) -> bool:
 	if ptype != "read":
 		return False
 	if not has_capability(access, "can_manage_outlet_users"):
 		return False
-	return (
-		not cint(doc.get("all_outlets"))
-		and not cint(doc.get("can_manage_global_admin"))
-		and not cint(doc.get("can_manage_outlet_users"))
-		and not cint(doc.get("can_manage_outlet_settings"))
-	)
+	return not _profile_exceeds_actor_privileges(access, doc)
 
 
 def _can_access_outlet(access: dict, doc, ptype: str) -> bool:
@@ -464,4 +537,16 @@ def _can_access_user_access(access: dict, doc, ptype: str) -> bool:
 			existing["outlets"],
 		):
 			return False
-	return _is_within_scope(access, allowed, doc_role, doc_all_outlets, doc_outlets)
+	if not _is_within_scope(access, allowed, doc_role, doc_all_outlets, doc_outlets):
+		return False
+	target_profile = (doc.get("role_profile") or "").strip()
+	if target_profile and frappe.db.table_exists("POS 2 Role Profile"):
+		profile_row = frappe.db.get_value(
+			"POS 2 Role Profile",
+			target_profile,
+			["all_outlets", "can_manage_global_admin", "can_manage_outlet_users", "can_manage_outlet_settings", *OPT_IN_ELEVATED_CAPABILITIES],
+			as_dict=True,
+		)
+		if profile_row and _profile_exceeds_actor_privileges(access, profile_row):
+			return False
+	return True

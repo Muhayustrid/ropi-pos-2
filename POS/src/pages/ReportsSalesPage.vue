@@ -503,20 +503,12 @@ function handlePeriodChange() {
 
 const actionMenuItems = computed(() => [
 	{
-		key: "print-a4",
-		label: t("reports.printReport"),
+		key: "print-report",
+		label: thermalPrinting.value ? t("reports.printing") : t("reports.printReport"),
 		icon: "print",
-		disabled: loading.value,
-		attrs: { "data-print-a4": "" },
-		onClick: handlePrintA4,
-	},
-	{
-		key: "print-thermal",
-		label: thermalPrinting.value ? t("reports.thermalPrinting") : "Cetak Rekap Thermal",
-		icon: "receipt_long",
 		disabled: loading.value || thermalPrinting.value,
-		attrs: { "data-print-thermal": "" },
-		onClick: handlePrintThermal,
+		attrs: { "data-print-report": "" },
+		onClick: handlePrintReport,
 	},
 	{
 		key: "xlsx",
@@ -609,36 +601,33 @@ async function handleExportCsv() {
 	}
 }
 
-async function handlePrintThermal() {
+async function handlePrintReport() {
 	if (!activeOutlet.value || thermalPrinting.value) return
 	const outlet = activeOutlet.value
-	const targetDate = dateTo.value || dateFrom.value
-	if (!targetDate) return
+	const fromDate = dateFrom.value || dateTo.value
+	const toDate = dateTo.value || dateFrom.value
+	if (!toDate) return
 	thermalPrinting.value = true
 	try {
 		const payload = await callMethod("ropi_pos_2.api.reports.get_daily_thermal_summary", {
 			outlet,
-			date: targetDate,
+			date: toDate,
+			date_from: fromDate,
+			date_to: toDate,
 		})
 		if (unmounted || activeOutlet.value !== outlet) return
 		const result = await printDailyThermalSummary(payload, auth.activeOutlet)
 		if (result?.ok) {
-			setNotice("success", t("reports.thermalSuccess", { date: targetDate }))
+			setNotice("success", t("reports.printSuccess"))
 		} else {
-			setNotice("error", t("reports.thermalFailed", { reason: result?.error || "-" }))
+			setNotice("error", t("reports.printFailed", { reason: result?.error || "-" }))
 		}
 	} catch (error) {
 		if (!unmounted) {
-			setNotice("error", t("reports.thermalFailed", { reason: error?.message || "-" }))
+			setNotice("error", t("reports.printFailed", { reason: error?.message || "-" }))
 		}
 	} finally {
 		thermalPrinting.value = false
-	}
-}
-
-function handlePrintA4() {
-	if (typeof window !== "undefined" && typeof window.print === "function") {
-		window.print()
 	}
 }
 
@@ -934,6 +923,11 @@ watch(
 	.payment-grid,
 	.breakdown-grid {
 		grid-template-columns: 1fr;
+	}
+}
+@media (pointer: coarse) {
+	.gran-btn {
+		min-height: 38px;
 	}
 }
 @media (max-width: 640px) {

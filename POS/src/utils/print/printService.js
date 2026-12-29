@@ -1,26 +1,48 @@
-import { getCapacitorPlugin } from "@/utils/native/nativeApp"
-import { toBase64 } from "./escpos"
+import { currentServerOrigin, getCapacitorPlugin } from "@/utils/native/nativeApp"
+import { loadLogoRaster, toBase64 } from "./escpos"
+import { resolveReceiptLogoUrl } from "./printFormatHelpers"
+import {
+	DEFAULT_RAWBT_WS_URL,
+	DEVICE_SETTINGS_KEY,
+	getDevicePrintSettings,
+	isNativeAdapter,
+	isRolePrinterReady,
+	normalizeOptionalString,
+	normalizeWsUrl,
+	parseOptionalNonNegativeInt,
+	resolveRolePrinter,
+} from "./printerConfig"
 import {
 	formatCustomerReceipt,
 	formatDailyThermalSummary,
 	formatKitchenSlip,
 	formatShiftClosingReceipt,
+	formatTestKitchenSlip,
+	formatTestReceipt,
 } from "./receiptFormatter"
+import {
+	formatProfitLossReport,
+	formatShiftHistoryReport,
+	formatStockReport,
+} from "./reportFormatter"
 
-export const DEVICE_SETTINGS_KEY = "ropi_pos_2_device_settings"
+export {
+	DEFAULT_RAWBT_WS_URL,
+	DEVICE_SETTINGS_KEY,
+	getDevicePrintSettings,
+	isNativeAdapter,
+	isRolePrinterReady,
+	resolveRolePrinter,
+}
 
-const VALID_ADAPTERS = new Set([
-	"browser",
-	"web-bluetooth",
-	"rawbt",
-	"imin",
-	"android-bt",
-	"android-usb",
-])
-const NATIVE_ADAPTERS = new Set(["imin", "android-bt", "android-usb"])
-const VALID_PAPERS = new Set(["58mm", "80mm"])
 const DEFAULT_PRINT_CLEANUP_MS = 60000
+const RAWBT_WS_TIMEOUT_MS = 5000
 const BT_CHUNK_SIZE = 100
+const MIN_PRINT_WAIT_MS = 1200
+const MAX_PRINT_WAIT_MS = 12000
+const MS_PER_LINE = 70
+const BUSY_MESSAGE = "Printer sedang mencetak. Tunggu sebentar lalu coba lagi."
+
 const BT_SERVICE_UUIDS = [
 	"000018f0-0000-1000-8000-00805f9b34fb",
 	"49535343-fe7d-4ae5-8fa9-9fafd205e455",
@@ -34,98 +56,160 @@ const BT_PREFERRED_CHAR_UUIDS = new Set([
 	"0000ff02-0000-1000-8000-00805f9b34fb",
 ])
 
-export function getDevicePrintSettings(outlet) {
-	const fallbackPaper = VALID_PAPERS.has(outlet?.receipt_paper_width)
-		? outlet.receipt_paper_width
-		: "58mm"
-	const defaults = {
-		adapter: "browser",
-		paper_width: fallbackPaper,
-		auto_print_receipt: false,
-		auto_print_kitchen_slip: false,
-		show_queue_on_slip: true,
+let printInFlight = false
+
+export function isPrintBusy() {
+	return printInFlight
+}
+
+/** Estimates paper feed time in ms for an ESC/POS payload (matching pos_next timing). */
+export function estimatePrintWaitMs(bytes) {
+	const data = ensureBytes(bytes)
+	let lines = 1
+	for (const byte of data) {
+		if (byte === 10) {
+			lines += 1
+		}
 	}
-	const parsed = readRawDeviceSettings()
-	if (!parsed) {
-		return defaults
+	return Math.min(MAX_PRINT_WAIT_MS, Math.max(MIN_PRINT_WAIT_MS, lines * MS_PER_LINE))
+}
+
+/**
+ * Prevents duplicate automatic iMin prints on retries/remounts where iMin V1 cannot
+ * confirm completion. Returns false when the same document was already reserved.
+ */
+export function reserveAutomaticPrint(documentType, documentName, usesImin) {
+	if (!usesImin) {
+		return true
 	}
-	const result = {
-		adapter: VALID_ADAPTERS.has(parsed.adapter) ? parsed.adapter : defaults.adapter,
-		paper_width: VALID_PAPERS.has(parsed.paper_width)
-			? parsed.paper_width
-			: defaults.paper_width,
-		auto_print_receipt: Boolean(parsed.auto_print_receipt),
-		auto_print_kitchen_slip: Boolean(parsed.auto_print_kitchen_slip),
-		show_queue_on_slip:
-			parsed.show_queue_on_slip === undefined
-				? defaults.show_queue_on_slip
-				: Boolean(parsed.show_queue_on_slip),
+	const origin = currentServerOrigin()
+	const cleanName = normalizeOptionalString(documentName)
+	if (!origin || !cleanName) {
+		throw new Error(
+			"Cetak otomatis iMin tidak dapat diverifikasi. Gunakan cetak manual.",
+		)
 	}
-	// Preserve exact 5-key shape unless optional BT/USB device fields are configured.
-	const btAddress = normalizeOptionalString(parsed.bt_address)
-	const btName = normalizeOptionalString(parsed.bt_name)
-	const usbDeviceId = parseOptionalNonNegativeInt(parsed.usb_device_id)
-	const usbVendorId = parseOptionalNonNegativeInt(parsed.usb_vendor_id)
-	const usbProductId = parseOptionalNonNegativeInt(parsed.usb_product_id)
-	const usbName = normalizeOptionalString(parsed.usb_name)
-	if (btAddress) result.bt_address = btAddress
-	if (btName) result.bt_name = btName
-	if (usbDeviceId !== null) result.usb_device_id = usbDeviceId
-	if (usbVendorId !== null) result.usb_vendor_id = usbVendorId
-	if (usbProductId !== null) result.usb_product_id = usbProductId
-	if (usbName) result.usb_name = usbName
-	return result
+	const key = `ropi_pos2.imin.auto:${JSON.stringify([origin, documentType, cleanName])}`
+	const storage = globalThis.window?.localStorage ?? globalThis.localStorage
+	if (storage?.getItem(key)) {
+		return false
+	}
+	storage?.setItem(key, "1")
+	return true
+}
+
+export async function probeIminPrinter() {
+	const iminPlugin = getCapacitorPlugin("IminPrinter")
+	if (!iminPlugin || typeof iminPlugin.probe !== "function") {
+		return {
+			ok: false,
+			error: { message: "Printer iMin bawaan hanya tersedia di aplikasi Android ROPI POS 2." },
+		}
+	}
+	try {
+		return await iminPlugin.probe()
+	} catch (error) {
+		return {
+			ok: false,
+			error: { message: error?.message || "Printer iMin tidak merespons." },
+		}
+	}
 }
 
 export async function printDocument(formatted, options = {}) {
-	const settings = getDevicePrintSettings(options.outlet)
-	const adapter = options.adapter || settings.adapter || "browser"
-	const paperWidth = options.paperWidth || settings.paper_width
+	if (printInFlight) {
+		const error = new Error(BUSY_MESSAGE)
+		error.busy = true
+		throw error
+	}
+	const settings = options.settings || getDevicePrintSettings(options.outlet)
+	const role = options.role || "receipt"
+	const roleConfig = resolveRolePrinter(settings, role)
+	const adapter = options.adapter || roleConfig.adapter || settings.adapter || "browser"
+	const paperWidth = options.paperWidth || roleConfig.paper_width || settings.paper_width
 	const jobType = options.jobType || "receipt"
+	const effectiveSettings = { ...settings, ...roleConfig }
 
-	if (adapter === "browser") {
-		return printViaBrowserIframe(formatted, options)
+	printInFlight = true
+	try {
+		if (adapter === "browser") {
+			return await printViaBrowserIframe(formatted, options)
+		}
+		if (adapter === "web-bluetooth") {
+			return await printViaWebBluetooth(formatted)
+		}
+		if (adapter === "rawbt") {
+			return await printViaRawbt(formatted, {
+				...options,
+				rawbtMode: options.rawbtMode || roleConfig.rawbt_mode || settings.rawbt_mode || "intent",
+				rawbtWsUrl: options.rawbtWsUrl || roleConfig.rawbt_ws_url || settings.rawbt_ws_url || DEFAULT_RAWBT_WS_URL,
+			})
+		}
+		if (isNativeAdapter(adapter)) {
+			return await printViaNativePlugin(formatted, {
+				adapter,
+				jobType,
+				paperWidth,
+				settings: effectiveSettings,
+				options,
+			})
+		}
+		throw new Error(`Adapter cetak tidak dikenal: ${adapter}.`)
+	} finally {
+		printInFlight = false
 	}
-	if (adapter === "web-bluetooth") {
-		return printViaWebBluetooth(formatted)
-	}
-	if (adapter === "rawbt") {
-		return printViaRawbt(formatted, options)
-	}
-	if (NATIVE_ADAPTERS.has(adapter)) {
-		return printViaNativePlugin(formatted, {
-			adapter,
-			jobType,
-			paperWidth,
-			settings,
-			options,
-		})
-	}
-	throw new Error(`Adapter cetak tidak dikenal: ${adapter}.`)
 }
 
 export function printCustomerReceipt(order, outlet, options = {}) {
-	const settings = getDevicePrintSettings(outlet)
-	const paperWidth = options.paperWidth || settings.paper_width
+	const settings = options.settings || getDevicePrintSettings(outlet)
+	const roleConfig = resolveRolePrinter(settings, "receipt")
+	const adapter = options.adapter || roleConfig.adapter
+	if (options.automatic) {
+		const reserved = reserveAutomaticPrint(
+			"order_receipt",
+			order?.name || order?.order_no,
+			adapter === "imin",
+		)
+		if (!reserved) {
+			return Promise.resolve({ ok: true, adapter, skipped: true })
+		}
+	}
+	const paperWidth = options.paperWidth || roleConfig.paper_width
 	const showQueueOnSlip =
 		options.showQueueOnSlip !== undefined ? options.showQueueOnSlip : true
-	const formatted = formatCustomerReceipt(order, outlet, {
-		...options,
-		paperWidth,
-		showQueueOnSlip,
-	})
-	return printDocument(formatted, {
+	const formatWithLogo = (logoRaster) =>
+		formatCustomerReceipt(order, outlet, {
+			...options,
+			paperWidth,
+			showQueueOnSlip,
+			logoRaster,
+		})
+	return runWithOptionalLogo(adapter, outlet, paperWidth, options, formatWithLogo, {
 		...options,
 		outlet,
+		settings,
+		role: "receipt",
 		paperWidth,
-		adapter: options.adapter || settings.adapter,
+		adapter,
 		jobType: "customer_receipt",
 	})
 }
 
 export function printKitchenSlip(order, outlet, options = {}) {
-	const settings = getDevicePrintSettings(outlet)
-	const paperWidth = options.paperWidth || settings.paper_width
+	const settings = options.settings || getDevicePrintSettings(outlet)
+	const roleConfig = resolveRolePrinter(settings, "kitchen")
+	const adapter = options.adapter || roleConfig.adapter
+	if (options.automatic) {
+		const reserved = reserveAutomaticPrint(
+			"order_kitchen",
+			order?.name || order?.order_no,
+			adapter === "imin",
+		)
+		if (!reserved) {
+			return Promise.resolve({ ok: true, adapter, skipped: true })
+		}
+	}
+	const paperWidth = options.paperWidth || roleConfig.paper_width
 	const showQueueOnSlip =
 		options.showQueueOnSlip !== undefined
 			? options.showQueueOnSlip
@@ -138,16 +222,30 @@ export function printKitchenSlip(order, outlet, options = {}) {
 	return printDocument(formatted, {
 		...options,
 		outlet,
+		settings,
+		role: "kitchen",
 		paperWidth,
-		adapter: options.adapter || settings.adapter,
+		adapter,
 		jobType: "kitchen_slip",
 	})
 }
 
 export function printShiftClosing(shift, outlet, options = {}) {
 	const resolvedOutlet = outlet || shift?.outlet_info || {}
-	const settings = getDevicePrintSettings(resolvedOutlet)
-	const paperWidth = options.paperWidth || settings.paper_width
+	const settings = options.settings || getDevicePrintSettings(resolvedOutlet)
+	const roleConfig = resolveRolePrinter(settings, "receipt")
+	const adapter = options.adapter || roleConfig.adapter
+	if (options.automatic) {
+		const reserved = reserveAutomaticPrint(
+			"shift_closing",
+			shift?.name,
+			adapter === "imin",
+		)
+		if (!reserved) {
+			return Promise.resolve({ ok: true, adapter, skipped: true })
+		}
+	}
+	const paperWidth = options.paperWidth || roleConfig.paper_width
 	const formatted = formatShiftClosingReceipt(shift, resolvedOutlet, {
 		...options,
 		paperWidth,
@@ -155,16 +253,19 @@ export function printShiftClosing(shift, outlet, options = {}) {
 	return printDocument(formatted, {
 		...options,
 		outlet: resolvedOutlet,
+		settings,
+		role: "receipt",
 		paperWidth,
-		adapter: options.adapter || settings.adapter,
+		adapter,
 		jobType: "shift_closing",
 	})
 }
 
 export function printDailyThermalSummary(summary, outlet, options = {}) {
 	const resolvedOutlet = outlet || {}
-	const settings = getDevicePrintSettings(resolvedOutlet)
-	const paperWidth = options.paperWidth || settings.paper_width
+	const settings = options.settings || getDevicePrintSettings(resolvedOutlet)
+	const roleConfig = resolveRolePrinter(settings, "receipt")
+	const paperWidth = options.paperWidth || roleConfig.paper_width
 	const formatted = formatDailyThermalSummary(summary, resolvedOutlet, {
 		...options,
 		paperWidth,
@@ -172,26 +273,133 @@ export function printDailyThermalSummary(summary, outlet, options = {}) {
 	return printDocument(formatted, {
 		...options,
 		outlet: resolvedOutlet,
+		settings,
+		role: "receipt",
 		paperWidth,
-		adapter: options.adapter || settings.adapter,
+		adapter: options.adapter || roleConfig.adapter,
 		jobType: "daily_thermal_summary",
 	})
 }
 
-function readRawDeviceSettings() {
-	try {
-		const storage = globalThis.window?.localStorage ?? globalThis.localStorage
-		const raw = storage?.getItem(DEVICE_SETTINGS_KEY)
-		if (!raw) {
-			return null
-		}
-		const parsed = JSON.parse(raw)
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-			? parsed
-			: null
-	} catch {
-		return null
+export function printProfitLossReport(report, outlet, options = {}) {
+	const resolvedOutlet = outlet || {}
+	const settings = options.settings || getDevicePrintSettings(resolvedOutlet)
+	const roleConfig = resolveRolePrinter(settings, "receipt")
+	const paperWidth = options.paperWidth || roleConfig.paper_width
+	const formatted = formatProfitLossReport(report, resolvedOutlet, {
+		...options,
+		paperWidth,
+	})
+	return printDocument(formatted, {
+		...options,
+		outlet: resolvedOutlet,
+		settings,
+		role: "receipt",
+		paperWidth,
+		adapter: options.adapter || roleConfig.adapter,
+		jobType: "profit_loss_report",
+	})
+}
+
+export function printShiftHistoryReport(report, outlet, options = {}) {
+	const resolvedOutlet = outlet || {}
+	const settings = options.settings || getDevicePrintSettings(resolvedOutlet)
+	const roleConfig = resolveRolePrinter(settings, "receipt")
+	const paperWidth = options.paperWidth || roleConfig.paper_width
+	const formatted = formatShiftHistoryReport(report, resolvedOutlet, {
+		...options,
+		paperWidth,
+	})
+	return printDocument(formatted, {
+		...options,
+		outlet: resolvedOutlet,
+		settings,
+		role: "receipt",
+		paperWidth,
+		adapter: options.adapter || roleConfig.adapter,
+		jobType: "shift_history_report",
+	})
+}
+
+export function printStockReport(report, outlet, options = {}) {
+	const resolvedOutlet = outlet || {}
+	const settings = options.settings || getDevicePrintSettings(resolvedOutlet)
+	const roleConfig = resolveRolePrinter(settings, "receipt")
+	const paperWidth = options.paperWidth || roleConfig.paper_width
+	const formatted = formatStockReport(report, resolvedOutlet, {
+		...options,
+		paperWidth,
+	})
+	return printDocument(formatted, {
+		...options,
+		outlet: resolvedOutlet,
+		settings,
+		role: "receipt",
+		paperWidth,
+		adapter: options.adapter || roleConfig.adapter,
+		jobType: "stock_report",
+	})
+}
+
+export function printTestSlip(role = "receipt", outlet = {}, options = {}) {
+	const settings = options.settings || getDevicePrintSettings(outlet)
+	const roleConfig = resolveRolePrinter(settings, role)
+	const paperWidth = options.paperWidth || roleConfig.paper_width
+	const adapter = options.adapter || roleConfig.adapter
+	if (role === "kitchen") {
+		return printDocument(formatTestKitchenSlip(outlet, { paperWidth }), {
+			...options,
+			outlet,
+			settings,
+			role,
+			paperWidth,
+			adapter,
+			jobType: "test_kitchen",
+		})
 	}
+	return runWithOptionalLogo(
+		adapter,
+		outlet,
+		paperWidth,
+		options,
+		(logoRaster) => formatTestReceipt(outlet, { paperWidth, logoRaster }),
+		{
+			...options,
+			outlet,
+			settings,
+			role,
+			paperWidth,
+			adapter,
+			jobType: "test_receipt",
+		},
+	)
+}
+
+function runWithOptionalLogo(adapter, outlet, paperWidth, options, buildFormatted, docOpts) {
+	if (adapter === "browser" || options?.logo === false || options?.logoRaster !== undefined) {
+		return printDocument(buildFormatted(options?.logoRaster ?? null), docOpts)
+	}
+	const logoUrl = resolveReceiptLogoUrl(outlet, options)
+	if (!logoUrl) {
+		return printDocument(buildFormatted(null), docOpts)
+	}
+	const maybeRaster = loadLogoRaster(logoUrl, paperWidth)
+	if (!maybeRaster || typeof maybeRaster.then !== "function") {
+		return printDocument(buildFormatted(maybeRaster || null), docOpts)
+	}
+	if (printInFlight) {
+		const error = new Error(BUSY_MESSAGE)
+		error.busy = true
+		return Promise.reject(error)
+	}
+	// Reserve the busy lock across async logo decode so concurrent clicks still reject as busy.
+	printInFlight = true
+	return maybeRaster
+		.catch(() => null)
+		.then((raster) => {
+			printInFlight = false
+			return printDocument(buildFormatted(raster), docOpts)
+		})
 }
 
 function ensureBytes(escposBytes) {
@@ -350,11 +558,20 @@ async function findWritableCharacteristic(server) {
 
 function printViaRawbt(formatted, options = {}) {
 	const bytes = ensureBytes(formatted?.escposBytes)
-	const url = `rawbt:base64,${toBase64(bytes)}`
+	const mode = options.rawbtMode === "websocket" ? "websocket" : "intent"
+	if (mode === "websocket") {
+		const url = normalizeWsUrl(options.rawbtWsUrl) || DEFAULT_RAWBT_WS_URL
+		return printViaRawbtWebSocket(bytes, {
+			url,
+			timeoutMs: Number(options.wsTimeoutMs ?? RAWBT_WS_TIMEOUT_MS),
+			createWebSocket: options.createWebSocket,
+		})
+	}
 
+	const url = `rawbt:base64,${toBase64(bytes)}`
 	if (typeof options.onRawbtIntent === "function") {
 		options.onRawbtIntent(url)
-		return Promise.resolve({ ok: true, adapter: "rawbt", url })
+		return Promise.resolve({ ok: true, adapter: "rawbt", mode: "intent", url })
 	}
 	if (typeof document === "undefined" || !document.body) {
 		return Promise.reject(
@@ -372,7 +589,72 @@ function printViaRawbt(formatted, options = {}) {
 	} finally {
 		anchor.remove()
 	}
-	return Promise.resolve({ ok: true, adapter: "rawbt", url })
+	return Promise.resolve({ ok: true, adapter: "rawbt", mode: "intent", url })
+}
+
+function printViaRawbtWebSocket(bytes, { url, timeoutMs, createWebSocket }) {
+	const WsCtor =
+		typeof createWebSocket === "function"
+			? createWebSocket
+			: typeof globalThis.WebSocket === "function"
+				? (targetUrl) => new globalThis.WebSocket(targetUrl)
+				: null
+	if (!WsCtor) {
+		return Promise.reject(new Error("WebSocket tidak didukung di browser ini."))
+	}
+	return new Promise((resolve, reject) => {
+		let settled = false
+		let ws = null
+		const fail = (message) => {
+			if (settled) {
+				return
+			}
+			settled = true
+			try {
+				ws?.close?.()
+			} catch {
+				// Ignore cleanup errors on failed socket.
+			}
+			reject(new Error(message))
+		}
+		const timer = setTimeout(
+			() => fail("Server WebSocket RawBT tidak merespons."),
+			timeoutMs,
+		)
+		try {
+			ws = WsCtor(url)
+		} catch (error) {
+			clearTimeout(timer)
+			fail(error?.message || "Server WebSocket RawBT tidak merespons.")
+			return
+		}
+		ws.binaryType = "arraybuffer"
+		ws.onerror = () => {
+			clearTimeout(timer)
+			fail("Server WebSocket RawBT tidak merespons.")
+		}
+		ws.onopen = () => {
+			clearTimeout(timer)
+			if (settled) {
+				return
+			}
+			settled = true
+			ws.send(bytes)
+			const closeWhenDrained = () => {
+				if ((ws.bufferedAmount || 0) > 0) {
+					setTimeout(closeWhenDrained, 100)
+					return
+				}
+				try {
+					ws.close?.(1000, "Work complete")
+				} catch {
+					// Ignore close errors after payload sent.
+				}
+			}
+			closeWhenDrained()
+			resolve({ ok: true, adapter: "rawbt", mode: "websocket", url })
+		}
+	})
 }
 
 async function printViaNativePlugin(
@@ -386,10 +668,18 @@ async function printViaNativePlugin(
 		if (iminPlugin && typeof iminPlugin.submit === "function") {
 			const payload = ensureEscPosInit(bytes)
 			const width = paperWidth === "80mm" ? 80 : 58
+			const startedAt = Date.now()
+			const wait = options.wait || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
 			const result = await iminPlugin.submit({
 				data: toBase64(payload),
 				width,
 			})
+			if (options.waitForPaper && (result?.ok || result?.error?.postPrint)) {
+				const remaining = estimatePrintWaitMs(payload) - (Date.now() - startedAt)
+				if (remaining > 0) {
+					await wait(remaining)
+				}
+			}
 			assertNativePrintOk(result, "Gagal mencetak pada printer iMin.")
 			return { ok: true, adapter, result }
 		}
@@ -427,11 +717,15 @@ async function printViaNativePlugin(
 			if (deviceId === null && (vendorId === null || productId === null)) {
 				throw new Error("Pilih atau isi ID printer USB terlebih dahulu.")
 			}
-			const payload = { data: toBase64(bytes) }
-			if (deviceId !== null) payload.deviceId = deviceId
-			if (vendorId !== null) payload.vendorId = vendorId
-			if (productId !== null) payload.productId = productId
-			const result = await printerPlugin.writeUsb(payload)
+			const target = {}
+			if (deviceId !== null) target.deviceId = deviceId
+			if (vendorId !== null) target.vendorId = vendorId
+			if (productId !== null) target.productId = productId
+			await ensureUsbPermission(printerPlugin, target)
+			const result = await printerPlugin.writeUsb({
+				...target,
+				data: toBase64(bytes),
+			})
 			assertNativePrintOk(result, "Gagal mencetak ke printer USB.")
 			return { ok: true, adapter, result }
 		}
@@ -484,6 +778,39 @@ async function ensureBluetoothPermission(printerPlugin) {
 	}
 }
 
+async function ensureUsbPermission(printerPlugin, target) {
+	if (
+		typeof printerPlugin.listUsbDevices !== "function" ||
+		typeof printerPlugin.requestUsbPermission !== "function"
+	) {
+		return
+	}
+	const listed = await printerPlugin.listUsbDevices()
+	if (listed?.ok === false || !Array.isArray(listed?.devices)) {
+		return
+	}
+	const match =
+		listed.devices.find(
+			(dev) => target.deviceId !== undefined && dev?.deviceId === target.deviceId,
+		) ||
+		listed.devices.find(
+			(dev) =>
+				target.vendorId !== undefined &&
+				target.productId !== undefined &&
+				dev?.vendorId === target.vendorId &&
+				dev?.productId === target.productId,
+		)
+	if (!match || match.hasPermission) {
+		return
+	}
+	const perm = await printerPlugin.requestUsbPermission({
+		deviceId: match.deviceId,
+		vendorId: match.vendorId,
+		productId: match.productId,
+	})
+	assertNativePrintOk(perm, "Izin USB ditolak.")
+}
+
 function assertNativePrintOk(result, fallbackMessage) {
 	if (result?.ok === false) {
 		const error = new Error(result?.error?.message || fallbackMessage)
@@ -495,19 +822,4 @@ function assertNativePrintOk(result, fallbackMessage) {
 		}
 		throw error
 	}
-}
-
-function normalizeOptionalString(value) {
-	return typeof value === "string" ? value.trim() : ""
-}
-
-function parseOptionalNonNegativeInt(value) {
-	if (value === null || value === undefined || value === "" || typeof value === "boolean") {
-		return null
-	}
-	const num = Number(value)
-	if (!Number.isInteger(num) || num < 0) {
-		return null
-	}
-	return num
 }

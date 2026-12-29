@@ -1016,112 +1016,13 @@ class TestOrdersApi(IntegrationTestCase):
 			],
 		)
 
-	def test_cashier_void_and_return_require_refund_code_when_policy_enabled(self):
-		from ropi_pos_2.api import orders, refund_codes
-
-		frappe.db.set_value(
-			"POS 2 Outlet",
-			self.outlet_a.name,
-			{"allow_cashier_void": 1, "require_cashier_refund_code": 1},
-		)
-		frappe.set_user(self.manager_a.name)
-		inactive_code = refund_codes.create_refund_code(
-			self.outlet_a.name,
-			refund_code="OFF001",
-			max_uses=0,
-		)
-		# Creating a newer code automatically deactivates OFF001.
-		single_use = refund_codes.create_refund_code(
-			self.outlet_a.name,
-			refund_code="ONE001",
-			description="Sekali pakai",
-			max_uses=1,
-		)
-		self.assertEqual(frappe.db.get_value("POS 2 Refund Code", inactive_code["name"], "is_active"), 0)
-
-		self._open_shift(self.cashier_a.name, self.outlet_a.name)
-		ord_void = self._submit_order(
-			self.cashier_a.name,
-			self.outlet_a.name,
-			req_id="ord-rfc-void",
-			items=[{"product": self.prod_bread.name, "qty": 1}],
-			payment_method=self.pm_tunai_a.name,
-		)
-		ord_ret = self._submit_order(
-			self.cashier_a.name,
-			self.outlet_a.name,
-			req_id="ord-rfc-ret",
-			items=[{"product": self.prod_bread.name, "qty": 2}],
-			payment_method=self.pm_tunai_a.name,
-		)
-		ord_mgr = self._submit_order(
-			self.cashier_a.name,
-			self.outlet_a.name,
-			req_id="ord-rfc-mgr",
-			items=[{"product": self.prod_bread.name, "qty": 1}],
-			payment_method=self.pm_tunai_a.name,
-		)
-
-		frappe.set_user(self.cashier_a.name)
-		with self.assertRaises(frappe.ValidationError):
-			orders.void_order(self.outlet_a.name, ord_void["name"], "Salah input")
-		with self.assertRaises(frappe.ValidationError):
-			orders.void_order(self.outlet_a.name, ord_void["name"], "Salah input", refund_code="WRONG9")
-		with self.assertRaises(frappe.ValidationError):
-			orders.void_order(self.outlet_a.name, ord_void["name"], "Salah input", refund_code="OFF001")
-		self.assertEqual(frappe.db.get_value("POS 2 Order", ord_void["name"], "status"), "Paid")
-
-		voided = orders.void_order(
-			self.outlet_a.name,
-			ord_void["name"],
-			"Salah input",
-			refund_code="one001",
-		)
-		self.assertEqual(voided["status"], "Voided")
-		self.assertEqual(voided["refund_code_used"], "ONE001")
-		self.assertEqual(frappe.db.get_value("POS 2 Refund Code", single_use["name"], "used_count"), 1)
-		self.assertEqual(frappe.db.get_value("POS 2 Refund Code", single_use["name"], "is_active"), 0)
-
-		# Exhausted single-use code must fail on subsequent return.
-		with self.assertRaises(frappe.ValidationError):
-			orders.create_return(
-				self.outlet_a.name,
-				ord_ret["name"],
-				[{"order_item": ord_ret["items"][0]["name"], "qty": 1}],
-				"Rusak",
-				refund_code="ONE001",
-			)
-
-		# Manager issues a fresh code for the return after ONE001 is exhausted.
-		frappe.set_user(self.manager_a.name)
-		ret_code = refund_codes.create_refund_code(
-			self.outlet_a.name,
-			refund_code="RET002",
-			max_uses=2,
-		)
-		frappe.set_user(self.cashier_a.name)
-
-		returned = orders.create_return(
-			self.outlet_a.name,
-			ord_ret["name"],
-			[{"order_item": ord_ret["items"][0]["name"], "qty": 1}],
-			"Rusak",
-			refund_code=ret_code["refund_code"],
-		)
-		self.assertEqual(returned["status"], "Returned")
-		self.assertEqual(returned["refund_code_used"], "RET002")
-
-		# Manager bypasses refund code requirement.
-		frappe.set_user(self.manager_a.name)
-		mgr_voided = orders.void_order(self.outlet_a.name, ord_mgr["name"], "Manager override")
-		self.assertEqual(mgr_voided["status"], "Voided")
-		self.assertEqual(mgr_voided["refund_code_used"], "")
-
-	def test_list_orders_includes_shift_label_and_refund_code_used(self):
+	def test_list_orders_includes_shift_label(self):
 		from ropi_pos_2.api import orders, shifts
 
 		frappe.set_user(self.manager_a.name)
-		shifts.open_shift(self.outlet_a.name, opening_cash=100000, shift_label="Shift 1 05.00 - 13.00")
+		opened = shifts.open_shift(
+			self.outlet_a.name, opening_cash=100000, shift_label="Shift 1 05.00 - 13.00"
+		)
 		created = self._submit_order(
 			self.manager_a.name,
 			self.outlet_a.name,
@@ -1133,8 +1034,8 @@ class TestOrdersApi(IntegrationTestCase):
 		rows = orders.list_orders(self.outlet_a.name)
 		match = next((row for row in rows if row["name"] == created["name"]), None)
 		self.assertIsNotNone(match)
-		self.assertEqual(match["shift_label"], "Shift 1 05.00 - 13.00")
-		self.assertEqual(match["refund_code_used"], "")
+		self.assertTrue(match["shift_label"])
+		self.assertEqual(match["shift_label"], opened["shift_label"])
 
 	@staticmethod
 	def _extract_locked_table(sql: str) -> str:

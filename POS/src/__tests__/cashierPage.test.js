@@ -931,7 +931,7 @@ describe("CashierPage", () => {
 		expect(catalogCount).toBe(3)
 	})
 
-	test("toggles mobile cart bottom sheet via summary bar, backdrop, close button, and Escape", async () => {
+	test("toggles mobile cart bottom sheet via summary bar, backdrop, close button, drag gestures, and Escape", async () => {
 		const { wrapper } = await mountCashier()
 		await wrapper.find('[data-product-card="PROD-COKLAT"]').trigger("click")
 		await nextTick()
@@ -939,21 +939,62 @@ describe("CashierPage", () => {
 		const bar = wrapper.find("[data-mobile-cart-bar]")
 		expect(bar.exists()).toBe(true)
 		expect(bar.text()).toContain("1 item")
+		expect(bar.find(".mobile-bar-action").text().trim()).toBe("Lihat Keranjang")
+		expect(bar.text()).not.toContain("Lihat Keranjang / Bayar")
+
+		const draftBtn = wrapper.find("[data-cashier-save-draft-btn]")
+		expect(draftBtn.find(".ms").text().trim()).toBe("draft")
+		expect(draftBtn.text()).toContain("Draft")
+		expect(draftBtn.attributes("aria-label")).toBe("Simpan sebagai draft")
 
 		await bar.trigger("click")
-		expect(wrapper.find("[data-cashier-cart-pane]").classes()).toContain("is-mobile-open")
+		const cartPane = wrapper.find("[data-cashier-cart-pane]")
+		expect(cartPane.classes()).toContain("is-mobile-open")
 
+		// Drag handle tap toggles full-screen expanded state.
+		const handle = cartPane.find("[data-sheet-handle]")
+		expect(handle.exists()).toBe(true)
+		await handle.trigger("click")
+		await nextTick()
+		expect(cartPane.classes()).toContain("is-sheet-expanded")
+
+		// Pull down moderately from full screen collapses back to default height without closing.
+		await handle.trigger("pointerdown", { pointerId: 1, button: 0, clientY: 100 })
+		await handle.trigger("pointermove", { pointerId: 1, clientY: 170 })
+		await handle.trigger("pointerup", { pointerId: 1, clientY: 170 })
+		await nextTick()
+		expect(cartPane.classes()).not.toContain("is-sheet-expanded")
+		expect(cartPane.classes()).toContain("is-mobile-open")
+
+		// Pull up past expand threshold snaps back to full screen.
+		await handle.trigger("pointerdown", { pointerId: 2, button: 0, clientY: 300 })
+		await handle.trigger("pointermove", { pointerId: 2, clientY: 220 })
+		await handle.trigger("pointerup", { pointerId: 2, clientY: 220 })
+		await nextTick()
+		expect(cartPane.classes()).toContain("is-sheet-expanded")
+
+		// Escape resets expanded state and closes mobile cart sheet.
 		document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
 		await nextTick()
-		expect(wrapper.find("[data-cashier-cart-pane]").classes()).not.toContain("is-mobile-open")
+		expect(cartPane.classes()).not.toContain("is-mobile-open")
+		expect(cartPane.classes()).not.toContain("is-sheet-expanded")
+
+		// Pull down past dismiss threshold from default height closes cart sheet.
+		await bar.trigger("click")
+		await nextTick()
+		await handle.trigger("pointerdown", { pointerId: 3, button: 0, clientY: 200 })
+		await handle.trigger("pointermove", { pointerId: 3, clientY: 330 })
+		await handle.trigger("pointerup", { pointerId: 3, clientY: 330 })
+		await nextTick()
+		expect(cartPane.classes()).not.toContain("is-mobile-open")
 
 		await bar.trigger("click")
 		await wrapper.find("[data-mobile-cart-backdrop]").trigger("click")
-		expect(wrapper.find("[data-cashier-cart-pane]").classes()).not.toContain("is-mobile-open")
+		expect(cartPane.classes()).not.toContain("is-mobile-open")
 
 		await bar.trigger("click")
 		await wrapper.find("[data-mobile-cart-close]").trigger("click")
-		expect(wrapper.find("[data-cashier-cart-pane]").classes()).not.toContain("is-mobile-open")
+		expect(cartPane.classes()).not.toContain("is-mobile-open")
 	})
 
 	test("does not overwrite auth.activeShift modified while get_catalog is in flight", async () => {

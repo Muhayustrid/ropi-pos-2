@@ -11,6 +11,8 @@ CAPABILITY_FIELDS = (
 	"can_join_shift",
 	"can_view_hpp",
 	"can_manage_catalog",
+	"can_copy_erpnext_items",
+	"can_manage_global_price_lists",
 	"can_manage_inventory",
 	"can_manage_purchasing",
 	"can_manage_expenses",

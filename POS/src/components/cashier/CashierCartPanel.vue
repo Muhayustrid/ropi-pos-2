@@ -1,15 +1,42 @@
 <template>
 	<aside
 		id="cashier-cart-panel"
+		ref="panelRef"
 		class="cashier-cart-panel"
-		:class="{ 'is-mobile-open': mobileOpen }"
+		:class="{
+			'is-mobile-open': mobileOpen,
+			'is-sheet-expanded': mobileOpen && sheetDrag.isExpanded.value,
+			'is-sheet-dragging': mobileOpen && sheetDrag.isDragging.value,
+		}"
+		:style="sheetDrag.sheetStyle.value"
 		data-cashier-cart-pane
 		:role="mobileOpen ? 'dialog' : undefined"
 		:aria-modal="mobileOpen ? 'true' : undefined"
 		:aria-label="t('cashier.cartTitle')"
 	>
-		<div class="cart-sheet-grab" aria-hidden="true"><span /></div>
-		<div class="cart-sheet-head">
+		<button
+			type="button"
+			class="cart-sheet-grab"
+			data-sheet-handle
+			:aria-expanded="String(sheetDrag.isExpanded.value)"
+			:aria-label="t('common.sheetDragHandle')"
+			@click="sheetDrag.toggleExpanded($event)"
+			@pointerdown="sheetDrag.handlePointerDown"
+			@pointermove="sheetDrag.handlePointerMove"
+			@pointerup="sheetDrag.handlePointerUp"
+			@pointercancel="sheetDrag.handlePointerCancel"
+			@lostpointercapture="sheetDrag.handlePointerCancel"
+		>
+			<span aria-hidden="true" />
+		</button>
+		<div
+			class="cart-sheet-head"
+			@pointerdown="sheetDrag.handlePointerDown"
+			@pointermove="sheetDrag.handlePointerMove"
+			@pointerup="sheetDrag.handlePointerUp"
+			@pointercancel="sheetDrag.handlePointerCancel"
+			@lostpointercapture="sheetDrag.handlePointerCancel"
+		>
 			<div class="cart-sheet-title">
 				<span>{{ t("cashier.cartTitle") }}</span>
 				<span v-if="cart.itemCount > 0" class="cart-sheet-count tabular-nums">
@@ -543,10 +570,15 @@
 					type="button"
 					class="btn btn-secondary cart-draft-btn"
 					data-cashier-save-draft-btn
+					:aria-label="
+						cart.activeDraftName
+							? t('cashier.updateDraftAria')
+							: t('cashier.saveDraftAria')
+					"
 					:disabled="!cart.items.length || shiftDisabled || savingDraft"
 					@click="emit('save-draft')"
 				>
-					<span class="ms" aria-hidden="true">save</span>
+					<span class="ms" aria-hidden="true">draft</span>
 					<span>
 						{{
 							savingDraft
@@ -578,6 +610,7 @@ import CashierCustomerPicker from "@/components/cashier/CashierCustomerPicker.vu
 import AnimatedNumber from "@/components/ui/AnimatedNumber.vue"
 import IndonesianNumberInput from "@/components/ui/IndonesianNumberInput.vue"
 import NoticeBanner from "@/components/ui/NoticeBanner.vue"
+import { useDraggableSheet } from "@/composables/useDraggableSheet"
 import { useCartStore } from "@/stores/cart"
 import { formatRupiah, t } from "@/utils/i18n"
 
@@ -593,6 +626,7 @@ const props = defineProps({
 	draftCount: { type: Number, default: 0 },
 	savingDraft: { type: Boolean, default: false },
 	mobileOpen: { type: Boolean, default: false },
+	backdropEl: { type: Object, default: null },
 })
 
 const emit = defineEmits([
@@ -612,6 +646,20 @@ const emit = defineEmits([
 ])
 
 const cart = useCartStore()
+const panelRef = ref(null)
+
+const sheetDrag = useDraggableSheet({
+	sheetRef: panelRef,
+	backdropRef: () => props.backdropEl || null,
+	isOpen: computed(() => props.mobileOpen),
+	enabled: computed(() => props.mobileOpen),
+	onClose: () => emit("close-mobile"),
+	initialHeightRatio: 0.78,
+	fullHeightRatio: 1,
+	dismissThresholdPx: 100,
+	dismissVelocity: 0.55,
+	expandDeltaPx: 48,
+})
 
 const activeTool = ref("")
 const couponDraft = ref("")
@@ -1517,16 +1565,20 @@ watch(
 	gap: 8px;
 }
 .cart-draft-btn {
+	flex: 0 0 auto;
 	min-height: 46px;
-	padding: 0 12px;
+	padding: 0 14px;
 	border-radius: 12px;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	gap: 6px;
+	gap: 5px;
 	font-size: 13.5px;
 	font-weight: 600;
 	white-space: nowrap;
+}
+.cart-draft-btn .ms {
+	font-size: 18px;
 }
 .cart-draft-badge {
 	display: inline-flex;
@@ -1647,7 +1699,7 @@ watch(
 		right: 0;
 		bottom: 0;
 		width: 100%;
-		max-height: 88dvh;
+		max-height: 78dvh;
 		border-left: 0;
 		border-radius: 20px 20px 0 0;
 		box-shadow: 0 -20px 50px rgba(15, 23, 42, 0.22);
@@ -1657,11 +1709,36 @@ watch(
 	.cashier-cart-panel.is-mobile-open {
 		display: flex;
 	}
+	.cashier-cart-panel.is-sheet-expanded {
+		height: 100dvh !important;
+		max-height: 100dvh !important;
+		border-radius: 0 !important;
+		padding-top: env(safe-area-inset-top, 0px);
+	}
+	.cashier-cart-panel.is-sheet-dragging {
+		transition: none !important;
+	}
 	.cart-sheet-grab {
+		position: relative;
 		display: flex;
+		align-items: center;
 		justify-content: center;
-		padding: 10px 0 4px;
+		width: 100%;
+		height: 32px;
+		padding: 10px 0 6px;
+		border: 0;
+		background: transparent;
+		cursor: grab;
+		touch-action: none;
 		flex-shrink: 0;
+	}
+	.cart-sheet-grab::before {
+		content: "";
+		position: absolute;
+		inset: -6px 0;
+	}
+	.cart-sheet-grab:active {
+		cursor: grabbing;
 	}
 	.cart-sheet-grab span {
 		width: 40px;
@@ -1676,6 +1753,7 @@ watch(
 		padding: 4px 14px 10px;
 		border-bottom: 1px solid var(--v2-border, #e8eef6);
 		flex-shrink: 0;
+		touch-action: none;
 	}
 	.cart-sheet-title {
 		display: flex;

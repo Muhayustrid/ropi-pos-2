@@ -10,7 +10,6 @@ const EXPECTED_ROUTE_PATHS = [
 	"/cashier",
 	"/more",
 	"/transactions",
-	"/sales/refund-codes",
 	"/promotions",
 	"/daily-stock",
 	"/inventory/in",
@@ -93,11 +92,11 @@ describe("SPA router and role guards", () => {
 		vi.unstubAllGlobals()
 	})
 
-	test("registers all 34 spec routes plus catch-all", () => {
+	test("registers all 33 spec routes plus catch-all", () => {
 		const concretePaths = appRoutes
 			.filter((route) => !route.path.includes("pathMatch"))
 			.map((route) => route.path)
-		expect(concretePaths).toHaveLength(34)
+		expect(concretePaths).toHaveLength(33)
 		expect(concretePaths).toEqual(EXPECTED_ROUTE_PATHS)
 	})
 
@@ -213,7 +212,6 @@ describe("SPA router and role guards", () => {
 			"/users",
 			"/purchasing/suppliers",
 			"/settings",
-			"/sales/refund-codes",
 			"/promotions",
 		]
 		for (const target of blockedPaths) {
@@ -281,7 +279,6 @@ describe("SPA router and role guards", () => {
 		}
 
 		for (const allowed of [
-			"/sales/refund-codes",
 			"/promotions",
 			"/inventory/stock",
 			"/inventory/ledger",

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router"
 import { useAuthStore } from "@/stores/auth"
 import { t } from "@/utils/i18n"
+import { getCapacitorPlugin, getNativeOrigin, isNativeAndroid } from "@/utils/native/nativeApp"
 
 export const ROLE_CASHIER = "POS 2 Cashier"
 export const ROLE_MANAGER = "POS 2 Manager"
@@ -17,7 +18,6 @@ const DashboardPage = () => import("@/pages/DashboardPage.vue")
 const CashierPage = () => import("@/pages/CashierPage.vue")
 const MoreSettingsPage = () => import("@/pages/MoreSettingsPage.vue")
 const TransactionsPage = () => import("@/pages/TransactionsPage.vue")
-const RefundCodesPage = () => import("@/pages/RefundCodesPage.vue")
 const CatalogProductsPage = () => import("@/pages/CatalogProductsPage.vue")
 const CatalogPriceListsPage = () => import("@/pages/CatalogPriceListsPage.vue")
 const CatalogTaxonomyPage = () => import("@/pages/CatalogTaxonomyPage.vue")
@@ -87,18 +87,6 @@ export const appRoutes = [
 			roles: ALL_ROLES,
 			anyCapability: ["can_sell", "can_view_reports"],
 			title: "Manajemen Penjualan",
-			group: "TRANSAKSI",
-			parent: "Penjualan",
-		},
-	},
-	{
-		path: "/sales/refund-codes",
-		name: "RefundCodes",
-		component: RefundCodesPage,
-		meta: {
-			roles: MANAGER_ADMIN,
-			capability: "can_join_shift",
-			title: "Kode Refund",
 			group: "TRANSAKSI",
 			parent: "Penjualan",
 		},
@@ -487,6 +475,9 @@ export function createAppRouter(history = createWebHistory("/ropi-pos-2")) {
 		if (!auth.initialized) {
 			if (isBootGuest()) {
 				auth.clearSession()
+			} else if (await isNativeOriginUnset()) {
+				// First launch in the Android APK has no server URL yet; open Login cleanly.
+				auth.clearSession()
 			} else {
 				try {
 					await auth.loadContext()
@@ -595,4 +586,16 @@ function isBootAuthenticated() {
 
 function isBootGuest() {
 	return typeof window !== "undefined" && window.boot?.user === "Guest"
+}
+
+async function isNativeOriginUnset() {
+	if (!isNativeAndroid()) {
+		return false
+	}
+	const connection = getCapacitorPlugin("FrappeConnection")
+	if (!connection || typeof connection.getOrigin !== "function") {
+		return false
+	}
+	const origin = await getNativeOrigin()
+	return !origin
 }

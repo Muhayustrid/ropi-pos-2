@@ -1,6 +1,7 @@
 <template>
 	<Teleport to="body" :disabled="inline">
 		<div
+			:ref="(el) => { backdropRef = el }"
 			v-bind="$attrs"
 			class="cashier-modal-backdrop"
 			:class="{
@@ -12,10 +13,17 @@
 			@keydown="handleKeydown"
 		>
 			<section
-				ref="panel"
+				:ref="(el) => { panel = el }"
 				class="cashier-modal-window"
-				:class="[size, { 'form-sheet': isSheet, 'form-sheet-full': expanded }]"
-				:style="dragStyle"
+				:class="[
+					size,
+					{
+						'form-sheet': isSheet,
+						'form-sheet-full': isSheet && sheetDrag.isExpanded.value,
+						'form-sheet-dragging': isSheet && sheetDrag.isDragging.value,
+					},
+				]"
+				:style="sheetDrag.sheetStyle.value"
 				:role="role"
 				aria-modal="true"
 				:aria-labelledby="titleId"
@@ -26,20 +34,27 @@
 					v-if="isSheet"
 					type="button"
 					class="form-sheet-handle"
-					:aria-expanded="expanded"
+					data-sheet-handle
+					:aria-expanded="String(sheetDrag.isExpanded.value)"
 					:aria-controls="bodyId"
-					:aria-label="
-						expanded ? t('common.collapsePanel') : t('common.expandPanel')
-					"
-					@click="toggleSheet"
-					@pointerdown="startDrag"
-					@pointermove="moveDrag"
-					@pointerup="finishDrag"
-					@pointercancel="cancelDrag"
+					:aria-label="t('common.sheetDragHandle')"
+					@click="sheetDrag.toggleExpanded($event)"
+					@pointerdown="sheetDrag.handlePointerDown"
+					@pointermove="sheetDrag.handlePointerMove"
+					@pointerup="sheetDrag.handlePointerUp"
+					@pointercancel="sheetDrag.handlePointerCancel"
+					@lostpointercapture="sheetDrag.handlePointerCancel"
 				>
 					<span aria-hidden="true" />
 				</button>
-				<div class="cashier-modal-header">
+				<div
+					class="cashier-modal-header"
+					@pointerdown="sheetDrag.handlePointerDown"
+					@pointermove="sheetDrag.handlePointerMove"
+					@pointerup="sheetDrag.handlePointerUp"
+					@pointercancel="sheetDrag.handlePointerCancel"
+					@lostpointercapture="sheetDrag.handlePointerCancel"
+				>
 					<div :id="titleId" class="cashier-modal-title">{{ title }}</div>
 					<button
 						v-if="!footerClose && dismissible"
@@ -66,6 +81,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, useId } from "vue"
+import { useDraggableSheet } from "@/composables/useDraggableSheet"
 import { useFormSheetLayout } from "@/composables/useFormSheetLayout"
 import { t } from "@/utils/i18n"
 
@@ -94,6 +110,7 @@ const props = defineProps({
 
 const emit = defineEmits(["close"])
 
+const backdropRef = ref(null)
 const panel = ref(null)
 const bodyEl = ref(null)
 const titleId = useId()
@@ -110,27 +127,12 @@ const resolvedCloseLabel = computed(() => props.closeLabel || t("common.close"))
 // Scoped non-dismissible gates stay below global body modals and leave shell navigation reachable.
 const managesDialogStack = !(props.inline && !props.dismissible)
 
-const expanded = ref(false)
-const dragOffset = ref(0)
-let dragOrigin
-let dragPointer
-let startHeight
-let ignoreClick = false
 let opener
 
 // Global stack ensures Escape closes only the topmost dialog even when focus is on <body>.
 globalThis.__ropiPos2DialogStack ??= []
 const dialogStack = globalThis.__ropiPos2DialogStack
 const stackToken = {}
-
-const dragStyle = computed(() => {
-	if (!isSheet.value || !dragOffset.value) {
-		return null
-	}
-	return dragOffset.value < 0
-		? { "--form-sheet-drag-height": `${startHeight - dragOffset.value}px` }
-		: { transform: `translateY(${dragOffset.value}px)` }
-})
 
 function isTopDialog() {
 	return managesDialogStack ? dialogStack.at(-1) === stackToken : dialogStack.length === 0
@@ -142,6 +144,19 @@ function requestClose() {
 	}
 	emit("close")
 }
+
+const sheetDrag = useDraggableSheet({
+	sheetRef: panel,
+	backdropRef,
+	isOpen: true,
+	enabled: () => isSheet.value && isTopDialog() && !props.busy,
+	onClose: requestClose,
+	initialHeightRatio: 0.82,
+	fullHeightRatio: 1,
+	dismissThresholdPx: 100,
+	dismissVelocity: 0.55,
+	expandDeltaPx: 48,
+})
 
 function onDocumentKeydown(event) {
 	if (!props.dismissible || event.key !== "Escape" || !isTopDialog() || event.defaultPrevented) {
@@ -189,65 +204,6 @@ function handleKeydown(event) {
 		event.preventDefault()
 		first.focus()
 	}
-}
-
-function startDrag(event) {
-	if (event.button !== 0 || !isTopDialog() || dragOrigin !== undefined) {
-		return
-	}
-	dragOrigin = event.clientY
-	startHeight = panel.value?.getBoundingClientRect().height || 0
-	dragPointer = event.pointerId
-	ignoreClick = false
-	event.currentTarget.setPointerCapture?.(dragPointer)
-}
-
-function moveDrag(event) {
-	if (dragOrigin === undefined || event.pointerId !== dragPointer) {
-		return
-	}
-	const delta = event.clientY - dragOrigin
-	if (Math.abs(delta) > 8) {
-		ignoreClick = true
-	}
-	dragOffset.value = expanded.value ? Math.max(0, delta) : delta
-}
-
-function cancelDrag() {
-	dragOrigin = undefined
-	dragPointer = undefined
-	dragOffset.value = 0
-}
-
-function finishDrag(event) {
-	if (dragOrigin === undefined || event.pointerId !== dragPointer) {
-		return
-	}
-	const delta = event.clientY - dragOrigin
-	cancelDrag()
-	if (Math.abs(delta) > 8) {
-		ignoreClick = true
-	}
-	if (!isTopDialog()) {
-		return
-	}
-	if (delta <= -64) {
-		expanded.value = true
-	} else if (delta >= 64 && expanded.value) {
-		expanded.value = false
-	} else if (delta >= 96) {
-		requestClose()
-	}
-}
-
-function toggleSheet(event) {
-	if (!isTopDialog()) {
-		return
-	}
-	if (!ignoreClick || event.detail === 0) {
-		expanded.value = !expanded.value
-	}
-	ignoreClick = false
 }
 
 function scrollToTop() {
@@ -368,9 +324,9 @@ onBeforeUnmount(() => {
 		transform: translateY(0) scale(1);
 	}
 }
-.form-sheet-backdrop {
+.cashier-modal-backdrop.form-sheet-backdrop {
 	align-items: flex-end !important;
-	justify-content: center;
+	justify-content: center !important;
 	padding: 0 !important;
 }
 .cashier-modal-window.form-sheet {
@@ -378,11 +334,16 @@ onBeforeUnmount(() => {
 	flex-direction: column;
 	width: 100% !important;
 	max-width: none !important;
-	height: var(--form-sheet-drag-height, auto) !important;
-	max-height: min(var(--form-sheet-drag-height, 86dvh), 100dvh) !important;
-	border-radius: 18px 18px 0 0 !important;
+	height: auto !important;
+	max-height: 82dvh !important;
+	margin: 0 !important;
+	border-radius: 20px 20px 0 0 !important;
 	overflow: hidden;
 	animation: pn-sheet-up 240ms var(--ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
+}
+.cashier-modal-window.form-sheet .cashier-modal-header {
+	padding-top: 4px !important;
+	touch-action: none;
 }
 @keyframes pn-sheet-up {
 	from {
@@ -394,27 +355,41 @@ onBeforeUnmount(() => {
 		opacity: 1;
 	}
 }
-.cashier-modal-window.form-sheet-full {
+.cashier-modal-window.form-sheet.form-sheet-full {
 	height: 100dvh !important;
 	max-height: 100dvh !important;
 	border-radius: 0 !important;
+	padding-top: env(safe-area-inset-top, 0px);
+}
+.cashier-modal-window.form-sheet.form-sheet-dragging {
+	transition: none !important;
 }
 .form-sheet-handle {
+	position: relative;
 	display: grid;
 	place-items: center;
-	flex: 0 0 36px;
+	flex: 0 0 32px;
+	height: 32px;
 	width: 100%;
 	border: 0;
 	background: transparent;
 	cursor: grab;
 	touch-action: none;
 }
+.form-sheet-handle::before {
+	content: "";
+	position: absolute;
+	inset: -6px 0;
+}
+.form-sheet-handle:active {
+	cursor: grabbing;
+}
 .form-sheet-handle span {
 	width: 44px;
 	height: 4px;
-	border-radius: 2px;
+	border-radius: 999px;
 	background: #94a3b8;
-	opacity: 0.45;
+	opacity: 0.55;
 }
 @media (max-width: 767px) {
 	.cashier-modal-close {

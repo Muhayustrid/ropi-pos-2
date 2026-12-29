@@ -5,6 +5,7 @@ import { createMemoryHistory } from "vue-router"
 
 vi.mock("@/utils/print/printService", () => ({
 	printShiftClosing: vi.fn(),
+	printShiftHistoryReport: vi.fn(),
 	printCustomerReceipt: vi.fn(),
 	printKitchenSlip: vi.fn(),
 	getDevicePrintSettings: vi.fn(() => ({ adapter: "browser", paper_width: "58mm" })),
@@ -16,7 +17,7 @@ import ReportsShiftsPage from "@/pages/ReportsShiftsPage.vue"
 import { createAppRouter } from "@/router"
 import { useAuthStore } from "@/stores/auth"
 import { useCartStore } from "@/stores/cart"
-import { printShiftClosing } from "@/utils/print/printService"
+import { printShiftClosing, printShiftHistoryReport } from "@/utils/print/printService"
 
 const PENDING_ATTEMPT_KEY = "ropi_pos_2_pending_attempt"
 
@@ -397,6 +398,7 @@ describe("ShiftActionDialogs", () => {
 		window.boot = { csrf_token: "csrf-test-123", user: "kasir@example.com" }
 		vi.stubGlobal("fetch", vi.fn())
 		printShiftClosing.mockReset()
+		printShiftHistoryReport.mockReset()
 	})
 
 	afterEach(() => {
@@ -440,7 +442,7 @@ describe("ShiftActionDialogs", () => {
 		expect(wrapper.emitted("update:open")).toEqual([[false]])
 	})
 
-	test("close mode loads summary, displays live cash difference, closes shift, and prints receipt", async () => {
+	test("close mode loads distilled compact summary, displays live cash difference, closes shift, and prints receipt", async () => {
 		const summary = makeShiftSummary()
 		const closed = makeShiftSummary({
 			status: "Closed",
@@ -456,8 +458,18 @@ describe("ShiftActionDialogs", () => {
 		const { wrapper, auth } = mountDialog({ mode: "close", shift: summary }, "POS 2 Cashier", summary)
 		await flushPromises()
 
-		expect(wrapper.text()).toContain("Siti Rahma")
+		// Compact Tutup Kasir omits the 7-field meta box and zero-value rows (Retur = 0) and empty expense box.
+		expect(wrapper.find(".shift-meta-grid").exists()).toBe(false)
+		expect(wrapper.find("[data-shift-summary-compact]").exists()).toBe(true)
+		expect(wrapper.find("[data-closing-subtitle]").text()).toContain("Shift Pagi")
+		expect(wrapper.find("[data-closing-subtitle]").text()).toContain("08:00")
 		expect(wrapper.text()).toContain("Rp 350.000")
+		expect(wrapper.text()).toContain("Diskon")
+		expect(wrapper.text()).toContain("Void")
+		expect(wrapper.text()).not.toContain("Retur")
+		expect(wrapper.find("[data-closing-expenses-list]").exists()).toBe(false)
+		expect(wrapper.find("[data-toggle-shift-expense]").text()).toContain("+ Pengeluaran Kas")
+		expect(wrapper.find("[data-closing-notes]").element.tagName).toBe("INPUT")
 
 		await wrapper.find("[data-closing-cash]").setValue("340.000")
 		await flushPromises()
@@ -675,6 +687,7 @@ describe("ReportsShiftsPage", () => {
 		window.boot = { csrf_token: "csrf-test-123", user: "manager@example.com" }
 		vi.stubGlobal("fetch", vi.fn())
 		printShiftClosing.mockReset()
+		printShiftHistoryReport.mockReset()
 	})
 
 	afterEach(() => {
@@ -746,6 +759,7 @@ describe("ReportsShiftsPage", () => {
 			.mockResolvedValueOnce(jsonResponse({ message: { ...openShift, status: "Closed" } }))
 			.mockResolvedValueOnce(jsonResponse({ message: makeShiftReportPayload([closedShift]) }))
 		printShiftClosing.mockResolvedValueOnce({ ok: true })
+		printShiftHistoryReport.mockResolvedValueOnce({ ok: true })
 
 		const { wrapper } = await mountPage()
 		expect(wrapper.text()).toContain("Siti Rahma")
@@ -755,6 +769,11 @@ describe("ReportsShiftsPage", () => {
 		expect(wrapper.find("[data-report-bar-chart]").exists()).toBe(true)
 		expect(wrapper.find("[data-report-donut-chart]").exists()).toBe(true)
 
+		// Header Cetak Laporan prints through printService (works on Android APK & Web).
+		await wrapper.find("[data-print-report]").trigger("click")
+		await flushPromises()
+		expect(printShiftHistoryReport).toHaveBeenCalledTimes(1)
+
 		await wrapper.find('[data-period-preset="7d"]').trigger("click")
 		await flushPromises()
 		expect(lastCallArgs("ropi_pos_2.api.shifts.get_shift_report")).toMatchObject({
@@ -763,8 +782,11 @@ describe("ReportsShiftsPage", () => {
 
 		await wrapper.find('[data-shift-row="SHIFT-OPEN"]').trigger("click")
 		await flushPromises()
-		expect(wrapper.find("[data-shift-detail-dialog]").text()).toContain("OUT-1-20261220-0001")
-		expect(wrapper.find("[data-shift-detail-dialog]").text()).not.toContain("SHIFT-OPEN")
+		const detailDialog = wrapper.find("[data-shift-detail-dialog]")
+		expect(detailDialog.find(".shift-meta-grid").exists()).toBe(true)
+		expect(detailDialog.text()).toContain("Siti Rahma")
+		expect(detailDialog.text()).toContain("OUT-1-20261220-0001")
+		expect(detailDialog.text()).not.toContain("SHIFT-OPEN")
 
 		await wrapper.find("[data-detail-print]").trigger("click")
 		await flushPromises()

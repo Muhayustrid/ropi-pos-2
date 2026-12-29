@@ -89,108 +89,6 @@
 						data-product-sku
 						:placeholder="t('products.skuPlaceholder')"
 					/>
-					<div class="sku-auto-row" data-sku-auto-controls>
-						<select
-							v-if="skuPrefixes.length"
-							v-model="selectedPrefix"
-							class="form-input form-select sku-prefix-select"
-							data-sku-prefix-select
-							:aria-label="t('products.skuAutoPrefixLabel')"
-						>
-							<option v-for="item in skuPrefixes" :key="item.prefix" :value="item.prefix">
-								{{ item.label ? `${item.prefix} (${item.label})` : item.prefix }}
-							</option>
-						</select>
-						<button
-							v-if="skuPrefixes.length"
-							type="button"
-							class="btn btn-secondary sku-gen-btn"
-							data-generate-sku-btn
-							:disabled="generatingSku || !selectedPrefix"
-							@click="generateAutoSku"
-						>
-							<span class="ms" aria-hidden="true">sync</span>
-							<span>{{
-								generatingSku ? t("products.skuAutoGenerating") : t("products.skuAutoGenerate")
-							}}</span>
-						</button>
-						<button
-							v-if="canManageGlobalAdmin"
-							type="button"
-							class="btn btn-secondary inline-plus-btn"
-							:class="{ 'is-labeled': !skuPrefixes.length }"
-							data-open-quick-prefix
-							:aria-label="t('products.skuPrefixQuickAdd')"
-							:title="t('products.skuPrefixQuickAdd')"
-							@click="toggleQuickPrefix"
-						>
-							<span class="ms" aria-hidden="true">add</span>
-							<span v-if="!skuPrefixes.length">{{ t("products.skuPrefixQuickAdd") }}</span>
-						</button>
-					</div>
-					<p
-						v-if="!loadingSkuPrefixes && !skuPrefixes.length && !canManageGlobalAdmin && !quickPrefixOpen"
-						class="field-hint"
-					>
-						{{ t("products.skuAutoNoPrefixOutletAdmin") }}
-					</p>
-					<p v-if="skuAutoError" class="inline-error">{{ skuAutoError }}</p>
-
-					<div v-if="quickPrefixOpen && canManageGlobalAdmin" class="quick-add-box" data-quick-prefix-box>
-						<strong class="quick-add-title">{{ t("products.skuPrefixQuickTitle") }}</strong>
-						<div class="quick-prefix-grid">
-							<label class="quick-field">
-								<span class="quick-label">{{ t("settings.skuPrefixCode") }}</span>
-								<input
-									v-model="quickPrefixForm.prefix"
-									type="text"
-									maxlength="16"
-									autocapitalize="characters"
-									autocorrect="off"
-									class="form-input quick-input"
-									data-quick-prefix-code
-									placeholder="ROT"
-									@input="quickPrefixForm.prefix = String(quickPrefixForm.prefix || '').toUpperCase().replace(/[^A-Z0-9]/g, '')"
-								/>
-							</label>
-							<label class="quick-field">
-								<span class="quick-label">{{ t("settings.skuPrefixLabel") }}</span>
-								<input
-									v-model="quickPrefixForm.label"
-									type="text"
-									maxlength="80"
-									class="form-input quick-input"
-									data-quick-prefix-label
-									placeholder="Roti"
-								/>
-							</label>
-						</div>
-						<p v-if="quickPrefixError" class="inline-error">{{ quickPrefixError }}</p>
-						<div class="quick-add-footer">
-							<span class="quick-preview tabular-nums">
-								{{ t("settings.skuPrefixPreview", { sample: quickPrefixPreview }) }}
-							</span>
-							<div class="quick-add-actions">
-								<button
-									type="button"
-									class="btn btn-secondary quick-action-btn"
-									:disabled="quickPrefixSaving"
-									@click="quickPrefixOpen = false"
-								>
-									{{ t("common.cancel") }}
-								</button>
-								<button
-									type="button"
-									class="btn btn-primary quick-action-btn"
-									data-save-quick-prefix
-									:disabled="quickPrefixSaving"
-									@click="saveQuickPrefix"
-								>
-									{{ quickPrefixSaving ? t("common.saving") : t("common.save") }}
-								</button>
-							</div>
-						</div>
-					</div>
 				</div>
 
 				<div class="form-field">
@@ -497,7 +395,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue"
+import { computed, onBeforeUnmount, ref } from "vue"
 import { callMethod } from "@/api/client"
 import ProductAdvancedSection from "@/components/catalog/ProductAdvancedSection.vue"
 import ActionMenu from "@/components/ui/ActionMenu.vue"
@@ -513,7 +411,6 @@ const props = defineProps({
 	form: { type: Object, required: true },
 	categories: { type: Array, default: () => [] },
 	units: { type: Array, default: () => [] },
-	canManageGlobalAdmin: { type: Boolean, default: false },
 	isInventoryEnabled: { type: Boolean, default: false },
 	isHqBridgeActive: { type: Boolean, default: false },
 	stockMode: { type: String, default: "own" },
@@ -556,21 +453,6 @@ const emit = defineEmits([
 ])
 
 let alive = true
-const skuPrefixes = ref([])
-const loadingSkuPrefixes = ref(true)
-const selectedPrefix = ref("")
-const generatingSku = ref(false)
-const skuAutoError = ref("")
-
-const quickPrefixOpen = ref(false)
-const quickPrefixSaving = ref(false)
-const quickPrefixError = ref("")
-const quickPrefixForm = reactive({
-	prefix: "",
-	label: "",
-	separator: "-",
-	digits: 4,
-})
 
 const quickUnitOpen = ref(false)
 const quickUnitName = ref("")
@@ -581,90 +463,6 @@ const quickCategoryOpen = ref(false)
 const quickCategoryName = ref("")
 const quickCategorySaving = ref(false)
 const quickCategoryError = ref("")
-
-async function loadSkuPrefixes() {
-	loadingSkuPrefixes.value = true
-	try {
-		const rows = await callMethod("ropi_pos_2.api.catalog.list_sku_prefixes")
-		if (!alive || !Array.isArray(rows)) return
-		skuPrefixes.value = rows
-		if (!selectedPrefix.value && rows.length) {
-			const def = rows.find((item) => Number(item.is_default)) || rows[0]
-			selectedPrefix.value = def.prefix || ""
-		}
-	} catch {
-		// Keep manual SKU entry usable if prefix lookup is unavailable.
-	} finally {
-		if (alive) loadingSkuPrefixes.value = false
-	}
-}
-
-async function generateAutoSku() {
-	if (!props.activeOutlet || !selectedPrefix.value || generatingSku.value) return
-	generatingSku.value = true
-	skuAutoError.value = ""
-	try {
-		const res = await callMethod("ropi_pos_2.api.catalog.generate_next_sku", {
-			outlet: props.activeOutlet,
-			prefix: selectedPrefix.value,
-		})
-		if (!alive) return
-		if (res?.sku) {
-			props.form.sku = res.sku
-		}
-	} catch (error) {
-		if (alive) {
-			skuAutoError.value = error?.message || t("products.skuAutoGenerateError")
-		}
-	} finally {
-		if (alive) generatingSku.value = false
-	}
-}
-
-function toggleQuickPrefix() {
-	quickPrefixOpen.value = !quickPrefixOpen.value
-	quickPrefixError.value = ""
-	if (quickPrefixOpen.value) {
-		quickPrefixForm.prefix = ""
-		quickPrefixForm.label = ""
-		quickPrefixForm.separator = "-"
-		quickPrefixForm.digits = 4
-	}
-}
-
-async function saveQuickPrefix() {
-	if (quickPrefixSaving.value) return
-	const code = String(quickPrefixForm.prefix || "").trim().toUpperCase()
-	if (!code) {
-		quickPrefixError.value = t("products.quickAddRequired")
-		return
-	}
-	quickPrefixSaving.value = true
-	quickPrefixError.value = ""
-	try {
-		const res = await callMethod("ropi_pos_2.api.catalog.create_sku_prefix", {
-			prefix: code,
-			label: String(quickPrefixForm.label || "").trim(),
-			separator: quickPrefixForm.separator ?? "-",
-			digits: Number(quickPrefixForm.digits) || 4,
-			is_default: skuPrefixes.value.length === 0 ? 1 : 0,
-		})
-		if (!alive) return
-		if (Array.isArray(res?.prefixes)) {
-			skuPrefixes.value = res.prefixes
-		}
-		const addedCode = res?.prefix?.prefix || code
-		selectedPrefix.value = addedCode
-		quickPrefixOpen.value = false
-		await generateAutoSku()
-	} catch (error) {
-		if (alive) {
-			quickPrefixError.value = error?.message || t("products.quickAddFailed")
-		}
-	} finally {
-		if (alive) quickPrefixSaving.value = false
-	}
-}
 
 function toggleQuickUnit() {
 	quickUnitOpen.value = !quickUnitOpen.value
@@ -743,10 +541,6 @@ async function saveQuickCategory() {
 	}
 }
 
-onMounted(() => {
-	loadSkuPrefixes()
-})
-
 onBeforeUnmount(() => {
 	alive = false
 })
@@ -774,17 +568,6 @@ const trackStockDescription = computed(() => {
 const descriptionLength = computed(
 	() => String(props.form.description || "").length,
 )
-
-const quickPrefixPreview = computed(() => {
-	const code =
-		String(quickPrefixForm.prefix || "")
-			.trim()
-			.toUpperCase()
-			.replace(/[^A-Z0-9]/g, "") || "ROT"
-	const sep = String(quickPrefixForm.separator ?? "-")
-	const digits = Math.min(8, Math.max(2, Number(quickPrefixForm.digits) || 4))
-	return `${code}${sep}${"1".padStart(digits, "0")}`
-})
 
 const inlineMargin = computed(() => {
 	if (!props.form.show_in_pos || usesComponents.value) return null
@@ -835,42 +618,14 @@ function copySkuToBarcode() {
 .field-control {
 	min-height: 42px;
 }
-.sku-auto-row,
 .select-with-add {
 	display: flex;
 	align-items: stretch;
 	gap: 6px;
 }
-.sku-auto-row {
-	margin-top: 2px;
-	flex-wrap: wrap;
-}
-.sku-prefix-select,
 .select-grow {
 	flex: 1 1 auto;
 	min-width: 0;
-}
-.sku-prefix-select {
-	flex: 1 1 130px;
-	min-width: 110px;
-	min-height: 36px;
-	font-size: 13px;
-}
-.sku-gen-btn {
-	flex-shrink: 0;
-	min-height: 36px;
-	padding: 0 10px;
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12.5px;
-	white-space: nowrap;
-	touch-action: manipulation;
-	user-select: none;
-	-webkit-user-select: none;
-}
-.sku-gen-btn .ms {
-	font-size: 16px;
 }
 .inline-plus-btn {
 	flex-shrink: 0;
@@ -886,9 +641,6 @@ function copySkuToBarcode() {
 	user-select: none;
 	-webkit-user-select: none;
 }
-.inline-plus-btn.is-labeled {
-	padding: 0 12px;
-}
 .inline-plus-btn .ms {
 	font-size: 18px;
 }
@@ -902,45 +654,9 @@ function copySkuToBarcode() {
 	flex-direction: column;
 	gap: 8px;
 }
-.quick-add-title {
-	font-size: 12.5px;
-	font-weight: 700;
-	color: var(--v2-ink, #0f172a);
-}
-.quick-prefix-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 8px;
-}
-.quick-field {
-	display: flex;
-	flex-direction: column;
-	gap: 3px;
-	min-width: 0;
-}
-.quick-label {
-	font-size: 11.5px;
-	font-weight: 600;
-	color: #475569;
-}
 .quick-input {
 	min-height: 38px;
 	font-size: 13px;
-}
-.quick-add-footer {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-}
-.quick-preview {
-	font-size: 11.5px;
-	font-weight: 700;
-	color: #0369a1;
-	background: #e0f2fe;
-	padding: 3px 8px;
-	border-radius: 999px;
 }
 .quick-add-actions {
 	display: flex;
@@ -1141,7 +857,6 @@ function copySkuToBarcode() {
 @media (pointer: coarse) {
 	.field-control,
 	.form-textarea,
-	.sku-prefix-select,
 	.quick-input {
 		font-size: 16px;
 	}
@@ -1154,8 +869,6 @@ function copySkuToBarcode() {
 	.field-control,
 	.copy-sku-btn,
 	.active-toggle-row,
-	.sku-prefix-select,
-	.sku-gen-btn,
 	.inline-plus-btn,
 	.quick-input,
 	.quick-action-btn {

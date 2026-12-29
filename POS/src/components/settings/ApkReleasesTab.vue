@@ -102,12 +102,12 @@
 			</template>
 			<template #cell-published_at="{ row }">
 				<span class="muted-cell">
-					{{ row.published_at ? formatDateTime(row.published_at) : "—" }}
+					{{ row.published_at ? formatDateTime(row.published_at) : "-" }}
 				</span>
 			</template>
 			<template #cell-release_notes="{ row }">
 				<span class="notes-cell" :title="row.release_notes || ''">
-					{{ row.release_notes || "—" }}
+					{{ row.release_notes || "-" }}
 				</span>
 			</template>
 			<template #cell-actions="{ row }">
@@ -213,59 +213,38 @@
 						:disabled="actionBusy"
 						@change="handleFileChange"
 					/>
-					<span v-if="uploadForm.file" class="file-meta tabular-nums">
-						{{ uploadForm.file.name }} · {{ formatByteSize(uploadForm.file.size) }}
+					<span class="file-meta">
+						{{ t("settings.apkFileHint") }}
 					</span>
 				</div>
 
-				<div class="form-grid-2">
-					<div class="form-field">
-						<label for="apk-version-name" class="form-label">
-							{{ t("settings.apkVersionNameLabel") }} <span class="required">*</span>
-						</label>
-						<input
-							id="apk-version-name"
-							v-model="uploadForm.version_name"
-							type="text"
-							maxlength="64"
-							class="form-input field-control"
-							data-apk-version-name
-							:placeholder="t('settings.apkVersionNamePlaceholder')"
-							:disabled="actionBusy"
-						/>
-					</div>
-					<div class="form-field">
-						<label for="apk-version-code" class="form-label">
-							{{ t("settings.apkVersionCodeLabel") }} <span class="required">*</span>
-						</label>
-						<input
-							id="apk-version-code"
-							v-model="uploadForm.version_code"
-							type="number"
-							min="1"
-							step="1"
-							class="form-input field-control tabular-nums"
-							data-apk-version-code
-							:placeholder="t('settings.apkVersionCodePlaceholder')"
-							:disabled="actionBusy"
-						/>
-					</div>
+				<div v-if="inspecting" class="apk-inspect-status" data-apk-inspecting>
+					{{ t("settings.apkInspecting") }}
 				</div>
 
-				<div class="form-field">
-					<label for="apk-min-ota" class="form-label">
-						{{ t("settings.apkMinOtaLabel") }}
-					</label>
-					<input
-						id="apk-min-ota"
-						v-model="uploadForm.min_ota_compatible"
-						type="number"
-						min="0"
-						step="1"
-						class="form-input field-control tabular-nums"
-						data-apk-min-ota
-						:disabled="actionBusy"
-					/>
+				<div
+					v-else-if="detectedMeta?.manifest_detected"
+					class="apk-detected-card"
+					data-apk-detected-card
+				>
+					<div class="apk-detected-head">
+						<span class="ms apk-detected-icon" aria-hidden="true">check_circle</span>
+						<div class="apk-detected-copy">
+							<strong class="tabular-nums">
+								v{{ detectedMeta.version_name }} ({{ t("settings.apkDetectedCode", { code: detectedMeta.version_code }) }})
+							</strong>
+							<span class="apk-detected-meta tabular-nums">
+								{{ detectedMeta.package_name }} · {{ formatByteSize(detectedMeta.size_bytes) }} · {{ truncateSha(detectedMeta.sha256) }}
+							</span>
+						</div>
+					</div>
+					<p
+						v-if="detectedMeta.already_exists"
+						class="apk-detected-warn"
+						data-apk-duplicate-warn
+					>
+						{{ t("settings.apkAlreadyExistsWarning", { code: detectedMeta.version_code }) }}
+					</p>
 				</div>
 
 				<div class="form-field">
@@ -294,6 +273,64 @@
 					/>
 					<span>{{ t("settings.apkPublishNowLabel") }}</span>
 				</label>
+
+				<details class="apk-advanced-details" :open="showManualFields">
+					<summary class="apk-advanced-summary">
+						<span class="ms details-chevron" aria-hidden="true">expand_more</span>
+						<span>{{ t("settings.apkAdvancedToggle") }}</span>
+					</summary>
+					<div class="apk-advanced-body">
+						<div class="form-grid-2">
+							<div class="form-field">
+								<label for="apk-version-name" class="form-label">
+									{{ t("settings.apkVersionNameLabel") }}
+								</label>
+								<input
+									id="apk-version-name"
+									v-model="uploadForm.version_name"
+									type="text"
+									maxlength="64"
+									class="form-input field-control"
+									data-apk-version-name
+									:placeholder="t('settings.apkVersionNamePlaceholder')"
+									:disabled="actionBusy || Boolean(detectedMeta?.manifest_detected)"
+								/>
+							</div>
+							<div class="form-field">
+								<label for="apk-version-code" class="form-label">
+									{{ t("settings.apkVersionCodeLabel") }}
+								</label>
+								<input
+									id="apk-version-code"
+									v-model="uploadForm.version_code"
+									type="number"
+									min="1"
+									step="1"
+									class="form-input field-control tabular-nums"
+									data-apk-version-code
+									:placeholder="t('settings.apkVersionCodePlaceholder')"
+									:disabled="actionBusy || Boolean(detectedMeta?.manifest_detected)"
+								/>
+							</div>
+						</div>
+
+						<div class="form-field">
+							<label for="apk-min-ota" class="form-label">
+								{{ t("settings.apkMinOtaLabel") }}
+							</label>
+							<input
+								id="apk-min-ota"
+								v-model="uploadForm.min_ota_compatible"
+								type="number"
+								min="0"
+								step="1"
+								class="form-input field-control tabular-nums"
+								data-apk-min-ota
+								:disabled="actionBusy"
+							/>
+						</div>
+					</div>
+				</details>
 			</form>
 		</FormPageSheet>
 
@@ -362,6 +399,9 @@ const loadError = ref("")
 const actionBusy = ref(false)
 const uploadOpen = ref(false)
 const uploadError = ref("")
+const inspecting = ref(false)
+const detectedMeta = ref(null)
+const showManualFields = ref(false)
 const publishTarget = ref(null)
 const deleteTarget = ref(null)
 const fileInputRef = ref(null)
@@ -369,6 +409,7 @@ const uploadForm = reactive(createEmptyUploadForm())
 
 let isMounted = true
 let apkSeq = 0
+let inspectSeq = 0
 
 const columns = computed(() => [
 	{ key: "version_name", label: t("settings.apkColVersion") },
@@ -421,7 +462,7 @@ function downloadButtonTitle(row) {
 
 function truncateSha(sha) {
 	const clean = String(sha || "").trim()
-	return clean.length > 12 ? `${clean.slice(0, 12)}…` : clean || "—"
+	return clean.length > 12 ? `${clean.slice(0, 12)}...` : clean || "-"
 }
 
 async function copySha(sha) {
@@ -463,8 +504,12 @@ function openUploadDialog() {
 	if (isNative.value) {
 		return
 	}
+	inspectSeq += 1
 	Object.assign(uploadForm, createEmptyUploadForm())
 	uploadError.value = ""
+	inspecting.value = false
+	detectedMeta.value = null
+	showManualFields.value = false
 	if (fileInputRef.value) {
 		fileInputRef.value.value = ""
 	}
@@ -475,14 +520,61 @@ function closeUploadDialog() {
 	if (actionBusy.value) {
 		return
 	}
+	inspectSeq += 1
+	inspecting.value = false
 	uploadOpen.value = false
 	uploadError.value = ""
 }
 
-function handleFileChange(event) {
+async function handleFileChange(event) {
 	const selected = event?.target?.files?.[0] || null
 	uploadForm.file = selected
 	uploadError.value = ""
+	detectedMeta.value = null
+	inspectSeq += 1
+	const seq = inspectSeq
+	if (!selected) {
+		inspecting.value = false
+		return
+	}
+	const fileName = String(selected.name || "")
+	if (
+		!fileName.toLowerCase().endsWith(".apk") ||
+		!selected.size ||
+		selected.size > MAX_APK_BYTES
+	) {
+		inspecting.value = false
+		return
+	}
+	inspecting.value = true
+	try {
+		const meta = await uploadFile("ropi_pos_2.api.updates.inspect_apk_file", selected)
+		if (!isMounted || seq !== inspectSeq) {
+			return
+		}
+		if (meta && typeof meta === "object") {
+			detectedMeta.value = meta
+			if (meta.manifest_detected) {
+				uploadForm.version_name = String(meta.version_name || "")
+				uploadForm.version_code = String(meta.version_code || "")
+				showManualFields.value = false
+			} else if (!uploadForm.version_name && !uploadForm.version_code) {
+				showManualFields.value = true
+			}
+		}
+	} catch (error) {
+		if (!isMounted || seq !== inspectSeq) {
+			return
+		}
+		const msg = String(error?.message || "")
+		if (msg && !msg.startsWith("Unexpected call")) {
+			uploadError.value = msg
+		}
+	} finally {
+		if (isMounted && seq === inspectSeq) {
+			inspecting.value = false
+		}
+	}
 }
 
 watch(
@@ -515,16 +607,26 @@ function validateUploadForm() {
 	if (file.size > MAX_APK_BYTES) {
 		return { error: t("settings.apkFileTooLarge") }
 	}
+	const hasDetected = Boolean(detectedMeta.value?.manifest_detected)
 	const versionName = String(uploadForm.version_name || "").trim()
-	if (!versionName || versionName.length > MAX_VERSION_NAME_LENGTH) {
+	if (!hasDetected && (!versionName || versionName.length > MAX_VERSION_NAME_LENGTH)) {
+		showManualFields.value = true
 		return { error: t("settings.apkVersionNameRequired") }
 	}
-	const versionCode = parseCleanInteger(uploadForm.version_code, {
-		defaultValue: null,
-		min: 1,
-	})
-	if (versionCode === null || versionCode > MAX_VERSION_CODE) {
+	const rawCode = String(uploadForm.version_code ?? "").trim()
+	const versionCode = rawCode
+		? parseCleanInteger(rawCode, { defaultValue: null, min: 1 })
+		: null
+	if (!hasDetected && (versionCode === null || versionCode > MAX_VERSION_CODE)) {
+		showManualFields.value = true
 		return { error: t("settings.apkVersionCodeInvalid") }
+	}
+	if (hasDetected && detectedMeta.value?.already_exists) {
+		return {
+			error: t("settings.apkAlreadyExistsWarning", {
+				code: detectedMeta.value.version_code,
+			}),
+		}
 	}
 	const minOta = parseCleanInteger(uploadForm.min_ota_compatible, {
 		defaultValue: 0,
@@ -537,20 +639,22 @@ function validateUploadForm() {
 	if (releaseNotes.length > MAX_NOTES_LENGTH) {
 		return { error: t("settings.apkNotesTooLong") }
 	}
-	return {
-		file,
-		fields: {
-			version_name: versionName,
-			version_code: String(versionCode),
-			min_ota_compatible: String(minOta),
-			release_notes: releaseNotes,
-			publish: uploadForm.publish ? "1" : "0",
-		},
+	const fields = {
+		min_ota_compatible: String(minOta),
+		release_notes: releaseNotes,
+		publish: uploadForm.publish ? "1" : "0",
 	}
+	if (versionName) {
+		fields.version_name = versionName
+	}
+	if (versionCode !== null) {
+		fields.version_code = String(versionCode)
+	}
+	return { file, fields }
 }
 
 async function submitUpload() {
-	if (actionBusy.value || isNative.value) {
+	if (actionBusy.value || inspecting.value || isNative.value) {
 		return
 	}
 	uploadError.value = ""
@@ -562,7 +666,7 @@ async function submitUpload() {
 	const seq = ++apkSeq
 	actionBusy.value = true
 	try {
-		await uploadFile(
+		const uploaded = await uploadFile(
 			"ropi_pos_2.api.updates.upload_apk_release",
 			validated.file,
 			validated.fields,
@@ -574,8 +678,8 @@ async function submitUpload() {
 		emit("notice", {
 			type: "success",
 			message: t("settings.apkUploadSuccess", {
-				version: validated.fields.version_name,
-				code: validated.fields.version_code,
+				version: uploaded?.version_name || validated.fields.version_name || "-",
+				code: uploaded?.version_code || validated.fields.version_code || "-",
 			}),
 		})
 		await loadReleases()
@@ -839,6 +943,92 @@ onBeforeUnmount(() => {
 .file-meta {
 	font-size: 12px;
 	color: var(--v2-muted, #64748b);
+}
+.apk-inspect-status {
+	font-size: 13px;
+	color: #475569;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: #f8fafc;
+	border: 1px solid #e2e8f0;
+}
+.apk-detected-card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 14px;
+	border-radius: 12px;
+	background: #ecfdf3;
+	border: 1px solid #bbf7d0;
+}
+.apk-detected-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+.apk-detected-icon {
+	font-size: 20px;
+	color: #15803d;
+	flex-shrink: 0;
+}
+.apk-detected-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.apk-detected-copy strong {
+	font-size: 14px;
+	color: #0f172a;
+}
+.apk-detected-meta {
+	font-size: 12px;
+	color: #475569;
+	overflow-wrap: anywhere;
+}
+.apk-detected-warn {
+	margin: 0;
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #b45309;
+}
+.apk-advanced-details {
+	border: 1px solid var(--v2-border, #e2e8f0);
+	border-radius: 12px;
+	background: #ffffff;
+	overflow: hidden;
+}
+.apk-advanced-summary {
+	list-style: none;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 10px 14px;
+	min-height: 44px;
+	font-size: 13px;
+	font-weight: 600;
+	color: #475569;
+	background: #f8fafc;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.apk-advanced-summary::-webkit-details-marker {
+	display: none;
+}
+.details-chevron {
+	font-size: 18px;
+	transform: rotate(-90deg);
+}
+.apk-advanced-details[open] > .apk-advanced-summary .details-chevron {
+	transform: rotate(0deg);
+}
+.apk-advanced-body {
+	padding: 14px;
+	border-top: 1px solid #e2e8f0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
 }
 .checkbox-control {
 	display: inline-flex;

@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 *.egg-info/
+node_modules/
 POS/node_modules/
 ropi_pos_2/public/pos/
 ropi_pos_2/public/ota/

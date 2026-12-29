@@ -1,0 +1,89 @@
+{
+ "actions": [],
+ "creation": "2026-12-29 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "doc_key",
+  "series_pattern",
+  "prefix",
+  "include_outlet",
+  "outlet_format",
+  "date_format",
+  "separator",
+  "digits"
+ ],
+ "fields": [
+  {
+   "fieldname": "doc_key",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Dokumen",
+   "options": "order\ndraft_order\nreturn_order\nstock_entry\nproduction\nopname\npurchase_order\npurchase_receipt\npurchase_payment\nexpense",
+   "reqd": 1
+  },
+  {
+   "fieldname": "series_pattern",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Format Series",
+   "length": 100
+  },
+  {
+   "fieldname": "prefix",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Prefix",
+   "length": 20
+  },
+  {
+   "default": "1",
+   "fieldname": "include_outlet",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Sertakan Outlet"
+  },
+  {
+   "default": "Full",
+   "fieldname": "outlet_format",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Format Outlet",
+   "options": "Full\nShort3"
+  },
+  {
+   "default": "YYYYMMDD",
+   "fieldname": "date_format",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Format Tanggal",
+   "options": "YYYYMMDD\nYYMMDD\nYYYYMM\nYYMM\nNone"
+  },
+  {
+   "default": "-",
+   "fieldname": "separator",
+   "fieldtype": "Data",
+   "label": "Pemisah",
+   "length": 4
+  },
+  {
+   "default": "4",
+   "fieldname": "digits",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Jumlah Digit"
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-29 11:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Ropi POS 2",
+ "name": "POS 2 Naming Series",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "idx",
+ "sort_order": "ASC",
+ "states": []
+}

@@ -7,7 +7,6 @@ import java.io.IOException
 import java.util.UUID
 
 internal val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
-internal fun drawerBytes(pin: Int) = byteArrayOf(27, 112, if (pin == 5) 1 else 0, 25, -6)
 internal fun writePaced(bytes: ByteArray, write: (Int, Int) -> Unit, wait: (Long) -> Unit) {
     for (offset in bytes.indices step 2000) {
         write(offset, minOf(2000, bytes.size - offset))

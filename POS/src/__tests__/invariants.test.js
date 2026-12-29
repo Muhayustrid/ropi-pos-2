@@ -103,4 +103,11 @@ describe("SPA router and mode-gating invariants", () => {
 			).toMatch(/\.panel-card\s*\{[^}]*background:\s*var\(--v2-surface,\s*#ffffff\)/s)
 		}
 	})
+
+	test("suppresses native search cancel button where custom clear buttons are rendered", () => {
+		const appCss = fs.readFileSync(path.join(SRC_ROOT, "styles/app.css"), "utf8")
+		expect(appCss).toContain('.catalog-search-input[type="search"]::-webkit-search-cancel-button')
+		expect(appCss).toContain('.more-search-input[type="search"]::-webkit-search-cancel-button')
+		expect(appCss).toContain('.search-wrap .search-input[type="search"]::-webkit-search-cancel-button')
+	})
 })

@@ -2,7 +2,7 @@ import frappe
 from frappe import _
 from frappe.sessions import clear_sessions, get_sessions_to_clear
 from frappe.utils import cint, validate_email_address
-from frappe.utils.password import update_password
+from frappe.utils.password import delete_login_failed_cache, update_password
 
 from ropi_pos_2.api.common import (
 	optional_str,
@@ -182,6 +182,12 @@ def compute_outlet_readiness(outlet_code: str) -> dict:
 		if row.active_price_list
 		else 0
 	)
+	from ropi_pos_2.pricing_policy import load_effective_pricing
+
+	effective_pricing = load_effective_pricing(row)
+	global_priced_count = len(effective_pricing["product_overrides"]) + len(
+		effective_pricing["package_overrides"]
+	)
 	has_profile = bool(
 		(row.address or "").strip()
 		or (row.phone or "").strip()
@@ -191,7 +197,7 @@ def compute_outlet_readiness(outlet_code: str) -> dict:
 	has_payment = payment_count > 0
 	has_taxonomy = category_count > 0 and unit_count > 0
 	has_products = product_count > 0
-	has_sellable_price = direct_priced_count > 0 or price_list_items > 0
+	has_sellable_price = direct_priced_count > 0 or price_list_items > 0 or global_priced_count > 0
 
 	team_count = frappe.db.count(
 		"POS 2 User Access Outlet",
@@ -536,7 +542,7 @@ def provision_new_pos2_user(
 		clean_email = require_str(email, "Email").lower()
 		validate_email_address(clean_email, throw=True)
 		clean_full_name = require_str(full_name, "Nama lengkap")
-		validate_password_strength(password)
+		validated_password = validate_pos2_password(password)
 
 		clean_profile = optional_str(role_profile, "Role Profile")
 		clean_role = optional_str(role_level, "Role")
@@ -580,7 +586,7 @@ def provision_new_pos2_user(
 		savepoint = "pos2_create_user"
 		frappe.db.savepoint(savepoint)
 		try:
-			frappe.get_doc(
+			user_doc = frappe.get_doc(
 				{
 					"doctype": "User",
 					"email": clean_email,
@@ -590,19 +596,21 @@ def provision_new_pos2_user(
 					"enabled": 1,
 				}
 			).insert(ignore_permissions=True)
-			update_password(clean_email, password)
-			ua_doc = candidate.insert()
+			canonical_user = user_doc.name
+			candidate.user = canonical_user
+			_apply_user_password(canonical_user, validated_password, revoke_sessions=False)
+			ua_doc = candidate.insert(ignore_permissions=True)
 		except Exception:
 			frappe.db.rollback(save_point=savepoint)
 			raise
 
 		user_row = frappe.db.get_value(
-			"User", clean_email, ["name", "full_name", "email", "enabled"], as_dict=True
+			"User", canonical_user, ["name", "full_name", "email", "enabled"], as_dict=True
 		)
 		return {
 			"user": ua_doc.user,
-			"full_name": (user_row.full_name if user_row else clean_email) or clean_email,
-			"email": (user_row.email if user_row else clean_email) or clean_email,
+			"full_name": (user_row.full_name if user_row else canonical_user) or canonical_user,
+			"email": (user_row.email if user_row else canonical_user) or canonical_user,
 			"enabled": bool(cint(user_row.enabled)) if user_row else True,
 			"role_profile": ua_doc.get("role_profile"),
 			"role_level": ua_doc.role_level,
@@ -614,11 +622,115 @@ def provision_new_pos2_user(
 		}
 	finally:
 		frappe.local.form_dict.pop("password", None)
+		frappe.local.form_dict.pop("new_password", None)
 
 
 @frappe.whitelist(methods=["POST"])
-def reset_pos2_user_password(user: str, new_password: str) -> dict:
-	"""Reset password and revoke all active sessions; shared by Desk and SPA."""
+def update_pos2_user(
+	user: str,
+	full_name: str | None = None,
+	role_level: str | None = None,
+	outlets: list | str | None = None,
+	all_outlets: int | None = None,
+	is_active: int | None = None,
+	role_profile: str | None = None,
+	new_password: str | None = None,
+) -> dict:
+	"""Update POS 2 User Access, optional full_name, and optional password; shared by Desk and SPA."""
+	try:
+		access = _require_user_manager()
+		clean_user = require_str(user, "Pengguna")
+		precheck_user = frappe.db.get_value("User", clean_user, "name") or clean_user
+		block_protected_target(access, precheck_user)
+		if not frappe.db.exists("POS 2 User Access", clean_user):
+			frappe.throw(
+				_("Akses pengguna POS 2 '{0}' tidak ditemukan.").format(clean_user),
+				frappe.DoesNotExistError,
+			)
+
+		ua_doc = frappe.get_doc("POS 2 User Access", clean_user)
+		canonical_user = ua_doc.user
+		block_protected_target(access, canonical_user)
+		validate_user_access_actor(ua_doc)
+
+		if role_profile is not None:
+			ua_doc.role_profile = require_str(role_profile, "Role Profile")
+		if role_level is not None:
+			clean_role = require_str(role_level, "Role")
+			if clean_role not in LEGACY_AND_CURRENT_ROLES:
+				frappe.throw(_("Role tidak valid: {0}.").format(clean_role), frappe.ValidationError)
+			ua_doc.role_level = clean_role
+		if all_outlets is not None:
+			ua_doc.all_outlets = parse_flag(all_outlets, "Akses semua outlet")
+		if outlets is not None:
+			clean_outlets = parse_and_validate_outlets(outlets)
+			ua_doc.set("outlets", [{"outlet": code} for code in clean_outlets])
+		clean_full_name = require_str(full_name, "Nama lengkap") if full_name is not None else None
+		validated_password: str | None = None
+		if new_password is not None and str(new_password) != "":
+			validated_password = validate_pos2_password(new_password)
+		if is_active is not None:
+			active_flag = parse_flag(is_active, "Status aktif")
+			if (
+				not access["is_system_manager"]
+				and canonical_user.lower() == frappe.session.user.lower()
+				and active_flag == 0
+			):
+				frappe.throw(
+					_("Anda tidak dapat menonaktifkan akun Anda sendiri."),
+					frappe.PermissionError,
+				)
+			ua_doc.is_active = active_flag
+
+		# POS2UserAccess.validate & on_update enforce role_profile sync, outlet requirement,
+		# actor scope authorization, User.enabled toggle, Desk isolation, and session revocation.
+		ua_doc.save(ignore_permissions=True)
+
+		if clean_full_name is not None:
+			user_doc = frappe.get_doc("User", canonical_user)
+			user_doc.first_name = clean_full_name
+			user_doc.middle_name = ""
+			user_doc.last_name = ""
+			user_doc.save(ignore_permissions=True)
+
+		if validated_password is not None:
+			_apply_user_password(canonical_user, validated_password, revoke_sessions=True)
+
+		user_row = frappe.db.get_value(
+			"User", canonical_user, ["name", "full_name", "email", "enabled"], as_dict=True
+		)
+		is_sys_mgr = canonical_user.lower() == "administrator" or bool(
+			frappe.db.exists(
+				"Has Role",
+				{"parent": canonical_user, "parenttype": "User", "role": "System Manager"},
+			)
+		)
+		current_outlets = [row.outlet for row in (ua_doc.outlets or []) if row.outlet]
+		return {
+			"user": canonical_user,
+			"full_name": (user_row.full_name if user_row else canonical_user) or canonical_user,
+			"email": (user_row.email if user_row else canonical_user) or canonical_user,
+			"enabled": bool(cint(user_row.enabled)) if user_row else False,
+			"role_profile": ua_doc.get("role_profile"),
+			"role_level": ua_doc.role_level,
+			"all_outlets": bool(cint(ua_doc.all_outlets)),
+			"outlets": list(dict.fromkeys(current_outlets)),
+			"is_active": bool(cint(ua_doc.is_active)),
+			"is_self": canonical_user == frappe.session.user,
+			"is_system_manager": is_sys_mgr,
+		}
+	finally:
+		frappe.local.form_dict.pop("new_password", None)
+		frappe.local.form_dict.pop("password", None)
+
+
+@frappe.whitelist(methods=["POST"])
+def reset_pos2_user_password(
+	user: str,
+	new_password: str | None = None,
+	password: str | None = None,
+) -> dict:
+	"""Reset password and revoke active sessions (keeping current if self); shared by Desk and SPA."""
 	try:
 		access = _require_user_manager()
 		clean_user = require_str(user, "Pengguna")
@@ -633,12 +745,15 @@ def reset_pos2_user_password(user: str, new_password: str) -> dict:
 		canonical_user = ua_doc.user
 		block_protected_target(access, canonical_user)
 		validate_user_access_actor(ua_doc)
-		validate_password_strength(new_password)
-		update_password(canonical_user, new_password)
-		clear_sessions(user=canonical_user, force=True)
+		raw_password = new_password if (new_password is not None and new_password != "") else password
+		if raw_password is None and new_password == "":
+			raw_password = ""
+		validated_password = validate_pos2_password(raw_password)
+		_apply_user_password(canonical_user, validated_password, revoke_sessions=True)
 		return {"ok": True, "user": canonical_user}
 	finally:
 		frappe.local.form_dict.pop("new_password", None)
+		frappe.local.form_dict.pop("password", None)
 
 
 def migrate_existing_user_access_profiles() -> dict:
@@ -680,12 +795,54 @@ def migrate_existing_user_access_profiles() -> dict:
 	return {"migrated": migrated}
 
 
-def validate_password_strength(password) -> None:
+def validate_password_strength(password: object) -> str:
 	if not isinstance(password, str) or not password.strip() or len(password) < MIN_PASSWORD_LEN:
 		frappe.throw(
 			_("Kata sandi minimal {0} karakter dan tidak boleh hanya spasi.").format(MIN_PASSWORD_LEN),
 			frappe.ValidationError,
 		)
+	return password
+
+
+def validate_pos2_password(password: object) -> str:
+	return validate_password_strength(password)
+
+
+def _clear_login_failed_cache(canonical_user: str) -> None:
+	try:
+		delete_login_failed_cache(canonical_user)
+	except Exception:
+		pass
+	try:
+		frappe.cache.hdel("login_failed_time", canonical_user)
+	except Exception:
+		pass
+
+
+def _reset_user_password_metadata(canonical_user: str) -> None:
+	updates: dict[str, object] = {
+		"last_password_reset_date": frappe.utils.today(),
+		"reset_password_key": "",
+	}
+	for col in ("last_reset_password_key_generated_on", "reset_password_key_generated_on"):
+		if frappe.db.has_column("User", col):
+			updates[col] = None
+	frappe.db.set_value("User", canonical_user, updates, update_modified=False)
+	_clear_login_failed_cache(canonical_user)
+
+
+def _apply_user_password(
+	canonical_user: str,
+	validated_password: str,
+	*,
+	revoke_sessions: bool = True,
+) -> None:
+	update_password(canonical_user, validated_password, logout_all_sessions=False)
+	_reset_user_password_metadata(canonical_user)
+	frappe.clear_cache(user=canonical_user)
+	if revoke_sessions:
+		is_self = canonical_user.lower() == (frappe.session.user or "").lower()
+		clear_sessions(user=canonical_user, keep_current=is_self, force=True)
 
 
 def parse_and_validate_outlets(raw_outlets) -> list[str]:
@@ -734,6 +891,8 @@ def _derive_role_level_from_profile(profile_row) -> str:
 			"can_join_shift",
 			"can_view_hpp",
 			"can_manage_catalog",
+			"can_copy_erpnext_items",
+			"can_manage_global_price_lists",
 			"can_manage_inventory",
 			"can_manage_purchasing",
 			"can_manage_expenses",

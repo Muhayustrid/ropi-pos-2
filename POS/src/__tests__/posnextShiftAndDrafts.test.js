@@ -78,7 +78,7 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		vi.unstubAllGlobals()
 	})
 
-	test("ShiftActionDialogs open mode loads handover + shift slots and submits shift_slot", async () => {
+	test("ShiftActionDialogs open mode loads shift slots without carrying over previous shift cash", async () => {
 		const calls = []
 		fetch.mockImplementation((url, init) => {
 			const method = parseUrlMethod(url)
@@ -93,12 +93,6 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 							active_shift: null,
 							can_open: true,
 							can_join: false,
-							handover: {
-								shift: "SHF-PREV",
-								shift_label: "Shift Pagi",
-								cashier_name: "Kasir Pagi",
-								closing_cash: 175000,
-							},
 							slots: [
 								{ slot_name: "Shift Pagi", start_time: "06:00", end_time: "14:00", is_suggested: false },
 								{ slot_name: "Shift Sore", start_time: "14:00", end_time: "22:00", is_suggested: true },
@@ -116,7 +110,7 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 							outlet: "OUT-1",
 							shift_label: "Shift Sore",
 							shift_slot: "Shift Sore",
-							opening_cash: 175000,
+							opening_cash: 150000,
 							status: "Open",
 						},
 					}),
@@ -136,24 +130,21 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		})
 		await flushPromises()
 
-		const handoverText = wrapper.find("[data-handover-card]").text()
-		expect(handoverText).toContain("Rp 175.000")
-		expect(handoverText).toContain("Shift Pagi · Kasir Pagi")
-		expect(handoverText).not.toContain("Shift Shift")
-		expect(handoverText).not.toContain("SHF-PREV")
+		expect(wrapper.find("[data-handover-card]").exists()).toBe(false)
 		expect(wrapper.find("[data-handover-diff]").exists()).toBe(false)
 		expect(wrapper.find("[data-transferred-drafts-notice]").text()).toContain("2")
 		expect(wrapper.find('[data-shift-slot="Shift Sore"]').attributes("aria-pressed")).toBe("true")
 		// Free-text shift label input is hidden when configured shift slots are active.
 		expect(wrapper.find("[data-shift-label]").exists()).toBe(false)
 
+		await wrapper.find("[data-opening-cash]").setValue("150000")
 		await wrapper.find("[data-shift-form]").trigger("submit")
 		await flushPromises()
 
 		const openCall = calls.find((c) => c.method === "ropi_pos_2.api.shifts.open_shift")
 		expect(openCall.body).toEqual({
 			outlet: "OUT-1",
-			opening_cash: 175000,
+			opening_cash: 150000,
 			shift_label: "Shift Sore",
 			shift_slot: "Shift Sore",
 		})
@@ -373,13 +364,16 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		})
 		await flushPromises()
 
-		// Blind closing hides expected cash & live diff before close.
+		// Blind closing hides expected cash & live diff before close in compact Tutup Kasir mode.
+		expect(wrapper.find("[data-shift-summary-compact]").exists()).toBe(true)
+		expect(wrapper.find("[data-expected-cash-box]").exists()).toBe(false)
 		expect(wrapper.find("[data-blind-closing-box]").exists()).toBe(true)
 		expect(wrapper.find("[data-cash-diff]").exists()).toBe(false)
 		expect(wrapper.find("[data-closing-expenses-list]").text()).toContain("Beli es batu")
 
-		// Collapsible orders list toggles open cleanly.
+		// Quiet unboxed orders disclosure link toggles open cleanly.
 		expect(wrapper.find("[data-closing-orders-list]").exists()).toBe(false)
+		expect(wrapper.find("[data-closing-orders-toggle]").text()).toContain("Lihat daftar faktur (1)")
 		await wrapper.find("[data-closing-orders-toggle]").trigger("click")
 		expect(wrapper.find("[data-closing-orders-list]").text()).toContain("OUT-1-0001")
 
@@ -496,7 +490,12 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		await wrapper.find('[data-product-card="P-1"]').trigger("click")
 		await flushPromises()
 		await wrapper.find("[data-draft-table-input]").setValue("Meja 4")
-		await wrapper.find("[data-cashier-save-draft-btn]").trigger("click")
+		const draftBtn = wrapper.find("[data-cashier-save-draft-btn]")
+		expect(draftBtn.find(".ms").text().trim()).toBe("draft")
+		expect(draftBtn.text()).toContain("Draft")
+		expect(draftBtn.text()).not.toContain("Simpan Draft")
+		expect(draftBtn.attributes("aria-label")).toBe("Simpan sebagai draft")
+		await draftBtn.trigger("click")
 		await flushPromises()
 
 		expect(calls.some((c) => c.method === "ropi_pos_2.api.cashier.save_draft_order")).toBe(true)
@@ -651,8 +650,11 @@ describe("Tahap 3 — POSNext Shift Lifecycle, Draft/Open Bill & Manajemen Faktu
 		})
 		await flushPromises()
 
-		expect(wrapper.find("[data-toggle-shift-expense]").exists()).toBe(true)
-		await wrapper.find("[data-toggle-shift-expense]").trigger("click")
+		expect(wrapper.find("[data-closing-expenses-list]").exists()).toBe(false)
+		const toggleBtn = wrapper.find("[data-toggle-shift-expense]")
+		expect(toggleBtn.exists()).toBe(true)
+		expect(toggleBtn.text()).toContain("+ Pengeluaran Kas")
+		await toggleBtn.trigger("click")
 		await flushPromises()
 
 		await wrapper.find("[data-shift-expense-amount]").setValue("15000")

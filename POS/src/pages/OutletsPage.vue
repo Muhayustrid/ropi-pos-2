@@ -1382,7 +1382,6 @@ const STAT_LABEL_KEYS = Object.freeze({
 	"POS 2 Stock Ledger": "outlets.statStockLedgers",
 	"POS 2 HPP History": "outlets.statHppHistories",
 	"POS 2 Expense": "outlets.statExpenseEntries",
-	"POS 2 Refund Code": "outlets.statRefundCodes",
 	"POS 2 Price List": "outlets.statPriceLists",
 })
 

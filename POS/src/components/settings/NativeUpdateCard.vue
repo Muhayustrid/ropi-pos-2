@@ -1,40 +1,44 @@
 <template>
-	<div class="native-update-card" data-native-update-card>
-		<div class="section-header">
-			<h3 class="section-heading">{{ t("nativeUpdate.title") }}</h3>
-			<p class="section-subtitle">{{ t("nativeUpdate.subtitle") }}</p>
-		</div>
+	<section class="native-update-card" data-native-update-card>
+		<h3 class="section-heading">{{ t("nativeUpdate.title") }}</h3>
 
-		<div class="status-grid">
-			<div class="status-item">
-				<span class="status-label">{{ t("nativeUpdate.apkVersionLabel") }}</span>
-				<strong class="status-value tabular-nums">{{ apkVersionSummary }}</strong>
+		<div class="update-summary">
+			<div class="summary-row">
+				<span class="summary-label">{{ t("nativeUpdate.versionLabel") }}</span>
+				<strong class="summary-value tabular-nums" data-native-installed-version>{{ installedVersionLabel }}</strong>
 			</div>
-			<div class="status-item">
-				<span class="status-label">{{ t("nativeUpdate.otaStatusLabel") }}</span>
-				<strong class="status-value">{{ otaStatusSummary }}</strong>
+			<div v-if="apkOffer" class="summary-row" data-native-available-row>
+				<span class="summary-label">{{ t("nativeUpdate.availableLabel") }}</span>
+				<strong class="summary-value tabular-nums" data-native-available-version>v{{ apkOffer.versionName }}</strong>
 			</div>
 		</div>
 
-		<p v-if="otaStatus?.pendingBundleId" class="pending-note">
-			{{
-				t("nativeUpdate.otaPending", {
-					bundle: otaStatus.pendingBundleId,
-				})
-			}}
+		<p v-if="apkOffer?.notes" class="update-notes" data-native-release-notes>
+			{{ apkOffer.notes }}
+		</p>
+
+		<p v-if="apkOffer" class="update-hint">
+			{{ t("nativeUpdate.updateReadyNote") }}
+		</p>
+
+		<p v-else-if="statusMessage" class="update-status" data-native-update-status>
+			{{ statusMessage }}
 		</p>
 
 		<div class="update-actions">
 			<button
 				type="button"
-				class="btn btn-secondary action-btn"
+				class="btn action-btn"
+				:class="apkOffer ? 'btn-secondary' : 'btn-primary'"
+				data-native-check-update
 				data-native-check-apk
 				:disabled="busy"
-				@click="checkApk"
+				@click="checkUpdate"
 			>
-				<span class="ms" aria-hidden="true">sync</span>
-				<span>{{ t("nativeUpdate.checkApk") }}</span>
+				<span class="ms" aria-hidden="true">refresh</span>
+				<span>{{ busyPhase === "check" ? t("nativeUpdate.checkingUpdate") : t("nativeUpdate.checkUpdate") }}</span>
 			</button>
+
 			<button
 				v-if="apkOffer"
 				type="button"
@@ -43,11 +47,11 @@
 				:disabled="busy"
 				@click="installApk"
 			>
-				<span class="ms" aria-hidden="true">download</span>
-				<span>{{ t("nativeUpdate.installApk") }}</span>
+				<span>{{ busyPhase === "install" ? t("nativeUpdate.dialogPreparing") : t("nativeUpdate.installUpdate") }}</span>
 			</button>
+
 			<button
-				v-if="needsPermission || apkInfo?.canInstall === false"
+				v-if="needsPermission"
 				type="button"
 				class="btn btn-secondary action-btn"
 				data-native-open-permission
@@ -57,173 +61,136 @@
 				<span class="ms" aria-hidden="true">settings</span>
 				<span>{{ t("nativeUpdate.openInstallPermission") }}</span>
 			</button>
-			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				data-native-check-ota
-				:disabled="busy"
-				@click="checkOta"
-			>
-				<span class="ms" aria-hidden="true">refresh</span>
-				<span>{{ t("nativeUpdate.checkOta") }}</span>
-			</button>
-			<button
-				v-if="canApplyOta"
-				type="button"
-				class="btn btn-primary action-btn"
-				data-native-apply-ota
-				:disabled="busy"
-				@click="applyOta"
-			>
-				<span class="ms" aria-hidden="true">check_circle</span>
-				<span>{{ t("nativeUpdate.applyOta") }}</span>
-			</button>
-			<button
-				type="button"
-				class="btn btn-secondary action-btn"
-				data-native-reset-ota
-				:disabled="busy"
-				@click="resetConfirmOpen = true"
-			>
-				<span class="ms" aria-hidden="true">replay</span>
-				<span>{{ t("nativeUpdate.resetOta") }}</span>
-			</button>
 		</div>
-
-		<ConfirmDialog
-			v-if="resetConfirmOpen"
-			:title="t('nativeUpdate.otaResetTitle')"
-			:message="t('nativeUpdate.otaResetMessage')"
-			:confirm-label="t('nativeUpdate.resetOta')"
-			tone="danger"
-			:loading="busy"
-			@confirm="confirmResetOta"
-			@close="resetConfirmOpen = false"
-		/>
-	</div>
+	</section>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue"
-import ConfirmDialog from "@/components/ui/ConfirmDialog.vue"
 import { t } from "@/utils/i18n"
-import { formatByteSize } from "@/utils/masterHelpers"
 import {
-	applyOtaUpdateNow,
 	checkAndStageOtaUpdate,
 	checkNativeApkUpdate,
 	downloadAndInstallApk,
+	getCapacitorPlugin,
 	getInstalledApkInfo,
-	getOtaStatus,
 	openInstallPermissionSettings,
-	resetOtaToBuiltIn,
 } from "@/utils/native/nativeApp"
 
 const emit = defineEmits(["notice"])
 
-const busy = ref(false)
+const busyPhase = ref("")
+const busy = computed(() => Boolean(busyPhase.value))
 const apkInfo = ref(null)
 const apkOffer = ref(null)
 const needsPermission = ref(false)
-const otaStatus = ref(null)
-const otaReadyBundle = ref("")
-const resetConfirmOpen = ref(false)
+const statusMessage = ref("")
 let isMounted = true
 
-const apkVersionSummary = computed(() => {
-	if (!apkInfo.value) {
-		return "—"
-	}
-	const code = apkInfo.value.versionCode ?? "?"
-	return apkInfo.value.versionName
-		? `v${apkInfo.value.versionName} (${code})`
-		: `Kode ${code}`
+const installedVersionLabel = computed(() => {
+	const name = String(apkInfo.value?.versionName || "").trim()
+	return name ? `v${name}` : "-"
 })
 
-const otaStatusSummary = computed(() => {
-	if (!otaStatus.value) {
-		return "—"
-	}
-	if (otaStatus.value.isUsingOta && otaStatus.value.activeBundleId) {
-		return t("nativeUpdate.otaModeOta", {
-			bundle: otaStatus.value.activeBundleId,
-		})
-	}
-	return t("nativeUpdate.otaModeBuiltIn")
-})
+function isPermissionRequiredResult(res) {
+	return res?.status === "permission-required" || res?.code === "PERMISSION_REQUIRED"
+}
 
-const canApplyOta = computed(() =>
-	Boolean(otaReadyBundle.value || otaStatus.value?.pendingBundleId),
-)
-
-async function loadStatus() {
+async function loadInstalledInfo() {
 	try {
 		const info = await getInstalledApkInfo()
-		if (isMounted) {
+		if (isMounted && info) {
 			apkInfo.value = info
+			if (needsPermission.value && info.canInstall === true) {
+				needsPermission.value = false
+			}
 		}
 	} catch {
 		// Partial native environments may omit ApkUpdater.
 	}
+}
+
+async function checkOtaSilently() {
+	const plugin = getCapacitorPlugin("WebBundleUpdater")
+	if (!plugin || typeof plugin.checkAndStage !== "function") {
+		return null
+	}
 	try {
-		const status = await getOtaStatus()
-		if (isMounted) {
-			otaStatus.value = status
-		}
+		return await checkAndStageOtaUpdate()
 	} catch {
-		// Partial native environments may omit WebBundleUpdater.
+		// Silent background OTA check should never block or surface errors during update check.
+		return null
 	}
 }
 
-async function checkApk() {
+async function checkUpdate() {
 	if (busy.value) {
 		return
 	}
-	busy.value = true
+	busyPhase.value = "check"
+	statusMessage.value = ""
 	try {
-		const res = await checkNativeApkUpdate()
+		const [apkOutcome, otaOutcome] = await Promise.allSettled([
+			checkNativeApkUpdate(),
+			checkOtaSilently(),
+		])
 		if (!isMounted) {
 			return
 		}
-		apkOffer.value = res?.update || null
-		if (!apkOffer.value) {
-			emit("notice", { type: "info", message: t("nativeUpdate.apkUpToDate") })
+		if (apkOutcome.status === "rejected") {
+			apkOffer.value = null
+			needsPermission.value = false
+			emit("notice", {
+				type: "error",
+				message: apkOutcome.reason?.message || t("nativeUpdate.apkFailed"),
+			})
 			return
 		}
-		emit("notice", {
-			type: "success",
-			message: t("nativeUpdate.apkAvailable", {
-				version: apkOffer.value.versionName,
-				code: apkOffer.value.versionCode,
-				size: formatByteSize(apkOffer.value.sizeBytes),
-			}),
-		})
-	} catch (error) {
-		if (!isMounted) {
+
+		const apkRes = apkOutcome.value
+		if (apkRes?.installedVersionName) {
+			apkInfo.value = {
+				...(apkInfo.value || {}),
+				versionName: apkRes.installedVersionName,
+				versionCode: apkRes.installedVersionCode ?? apkInfo.value?.versionCode,
+			}
+		}
+
+		const offer = apkRes?.update || null
+		apkOffer.value = offer
+		needsPermission.value = false
+
+		if (offer) {
 			return
 		}
-		emit("notice", {
-			type: "error",
-			message: error?.message || t("nativeUpdate.apkFailed"),
-		})
+
+		const otaRes = otaOutcome.status === "fulfilled" ? otaOutcome.value : null
+		if (otaRes?.status === "ready") {
+			statusMessage.value = t("nativeUpdate.otaUpdatedReload")
+			emit("notice", { type: "success", message: t("nativeUpdate.otaUpdatedReload") })
+			return
+		}
+
+		statusMessage.value = t("nativeUpdate.upToDate")
+		emit("notice", { type: "info", message: t("nativeUpdate.upToDate") })
 	} finally {
 		if (isMounted) {
-			busy.value = false
+			busyPhase.value = ""
 		}
 	}
 }
 
 async function installApk() {
-	if (busy.value) {
+	if (busy.value || !apkOffer.value) {
 		return
 	}
-	busy.value = true
+	busyPhase.value = "install"
 	try {
 		const res = await downloadAndInstallApk()
 		if (!isMounted) {
 			return
 		}
-		if (res?.status === "permission-required") {
+		if (isPermissionRequiredResult(res)) {
 			needsPermission.value = true
 			emit("notice", {
 				type: "warning",
@@ -231,6 +198,7 @@ async function installApk() {
 			})
 			return
 		}
+		needsPermission.value = false
 		emit("notice", {
 			type: "success",
 			message: t("nativeUpdate.apkInstallerOpened"),
@@ -239,13 +207,21 @@ async function installApk() {
 		if (!isMounted) {
 			return
 		}
+		if (isPermissionRequiredResult(error)) {
+			needsPermission.value = true
+			emit("notice", {
+				type: "warning",
+				message: t("nativeUpdate.apkPermissionRequired"),
+			})
+			return
+		}
 		emit("notice", {
 			type: "error",
 			message: error?.message || t("nativeUpdate.apkFailed"),
 		})
 	} finally {
 		if (isMounted) {
-			busy.value = false
+			busyPhase.value = ""
 		}
 	}
 }
@@ -254,7 +230,7 @@ async function openPermission() {
 	if (busy.value) {
 		return
 	}
-	busy.value = true
+	busyPhase.value = "permission"
 	try {
 		await openInstallPermissionSettings()
 		if (!isMounted) {
@@ -274,128 +250,33 @@ async function openPermission() {
 		})
 	} finally {
 		if (isMounted) {
-			busy.value = false
+			busyPhase.value = ""
 		}
 	}
 }
 
-async function checkOta() {
-	if (busy.value) {
-		return
-	}
-	busy.value = true
-	try {
-		const res = await checkAndStageOtaUpdate()
-		if (!isMounted) {
-			return
-		}
-		const state = res?.status || ""
-		if (state === "ready") {
-			otaReadyBundle.value = res.bundleId || "pending"
-			emit("notice", {
-				type: "success",
-				message: t("nativeUpdate.otaReady", {
-					bundle: res.bundleId || "",
-					size: formatByteSize(res.sizeBytes || 0),
-				}),
-			})
-		} else if (state === "up-to-date") {
-			emit("notice", { type: "info", message: t("nativeUpdate.otaUpToDate") })
-		} else if (state === "none") {
-			emit("notice", { type: "info", message: t("nativeUpdate.otaNone") })
-		} else if (state === "busy") {
-			emit("notice", { type: "info", message: t("nativeUpdate.otaBusy") })
-		} else if (state === "skipped-failed") {
-			emit("notice", {
-				type: "warning",
-				message: t("nativeUpdate.otaSkippedFailed"),
-			})
-		} else if (state === "native-upgrade-required") {
-			emit("notice", {
-				type: "warning",
-				message: t("nativeUpdate.otaNativeRequired", {
-					code: res.minNativeVersionCode ?? 1,
-				}),
-			})
-		}
-		await loadStatus()
-	} catch (error) {
-		if (!isMounted) {
-			return
-		}
-		emit("notice", {
-			type: "error",
-			message: error?.message || t("nativeUpdate.otaFailed"),
-		})
-	} finally {
-		if (isMounted) {
-			busy.value = false
-		}
+function refreshOnFocus() {
+	if (needsPermission.value) {
+		void loadInstalledInfo()
 	}
 }
 
-async function applyOta() {
-	if (busy.value) {
-		return
-	}
-	busy.value = true
-	try {
-		await applyOtaUpdateNow()
-		if (!isMounted) {
-			return
-		}
-		emit("notice", { type: "info", message: t("nativeUpdate.otaApplied") })
-	} catch (error) {
-		if (!isMounted) {
-			return
-		}
-		emit("notice", {
-			type: "error",
-			message: error?.message || t("nativeUpdate.otaFailed"),
-		})
-	} finally {
-		if (isMounted) {
-			busy.value = false
-		}
-	}
-}
-
-async function confirmResetOta() {
-	if (busy.value) {
-		return
-	}
-	busy.value = true
-	try {
-		await resetOtaToBuiltIn()
-		if (!isMounted) {
-			return
-		}
-		resetConfirmOpen.value = false
-		otaReadyBundle.value = ""
-		emit("notice", { type: "success", message: t("nativeUpdate.otaResetDone") })
-		await loadStatus()
-	} catch (error) {
-		if (!isMounted) {
-			return
-		}
-		resetConfirmOpen.value = false
-		emit("notice", {
-			type: "error",
-			message: error?.message || t("nativeUpdate.otaFailed"),
-		})
-	} finally {
-		if (isMounted) {
-			busy.value = false
-		}
+function refreshOnVisibility() {
+	if (document.visibilityState === "visible") {
+		refreshOnFocus()
 	}
 }
 
 onMounted(() => {
-	void loadStatus()
+	void loadInstalledInfo()
+	window.addEventListener("focus", refreshOnFocus)
+	document.addEventListener("visibilitychange", refreshOnVisibility)
 })
 
 onBeforeUnmount(() => {
 	isMounted = false
+	window.removeEventListener("focus", refreshOnFocus)
+	document.removeEventListener("visibilitychange", refreshOnVisibility)
 })
 </script>
 
@@ -403,75 +284,86 @@ onBeforeUnmount(() => {
 .native-update-card {
 	margin-top: 20px;
 	padding-top: 18px;
-	border-top: 1px solid var(--v2-border, #e8eef6);
+	border-top: 1px solid var(--v2-border, #e2e8f0);
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
 }
-.section-header {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
 .section-heading {
 	margin: 0;
-	font-size: 15px;
+	font-size: 15.5px;
 	font-weight: 700;
 	color: var(--v2-ink, #0f172a);
 }
-.section-subtitle {
-	margin: 0;
-	font-size: 13px;
-	color: var(--v2-muted, #64748b);
-}
-.status-grid {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 10px;
-}
-.status-item {
-	padding: 10px 12px;
-	border-radius: 12px;
-	border: 1px solid var(--v2-border, #e8eef6);
-	background: var(--v2-bg, #f7f9fc);
+.update-summary {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
 }
-.status-label {
-	font-size: 11.5px;
-	color: var(--v2-muted, #64748b);
-}
-.status-value {
+.summary-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 9px 0;
+	border-bottom: 1px solid var(--v2-border, #e2e8f0);
 	font-size: 13.5px;
-	color: var(--v2-ink, #0f172a);
+	min-width: 0;
 }
-.pending-note {
+.summary-row:last-child {
+	border-bottom: 0;
+}
+.summary-label {
+	color: #475569;
+}
+.summary-value {
+	color: var(--v2-ink, #0f172a);
+	font-weight: 600;
+	text-align: right;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.update-notes {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.5;
+	color: #334155;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.update-hint,
+.update-status {
 	margin: 0;
 	font-size: 12.5px;
-	color: var(--primary, #0070cc);
-	font-weight: 600;
+	line-height: 1.45;
+	color: #475569;
 }
 .update-actions {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 8px;
+	align-items: center;
+	gap: 10px;
 }
 .action-btn {
-	min-height: 40px;
+	min-height: 44px;
 	display: inline-flex;
 	align-items: center;
+	justify-content: center;
 	gap: 6px;
+	cursor: pointer;
+}
+.action-btn:disabled {
+	cursor: not-allowed;
 }
 .tabular-nums {
 	font-variant-numeric: tabular-nums;
 }
 @media (max-width: 767px) {
-	.status-grid {
-		grid-template-columns: minmax(0, 1fr);
+	.update-actions {
+		flex-direction: column;
+		align-items: stretch;
 	}
 	.action-btn {
-		min-height: 44px;
+		width: 100%;
 	}
 }
 </style>

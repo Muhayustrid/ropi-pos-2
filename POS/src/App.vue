@@ -24,8 +24,9 @@
 		:can-install="installedApk.canInstall"
 		:initial-release="serverApkRelease"
 	/>
-	<AppShell v-else>
-		<router-view />
+	<AppShell v-else :on-refresh="handleShellRefresh">
+		<router-view :key="pageRefreshKey" />
+		<NativeAutoUpdater v-if="isNative && auth.user" :blocked="isUpdateBlocked" />
 	</AppShell>
 </template>
 
@@ -34,6 +35,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { callGetMethod } from "@/api/client"
 import AppShell from "@/components/layout/AppShell.vue"
+import NativeAutoUpdater from "@/components/settings/NativeAutoUpdater.vue"
 import UpdateRequiredGate from "@/components/ui/UpdateRequiredGate.vue"
 import { sanitizeRedirect } from "@/router"
 import { useAuthStore } from "@/stores/auth"
@@ -49,6 +51,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const retrying = ref(false)
 const routerReady = ref(false)
+const pageRefreshKey = ref(0)
 const isNative = ref(isNativeAndroid())
 const installedApk = reactive({
 	versionCode: null,
@@ -183,6 +186,23 @@ onBeforeUnmount(() => {
 	disposeBackHandler?.()
 	disposeBackHandler = null
 })
+
+async function handleShellRefresh() {
+	try {
+		await auth.loadContext()
+	} catch {
+		// Context error surface is handled by auth store.
+	}
+	if (!isMounted) {
+		return
+	}
+	if (isNativeAndroid() && auth.user) {
+		void refreshNativeApkStatus()
+	}
+	if (!auth.contextError) {
+		pageRefreshKey.value += 1
+	}
+}
 
 async function retryContext() {
 	if (retrying.value) {

@@ -1276,7 +1276,7 @@ describe("CatalogPackagesPage", () => {
 		})
 	})
 
-	test("ProductFormSheet supports Auto-SKU generation plus inline quick-add for Prefix, Category, and Unit", async () => {
+	test("ProductFormSheet keeps plain SKU input without prefix clutter and supports copy-to-barcode plus inline quick-add for Category and Unit", async () => {
 		const auth = useAuthStore()
 		auth.applyContext({
 			user: {
@@ -1295,13 +1295,11 @@ describe("CatalogPackagesPage", () => {
 			csrf_token: "csrf-sku-1",
 		})
 
-		const prefixes = [
-			{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1, preview: "ROT-0001" },
-		]
-
+		const calledMethods = []
 		fetch.mockImplementation((url, options = {}) => {
 			const method = parseMethodFromUrl(url)
 			const body = parseJsonBody(options)
+			calledMethods.push(method)
 			if (method === "ropi_pos_2.api.catalog.list_categories") {
 				return Promise.resolve(jsonResponse({ message: [{ name: "CAT-1", category_name: "Roti", is_active: 1 }] }))
 			}
@@ -1310,24 +1308,6 @@ describe("CatalogPackagesPage", () => {
 			}
 			if (method === "ropi_pos_2.api.catalog.list_products") {
 				return Promise.resolve(jsonResponse({ message: [] }))
-			}
-			if (method === "ropi_pos_2.api.catalog.list_sku_prefixes") {
-				return Promise.resolve(jsonResponse({ message: [...prefixes] }))
-			}
-			if (method === "ropi_pos_2.api.catalog.create_sku_prefix") {
-				const created = {
-					prefix: String(body.prefix).toUpperCase(),
-					label: body.label || "",
-					separator: body.separator ?? "-",
-					digits: Number(body.digits || 4),
-					is_default: 0,
-					preview: `${String(body.prefix).toUpperCase()}${body.separator ?? "-"}0001`,
-				}
-				prefixes.push(created)
-				return Promise.resolve(jsonResponse({ message: { prefix: created, prefixes: [...prefixes] } }))
-			}
-			if (method === "ropi_pos_2.api.catalog.generate_next_sku") {
-				return Promise.resolve(jsonResponse({ message: { sku: `${body.prefix}-0001`, sequence: 1 } }))
 			}
 			if (method === "ropi_pos_2.api.catalog.save_unit") {
 				return Promise.resolve(jsonResponse({ message: { name: "UNIT-NEW", unit_name: body.data.unit_name, is_active: 1 } }))
@@ -1339,25 +1319,25 @@ describe("CatalogPackagesPage", () => {
 		})
 
 		const wrapper = mount(CatalogProductsPage, {
-			global: { plugins: [pinia], stubs: { Teleport: true } },
+			global: { plugins: [pinia], stubs: { Teleport: true, RouterLink: true } },
 		})
 		await flushPromises()
 
 		await wrapper.find("[data-add-product]").trigger("click")
 		await flushPromises()
 
-		// Generate SKU from existing prefix.
-		await wrapper.find("[data-generate-sku-btn]").trigger("click")
-		await flushPromises()
-		expect(wrapper.find("[data-product-sku]").element.value).toBe("ROT-0001")
+		// SKU prefix clutter is removed from ProductFormSheet and no prefix API is called.
+		expect(wrapper.find("[data-sku-auto-controls]").exists()).toBe(false)
+		expect(wrapper.find("[data-sku-prefix-select]").exists()).toBe(false)
+		expect(wrapper.find("[data-generate-sku-btn]").exists()).toBe(false)
+		expect(wrapper.find("[data-open-quick-prefix]").exists()).toBe(false)
+		expect(wrapper.find("[data-quick-prefix-box]").exists()).toBe(false)
+		expect(calledMethods).not.toContain("ropi_pos_2.api.catalog.list_sku_prefixes")
 
-		// Inline add new prefix (Admin global) auto-selects and generates next SKU.
-		await wrapper.find("[data-open-quick-prefix]").trigger("click")
-		await wrapper.find("[data-quick-prefix-code]").setValue("mnm")
-		await wrapper.find("[data-quick-prefix-label]").setValue("Minuman")
-		await wrapper.find("[data-save-quick-prefix]").trigger("click")
-		await flushPromises()
-		expect(wrapper.find("[data-product-sku]").element.value).toBe("MNM-0001")
+		// Plain manual SKU input + copy-to-barcode remains clean and functional.
+		await wrapper.find("[data-product-sku]").setValue("ROT-0001")
+		await wrapper.find("[data-copy-sku-barcode]").trigger("click")
+		expect(wrapper.find("[data-product-barcode]").element.value).toBe("ROT-0001")
 
 		// Inline add new Category & Unit and confirm both are auto-selected in dropdowns.
 		await wrapper.find("[data-open-quick-category]").trigger("click")

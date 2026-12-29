@@ -13,7 +13,6 @@ from ropi_pos_2.api.common import (
 	pos2_api_context,
 	require_str,
 )
-from ropi_pos_2.api.refund_codes import rotate_shift_refund_code
 from ropi_pos_2.access_policy import (
 	ROLE_CASHIER,
 	has_capability,
@@ -25,6 +24,7 @@ from ropi_pos_2.primitives import (
 	money,
 	to_decimal as _to_decimal,
 )
+from ropi_pos_2.print_recap import build_shift_eod_recap
 from ropi_pos_2.shift_slot_policy import (
 	coerce_time as _coerce_time,
 	resolve_effective_shift_slots,
@@ -45,9 +45,6 @@ SHIFT_HEADER_FIELDS = (
 	"schedule_end",
 	"schedule_deadline",
 	"opening_cash",
-	"handover_from",
-	"handover_expected_cash",
-	"handover_difference",
 	"total_cash_expenses",
 	"expected_cash",
 	"closing_cash",
@@ -62,8 +59,6 @@ SHIFT_HEADER_FIELDS = (
 )
 SHIFT_MONEY_FIELDS = (
 	"opening_cash",
-	"handover_expected_cash",
-	"handover_difference",
 	"total_cash_expenses",
 	"expected_cash",
 	"closing_cash",
@@ -79,6 +74,7 @@ OUTLET_INFO_FIELDS = (
 	"outlet_name",
 	"address",
 	"phone",
+	"logo",
 	"receipt_header",
 	"receipt_footer",
 	"receipt_paper_width",
@@ -194,7 +190,6 @@ def get_opening_context(outlet: str, user: str | None = None, access: dict | Non
 		open_shift["is_owner"] = is_owner
 		open_shift["is_joined"] = is_joined
 
-	handover = _find_today_handover(clean_outlet, now_dt)
 	slots, slot_source = resolve_effective_shift_slots(
 		clean_outlet,
 		enable_shift_slots=outlet_info.get("enable_shift_slots"),
@@ -212,7 +207,6 @@ def get_opening_context(outlet: str, user: str | None = None, access: dict | Non
 		"can_open": open_shift is None,
 		"can_join": bool(open_shift and (is_owner or can_join_cap)),
 		"can_force_close": bool(open_shift and has_capability(resolved_access, "can_join_shift")),
-		"handover": handover,
 		"slots": slots,
 		"slot_source": slot_source,
 		"pending_transferred_drafts": cint(pending_transferred_drafts),
@@ -332,11 +326,6 @@ def open_or_join_shift(
 	else:
 		cash_amount = parse_non_negative_cash(opening_cash, "Modal awal")
 
-	handover = _find_today_handover(clean_outlet, now_dt)
-	handover_from = handover["shift"] if handover else None
-	handover_expected = _to_decimal(handover["closing_cash"]) if handover else _ZERO
-	handover_diff = (_to_decimal(cash_amount) - handover_expected) if handover else _ZERO
-
 	with pos2_api_context():
 		doc = frappe.get_doc(
 			{
@@ -348,9 +337,6 @@ def open_or_join_shift(
 				"status": "Open",
 				"opened_at": now_dt,
 				"opening_cash": cash_amount,
-				"handover_from": handover_from,
-				"handover_expected_cash": money(handover_expected),
-				"handover_difference": money(handover_diff),
 				"schedule_start": schedule_start,
 				"schedule_end": schedule_end,
 				"schedule_deadline": schedule_deadline,
@@ -360,7 +346,6 @@ def open_or_join_shift(
 
 	adopted_drafts = _adopt_transferred_drafts(clean_outlet, doc.name)
 	clear_joined_shifts_for_outlet(clean_outlet)
-	rotate_shift_refund_code(clean_outlet, doc.name, clean_label)
 	user_names = fetch_user_full_names([doc.cashier, doc.closed_by])
 	result = serialize_shift_row(doc, user_names)
 	result["is_owner"] = True
@@ -555,6 +540,18 @@ def build_closing_summary(
 	summary = build_shift_summary(shift_doc, metrics, cash_difference=cash_difference, outlet_info=outlet_info)
 	summary["blind_closing"] = blind_closing
 	summary["server_now"] = str(now_datetime())
+	summary["eod_recap"] = build_shift_eod_recap(
+		shift_doc.outlet,
+		shift_doc.name,
+		opening_cash=summary.get("opening_cash", 0.0),
+		closing_cash=summary.get("closing_cash", 0.0),
+		expected_cash=None if blind_closing else summary.get("expected_cash"),
+		cash_difference=None if blind_closing else cash_difference,
+		cash_expenses=metrics.get("cash_expenses") or [],
+		total_cash_expenses=metrics.get("total_cash_expenses", 0.0),
+		payment_rows=metrics.get("payments") or [],
+		blind_closing=blind_closing,
+	)
 	if shift_doc.status == "Open":
 		summary["expense_categories"] = frappe.get_all(
 			"POS 2 Expense Category",
@@ -659,6 +656,18 @@ def close_shift_session(
 	result["blind_closing"] = False
 	result["drafts_handled"] = drafts_handled
 	result["server_now"] = str(now_datetime())
+	result["eod_recap"] = build_shift_eod_recap(
+		shift_doc.outlet,
+		shift_doc.name,
+		opening_cash=result.get("opening_cash", 0.0),
+		closing_cash=result.get("closing_cash", 0.0),
+		expected_cash=result.get("expected_cash", 0.0),
+		cash_difference=cash_difference,
+		cash_expenses=metrics.get("cash_expenses") or [],
+		total_cash_expenses=metrics.get("total_cash_expenses", 0.0),
+		payment_rows=metrics.get("payments") or [],
+		blind_closing=False,
+	)
 	return result
 
 
@@ -891,33 +900,6 @@ def _mark_user_joined_shift(outlet: str, user: str, shift_name: str) -> None:
 def _is_user_joined_to_shift(outlet: str, user: str, shift_name: str) -> bool:
 	clean_outlet = normalize_code(outlet)
 	return frappe.cache.get_value(f"{_JOIN_CACHE_PREFIX}:{clean_outlet}:{user}") == shift_name
-
-
-def _find_today_handover(outlet: str, now_dt) -> dict | None:
-	today_start = f"{getdate(now_dt).isoformat()} 00:00:00"
-	rows = frappe.get_all(
-		"POS 2 Shift",
-		filters={
-			"outlet": outlet,
-			"status": "Closed",
-			"closed_at": [">=", today_start],
-		},
-		fields=["name", "shift_label", "shift_slot", "cashier", "closed_at", "closing_cash"],
-		order_by="closed_at desc, modified desc",
-		limit=1,
-	)
-	if not rows:
-		return None
-	prev = rows[0]
-	cashier_name = fetch_user_full_names([prev.cashier]).get(prev.cashier, prev.cashier)
-	return {
-		"shift": prev.name,
-		"shift_label": prev.shift_label or prev.shift_slot or "",
-		"cashier": prev.cashier,
-		"cashier_name": cashier_name,
-		"closed_at": str(prev.closed_at) if prev.closed_at else None,
-		"closing_cash": money(_to_decimal(prev.closing_cash)),
-	}
 
 
 def _resolve_shift_slot(

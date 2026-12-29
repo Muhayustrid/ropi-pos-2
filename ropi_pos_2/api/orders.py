@@ -21,7 +21,6 @@ from ropi_pos_2.api.common import (
 	pos2_api_context,
 	require_str,
 )
-from ropi_pos_2.api.refund_codes import validate_and_consume_refund_code
 from ropi_pos_2.inventory_engine import apply_stock_movements
 from ropi_pos_2.ropi_pos_2.doctype.pos_2_order.pos_2_order import VALID_ORDER_STATUSES
 from ropi_pos_2.primitives import (
@@ -74,7 +73,6 @@ ORDER_BASE_FIELDS = (
 	"voided_by",
 	"voided_at",
 	"return_reason",
-	"refund_code_used",
 )
 ORDER_HPP_FIELDS = ("total_hpp", "gross_profit")
 ORDER_MONEY_FIELDS = (
@@ -116,7 +114,6 @@ REVERSIBLE_TOTAL_FIELDS = (
 _OUTLET_POLICY_FIELDS = (
 	"name",
 	"allow_cashier_void",
-	"require_cashier_refund_code",
 	"require_shift",
 	"is_training",
 )
@@ -184,7 +181,6 @@ def void_order(
 	outlet: str,
 	order: str,
 	void_reason: str,
-	refund_code: str | None = None,
 ) -> dict:
 	clean_outlet, access, _ = _require_outlet(outlet, min_role=ROLE_CASHIER)
 	clean_order = require_str(order, "Order")
@@ -204,7 +200,7 @@ def void_order(
 		if peek.outlet != clean_outlet:
 			frappe.throw(f"Order '{clean_order}' bukan milik outlet {clean_outlet}.", frappe.PermissionError)
 
-		# Global lock order: Outlet -> Shift -> Order -> Coupon -> Refund Code -> Product.
+		# Global lock order: Outlet -> Shift -> Order -> Coupon -> Product.
 		locked_outlet = _lock_outlet(clean_outlet)
 		if access["role_level"] == ROLE_CASHIER and not cint(locked_outlet.allow_cashier_void):
 			frappe.throw("Kasir tidak diizinkan melakukan void order.", frappe.PermissionError)
@@ -216,15 +212,6 @@ def void_order(
 			_lock_and_decrement_coupon(clean_outlet, locked_order.coupon)
 
 		void_dt = now_datetime()
-		consumed_refund_code = ""
-		if access["role_level"] == ROLE_CASHIER and cint(locked_outlet.require_cashier_refund_code):
-			consumed_refund_code = validate_and_consume_refund_code(
-				clean_outlet,
-				refund_code,
-				order_name=locked_order.name,
-				actor=frappe.session.user,
-				now_dt=void_dt,
-			)
 
 		movements = _build_restore_movements(locked_items)
 		if movements:
@@ -244,7 +231,6 @@ def void_order(
 			"void_reason": clean_reason,
 			"voided_by": frappe.session.user,
 			"voided_at": void_dt,
-			"refund_code_used": consumed_refund_code,
 		}
 		if assigned_shift:
 			updates["shift"] = assigned_shift
@@ -264,7 +250,6 @@ def create_return(
 	return_reason: str,
 	restore_stock_on_return: bool | int | str = 1,
 	payment_method: str | None = None,
-	refund_code: str | None = None,
 ) -> dict:
 	clean_outlet, access, _ = _require_outlet(outlet, min_role=ROLE_CASHIER)
 	clean_order = require_str(order, "Order")
@@ -313,15 +298,6 @@ def create_return(
 			restore_flag=restore_flag,
 			calc=calc,
 		)
-		if access["role_level"] == ROLE_CASHIER and cint(locked_outlet.require_cashier_refund_code):
-			consumed_refund_code = validate_and_consume_refund_code(
-				clean_outlet,
-				refund_code,
-				order_name=ret_doc.name,
-				actor=frappe.session.user,
-				now_dt=return_dt,
-			)
-			frappe.db.set_value("POS 2 Order", ret_doc.name, "refund_code_used", consumed_refund_code)
 
 		if restore_flag:
 			restore_items = [line["orig_item_with_ret_qty"] for line in calc["lines"]]
@@ -642,7 +618,6 @@ def _serialize_order_header(
 	data["order_note"] = data["order_note"] or ""
 	data["void_reason"] = data["void_reason"] or ""
 	data["return_reason"] = data["return_reason"] or ""
-	data["refund_code_used"] = data["refund_code_used"] or ""
 	data["customer_name"] = customer_names.get(data["customer"], "") if data["customer"] else ""
 	data["cashier_name"] = user_names.get(data["cashier"], data["cashier"]) if data["cashier"] else ""
 	data["voided_by_name"] = (

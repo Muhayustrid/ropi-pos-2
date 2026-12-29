@@ -30,6 +30,7 @@ from ropi_pos_2.primitives import (
 	to_decimal as _to_decimal,
 )
 from ropi_pos_2.access_policy import can_view_hpp, get_user_access, has_capability
+from ropi_pos_2.print_recap import build_daily_eod_recap
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
@@ -61,32 +62,69 @@ def get_sales_report(
 
 
 @frappe.whitelist(methods=["GET", "POST"])
-def get_daily_thermal_summary(outlet: str, date: str) -> dict:
+def get_daily_thermal_summary(
+	outlet: str,
+	date: str | None = None,
+	date_from: str | None = None,
+	date_to: str | None = None,
+) -> dict:
 	clean_outlet = _require_manager_outlet(outlet)
-	parsed_date = _parse_required_date(date, "Tanggal")
-	dt_start, dt_end = _datetime_bounds(parsed_date, parsed_date)
+	if date_from or date_to:
+		parsed_from, parsed_to = _parse_required_date_range(
+			date_from or date_to or date,
+			date_to or date_from or date,
+		)
+	else:
+		single_date = _parse_required_date(date, "Tanggal")
+		parsed_from, parsed_to = single_date, single_date
+	dt_start, dt_end = _datetime_bounds(parsed_from, parsed_to)
 	show_hpp = can_view_hpp(get_user_access())
 
 	outlet_meta = frappe.db.get_value(
 		"POS 2 Outlet",
 		clean_outlet,
-		["outlet_name", "address", "phone", "is_training"],
+		["outlet_name", "address", "phone", "logo", "is_training"],
 		as_dict=True,
 	)
-	pnl = build_pnl_report(clean_outlet, parsed_date, parsed_date, include_expenses=True)
-	cashflow = build_cashflow_summary(clean_outlet, parsed_date, parsed_date)
+	pnl = build_pnl_report(clean_outlet, parsed_from, parsed_to, include_expenses=True)
+	cashflow = build_cashflow_summary(clean_outlet, parsed_from, parsed_to)
 	payment_breakdown = _merge_payment_breakdown(
 		cashflow["cash_in_by_method"], cashflow["returns_by_method"]
 	)
 	top_items = _fetch_top_items(clean_outlet, dt_start, dt_end, limit=_TOP_ITEMS_THERMAL_LIMIT)
+	shifts_summary = _fetch_shift_day_summary(clean_outlet, dt_start, dt_end)
+	day_expenses = frappe.get_all(
+		"POS 2 Expense",
+		filters={
+			"outlet": clean_outlet,
+			"expense_date": ["between", [parsed_from.isoformat(), parsed_to.isoformat()]],
+		},
+		fields=["name", "expense_no", "category", "description", "amount"],
+		order_by="creation asc",
+		limit=200,
+	)
+	eod_recap = build_daily_eod_recap(
+		clean_outlet,
+		dt_start,
+		dt_end,
+		opening_cash=shifts_summary.get("total_opening_cash", 0.0),
+		closing_cash=shifts_summary.get("total_closing_cash", 0.0),
+		cash_difference=shifts_summary.get("total_cash_difference", 0.0),
+		expenses=day_expenses,
+		total_expenses=pnl["total_expenses"],
+		payment_rows=payment_breakdown,
+	)
 
 	payload = {
 		"outlet": clean_outlet,
 		"outlet_name": (outlet_meta.outlet_name if outlet_meta else None) or clean_outlet,
 		"outlet_address": (outlet_meta.address if outlet_meta else None) or "",
 		"outlet_phone": (outlet_meta.phone if outlet_meta else None) or "",
+		"outlet_logo": (outlet_meta.logo if outlet_meta else None) or "",
 		"is_training": cint(outlet_meta.is_training) if outlet_meta else 0,
-		"date": parsed_date.isoformat(),
+		"date": parsed_to.isoformat(),
+		"date_from": parsed_from.isoformat(),
+		"date_to": parsed_to.isoformat(),
 		"printed_at": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
 		"order_count": pnl["order_count"],
 		"void_count": pnl["void_count"],
@@ -115,7 +153,8 @@ def get_daily_thermal_summary(outlet: str, date: str) -> dict:
 			{"item_name": row["item_name"], "qty": row["qty"], "revenue": row["revenue"]}
 			for row in top_items
 		],
-		"shifts": _fetch_shift_day_summary(clean_outlet, dt_start, dt_end),
+		"shifts": shifts_summary,
+		"eod_recap": eod_recap,
 	}
 	if show_hpp:
 		payload["total_hpp"] = pnl["total_hpp"]

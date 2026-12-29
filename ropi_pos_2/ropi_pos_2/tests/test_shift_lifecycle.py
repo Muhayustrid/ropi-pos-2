@@ -140,7 +140,7 @@ class TestShiftLifecycleAndDraftOrders(IntegrationTestCase):
 		self.assertEqual(closed["cash_difference"], 0.0)
 		self.assertIsNone(shifts.get_active_shift(self.outlet.name))
 
-	def test_handover_cash_shift_slots_cash_expenses_and_blind_closing(self):
+	def test_shift_slots_cash_expenses_and_blind_closing(self):
 		frappe.set_user("Administrator")
 		outlet_doc = frappe.get_doc("POS 2 Outlet", self.outlet.name)
 		outlet_doc.enable_shift_slots = 1
@@ -233,17 +233,14 @@ class TestShiftLifecycleAndDraftOrders(IntegrationTestCase):
 		self.assertEqual(closed_1["closing_cash"], 135000.0)
 		self.assertEqual(closed_1["cash_difference"], 5000.0)
 
-		# Second shift today receives handover context from Shift Pagi (closing_cash = 135.000).
+		# Second shift today starts fresh without carrying over previous shift closing cash.
 		frappe.set_user(self.cashier_2.name)
 		ctx2 = shifts.get_opening_context(self.outlet.name)
-		self.assertIsNotNone(ctx2["handover"])
-		self.assertEqual(ctx2["handover"]["shift"], s1["name"])
-		self.assertEqual(ctx2["handover"]["closing_cash"], 135000.0)
+		self.assertNotIn("handover", ctx2)
 
 		s2 = shifts.open_shift(self.outlet.name, opening_cash=130000, shift_slot="Shift Sore")
-		self.assertEqual(s2["handover_from"], s1["name"])
-		self.assertEqual(s2["handover_expected_cash"], 135000.0)
-		self.assertEqual(s2["handover_difference"], -5000.0)
+		self.assertEqual(s2["opening_cash"], 130000.0)
+		self.assertNotIn("handover_from", s2)
 
 		# Filter list_orders by shift_slot returns only Shift Pagi order.
 		pagi_orders = orders.list_orders(self.outlet.name, shift_slot="Shift Pagi")

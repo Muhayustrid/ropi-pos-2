@@ -15,6 +15,8 @@
   "can_join_shift",
   "can_view_hpp",
   "can_manage_catalog",
+  "can_copy_erpnext_items",
+  "can_manage_global_price_lists",
   "can_manage_inventory",
   "can_manage_purchasing",
   "col_break_caps",
@@ -94,6 +96,18 @@
   },
   {
    "default": "0",
+   "fieldname": "can_copy_erpnext_items",
+   "fieldtype": "Check",
+   "label": "Salin Item dari ERPNext"
+  },
+  {
+   "default": "0",
+   "fieldname": "can_manage_global_price_lists",
+   "fieldtype": "Check",
+   "label": "Kelola Price List Global"
+  },
+  {
+   "default": "0",
    "fieldname": "can_manage_inventory",
    "fieldtype": "Check",
    "label": "Kelola Stok (Masuk/Keluar/Opname)"
@@ -150,7 +164,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-28 12:00:00.000000",
+ "modified": "2026-12-29 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Ropi POS 2",
  "name": "POS 2 Role Profile",

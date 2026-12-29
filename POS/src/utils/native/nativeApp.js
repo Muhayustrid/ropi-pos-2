@@ -1,3 +1,5 @@
+let cachedServerOrigin = ""
+
 /**
  * Detects whether the SPA is executing inside the packaged Android Capacitor shell.
  */
@@ -36,6 +38,81 @@ export function getCapacitorPlugin(name) {
 		return null
 	}
 	return cap.Plugins?.[name] || null
+}
+
+/** Returns the last known server origin (cached native origin, diagnostic origin, or browser origin). */
+export function currentServerOrigin() {
+	if (isNativeAndroid()) {
+		if (cachedServerOrigin) {
+			return cachedServerOrigin
+		}
+		const injected = globalThis.window?.__pos2DiagnosticOrigin
+		return typeof injected === "string" ? injected.trim() : ""
+	}
+	return globalThis.location?.origin || ""
+}
+
+/** Resets cached origin state (useful in tests and on explicit session reset). */
+export function resetCachedServerOrigin() {
+	cachedServerOrigin = ""
+}
+
+/** Reads the configured Frappe server origin from native storage. */
+export async function getNativeOrigin() {
+	const plugin = getCapacitorPlugin("FrappeConnection")
+	if (!plugin || typeof plugin.getOrigin !== "function") {
+		return ""
+	}
+	try {
+		const res = await plugin.getOrigin()
+		const origin = String(res?.origin || "").trim()
+		cachedServerOrigin = origin
+		return origin
+	} catch {
+		return ""
+	}
+}
+
+/** Validates (via /api/method/ping) and persists the Frappe server origin natively. */
+export async function setNativeOrigin(origin) {
+	const plugin = requirePlugin("FrappeConnection", "setOrigin", "Koneksi server")
+	const res = await plugin.setOrigin({ origin })
+	const resolved = String(res?.origin || origin || "").trim()
+	cachedServerOrigin = resolved
+	return resolved
+}
+
+/** Clears native HTTP cookie jar and cached media for the active session. */
+export async function clearNativeSession() {
+	const plugin = getCapacitorPlugin("FrappeConnection")
+	if (!plugin || typeof plugin.clearSession !== "function") {
+		return
+	}
+	await plugin.clearSession()
+}
+
+/** Subscribes to native network/app-resume events emitted by FrappeConnectionPlugin. */
+export function onNativeTransportResume(listener) {
+	const plugin = getCapacitorPlugin("FrappeConnection")
+	if (!plugin || typeof plugin.addListener !== "function" || typeof listener !== "function") {
+		return () => {}
+	}
+	let disposed = false
+	let handle = null
+	Promise.resolve(plugin.addListener("transportResume", listener))
+		.then((registered) => {
+			if (disposed) {
+				registered?.remove?.()
+			} else {
+				handle = registered
+			}
+		})
+		.catch(() => {})
+	return () => {
+		disposed = true
+		handle?.remove?.()
+		handle = null
+	}
 }
 
 /** Returns `{ versionName, versionCode, canInstall }` for the installed Android APK. */
@@ -114,7 +191,13 @@ export function installNativeBackHandler(router) {
 		const current = router?.currentRoute?.value
 		const path = current?.path || ""
 		const name = current?.name || ""
-		if (path === "/" || path === "/login" || name === "Cashier" || name === "Login") {
+		if (
+			path === "/" ||
+			path === "/login" ||
+			name === "Dashboard" ||
+			name === "Cashier" ||
+			name === "Login"
+		) {
 			return "home"
 		}
 		if (window.history?.state?.back) {

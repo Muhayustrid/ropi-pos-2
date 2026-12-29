@@ -1,3 +1,4 @@
+import { nextTick } from "vue"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { flushPromises, mount } from "@vue/test-utils"
 import { createPinia, setActivePinia } from "pinia"
@@ -1332,6 +1333,7 @@ describe("UsersPage", () => {
 		await wrapper.find("[data-user-email]").setValue("baru@example.com")
 		await wrapper.find("[data-user-full-name]").setValue("Admin Baru")
 		await wrapper.find("[data-user-password]").setValue("StrongPass123!")
+		await wrapper.find("[data-user-confirm-password]").setValue("StrongPass123!")
 		await wrapper.find("[data-user-all-outlets]").setValue(true)
 		await wrapper.find("[data-user-form]").trigger("submit.prevent")
 		await flushPromises()
@@ -1484,15 +1486,15 @@ describe("SettingsPage", () => {
 
 		expect(wrapper.find('[data-tab="device"]').exists()).toBe(true)
 		expect(wrapper.find('[data-tab="branding"]').exists()).toBe(false)
+		expect(wrapper.find('[data-tab="numbering"]').exists()).toBe(false)
 		expect(wrapper.find('[data-tab="apk"]').exists()).toBe(false)
 		expect(fetch).not.toHaveBeenCalled()
 
-		await wrapper.find("[data-device-adapter]").setValue("web-bluetooth")
+		await wrapper.find('[data-printer-transport="receipt-web-bluetooth"]').trigger("click")
 		await wrapper.find("[data-device-paper]").setValue("80mm")
 		await wrapper.find("[data-device-auto-receipt]").setValue(true)
 		await wrapper.find("[data-device-auto-kitchen]").setValue(true)
 		await wrapper.find("[data-device-show-queue]").setValue(true)
-		await wrapper.find("[data-device-form]").trigger("submit.prevent")
 		await flushPromises()
 
 		const saved = JSON.parse(window.localStorage.getItem("ropi_pos_2_device_settings") || "{}")
@@ -1503,7 +1505,7 @@ describe("SettingsPage", () => {
 			auto_print_kitchen_slip: true,
 			show_queue_on_slip: true,
 		})
-		expect(wrapper.text()).toMatch(/disimpan/i)
+		expect(wrapper.find("[data-auto-saved-note]").text()).toMatch(/tersimpan otomatis/i)
 	})
 
 	test("Global Admin sees Branding Site and Rilis APK tabs and triggers auth.loadBranding() on save", async () => {
@@ -1552,6 +1554,7 @@ describe("SettingsPage", () => {
 
 		expect(wrapper.find('[data-tab="device"]').exists()).toBe(true)
 		expect(wrapper.find('[data-tab="branding"]').exists()).toBe(true)
+		expect(wrapper.find('[data-tab="numbering"]').exists()).toBe(true)
 		expect(wrapper.find('[data-tab="apk"]').exists()).toBe(true)
 
 		await wrapper.find('[data-tab="branding"]').trigger("click")
@@ -1568,8 +1571,6 @@ describe("SettingsPage", () => {
 				app_logo: "/files/logo.png",
 				default_receipt_footer: "Terima kasih sudah belanja",
 				min_supported_apk_version_code: 2,
-				sku_prefixes: [],
-				shift_slots: [],
 			},
 		})
 		expect(loadBrandingSpy).toHaveBeenCalledTimes(1)
@@ -1613,7 +1614,7 @@ describe("SettingsPage", () => {
 		await flushPromises()
 
 		// Corrupt JSON falls back cleanly to defaults.
-		expect(wrapper.find("[data-device-adapter]").element.value).toBe("browser")
+		expect(wrapper.find('[data-printer-transport="receipt-browser"]').attributes("aria-pressed")).toBe("true")
 		expect(wrapper.find("[data-device-paper]").element.value).toBe("58mm")
 		expect(wrapper.find("[data-device-auto-receipt]").element.checked).toBe(false)
 
@@ -1621,7 +1622,7 @@ describe("SettingsPage", () => {
 		const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
 			throw new Error("QuotaExceededError")
 		})
-		await wrapper.find("[data-device-form]").trigger("submit.prevent")
+		await wrapper.find("[data-device-paper]").setValue("80mm")
 		await flushPromises()
 		expect(wrapper.find(".page-notice").classes()).toContain("toast-error")
 		expect(wrapper.text()).toMatch(/Gagal menyimpan pengaturan perangkat/i)
@@ -1639,6 +1640,7 @@ describe("SettingsPage", () => {
 		auth.user.is_global_admin = false
 		await flushPromises()
 		expect(wrapper.find('[data-tab="branding"]').exists()).toBe(false)
+		expect(wrapper.find('[data-tab="numbering"]').exists()).toBe(false)
 		expect(wrapper.find('[data-tab="apk"]').exists()).toBe(false)
 		expect(wrapper.find('[data-tab="device"]').attributes("aria-selected")).toBe("true")
 	})
@@ -1678,6 +1680,7 @@ describe("SettingsPage", () => {
 		await flushPromises()
 		expect(adminWrapper.find("#panel-settings-device").exists()).toBe(false)
 		expect(adminWrapper.find('[data-tab="branding"]').attributes("aria-selected")).toBe("true")
+		expect(adminWrapper.find('[data-tab="numbering"]').exists()).toBe(true)
 		expect(adminWrapper.find('[data-tab="apk"]').exists()).toBe(true)
 		expect(calls).toContain("ropi_pos_2.api.admin.get_site_settings")
 	})
@@ -1774,7 +1777,7 @@ describe("SettingsPage", () => {
 		expect(auth.settings.app_logo).toBe("/files/new-site-logo.png")
 	})
 
-	test("manages global SKU prefix configurations in SettingsPage Branding tab", async () => {
+	test("manages document naming series and SKU prefixes in SettingsPage Penomoran tab (and removes SKU prefix from Branding tab)", async () => {
 		seedContext({
 			roleLevel: "POS 2 Admin",
 			isGlobalAdmin: true,
@@ -1795,6 +1798,10 @@ describe("SettingsPage", () => {
 						sku_prefixes: [
 							{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1, preview: "ROT-0001" },
 						],
+						naming_series: [
+							{ doc_key: "order", prefix: "", include_outlet: 1, outlet_format: "Full", date_format: "YYYYMMDD", separator: "-", digits: 4 },
+							{ doc_key: "purchase_order", prefix: "PO", include_outlet: 1, outlet_format: "Short3", date_format: "YYMMDD", separator: "-", digits: 2 },
+						],
 					},
 				})
 			}
@@ -1812,19 +1819,80 @@ describe("SettingsPage", () => {
 			global: { stubs: { Teleport: true } },
 		})
 		await flushPromises()
-		await wrapper.find('[data-tab="branding"]').trigger("click")
 
+		// Each settings feature now lives in its own dedicated tab.
+		expect(wrapper.find("#panel-settings-branding [data-sku-prefix-section]").exists()).toBe(false)
+		expect(wrapper.find("#panel-settings-numbering [data-sku-prefix-section]").exists()).toBe(false)
+		expect(wrapper.find("#panel-settings-sku [data-sku-prefix-section]").exists()).toBe(true)
+		expect(wrapper.find("#panel-settings-branding [data-shift-slots-section]").exists()).toBe(false)
+		expect(wrapper.find("#panel-settings-shifts [data-shift-slots-section]").exists()).toBe(true)
+
+		// Navigate via keyboard ArrowRight from Branding -> Penomoran -> Auto-SKU -> Jadwal Shift.
+		await wrapper.find('[data-tab="branding"]').trigger("click")
+		await wrapper.find('[data-tab="branding"]').trigger("keydown", { key: "ArrowRight" })
+		expect(wrapper.find('[data-tab="numbering"]').attributes("aria-selected")).toBe("true")
+
+		// All 10 documents render in ERPNext-style table with pattern pills + live preview + edit pencil.
+		const expectedDocKeys = [
+			"order",
+			"draft_order",
+			"return_order",
+			"stock_entry",
+			"production",
+			"opname",
+			"purchase_order",
+			"purchase_receipt",
+			"purchase_payment",
+			"expense",
+		]
+		for (const key of expectedDocKeys) {
+			expect(wrapper.find(`[data-naming-row="${key}"]`).exists()).toBe(true)
+			expect(wrapper.find(`[data-naming-pattern="${key}"]`).exists()).toBe(true)
+			expect(wrapper.find(`[data-naming-edit="${key}"]`).exists()).toBe(true)
+		}
+		expect(wrapper.find('[data-naming-pattern="purchase_order"]').text().trim()).toBe("PO-.OUT3.-.YY..MM..DD.-.##")
+
+		// Click pencil button to edit order naming series like native ERPNext dialog.
+		await wrapper.find('[data-naming-edit="order"]').trigger("click")
+		await nextTick()
+		expect(wrapper.find("[data-naming-dialog]").exists()).toBe(true)
+		await wrapper.find("[data-naming-dialog-pattern]").setValue("INV/.OUT3./.#####")
+		expect(wrapper.find("[data-naming-dialog-preview]").text().trim()).toBe("INV/OUT/00001")
+
+		// Saving inside dialog immediately commits naming_series without Branding or SKU keys.
+		await wrapper.find("[data-naming-dialog-save]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find('[data-naming-pattern="order"]').text().trim()).toBe("INV/.OUT3./.#####")
+		expect(wrapper.find('[data-naming-preview="order"]').text().trim()).toBe("INV/OUT/00001")
+		expect(savedPayload).not.toHaveProperty("app_name")
+		expect(savedPayload).not.toHaveProperty("sku_prefixes")
+		expect(savedPayload.naming_series).toHaveLength(10)
+		const savedOrderRule = savedPayload.naming_series.find((r) => r.doc_key === "order")
+		expect(savedOrderRule.series_pattern).toBe("INV/.OUT3./.#####")
+		expect(savedOrderRule.digits).toBe(5)
+
+		// Re-open dialog and test Reset Default button inside dialog.
+		await wrapper.find('[data-naming-edit="order"]').trigger("click")
+		await nextTick()
+		await wrapper.find("[data-naming-dialog-reset]").trigger("click")
+		expect(wrapper.find("[data-naming-dialog-pattern]").element.value).toBe(".OUTLET.-.YYYY..MM..DD.-.####")
+		await wrapper.find("[data-naming-dialog-save]").trigger("click")
+		await flushPromises()
+		expect(wrapper.find('[data-naming-pattern="order"]').text().trim()).toBe(".OUTLET.-.YYYY..MM..DD.-.####")
+
+		// Manage SKU Prefixes inside dedicated Auto-SKU Produk tab.
+		await wrapper.find('[data-tab="sku"]').trigger("click")
 		expect(wrapper.find('[data-sku-prefix-row="0"]').text()).toContain("ROT-0001")
-		expect(wrapper.find('[data-sku-prefix-separator="0"]').exists()).toBe(false)
-		expect(wrapper.find('[data-sku-prefix-digits="0"]').exists()).toBe(false)
 		await wrapper.find("[data-add-sku-prefix]").trigger("click")
 		await wrapper.find('[data-sku-prefix-code="1"]').setValue("mnm")
 		await wrapper.find('[data-sku-prefix-label="1"]').setValue("Minuman")
 		expect(wrapper.find('[data-sku-prefix-row="1"]').text()).toContain("MNM-0001")
 
-		await wrapper.find("[data-branding-form]").trigger("submit.prevent")
+		await wrapper.find("[data-sku-form]").trigger("submit.prevent")
 		await flushPromises()
 
+		expect(savedPayload).not.toHaveProperty("app_name")
+		expect(savedPayload).not.toHaveProperty("naming_series")
 		expect(savedPayload.sku_prefixes).toEqual([
 			{ prefix: "ROT", label: "Roti", separator: "-", digits: 4, is_default: 1 },
 			{ prefix: "MNM", label: "Minuman", separator: "-", digits: 4, is_default: 0 },
@@ -1876,7 +1944,7 @@ describe("SettingsPage", () => {
 			global: { stubs: { Teleport: true } },
 		})
 		await flushPromises()
-		await settingsWrapper.find('[data-tab="branding"]').trigger("click")
+		await settingsWrapper.find('[data-tab="shifts"]').trigger("click")
 
 		await settingsWrapper.find("[data-add-shift-slot]").trigger("click")
 		expect(settingsWrapper.find('[data-shift-slot-order="0"]').exists()).toBe(false)
@@ -1888,7 +1956,7 @@ describe("SettingsPage", () => {
 		// Reorder via up/down buttons updates visual order and auto-derived sort_order cleanly.
 		await settingsWrapper.find('[data-move-shift-slot-up="1"]').trigger("click")
 		await settingsWrapper.find('[data-move-shift-slot-down="0"]').trigger("click")
-		await settingsWrapper.find("[data-branding-form]").trigger("submit.prevent")
+		await settingsWrapper.find("[data-shifts-form]").trigger("submit.prevent")
 		await flushPromises()
 
 		expect(savedSettingsPayload.shift_slots).toEqual([

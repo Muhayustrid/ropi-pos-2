@@ -16,6 +16,7 @@ from ropi_pos_2.install import ROLE_ADMIN, ROLE_CASHIER, ROLE_MANAGER
 from ropi_pos_2.ropi_pos_2.tests.test_master_doctypes import make_outlet, make_user
 from ropi_pos_2.ropi_pos_2.tests.test_master_helpers import _disk_path
 from ropi_pos_2.ropi_pos_2.tests.test_security import make_user_access
+from ropi_pos_2.tests.test_apk_metadata import build_synthetic_apk
 
 VALID_ZIP_BYTES = b"PK\x03\x04\x14\x00\x00\x00\x00\x00fake-ropi-pos-2-apk-payload"
 ALT_ZIP_BYTES = b"PK\x03\x04\x14\x00\x00\x00\x00\x00second-ropi-pos-2-apk-payload"
@@ -128,11 +129,12 @@ class TestUpdatesApi(IntegrationTestCase):
 			updates.check_apk_update: ({"GET", "QUERY"}, dict),
 			updates.download_apk: ({"GET", "QUERY"}, None),
 			updates.list_apk_releases: ({"GET", "POST", "QUERY"}, list),
+			updates.inspect_apk_file: ({"POST"}, dict),
 			updates.upload_apk_release: ({"POST"}, dict),
 			updates.publish_apk_release: ({"POST"}, dict),
 			updates.delete_apk_release: ({"POST"}, dict),
 		}
-		self.assertEqual(len(expected), 8)
+		self.assertEqual(len(expected), 9)
 		for fn, (methods, return_type) in expected.items():
 			self.assertIn(fn, frappe.whitelisted)
 			self.assertNotIn(fn, frappe.guest_methods)
@@ -539,3 +541,77 @@ class TestUpdatesApi(IntegrationTestCase):
 				cb()
 		self.assertFalse(r3_path.exists())
 		self.assertTrue(r1_path.is_file())
+
+	def test_auto_parse_apk_manifest_via_api_and_desk_doctype(self):
+		frappe.set_user(self.global_admin.name)
+		real_apk = build_synthetic_apk(version_name="1.1.1", version_code=301)
+		wrong_apk = build_synthetic_apk(
+			package_name="id.other.app",
+			version_name="9.9.9",
+			version_code=302,
+		)
+
+		# 1. inspect_apk_file parses real APK multipart upload and rejects wrong package.
+		with patch.object(frappe, "request", _mock_request_file("ropi-1.1.1.apk", real_apk)):
+			inspected = updates.inspect_apk_file()
+		self.assertTrue(inspected["manifest_detected"])
+		self.assertEqual(inspected["package_name"], "id.ropi.pos2")
+		self.assertEqual(inspected["version_name"], "1.1.1")
+		self.assertEqual(inspected["version_code"], 301)
+		self.assertEqual(inspected["size_bytes"], len(real_apk))
+		self.assertEqual(inspected["sha256"], hashlib.sha256(real_apk).hexdigest())
+		self.assertFalse(inspected["already_exists"])
+
+		with patch.object(frappe, "request", _mock_request_file("wrong.apk", wrong_apk)):
+			with self.assertRaises(frappe.ValidationError):
+				updates.inspect_apk_file()
+
+		# 2. upload_apk_release auto-fills version_name & version_code when omitted.
+		with patch.object(frappe, "request", _mock_request_file("ropi-1.1.1.apk", real_apk)):
+			uploaded = updates.upload_apk_release(release_notes="Auto detected", publish=1)
+		self._track(uploaded.get("apk_file"))
+		self.assertEqual(uploaded["version_name"], "1.1.1")
+		self.assertEqual(uploaded["version_code"], 301)
+		self.assertEqual(uploaded["is_published"], 1)
+
+		# Mismatched explicit version_code vs manifest is rejected.
+		real_apk_2 = build_synthetic_apk(version_name="1.1.2", version_code=302)
+		with patch.object(frappe, "request", _mock_request_file("ropi-1.1.2.apk", real_apk_2)):
+			with self.assertRaises(frappe.ValidationError):
+				updates.upload_apk_release(version_name="1.1.2", version_code=999)
+
+		# 3. Desk workflow: attach private File first, create POS 2 APK Release with ONLY apk_file + is_published.
+		frappe.set_user("Administrator")
+		file_doc = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": "desk-ropi-1.1.2.apk",
+				"is_private": 1,
+				"content": real_apk_2,
+			}
+		)
+		file_doc.save_file(content=real_apk_2, ignore_existing_file_check=True)
+		file_doc.insert(ignore_permissions=True)
+		self._track(file_doc.file_url)
+
+		inspected_url = updates.inspect_apk_file(file_url=file_doc.file_url)
+		self.assertEqual(inspected_url["version_name"], "1.1.2")
+		self.assertEqual(inspected_url["version_code"], 302)
+
+		desk_doc = frappe.get_doc(
+			{
+				"doctype": "POS 2 APK Release",
+				"apk_file": file_doc.file_url,
+				"release_notes": "Uploaded via Desk",
+				"is_published": 1,
+			}
+		).insert(ignore_permissions=True)
+		self.assertEqual(desk_doc.version_name, "1.1.2")
+		self.assertEqual(desk_doc.version_code, 302)
+		self.assertEqual(desk_doc.size_bytes, len(real_apk_2))
+		self.assertEqual(desk_doc.sha256, hashlib.sha256(real_apk_2).hexdigest())
+
+		# Linked File passes cashier download_apk check cleanly.
+		frappe.set_user(self.cashier.name)
+		updates.download_apk(302)
+		self.assertEqual(frappe.local.response.filecontent, real_apk_2)

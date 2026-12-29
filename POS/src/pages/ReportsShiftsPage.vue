@@ -6,11 +6,11 @@
 					type="button"
 					class="btn btn-primary report-print-btn"
 					data-print-report
-					:disabled="loading"
+					:disabled="loading || printingReport"
 					@click="handlePrintReport"
 				>
 					<span class="ms" aria-hidden="true">print</span>
-					<span>{{ t("reports.printReport") }}</span>
+					<span>{{ printingReport ? t("reports.printing") : t("reports.printReport") }}</span>
 				</button>
 			</template>
 		</PageHeader>
@@ -308,7 +308,7 @@ import StatusBadge from "@/components/ui/StatusBadge.vue"
 import { useAuthStore } from "@/stores/auth"
 import { formatDateTime, formatRupiah, t } from "@/utils/i18n"
 import { resolvePresetRange } from "@/utils/periodPresets"
-import { printShiftClosing } from "@/utils/print/printService"
+import { printShiftClosing, printShiftHistoryReport } from "@/utils/print/printService"
 import { formatDateId, formatDateRangeBadge, formatShiftTimeRange } from "@/utils/reportFormat"
 
 const auth = useAuthStore()
@@ -322,6 +322,7 @@ const searchQuery = ref("")
 const filterConditions = ref([])
 
 const loading = ref(false)
+const printingReport = ref(false)
 const report = ref(emptyReport())
 const notice = reactive({ type: "info", message: "" })
 
@@ -485,9 +486,23 @@ async function loadReport() {
 	}
 }
 
-function handlePrintReport() {
-	if (typeof window !== "undefined" && typeof window.print === "function") {
-		window.print()
+async function handlePrintReport() {
+	if (!activeOutlet.value || printingReport.value) return
+	printingReport.value = true
+	try {
+		const result = await printShiftHistoryReport(report.value, auth.activeOutlet, {
+			dateFrom: report.value.date_from || dateFrom.value,
+			dateTo: report.value.date_to || dateTo.value,
+		})
+		if (result?.ok) {
+			setNotice("success", t("reports.printSuccess"))
+		} else {
+			setNotice("error", t("reports.printFailed", { reason: result?.error || "-" }))
+		}
+	} catch (error) {
+		setNotice("error", t("reports.printFailed", { reason: error?.message || "-" }))
+	} finally {
+		printingReport.value = false
 	}
 }
 
@@ -530,8 +545,10 @@ async function printDetail() {
 	detailPrintError.value = ""
 	try {
 		const result = await printShiftClosing(detailData.value, detailData.value.outlet_info)
-		if (!result.ok) {
-			detailPrintError.value = result.error || t("shifts.printFailed")
+		if (result?.ok) {
+			setNotice("success", t("reports.printSuccess"))
+		} else {
+			detailPrintError.value = result?.error || t("shifts.printFailed")
 		}
 	} catch (error) {
 		detailPrintError.value = error?.message || t("shifts.printFailed")

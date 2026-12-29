@@ -24,17 +24,21 @@ from ropi_pos_2.frc_sync import (
 	has_erpnext_customer_doctype,
 	is_frc_customer_name,
 )
-from ropi_pos_2.install import LEGACY_AND_CURRENT_ROLES
+from ropi_pos_2.naming_policy import (
+	get_all_naming_rules,
+	normalize_naming_rule,
+	normalize_naming_series_rows,
+	preview_naming_rule,
+)
 from ropi_pos_2.outlet_seeding import (
 	_copy_packages,
 	duplicate_catalog,
 	seed_training_outlet,
 )
 from ropi_pos_2.provisioning import (
-	block_protected_target,
-	parse_and_validate_outlets,
 	provision_new_pos2_user,
 	reset_pos2_user_password,
+	update_pos2_user,
 	validate_settings_logo,
 )
 from ropi_pos_2.access_policy import (
@@ -43,7 +47,6 @@ from ropi_pos_2.access_policy import (
 	require_capability,
 	require_global_admin,
 )
-from ropi_pos_2.security import validate_user_access_actor
 from ropi_pos_2.shift_slot_policy import (
 	fetch_outlet_shift_slots_map,
 	load_global_shift_slots,
@@ -561,6 +564,109 @@ def list_role_profiles() -> list:
 
 
 @frappe.whitelist(methods=["GET", "POST"])
+def list_all_role_profiles() -> list:
+	require_global_admin()
+	return _list_role_profiles_with_counts()
+
+
+@frappe.whitelist(methods=["POST"])
+def save_role_profile(data: dict | str) -> dict:
+	require_global_admin()
+	payload = parse_dict_arg(data, "Data profil role")
+	existing_name = optional_str(payload.get("name"), "Nama profil role")
+	if existing_name:
+		if not frappe.db.exists("POS 2 Role Profile", existing_name):
+			frappe.throw(f"Profil role '{existing_name}' tidak ditemukan.", frappe.DoesNotExistError)
+		doc = frappe.get_doc("POS 2 Role Profile", existing_name)
+	else:
+		role_name = require_str(payload.get("role_name"), "Nama role")
+		if frappe.db.exists("POS 2 Role Profile", role_name):
+			frappe.throw(f"Nama role '{role_name}' sudah digunakan.", frappe.DuplicateEntryError)
+		doc = frappe.get_doc({"doctype": "POS 2 Role Profile", "role_name": role_name})
+
+	if "notes" in payload or "description" in payload:
+		raw_notes = payload["notes"] if "notes" in payload else payload.get("description")
+		doc.notes = optional_str(raw_notes, "Catatan") or ""
+	if "is_cashier_role" in payload:
+		doc.is_cashier_role = parse_flag(payload["is_cashier_role"], "Role kasir dasar")
+	if "allow_desk_access" in payload:
+		doc.allow_desk_access = parse_flag(payload["allow_desk_access"], "Akses Frappe Desk")
+
+	raw_caps = payload.get("capabilities") if isinstance(payload.get("capabilities"), dict) else {}
+	from ropi_pos_2.access_policy import CAPABILITY_KEYS, _serialize_role_profile
+
+	for cap in CAPABILITY_KEYS:
+		if cap in raw_caps:
+			doc.set(cap, parse_flag(raw_caps[cap], cap))
+		elif cap in payload:
+			doc.set(cap, parse_flag(payload[cap], cap))
+
+	if "all_outlets" in payload:
+		doc.all_outlets = parse_flag(payload["all_outlets"], "Akses semua outlet")
+	elif cint(doc.can_manage_global_admin):
+		doc.all_outlets = 1
+	else:
+		doc.all_outlets = 0
+
+	doc.save()
+	serialized = _serialize_role_profile(doc)
+	serialized["assigned_user_count"] = cint(
+		frappe.db.count("POS 2 User Access", {"role_profile": doc.name})
+	)
+	return serialized
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_role_profile(name: str) -> dict:
+	require_global_admin()
+	clean_name = require_str(name, "Nama profil role")
+	if not frappe.db.exists("POS 2 Role Profile", clean_name):
+		frappe.throw(f"Profil role '{clean_name}' tidak ditemukan.", frappe.DoesNotExistError)
+	frappe.delete_doc("POS 2 Role Profile", clean_name)
+	return {"action": "deleted", "name": clean_name}
+
+
+def _list_role_profiles_with_counts() -> list[dict]:
+	if not frappe.db.table_exists("POS 2 Role Profile"):
+		return []
+	from ropi_pos_2.access_policy import CAPABILITY_KEYS, _serialize_role_profile
+
+	rows = frappe.get_all(
+		"POS 2 Role Profile",
+		fields=[
+			"name",
+			"role_name",
+			"is_system_default",
+			"is_cashier_role",
+			"all_outlets",
+			"allow_desk_access",
+			"notes",
+			*CAPABILITY_KEYS,
+		],
+		order_by="is_system_default desc, role_name asc",
+		limit=0,
+	)
+	counts: dict[str, int] = {}
+	if frappe.db.has_column("POS 2 User Access", "role_profile"):
+		ua_rows = frappe.get_all(
+			"POS 2 User Access",
+			filters={"role_profile": ["is", "set"]},
+			fields=["role_profile"],
+			limit=0,
+		)
+		for ua in ua_rows:
+			key = (ua.role_profile or "").strip()
+			if key:
+				counts[key] = counts.get(key, 0) + 1
+	result = []
+	for row in rows:
+		serialized = _serialize_role_profile(row)
+		serialized["assigned_user_count"] = counts.get(row.name, 0)
+		result.append(serialized)
+	return result
+
+
+@frappe.whitelist(methods=["GET", "POST"])
 def list_users(outlet: str | None = None, include_inactive: int = 0) -> list:
 	require_capability(None, "can_manage_outlet_users")
 	show_inactive = bool(parse_flag(include_inactive, "Tampilkan nonaktif"))
@@ -634,64 +740,53 @@ def update_user(
 	all_outlets: int | None = None,
 	is_active: int | None = None,
 	role_profile: str | None = None,
+	new_password: str | None = None,
+	password: str | None = None,
 ) -> dict:
-	access = require_capability(None, "can_manage_outlet_users")
-	clean_user = require_str(user, "Pengguna")
-	precheck_user = frappe.db.get_value("User", clean_user, "name") or clean_user
-	block_protected_target(access, precheck_user)
-	if not frappe.db.exists("POS 2 User Access", clean_user):
-		frappe.throw(f"Akses pengguna POS 2 '{clean_user}' tidak ditemukan.", frappe.DoesNotExistError)
-
-	ua_doc = frappe.get_doc("POS 2 User Access", clean_user)
-	canonical_user = ua_doc.user
-	block_protected_target(access, canonical_user)
-	validate_user_access_actor(ua_doc)
-
-	if role_profile is not None:
-		ua_doc.role_profile = require_str(role_profile, "Role Profile")
-	if role_level is not None:
-		ua_doc.role_level = _validate_role_level(role_level)
-	if all_outlets is not None:
-		ua_doc.all_outlets = parse_flag(all_outlets, "Akses semua outlet")
-	if outlets is not None:
-		clean_outlets = parse_and_validate_outlets(outlets)
-		ua_doc.set("outlets", [{"outlet": code} for code in clean_outlets])
-	clean_full_name = require_str(full_name, "Nama lengkap") if full_name is not None else None
-	if is_active is not None:
-		active_flag = parse_flag(is_active, "Status aktif")
-		if (
-			not access["is_system_manager"]
-			and canonical_user.lower() == frappe.session.user.lower()
-			and active_flag == 0
-		):
-			frappe.throw("Anda tidak dapat menonaktifkan akun Anda sendiri.", frappe.PermissionError)
-		ua_doc.is_active = active_flag
-
-	# POS2UserAccess.validate & on_update enforce role_profile sync, outlet requirement,
-	# User.enabled toggle, Desk module isolation, and session revocation uniformly.
-	ua_doc.save()
-
-	if clean_full_name is not None:
-		user_doc = frappe.get_doc("User", canonical_user)
-		user_doc.first_name = clean_full_name
-		user_doc.middle_name = ""
-		user_doc.last_name = ""
-		user_doc.save(ignore_permissions=True)
-
-	user_row = _fetch_user_summaries([canonical_user]).get(canonical_user)
-	sys_mgr_users = _fetch_system_manager_users([canonical_user])
-	current_outlets = [row.outlet for row in (ua_doc.outlets or []) if row.outlet]
-	return _format_user_summary(
-		ua_doc,
-		user_row,
-		current_outlets,
-		is_system_manager=canonical_user in sys_mgr_users,
+	effective_password = new_password if new_password is not None else password
+	return update_pos2_user(
+		user=user,
+		full_name=full_name,
+		role_level=role_level,
+		outlets=outlets,
+		all_outlets=all_outlets,
+		is_active=is_active,
+		role_profile=role_profile,
+		new_password=effective_password,
 	)
 
 
 @frappe.whitelist(methods=["POST"])
-def reset_user_password(user: str, new_password: str) -> dict:
-	return reset_pos2_user_password(user=user, new_password=new_password)
+def reset_user_password(
+	user: str,
+	new_password: str | None = None,
+	password: str | None = None,
+) -> dict:
+	return reset_pos2_user_password(
+		user=user,
+		new_password=new_password,
+		password=password,
+	)
+
+
+@frappe.whitelist(methods=["GET", "POST"])
+def preview_naming_series(
+	doc_key: str,
+	series_pattern: str,
+	sample_outlet: str = "OUT01",
+) -> dict:
+	require_global_admin()
+	clean_outlet = optional_str(sample_outlet, "Outlet contoh") or "OUT01"
+	rule = normalize_naming_rule(
+		require_str(doc_key, "Dokumen"),
+		{"doc_key": doc_key, "series_pattern": require_str(series_pattern, "Format series")},
+	)
+	return {
+		"doc_key": rule["doc_key"],
+		"series_pattern": rule["series_pattern"],
+		"digits": rule["digits"],
+		"preview": preview_naming_rule(rule, sample_outlet=clean_outlet),
+	}
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -702,9 +797,12 @@ def get_site_settings() -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def update_site_settings(data: dict | str) -> dict:
+def update_site_settings(
+	data: dict | str | None = None,
+	naming_series: str | list[dict] | None = None,
+) -> dict:
 	require_global_admin()
-	payload = parse_dict_arg(data, "Pengaturan situs")
+	payload = {} if data is None else parse_dict_arg(data, "Pengaturan situs")
 	settings = frappe.get_single("POS 2 Settings")
 	if "app_name" in payload:
 		settings.app_name = require_str(payload["app_name"], "Nama aplikasi")
@@ -727,6 +825,14 @@ def update_site_settings(data: dict | str) -> dict:
 		raw_prefixes = payload["sku_prefixes"]
 		parsed_prefixes = [] if raw_prefixes in (None, "") else parse_list_arg(raw_prefixes, "Daftar Prefix SKU")
 		settings.set("sku_prefixes", normalize_sku_prefix_rows(parsed_prefixes))
+	if "naming_series" in payload or naming_series is not None:
+		raw_series = payload["naming_series"] if "naming_series" in payload else naming_series
+		parsed_series = (
+			[]
+			if raw_series in (None, "")
+			else parse_list_arg(raw_series, "Daftar Penomoran Dokumen")
+		)
+		settings.set("naming_series", normalize_naming_series_rows(parsed_series))
 	if "shift_slots" in payload:
 		raw_slots = payload["shift_slots"]
 		parsed_slots = [] if raw_slots in (None, "") else parse_list_arg(raw_slots, "Daftar Shift Default")
@@ -1084,13 +1190,6 @@ def _format_user_summary(
 	}
 
 
-def _validate_role_level(role_level) -> str:
-	clean_role = require_str(role_level, "Role")
-	if clean_role not in LEGACY_AND_CURRENT_ROLES:
-		frappe.throw(f"Role tidak valid: {clean_role}.", frappe.ValidationError)
-	return clean_role
-
-
 def _parse_rounding_step(value) -> str:
 	if isinstance(value, bool) or not isinstance(value, (int, str)):
 		frappe.throw(
@@ -1113,6 +1212,7 @@ def _serialize_site_settings(settings) -> dict:
 		for row in (settings.get("sku_prefixes") or [])
 		if row.get("prefix")
 	]
+	data["naming_series"] = get_all_naming_rules(settings)
 	data["shift_slots"] = [
 		serialize_shift_slot_row(row)
 		for row in (settings.get("shift_slots") or [])
